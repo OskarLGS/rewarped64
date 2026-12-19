@@ -1,6 +1,6 @@
 # 3. Running it
 
-This chapter describes the runtime in `runtime/`: the part that stands in for the PSX so the original program can run somewhere else. At this stage the whole program runs in an interpreter and draws its frames into our own video memory. There is no window, no sound and no controller input yet. The point is to learn what the game asks of the machine, and to answer it.
+This chapter describes the runtime in `runtime/`: the part that stands in for the PSX so the original program can run somewhere else. At this stage the whole program runs in an interpreter, draws into our own video memory and shows it in a window on PC. There is no sound yet. The point is to learn what the game asks of the machine, and to answer it.
 
 ## The design: recompiled code plus an interpreter
 
@@ -83,6 +83,21 @@ The drive is replaced at register level, so the original CD library runs untouch
 
 A command goes like this: the program writes parameters and a command number; some time later the drive raises an interrupt with a response. Some commands answer twice ("got it", then "done"). Reading answers once per sector until told to pause, and each time the program asks for the data and copies it out, usually by DMA.
 
+## A window (`main_pc.c`)
+
+`rewarped.exe` is the same runtime with a window around it, using the SDL2 library. Its loop is short:
+
+1. Read the keyboard and turn it into the controller's 16 button bits.
+2. Run the interpreter until the next vertical blank.
+3. Copy the part of video memory that is on screen to the window, stretched to 4:3.
+4. Wait until 1/60 of a second has passed since the previous frame.
+
+Video memory already has a pixel layout SDL understands (15 bits, red lowest), so step 3 needs no conversion.
+
+Keys: arrows for the d-pad, `Z` cross, `X` circle, `A` square, `S` triangle, `Q`/`W` for L1/R1, `1`/`2` for L2/R2, `Enter` start, `Backspace` select, `Esc` to quit. The window title shows how many frames per second the game itself produces, counted by how often it swaps its two display buffers.
+
+Measured on the development PC with the frame limiter off: about 240 video frames per second, four times what the console needs, with everything interpreted and every pixel drawn in software. Speed is not a problem on PC. It will be the whole problem on the N64.
+
 ## What the boot trace shows
 
 `main_trace.c` loads the executable, runs a given number of instructions and prints what happened:
@@ -96,7 +111,7 @@ The trace also prints, for a stretch of the run after the budget ends, which cod
 
 Where the USA version gets today, in 600 million instructions: it initialises the libraries, reads its start-up level from the disc image, uploads textures and sound data, and then **draws**. With nobody pressing a button it starts its demo, and the dump of video memory shows a complete, correctly textured 3D scene in both display buffers: about 1.6 million polygons and 390,000 rectangles in the run.
 
-What this is not, yet: it is a still picture taken from a trace, not a game on screen. There is no window, no sound and no input; timing is counted in instructions, not real time; and everything runs in the interpreter. Pictures of the game are the game's own artwork, so none are included in this repository.
+What this is not, yet: there is no sound; game time is still counted in instructions and only paced to real time once per frame; and everything runs in the interpreter. Pictures of the game are the game's own artwork, so none are included in this repository.
 
 ## The black screen, and how it was found
 

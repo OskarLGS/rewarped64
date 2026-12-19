@@ -21,15 +21,15 @@ Also: [decisions and their reasons](docs/decisions.md).
 
 ## Status
 
-**The game draws.** The original program runs inside our interpreter, on our own replacements for the BIOS, the interrupt system, the timers, the CD drive, the controller port, the 3D coprocessor and the graphics chip. It loads its files from the disc image and, with no controller input, starts its demo; a dump of our video memory shows a complete, correctly textured 3D scene.
+**The game runs in a window on PC.** The original program runs inside our interpreter, on our own replacements for the BIOS, the interrupt system, the timers, the CD drive, the controller port, the 3D coprocessor and the graphics chip. It loads its files from the disc image and renders in real time, about four times faster than needed.
 
-It is not playable: frames only exist as dumps from a trace. There is no window, no sound, no input and no real-time clock yet, and the translation to C has not started.
+Still missing: sound, memory cards, and the two things the project is really about, the translation to C and the N64 port. Keyboard input is wired but has not been tried by a person yet.
 
 No pictures of the game are included here: they are the game's artwork.
 
 ## Usage
 
-Requires Python 3 for the tools, and GCC and Make for the runtime (on Windows: MSYS2, UCRT64 shell). Put the disc image in the repository root (git ignores it).
+Requires Python 3 for the tools, and GCC, Make and SDL2 for the runtime (on Windows: MSYS2, UCRT64 shell). Put the disc image in the repository root (git ignores it).
 
 ```sh
 python -I tools/unecm.py "<image>.bin.ecm" "<image>.bin"     # only if it comes as .ecm
@@ -39,16 +39,17 @@ python -I tools/entrystat.py extracted/usa                    # size by entry ty
 python -I tools/analyze.py extracted/usa/<executable>         # functions and hardware usage
 python -I tools/dis.py extracted/usa/<executable> <address>   # disassemble
 
-make                                                          # build the boot trace
+make                                                          # build everything
 make test                                                     # check the 3D coprocessor
-build/pc/trace.exe extracted/usa/<executable> "<image>.bin" 600
+build/pc/rewarped.exe extracted/usa/<executable> "<image>.bin"    # the game in a window
+build/pc/trace.exe extracted/usa/<executable> "<image>.bin" 600   # boot trace, no window
 python -I tools/vram2png.py build/pc/vram.bin build/pc/vram.png   # look at video memory
 ```
 
 ## Plan
 
 1. Analysis of the disc and the executable. *(done)*
-2. Runtime: interpreter, BIOS, interrupts, CD drive, 3D coprocessor, graphics chip. *(the game renders its demo into our video memory; window, sound and input pending)*
+2. Runtime: interpreter, BIOS, interrupts, CD drive, 3D coprocessor, graphics chip. *(the game runs in a window on PC; sound pending)*
 3. Recompilation of the code to C, checked against the interpreter.
 4. Hardware layer for N64 with [libdragon](https://libdragon.dev), tested in [ares](https://ares-emu.net).
 5. Real console.

@@ -14,8 +14,8 @@ Common rules and knowledge: `~/cerebro/AGENTS.md` (do not repeat here what is al
 <!-- Field names stay in Spanish: ~/cerebro/herramientas/estado.py parses them. -->
 - **Familia:** personal
 - **Publicado:** not released
-- **En curso:** PC runtime: the game renders its demo into our video memory, in the interpreter, since 19-12-2026
-- **Siguiente:** a window on PC (SDL) with real-time frames and controller input; then sound; then the MIPS-to-C translator, checked against the interpreter
+- **En curso:** PC runtime: the game runs in an SDL window in real time, in the interpreter, since 19-12-2026
+- **Siguiente:** the author tries the keyboard controls; then the MIPS-to-C translator, checked against the interpreter; sound after that
 
 ## Goals
 - **Main:** the recompiled game running on PC, then on N64 (ares, then real hardware with Expansion Pak).
@@ -37,7 +37,7 @@ python -I tools/dis.py extracted/usa/SCUS_942.44 800489F8 40                   #
 
 ## Layout
 - `tools/` — analysis and extraction scripts for the disc images.
-- `runtime/` — C code that runs the game: `interp.c` (MIPS I interpreter and guest memory), `bios.c` (BIOS replacement: calls, interrupt delivery on a kernel stack, events, handler chains), `hw.c` (interrupt controller, DMA, timers, sound placeholder, register access profile), `cdrom.c` (CD drive fed from the disc image), `pad.c` (controller port with one digital pad), `gte.c` (3D coprocessor) with `test_gte.c` (`make test`), `gpu.c` (software graphics chip), `main_trace.c` (boot trace program).
+- `runtime/` — C code that runs the game: `interp.c` (MIPS I interpreter and guest memory), `bios.c` (BIOS replacement: calls, interrupt delivery on a kernel stack, events, handler chains), `hw.c` (interrupt controller, DMA, timers, sound placeholder, register access profile), `cdrom.c` (CD drive fed from the disc image), `pad.c` (controller port with one digital pad), `gte.c` (3D coprocessor) with `test_gte.c` (`make test`), `gpu.c` (software graphics chip), `log.c` (messages and the EXE loader), `main_pc.c` (the game in an SDL2 window, keyboard as controller), `main_trace.c` (boot trace program).
 - `docs/` — the educational chapters (`01-the-disc.md`, `02-the-executable.md`, `03-running-it.md`) and `decisions.md`.
 - Planned split, as folders of this repo: the recompiler (`tools/`, platform independent), the shared runtime (`runtime/`) and one hardware layer per platform (PC, N64). Separate repos only if the recompiler becomes useful for other games.
 - `extracted/` — files taken from the discs (ignored by git).
@@ -64,7 +64,7 @@ python -I tools/dis.py extracted/usa/SCUS_942.44 800489F8 40                   #
 - The black screen was timer 2: the game attaches a function to the kernel's timer-2 event and uses it as its clock. Fixed with a scaled timer in `hw.c` and event delivery in `exception_enter`.
 - Checked by eye on one dumped frame only. No automatic check of the picture exists.
 - Not implemented: memory card `B0(4A)`, `B0(4B)`; sound (uploads and voices); load delay in the interpreter (8 suspicious spots in the hand-written code, see `analyze.py`).
-- The interpreter runs about 600 million instructions in well under a minute on the Windows PC; real-time speed has not been measured.
+- Speed, measured with `rewarped.exe ... 3000`: 3000 video frames in 12.4 s, about 243 per second unthrottled (60 needed). The game swapped buffers 1204 times in those frames. Keyboard input has not been tried by a person.
 - The European version has not been run yet.
 - `build/pc/vram.png` and `build/pc/frame.png` show the game's artwork: never commit or publish them.
 - Run the trace with `timeout`: a kernel-side bug can make it run forever.
@@ -72,6 +72,8 @@ python -I tools/dis.py extracted/usa/SCUS_942.44 800489F8 40                   #
 ## Toolchain
 - GCC and Make, on Windows through MSYS2 (UCRT64), installed in `C:\msys64` (GCC 16.2, Make 4.4.1). Same compiler family and build style as libdragon, the N64 SDK.
 - Build from the MSYS2 UCRT64 shell: `make`. From another shell (Git Bash, an agent): `MSYSTEM=UCRT64 /c/msys64/usr/bin/bash.exe -lc "cd /c/Users/<user>/Documents/crash64warped && make"`.
+- SDL2 for the window: `pacman -S mingw-w64-ucrt-x86_64-SDL2 mingw-w64-ucrt-x86_64-pkgconf` (2.32.10 installed). The Makefile copies `SDL2.dll` next to the program.
+- Run the game: `build/pc/rewarped.exe extracted/usa/SCUS_942.44 "<image>.bin"`; a third argument N runs N video frames unthrottled, prints the speed and quits.
 - Run the trace: `build/pc/trace.exe extracted/usa/SCUS_942.44 "<image>.bin" 600` (millions of instructions).
 
 ## Decisions

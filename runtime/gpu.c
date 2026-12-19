@@ -11,7 +11,7 @@
 #include <string.h>
 #include "r64.h"
 
-enum { VW = 1024, VH = 512 };
+enum { VW = GPU_VRAM_W, VH = GPU_VRAM_H };
 enum { TEXTURED = 4, SEMI = 2, RAW = 1 }; /* bits of the command byte */
 
 typedef struct { int x, y, u, v, r, g, b; } Vertex;
@@ -28,6 +28,14 @@ static uint16_t set_mask;
 static int check_mask, dma_dir, display_off;
 static int disp_x, disp_y, disp_w = 320, disp_h = 240;
 static unsigned long n_polygons, n_lines, n_rects, n_loads, n_fills;
+unsigned long gpu_flips;
+
+const uint16_t *gpu_vram(void) { return vram; }
+
+void gpu_display(int *x, int *y, int *w, int *h)
+{
+    *x = disp_x; *y = disp_y; *w = disp_w; *h = disp_h;
+}
 
 static uint16_t to15(uint32_t c) { return (uint16_t)(((c >> 3) & 31) | ((c >> 11) & 31) << 5 | ((c >> 19) & 31) << 10); }
 static int sx11(uint32_t v) { return ((int)(v & 0x7FF) ^ 0x400) - 0x400; } /* 11-bit signed coordinate */
@@ -305,7 +313,10 @@ void gpu_gp1(uint32_t w)
     case 0x02: break;
     case 0x03: display_off = (int)(w & 1); break;
     case 0x04: dma_dir = (int)(w & 3); break;
-    case 0x05: disp_x = (int)(w & 0x3FF); disp_y = (int)((w >> 10) & 0x1FF); break;
+    case 0x05: /* which part of video memory is on screen: games flip between two buffers */
+        if (disp_x != (int)(w & 0x3FF) || disp_y != (int)((w >> 10) & 0x1FF)) gpu_flips++;
+        disp_x = (int)(w & 0x3FF); disp_y = (int)((w >> 10) & 0x1FF);
+        break;
     case 0x06: case 0x07: break; /* position of the picture on the TV */
     case 0x08:
         disp_w = (w & 0x40) ? 368 : widths[w & 3];

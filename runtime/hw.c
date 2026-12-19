@@ -15,6 +15,7 @@ static uint8_t io[0x2000]; /* 0x1F801000-0x1F802FFF */
 static uint32_t i_stat, i_mask, dicr;
 static uint64_t now, next_vblank = FRAME;
 int hw_irq;
+unsigned long hw_frames;
 
 /* Timer 2 counts the system clock (optionally divided by 8) and can interrupt every
  * time it reaches a target. Our clock counts instructions, so real cycles are scaled
@@ -51,6 +52,7 @@ void hw_tick(int cycles)
     now += (uint64_t)cycles;
     if (now >= next_vblank) {
         next_vblank += FRAME;
+        hw_frames++;
         kernel_vblank();
         hw_raise(0);
     }

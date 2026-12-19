@@ -34,6 +34,7 @@ void hw_write(uint32_t addr, uint32_t v, int size);
 void hw_tick(int cycles);  /* advances time: video frames, CD drive */
 void hw_raise(int bit);    /* requests an interrupt (bit of the interrupt status register) */
 extern int hw_irq;         /* non-zero while an enabled interrupt is waiting */
+extern unsigned long hw_frames; /* video frames since power on */
 int hw_take_irq(int bit);  /* if that interrupt is waiting and enabled, acknowledge it and return 1 */
 
 /* CD-ROM drive, fed from a raw disc image. */
@@ -49,6 +50,10 @@ void gpu_gp1(uint32_t word); /* display control */
 uint32_t gpu_read(void), gpu_status(void);
 void gpu_report(void);
 void gpu_dump(const char *path); /* raw video memory, for tools/vram2png.py */
+enum { GPU_VRAM_W = 1024, GPU_VRAM_H = 512 };
+const uint16_t *gpu_vram(void);                     /* 15-bit pixels, red in the low bits */
+void gpu_display(int *x, int *y, int *w, int *h);   /* the part of video memory on screen */
+extern unsigned long gpu_flips;                     /* times the program changed that part */
 
 /* Controller port. */
 uint32_t sio_read(uint32_t reg);
@@ -73,5 +78,6 @@ void gte_report(void);
 /* Prints the message only the first time it is seen with this key. */
 void log_once(uint32_t key, const char *fmt, ...);
 void fatal(const char *fmt, ...);
+uint32_t load_exe(const char *path); /* loads a PS-X EXE, sets up the registers, returns the entry point */
 
 #endif
