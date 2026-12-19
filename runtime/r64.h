@@ -42,12 +42,24 @@ static inline void mem_w32(uint32_t a, uint32_t v) { if (MEM_FAST(a) && MEM_WRIT
 uint64_t interp_run(uint32_t pc, uint64_t budget);
 extern uint32_t interp_pc; /* where the interpreter stopped */
 
+/* The three things that can break the flow at the start of a block, kept side by side so
+ * that translated code asks about all of them with one read (`any`). They are rare; the
+ * common case must be short, because it is repeated at every block. */
+extern union interp_event {
+    struct { uint8_t stop, load_reg, irq, unused; } b;
+    uint32_t any;
+} interp_event;
+#define interp_stop interp_event.b.stop         /* set at every vertical blank: the run returns to the host */
+#define interp_load_reg interp_event.b.load_reg /* register a loaded value is on its way to; 0 = none */
+#define hw_irq interp_event.b.irq               /* non-zero while an enabled interrupt is waiting */
+uint32_t block_slow(uint32_t addr, unsigned n, uint32_t reads); /* a block start that needs attention; 0 = carry on */
+int run_slow(unsigned k, uint32_t reads);                       /* the same for a run of level-file code; 1 = leave */
+
 /* Hardware registers. */
 uint32_t hw_read(uint32_t addr, int size);
 void hw_write(uint32_t addr, uint32_t v, int size);
 void hw_tick(int cycles);  /* advances time: video frames, CD drive */
 void hw_raise(int bit);    /* requests an interrupt (bit of the interrupt status register) */
-extern int hw_irq;         /* non-zero while an enabled interrupt is waiting */
 extern int hw_pal;         /* the program chose the European video standard: 50 frames per second */
 void hw_first_vblank(uint64_t at);
 extern unsigned long hw_frames; /* video frames since power on */
@@ -130,11 +142,10 @@ struct level_key { uint32_t word; uint16_t unit, off; }; /* every entry point, s
 extern const struct level_unit level_units[];
 extern const struct level_key level_keys[];
 extern const uint32_t level_nkeys;
-extern int interp_stop;                     /* set at every vertical blank: the run returns to the host */
 extern int interp_depth;                    /* 1 in the main run, more inside calls made by the kernel */
 extern int interp_compiled;                 /* 0 = interpret everything (the reference) */
 extern int interp_until_tick;
-extern uint32_t interp_load_reg, interp_load_val; /* a load on its way to a register (the CPU's load delay) */
+extern uint32_t interp_load_val;             /* the value of a load on its way to a register (the CPU's load delay) */
 extern int interp_force;
 void interp_flush_load(void);
 extern uint64_t interp_slow[3];             /* interpreted instructions: kernel area, executable, above it */

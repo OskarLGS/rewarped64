@@ -17,7 +17,6 @@ static uint32_t i_stat, i_mask, dicr;
 static uint64_t now, next_vblank = FRAME;
 
 void hw_first_vblank(uint64_t at) { next_vblank = at; } /* for the tests: a short first frame */
-int hw_irq;
 unsigned long hw_frames;
 
 /* Timer 2 counts the system clock (optionally divided by 8) and can interrupt every

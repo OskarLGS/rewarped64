@@ -82,7 +82,8 @@ uint32_t *interp_profile; /* optional: per word of memory, times interpreted, th
  * instruction late: the instruction right after the load still sees the old value. The load
  * therefore goes to this waiting place first. If the next instruction writes the same
  * register itself, its result wins. */
-uint32_t interp_load_reg, interp_load_val; /* register 0 = nothing waiting */
+union interp_event interp_event;
+uint32_t interp_load_val;
 int interp_force;                          /* translated code asks for one block to be interpreted */
 
 void interp_flush_load(void) /* for the kernel replacement, which reads registers directly */
@@ -90,8 +91,26 @@ void interp_flush_load(void) /* for the kernel replacement, which reads register
     if (interp_load_reg) { cpu.r[interp_load_reg] = interp_load_val; interp_load_reg = 0; }
 }
 
-int interp_stop, interp_depth, interp_compiled = 1, interp_until_tick;
+int interp_depth, interp_compiled = 1, interp_until_tick;
 uint64_t interp_count;
+
+/* The start of a translated block when something may need doing: the host wants control,
+ * a loaded value has to land, the clock is due, or an interrupt waits. This is the full
+ * rule; the translated code only decides, in one test, whether to come here. Returns the
+ * address to leave the translated code at, or 0 to go on with the block. */
+uint32_t block_slow(uint32_t addr, unsigned n, uint32_t reads)
+{
+    if (interp_stop && interp_depth == 1) return addr;
+    if (interp_load_reg) { /* let it land, unless this block reads that register first */
+        if ((reads >> interp_load_reg) & 1) { interp_force = 1; return addr; } /* the interpreter does that exactly */
+        cpu.r[interp_load_reg] = interp_load_val;
+        interp_load_reg = 0;
+    }
+    interp_count += n;
+    if ((interp_until_tick -= (int)n) <= 0) { interp_until_tick += 256; hw_tick(256); }
+    if (hw_irq && (cpu.cop0[12] & 0x401) == 0x401) return exception_enter(addr);
+    return 0;
+}
 
 /* Is the instruction at pc part of a translated piece of level code? Level pages are loaded
  * wherever there is room, so the answer comes from the contents of memory: the instruction
