@@ -98,7 +98,7 @@ def main():
                     body = src[pos:pos + 4] + src[pos:pos + 0x918]
                     put(body + edc(body).to_bytes(4, "little"))
                     pos += 0x918
-    want = int.from_bytes(src[pos:pos + 4], "big")
+    want = int.from_bytes(src[pos:pos + 4], "little")
     print("checksum of the whole image matches" if want == check else f"CHECKSUM MISMATCH: file says {want:08X}, got {check:08X}")
     sys.exit(want != check)
 

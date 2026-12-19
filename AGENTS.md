@@ -121,7 +121,7 @@ python -I tools/dis.py extracted/usa/SCUS_942.44 800489F8 40                   #
 In `docs/decisions.md`, with their reasons.
 
 ## Gotchas
-- `tools/unecm.py` leaves the error-correction bytes as zeros: the image it writes is good for reading data, it is not bit-identical to the disc.
+- `tools/unecm.py` rebuilds the error detection and correction bytes and checks the file's own checksum (since 19-12-2026; pure Python, a few minutes per disc). The European and Japanese `.bin` in the repo root were made with the older version, which left those bytes as zeros: same data, different hash; exact copies are in `build/eur-exact.bin` and `build/jpn-exact.bin`.
 - Calling MSYS2's `gcc` or `make` straight from Git Bash fails with "Cannot create temporary file in C:\WINDOWS\": go through MSYS2's own bash with `MSYSTEM=UCRT64`.
 - Run the scripts with `python -I` and from outside `extracted/`.
 - MSYS2 has no Python: the Makefile looks for `/c/Python3*/python.exe` to run the translator (`PYTHON=` to override). The generated C takes about 45 s to compile.

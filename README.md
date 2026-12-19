@@ -22,16 +22,16 @@ The game is the third of its series, the one that travels through time, released
 | Japan | SCPS-10073 | Builds unchanged. All 42 level files pass the automatic test. Not played by a person. |
 | Japan, shop demo | PAPX-90070 | Builds unchanged. All 14 level files pass the automatic test. Not played by a person. |
 
-To check which disc you have, compare the SHA-1 of its executable (the file on the disc named after the product code, as `tools/isols.py` extracts it):
+To check which disc you have, compare the SHA-1 of the whole image (a raw `.bin` with 2,352 bytes per sector, single track) or of its executable (the file on the disc named after the product code, as `tools/isols.py` extracts it):
 
-| Product code | Executable | SHA-1 of the executable |
-|---|---|---|
-| SCUS-94244 | `SCUS_942.44` | `ffa9252384eb16ce5ae14061bb87c86701ab4893` |
-| SCES-01420 | `SCES_014.20` | `275fd893e4518a1b2bdfa7801df06fcdbf10d09f` |
-| SCPS-10073 | `SCPS_100.73` | `9514bf0b74c6a20666ecdc9aae03ccefb3c03bcf` |
-| PAPX-90070 | `PAPX_900.70` | `2649957ccf276bafff2c2e898642399ded4e5ead` |
+| Product code | SHA-1 of the whole image | Executable | SHA-1 of the executable |
+|---|---|---|---|
+| SCUS-94244 | `ae57f60f577c610476c7b8885bd76a6bea20d9de` | `SCUS_942.44` | `ffa9252384eb16ce5ae14061bb87c86701ab4893` |
+| SCES-01420 | `ce227fdc987bf35432b6ed0bf09348e6dd4e6b4c` | `SCES_014.20` | `275fd893e4518a1b2bdfa7801df06fcdbf10d09f` |
+| SCPS-10073 | `437138866b50cb7bb8af82cce61470f85388050c` | `SCPS_100.73` | `9514bf0b74c6a20666ecdc9aae03ccefb3c03bcf` |
+| PAPX-90070 | `ae6cde6f3b6a7e232d6902eb1caca52c5e923b37` | `PAPX_900.70` | `2649957ccf276bafff2c2e898642399ded4e5ead` |
 
-For the two images we hold as complete raw dumps (2,352 bytes per sector, single track), the SHA-1 of the whole `.bin`: SCUS-94244 `ae57f60f577c610476c7b8885bd76a6bea20d9de`, PAPX-90070 `ae6cde6f3b6a7e232d6902eb1caca52c5e923b37`. The other two reached us in a packed form that our unpacker restores without the error-correction bytes (see chapter 1), so their whole-image hashes would not match a real dump and are not given.
+An image that came as `.ecm` must be unpacked first (`tools/unecm.py`, which rebuilds it bit for bit and checks it against the checksum inside the file). The image hash depends on how the disc was dumped; if yours differs, the executable's hash is the one that decides.
 
 Other pressings (reprints, budget re-releases) have not been tried. A program refuses to start with an executable other than the one it was translated from, so a mismatch shows at once and cannot go wrong quietly.
 
