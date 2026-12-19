@@ -56,7 +56,9 @@ Also: [decisions and their reasons](docs/decisions.md).
 
 The translated code is checked against the interpreter: after minutes of recorded play, the whole machine state is identical in both. An automatic test enters every level file of all four discs (144 in total) and finds no difference and nothing left for the interpreter to run. Playing covers about three quarters of the executable's code; a second test, which calls every block of translated code with made-up states in both engines, covers practically all of it (all but 7 instructions on the reference disc) and all the code from level files, again with no difference.
 
-The PC version is close to complete; what is left is playing more of the game to find what breaks. Then the N64 port.
+The PC version is close to complete; what is left is playing more of the game to find what breaks.
+
+The N64 port has started: in the emulator the game boots and draws its opening and its self-playing demo with the console's own graphics hardware, textured, at 10 to 29 pictures a second depending on the scene (30 is full speed). No sound, no controller, and not all drawing features yet.
 
 No pictures of the game are included here: they are the game's artwork.
 

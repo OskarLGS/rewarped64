@@ -30,7 +30,7 @@ Each part of the machine layer has a narrow front door, declared in `runtime/r64
 - **Graphics chip** (`gpu_gp0`, `gpu_gp1`): receives the game's drawing commands as 32-bit words. The PC version rasterises them in software, pixel by pixel. A console or a 3D card would turn the same commands into its own triangles.
 - **Sound chip** (`spu_write`, `spu_tick`): could hand voices to hardware that mixes sound itself.
 - **CD drive** (`cd_read`, `cd_write`, `cd_dma`): reads sectors of the disc image. On a cartridge, the "disc" is a block of ROM.
-- **Memory** (`mem_r32`, `mem_w32` and friends): two megabytes plus a small scratchpad. The one assumption to check on a new processor is byte order: the original machine stores numbers low byte first, and so does a PC; the N64 does not.
+- **Memory** (`mem_r32`, `mem_w32` and friends): two megabytes plus a small scratchpad. The one assumption to check on a new processor is byte order: the original machine stores numbers low byte first, and so does a PC; the N64 does not. On such a host memory is kept in groups of four bytes turned over, so that 32-bit numbers need no swapping (`MEM_FLIP` in `r64.h`; chapter 6 tells why, and `make FLIP=1` tests that layout on a PC). Code that copies bytes in or out of guest memory must use `mem_get` and `mem_put`.
 
 The rule for any replacement is the one this project applies to everything: the reference stays, and the replacement is compared with it.
 

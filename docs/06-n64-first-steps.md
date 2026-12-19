@@ -147,3 +147,49 @@ The original keeps its textures in video memory: 256x256 "pages" in three depths
 The first dumped picture, from the opening, shows the scene textured as on the PC. That is one picture, looked at once. Still missing: transparency between primitives (only see-through texels work), lines, colours brighter than the texture's own, and the texture window.
 
 With textures the console runs the opening at about 17 frames a second and the self-playing demo at 6 to 7, measured by the program itself in the emulator.
+
+## Asking the console where its time goes
+
+Guessing what is slow had failed four times, and putting a stopwatch around one suspect at a time only answers the question you thought of. A profiler answers the one you did not.
+
+The simplest kind needs nothing but a timer. Built with `-DPROFILE=<frame>`, the ROM sets a timer that fires 2,500 times a second; each time, it notes which instruction of *our* program was interrupted (the processor keeps that address for the return) and adds one to a counter for that 128-byte stretch of the program. After 60 frames it prints the counters. `tools/n64prof.py` reads them next to the program's symbol list and prints the share of each function:
+
+```sh
+make -C n64 IMAGE=... DISC_BYTES=16000000 N64_CFLAGS+=" -DPROFILE=900"
+mips64-elf-nm -n build/n64/rewarped64.elf > build/n64/syms.txt
+timeout 75 ares n64/rewarped64.z64 > build/ares.txt
+python -I tools/n64prof.py build/ares.txt build/n64/syms.txt
+```
+
+(The timer itself costs about a tenth of the speed: measure speed without it.)
+
+What it said about the busiest scene of the self-playing demo, in round numbers:
+
+| Share | What |
+|---|---|
+| 24% | the translated game code, all 1,228 functions together |
+| 20% | drawing: turning the game's primitives into the console's, textures included |
+| 13% | the 3D coprocessor |
+| 8% | the sound chip, although nobody is listening |
+| 35% | everything else, no single thing above 4% |
+
+There is no villain. That is worth knowing: from here on, speed comes from many small cuts, or from replacing whole parts of the game's own drawing code with something written for this console, which is a different kind of work.
+
+## Three cuts the profile asked for
+
+**Memory the console's way.** The profile showed thousands of calls to `mem_r32`, each one building a number out of four separate bytes, because guest memory was kept byte for byte as on the original machine and this processor stores numbers the other way round. Now, on such a host, every group of four bytes is kept turned over. A 32-bit number, by far the commonest access, is then one instruction. The price is paid by the rare cases: the byte at address `a` lives at `a ^ 3`, a 16-bit number at `a ^ 2`, and nothing may copy bytes in or out of memory without knowing (`mem_get`, `mem_put`; the kernel's string routines and the CD's data go through them).
+
+A change like this cannot be tested on the PC, where the layout does not apply... unless the PC is made to use it. `make FLIP=1` builds the PC programs with the turned-over layout, swapping bytes as they go. They are slower and pointless to play, but every test in chapter 5 can run on them: the reference session and a sweep of all 42 levels end in the same states in both layouts. The state number is computed in the original byte order whatever the layout, so the numbers compare directly.
+
+**Sound that waits to be asked.** The sound chip was stepped every 256 instructions, a sample or two each time. Its results are only visible when the game reads or writes one of its registers, or when the frame's samples are collected. So the samples are now owed, and made in one go at those moments. Same samples, same answers, far fewer visits. And while the output is muted, each voice jumps over the stretches where nothing happens to it (its envelope waiting, its block of samples not finished) instead of counting them one by one.
+
+**The runtime at `-O2`.** The translated code stays at `-Os` (all of it at `-O2` does not fit in the console's memory; forcing memory accesses inline does not fit either: one megabyte more). The runtime around it is small, so it can afford the bigger, faster code.
+
+| 60 frames, in milliseconds | Opening | Busiest demo scene | Later demo scene |
+|---|---|---|---|
+| With textures, before | 3,500 | 8,900 | 6,100 |
+| After these cuts | 2,100 | 5,800 | 3,900 |
+| Needed for full speed | 1,000 | 1,000 | 1,000 |
+
+The opening now shows 28 to 29 pictures a second; the game itself makes 30. The demo scenes are at 10 to 15.
+
