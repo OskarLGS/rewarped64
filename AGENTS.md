@@ -43,7 +43,7 @@ python -I tools/dis.py extracted/usa/SCUS_942.44 800489F8 40                   #
 ## Layout
 - `tools/` — analysis and extraction scripts for the disc images, `recomp.py`, the MIPS-to-C translator for the executable (uses `analyze.py`; writes `build/usa/recomp.c`), and `recomp_levels.py`, the same for the machine code inside level files and `S0/WARP*.BIN` (writes `build/usa/recomp_levels.c`).
 - `runtime/` — C code that runs the game: `interp.c` (MIPS I interpreter and guest memory), `bios.c` (BIOS replacement: calls, interrupt delivery on a kernel stack, events, handler chains), `hw.c` (interrupt controller, DMA, timers, sound placeholder, register access profile), `cdrom.c` (CD drive fed from the disc image), `pad.c` (controller port: one digital pad and one memory card), `cardfs.c` (the kernel's file calls on the card), `spu.c` (sound chip: sample decoding, envelopes, mixing, reverb) with `test_spu.c`, `gte.c` (3D coprocessor) with `test_gte.c` (`make test`), `gpu.c` (software graphics chip), `log.c` (messages and the EXE loader), `main_pc.c` (the game in an SDL2 window, keyboard as controller), `main_trace.c` (boot trace program).
-- `docs/` — the educational chapters (`01-the-disc.md`, `02-the-executable.md`, `03-running-it.md`, `04-translating-to-c.md`, `05-testing-every-level.md`, `06-n64-first-steps.md`) and `decisions.md`.
+- `docs/` — the educational chapters (`01-the-disc.md`, `02-the-executable.md`, `03-running-it.md`, `04-translating-to-c.md`, `05-testing-every-level.md`, `06-n64-first-steps.md`, `07-porting-map.md`) and `decisions.md`.
 - Planned split, as folders of this repo: the recompiler (`tools/`, platform independent), the shared runtime (`runtime/`) and one hardware layer per platform (PC, N64). Separate repos only if the recompiler becomes useful for other games.
 - `assets/` — the project's own logo (`logo.png`, made by the author with an image generator on 19-12-2026) and the Windows icon derived from it (`rewarped.ico`: whole logo at 64 px and up, the clock alone below). `runtime/rewarped.rc` puts the icon in `rewarped.exe`. No macOS build exists, so no `.icns`/dmg.
 - `extracted/` — files taken from the discs (ignored by git).
@@ -114,6 +114,8 @@ python -I tools/dis.py extracted/usa/SCUS_942.44 800489F8 40                   #
 - Check without looking: `timeout 15 /c/n64/ares/ares-v148/ares.exe <rom>` prints what the ROM writes with `debugf` (needs `debug_init_isviewer()`); it opens a window meanwhile.
 - State: a hello ROM that reports 8 MB runs in ares. Not tried in Project64 or on hardware. `docs/06-n64-first-steps.md` has the plan: core without picture or sound first, compared by state hash with the PC build.
 - `n64/` holds the console program and its Makefile.
+- Measured 19-12-2026: translated code compiled for N64 (`mips64-elf-gcc -march=vr4300 -mabi=o64`): executable 4.1 MB at `-Os`, 6.3 MB at `-O2`; level code 8.4 MB at `-Os`. Does not fit in 8 MB: first N64 task is smaller generated code (slim `BLOCK`, real blocks in level code).
+- `tools/funcmap.py` writes `build/<disc>/map.md` (never commit). USA, over `level1b.rec`: game logic 6.3% of executed instructions, hand-written drawing code 38.8%, libraries 54.9%, of which 49.35% is one 39-instruction function at `8004B3F0`, the library's wait-for-frame loop: skip it natively (exactly reproducible) before anything else.
 
 ## Decisions
 In `docs/decisions.md`, with their reasons.

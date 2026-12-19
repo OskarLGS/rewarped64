@@ -46,6 +46,7 @@ The documentation is the main product of this project: it is written so that som
 4. [Translating to C](docs/04-translating-to-c.md): the static recompilation itself, how it copes with code that will not sit still, and how it is checked.
 5. [Testing every level without playing](docs/05-testing-every-level.md): how to get into any level from a cold start, a player that does not look, what each level file holds, and what the test found.
 6. [N64: first steps](docs/06-n64-first-steps.md): the tools, installing them, the smallest possible ROM, and how to check it from a script.
+7. [A map for porting](docs/07-porting-map.md): what is shared and what a new platform must supply, where the time goes, and how big the translated code is on the N64.
 
 Also: [decisions and their reasons](docs/decisions.md).
 
