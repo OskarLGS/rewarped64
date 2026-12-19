@@ -1,0 +1,8 @@
+# Imágenes de disco y todo lo que sale de ellas: nunca al repo
+*.bin
+*.cue
+*.ecm
+*.iso
+*.z64
+extracted/
+build/
