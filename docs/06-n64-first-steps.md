@@ -220,20 +220,7 @@ On the console one more saving, this one audible in principle: `spu_half` makes 
 
 The program pushes each frame's samples to the console's audio output and prints, for scripts that cannot hear, how many it made and the loudest value. Measured: the right number of samples, far from silent, at a cost of 5 to 8% of the frame. Nobody has listened yet. And while the game runs at a third of its speed there is a third of the sound it needs: it will come out in bursts, with silence between, until the speed is there.
 
-## See-through things, and lines
-
-The original graphics chip can mix a primitive with the picture behind it in four ways: half of each, back plus front, back minus front, and back plus a quarter of the front. This console's blender does one thing reliably: front times *a* plus back times one minus *a*. (It can add, on paper, but a sum that overflows wraps around to dark instead of stopping at white.) So `n64/draw.c` translates:
-
-| Original | Here | How close |
-|---|---|---|
-| half of each | *a* = 1/2 | exact |
-| back + front | *a* = 1/2 | too dark |
-| back - front | black at *a* = 1/2 | a shadow of the right shape, whatever the colour was |
-| back + front/4 | *a* = 1/4 | the back comes out a little dark |
-
-One more shortcut: in a texture the original mixes only the texels that carry a mark and draws the others solid; here the whole primitive is mixed. These are approximations, behind no switch yet, and nobody has compared them with the exact picture; one dumped picture of the opening, with its see-through column of digits, looks plausible. If they show, the remedy is drawing such primitives in two passes.
-
-Lines are drawn as strips one pixel thick, two triangles each. Speed is unchanged.
+## The controller
 
 The game reads its pad through the controller port we imitate (`pad.c`), which only wants to know one thing from the platform: 16 bits, one per button, clear when pressed. On the PC the keyboard fills them in; on the console, `read_pad` in `n64/main.c` does, once per frame, from the first controller.
 
@@ -253,3 +240,42 @@ The two pads do not have the same buttons, so the mapping goes by where the hand
 
 The program prints the 16 bits whenever they change. Not tried by a person yet: a script cannot press buttons on someone's desktop.
 
+## See-through things, and lines
+
+The original graphics chip can mix a primitive with the picture behind it in four ways: half of each, back plus front, back minus front, and back plus a quarter of the front. This console's blender does one thing reliably: front times *a* plus back times one minus *a*. (It can add, on paper, but a sum that overflows wraps around to dark instead of stopping at white.) So `n64/draw.c` translates, choosing *a* per corner of each primitive:
+
+| Original | Here |
+|---|---|
+| half of each | *a* = 1/2: exact |
+| back + front | *a* = the front's brightness, at most 0.6 |
+| back - front | black, with *a* = how much is taken |
+| back + front/4 | as adding, a quarter of it |
+
+The first attempt used a constant *a*, and the first look inside a level showed why that is wrong: the hero stood on a dark square. Asking the PC build what is drawn there (a temporary probe in `gpu.c`) gave two facts worth keeping:
+
+- **The shadow is a mesh, not a picture of a shadow.** Many small triangles that follow the ground, all with the same flat grey texture, each corner with its own colour: grey in the middle, black at the rim. "Back minus front" then takes a lot in the middle and nothing at the rim. The amount is in the colours, so *a* has to follow them. For this mode the tile's palette is converted to "black, with alpha equal to the texel's brightness", and the corner's alpha carries the colour's share.
+- **The hero is drawn "see-through".** In a texture the original mixes only texels that carry a mark, and draws the others solid; the hero's textures have a few marked texels among hundreds of plain ones. Mixing the whole primitive would have made him a ghost. A tile most of whose palette carries no mark is now drawn solid, whatever the primitive says.
+
+These are approximations. The exact answer for mixed tiles is to draw twice (solid texels, then marked ones); it costs speed and waits until something visibly needs it. **The corrected version has not been looked at yet**: the run that would show it takes twelve minutes of emulator and was cut short.
+
+Lines are drawn as strips one pixel thick, two triangles each.
+
+## Inside a level, without hands
+
+A script cannot press buttons on someone's desktop, but the ROM can press them itself: built with `REC=<recording>`, it carries a pad recording (the same two bytes per frame the PC window records) and plays it instead of reading the controller. With `EXTRA="-DDUMP_PICTURE=5000"` it then writes out the first picture from video frame 5,000 on.
+
+The author's recorded session through level 1, played this way, stays in step with the PC: at frame 5,000 the hero stands at the same spot of the same path. Scenery, textures, crates, the hero and the far tents are right; the shadow was the square described above.
+
+And the speed is not the demo's. Sixty video frames take about 14 seconds: two pictures a second. In the self-playing demo two thirds of the machine's time were waits for the next frame, which we skip; inside a level the game works all the time. The profile there (percent of time):
+
+| Part | % |
+|---|---|
+| Translated code, nearly all of it the game's hand-written drawing routines | 24 |
+| Turning drawing commands into the console's (`rdpq_triangle`, `command`, `tile_for`, `gpu_gp0`...) | 22 |
+| The interpreter, running level code that is not linked translated on the console yet | 14 |
+| The imitated 3D coprocessor | 11 |
+| Unpacking pages from the cartridge while playing (one page remembered is too few) | 6 |
+| Sound | 3 |
+| Everything else | 20 |
+
+Thirty pictures a second need seven times this speed. No tuning gives that. The drawing routines, the coprocessor they drive and the commands they emit are 57% together, and they exist only to feed a graphics chip this console does not have: that block has to be understood and rewritten for the chip it does have. The plan is in [the roadmap](roadmap.md).

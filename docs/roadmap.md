@@ -23,7 +23,9 @@ This is the phase that matters; the rest waits for it. Target: level 1 of `build
 
 How to measure, always the same way: `make -C n64 IMAGE=../build/usa/disc.pack REC=../build/level1b.rec`, run in ares, read the `frame N: ... ms for 60 frames` lines from video frame 4,800 to 5,400. To look: `EXTRA="-DDUMP_PICTURE=5000"`.
 
-1. **Profile inside the level** (not the demo: it is five times slower there and may be a different mix). Write the table into chapter 6.
+1. ~~Profile inside the level.~~ Done: chapter 6, "Inside a level, without hands". The drawing routines, the coprocessor they drive and the commands they emit are 57% together.
+   - First of all next time: look at frame 5,000 again (`EXTRA="-DDUMP_PICTURE=5000"`): the corrected shadow and solid tiles were built but not seen.
+   - Two cheap ones: remember several unpacked pages in `runtime/pack.c` (6%); link the translated level code, loaded per level (14%, step 6).
 2. **Libraries out.** 55% of executed instructions are the game's linked libraries (graphics, CD, sound, pad) driving hardware that we then imitate: double work. For each library entry point the game calls, a native function that does the job directly, registered so that translated code calling that address runs it instead (`recomp.py` already has per-function hooks: `RECOMP_SKIP`, the wait-loop hook). Start with whatever the profile puts first. Done when: the profile no longer shows the library, and the picture at frame 5,000 is unchanged.
 3. **The drawing code understood and rewritten.** 39% of executed instructions are about 25 hand-written routines between `0x80038E28` and `0x80042ED4` that transform, sort and emit polygons. Understand them (document how in a chapter, in our own words), then write native versions that hand geometry to the console directly. This is where the next three items meet:
    - **The 3D coprocessor's work on the console's second processor (RSP)**, or at least in native floating point instead of imitated fixed-point registers.
