@@ -1,0 +1,46 @@
+/* Rewarped 64 runtime: PSX machine state shared by the interpreter, the
+ * recompiled code and the hardware layer of each platform. */
+#ifndef R64_H
+#define R64_H
+
+#include <stdint.h>
+
+typedef struct {
+    uint32_t r[32], hi, lo;
+    uint32_t cop0[32];
+} Cpu;
+
+enum { V0 = 2, V1, A0, A1, A2, A3, T0, T1, T2, GP = 28, SP, FP, RA };
+
+#define RAM_SIZE 0x200000
+#define RETURN_TO_HOST 0xFFFFFFF0u /* fake return address: running into it ends interp_run */
+
+extern Cpu cpu;
+extern uint8_t ram[RAM_SIZE], scratch[0x400];
+
+/* Guest memory. Addresses are PSX addresses in any segment. */
+uint8_t *mem_ptr(uint32_t addr); /* host pointer into RAM/scratchpad, NULL for hardware */
+uint32_t mem_r8(uint32_t addr), mem_r16(uint32_t addr), mem_r32(uint32_t addr);
+void mem_w8(uint32_t addr, uint32_t v), mem_w16(uint32_t addr, uint32_t v), mem_w32(uint32_t addr, uint32_t v);
+
+/* Runs guest code at pc until it returns to RETURN_TO_HOST or the budget runs out.
+ * Returns the number of instructions executed. */
+uint64_t interp_run(uint32_t pc, uint64_t budget);
+extern uint32_t interp_pc; /* where the interpreter stopped */
+
+/* Hardware layer (one implementation per platform). */
+uint32_t hw_read(uint32_t addr, int size);
+void hw_write(uint32_t addr, uint32_t v, int size);
+void bios_call(uint32_t table); /* table is 0xA0, 0xB0 or 0xC0; function number in t1 */
+void sys_call(void);
+
+/* 3D coprocessor. */
+uint32_t gte_read(int reg); /* 0-31 data registers, 32-63 control registers */
+void gte_write(int reg, uint32_t v);
+void gte_command(uint32_t opcode);
+
+/* Prints the message only the first time it is seen with this key. */
+void log_once(uint32_t key, const char *fmt, ...);
+void fatal(const char *fmt, ...);
+
+#endif

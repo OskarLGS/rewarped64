@@ -32,4 +32,6 @@ python -I tools/analyze.py extracted/usa/<executable>         # functions and ha
 3. Hardware layer for N64 with [libdragon](https://libdragon.dev), tested in [ares](https://ares-emu.net).
 4. Real console.
 
+Optional goal: make the N64 ROM fit a 64 MB cartridge, the size of the largest games actually released for the console.
+
 Decisions and their reasons are in [`docs/decisions.md`](docs/decisions.md).

@@ -12,8 +12,14 @@ Common rules and knowledge: `~/cerebro/AGENTS.md` (do not repeat here what is al
 <!-- Field names stay in Spanish: ~/cerebro/herramientas/estado.py parses them. -->
 - **Familia:** personal
 - **Publicado:** not released
-- **En curso:** C recompiler, since 19-12-2026
-- **Siguiente:** write the MIPS-to-C translator (with run-time dispatch for the 25 functions that need it) and get the recompiled executable to start on PC
+- **En curso:** PC runtime (interpreter, BIOS and hardware replacements), since 19-12-2026
+- **Siguiente:** interrupts and CD-ROM replacement so the boot gets past the CD init; then the MIPS-to-C translator, checked against the interpreter
+
+## Goals
+- **Main:** the recompiled game running on PC, then on N64 (ares, then real hardware with Expansion Pak).
+- **Optional:** the N64 ROM fits a 64 MB cartridge, the size of the largest games actually released for the console. Dropping the bundled demo of the other game, or shipping English only, is acceptable to get there.
+- **N64 testing:** ares is the reference (strict, closest to the console); Project64 must also run the ROM. Real hardware comes last.
+- **Optional, last:** port the bundled demo of the other game as an easter egg. It is a different engine, so it is a second recompilation.
 
 ## How to run
 ```sh
@@ -28,6 +34,7 @@ python -I tools/dis.py extracted/usa/SCUS_942.44 800489F8 40                   #
 
 ## Layout
 - `tools/` — analysis and extraction scripts for the disc images.
+- `runtime/` — C code that runs the game: `interp.c` (MIPS I interpreter and guest memory), `bios.c` (BIOS replacements), `hw_stub.c` (placeholder hardware that logs what is touched), `main_trace.c` (boot trace program).
 - `extracted/` — files taken from the discs (ignored by git).
 - `build/` — everything generated: function lists, later the recompiled C (ignored by git).
 
@@ -46,6 +53,14 @@ python -I tools/dis.py extracted/usa/SCUS_942.44 800489F8 40                   #
 - It barely touches the hardware directly: 39 distinct BIOS calls, 3 timer accesses and 2 to the sound chip; graphics, CD and pad go through the libraries linked into the executable. Heavy use of the scratchpad.
 - 3D coprocessor: 9 distinct commands (MVMVA, RTPT, RTPS, DPCS, AVSZ4, NCLIP, AVSZ3, DPCT, GPL).
 - The European version has the same structure with shifted addresses (checked only with the first pass of the analysis).
+
+## Boot trace (19-12-2026)
+- The USA executable starts in the interpreter: it sets up interrupts and DMA, calls the BIOS and reaches the CD library init (it prints its `CD_init` message).
+- It then waits for a CD-ROM interrupt that never comes, times out and ends up executing data. Needed next: interrupt delivery (vertical blank, CD) and a CD-ROM replacement.
+- BIOS calls seen and not implemented yet: `A0(13)`, `A0(72)`, `B0(19)`, `B0(56)`, `B0(5B)`, `C0(0A)`.
+
+## Toolchain
+- GCC and Make, on Windows through MSYS2 (UCRT64). Same compiler family and build style as libdragon, the N64 SDK. Not installed on the Windows PC yet; the first trace was built with the MSVC Build Tools that were already there, only as a stopgap.
 
 ## Decisions
 In `docs/decisions.md`, with their reasons.
