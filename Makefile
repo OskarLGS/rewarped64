@@ -36,10 +36,12 @@ $(OUT)/recomp.o: $(RECOMP) runtime/r64.h
 	mkdir -p $(OUT)
 	$(CC) $(CFLAGS) -Wno-unused-label -Iruntime -c -o $@ $(RECOMP)
 
-test: runtime/gte.c runtime/test_gte.c runtime/r64.h
-	mkdir -p $(OUT)
-	$(CC) $(CFLAGS) -o $(OUT)/test_gte.exe runtime/gte.c runtime/test_gte.c
-	$(OUT)/test_gte.exe
+test: runtime/gte.c runtime/test_gte.c runtime/spu.c runtime/test_spu.c runtime/r64.h
+	mkdir -p build/pc
+	$(CC) $(CFLAGS) -o build/pc/test_gte.exe runtime/gte.c runtime/test_gte.c
+	build/pc/test_gte.exe
+	$(CC) $(CFLAGS) -o build/pc/test_spu.exe runtime/spu.c runtime/test_spu.c
+	build/pc/test_spu.exe
 
 clean:
 	rm -rf build/pc build/pc-eur

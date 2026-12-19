@@ -16,7 +16,7 @@
  * Programs read the envelope to know whether a voice is still busy; this game waits
  * for speech that way.
  *
- * ponytail: no reverb (this game leaves it off: see spu_report), no noise generator, no pitch modulation, no volume sweeps, no
+ * ponytail: no noise generator, no pitch modulation, no volume sweeps, no
  * chip interrupt, and samples are joined by straight lines where the chip uses a
  * smoother curve. Add them when something audibly needs them. */
 #include <stdio.h>
@@ -45,8 +45,7 @@ void spu_report(void)
     int i, on = 0;
     for (i = 0; i < 24; i++) on += voice[i].phase != OFF;
     printf("sound: %lu bytes uploaded, %lu voices started, %lu ran to their end, %d playing now\n", n_uploaded, n_keyon, n_ended, on);
-    /* Not implemented, so say whether the program wanted it. This game never turns it on. */
-    printf("reverb asked for: %s, voices %06X, output volume %04X %04X\n", (reg[0x1AA / 2] & 0x80) ? "yes" : "no",
+    printf("reverb: %s, voices %06X, output volume %04X %04X\n", (reg[0x1AA / 2] & 0x80) ? "on" : "off",
            (unsigned)(reg[0x198 / 2] | (uint32_t)reg[0x19A / 2] << 16), reg[0x184 / 2], reg[0x186 / 2]);
 }
 
@@ -101,10 +100,73 @@ static void envelope(int i)
 
 static int volume(uint16_t v) { return (int16_t)(v << 1); } /* 15 bits, signed, as a 16-bit factor */
 
+/* Reverb: the echo of a room. The chip keeps the recent past of the sound in a ring buffer
+ * at the top of its own memory and builds the echo out of it in three steps: reflections
+ * off the walls (the sound fed back into the buffer, a little duller every time), a comb
+ * filter (four copies of the past at different delays added together), and two all-pass
+ * filters that smear the result. Every delay and every strength is a register, so each
+ * program has its own room. It works at half the sample rate.
+ * Checked only by test_spu.c (an echo appears, and dies away), not against a console:
+ * this game never switches it on. */
+enum { dAPF1, dAPF2, vIIR, vCOMB1, vCOMB2, vCOMB3, vCOMB4, vWALL, vAPF1, vAPF2, mLSAME, mRSAME, mLCOMB1, mRCOMB1,
+       mLCOMB2, mRCOMB2, dLSAME, dRSAME, mLDIFF, mRDIFF, mLCOMB3, mRCOMB3, mLCOMB4, mRCOMB4, dLDIFF, dRDIFF,
+       mLAPF1, mRAPF1, mLAPF2, mRAPF2, vLIN, vRIN };
+#define RV(name) reg[0x1C0 / 2 + (name)]
+
+static uint32_t rv_pos; /* the ring buffer's current position, in bytes from its base */
+
+static uint32_t rv_addr(uint32_t offset, int back) /* a register's place in the ring; offsets are in units of 8 bytes */
+{
+    uint32_t base = (uint32_t)reg[0x1A2 / 2] << 3, size = SPU_RAM - base;
+    return base + (rv_pos + ((offset << 3) % size) + size - (uint32_t)back) % size;
+}
+static int rv_get(uint32_t a) { return (int16_t)(sram[a] | sram[a + 1] << 8); }
+static void rv_put(uint32_t a, int v)
+{
+    if (!(reg[0x1AA / 2] & 0x80)) return; /* the program can freeze the buffer */
+    v = clamp16(v);
+    sram[a] = (uint8_t)v; sram[a + 1] = (uint8_t)(v >> 8);
+}
+static int rv_mul(int v, uint16_t factor) { return (v * (int16_t)factor) >> 15; }
+
+void spu_reverb(int in_l, int in_r, int *out_l, int *out_r)
+{
+    uint32_t size = SPU_RAM - ((uint32_t)reg[0x1A2 / 2] << 3);
+    int in[2], side;
+
+    *out_l = *out_r = 0;
+    if (size < 16) return;
+    in[0] = rv_mul(in_l, RV(vLIN)); in[1] = rv_mul(in_r, RV(vRIN));
+    for (side = 0; side < 2; side++) {
+        int same, diff, out, a1, a2;
+        /* reflections: "same" feeds on its own side, "diff" on the other one */
+        same = rv_get(rv_addr(RV(mLSAME + side), 2));
+        rv_put(rv_addr(RV(mLSAME + side), 0), same + rv_mul(in[side] + rv_mul(rv_get(rv_addr(RV(dLSAME + side), 0)), RV(vWALL)) - same, RV(vIIR)));
+        diff = rv_get(rv_addr(RV(mLDIFF + side), 2));
+        rv_put(rv_addr(RV(mLDIFF + side), 0), diff + rv_mul(in[side] + rv_mul(rv_get(rv_addr(RV(dRDIFF - side), 0)), RV(vWALL)) - diff, RV(vIIR)));
+        /* comb filter */
+        out = rv_mul(rv_get(rv_addr(RV(mLCOMB1 + side), 0)), RV(vCOMB1)) + rv_mul(rv_get(rv_addr(RV(mLCOMB2 + side), 0)), RV(vCOMB2))
+            + rv_mul(rv_get(rv_addr(RV(mLCOMB3 + side), 0)), RV(vCOMB3)) + rv_mul(rv_get(rv_addr(RV(mLCOMB4 + side), 0)), RV(vCOMB4));
+        /* two all-pass filters */
+        a1 = rv_get(rv_addr((uint32_t)RV(mLAPF1 + side) - RV(dAPF1), 0));
+        out = clamp16(out - rv_mul(a1, RV(vAPF1)));
+        rv_put(rv_addr(RV(mLAPF1 + side), 0), out);
+        out = rv_mul(out, RV(vAPF1)) + a1;
+        a2 = rv_get(rv_addr((uint32_t)RV(mLAPF2 + side) - RV(dAPF2), 0));
+        out = clamp16(out - rv_mul(a2, RV(vAPF2)));
+        rv_put(rv_addr(RV(mLAPF2 + side), 0), out);
+        out = clamp16(rv_mul(out, RV(vAPF2)) + a2);
+        *(side ? out_r : out_l) = (out * volume(reg[(0x184 + side * 2) / 2])) >> 15;
+    }
+    rv_pos = (rv_pos + 2) % size;
+}
+
 void spu_tick(int samples) /* 44100 samples make a second */
 {
     for (; samples > 0; samples--) {
-        int left = 0, right = 0, i;
+        static int echo_l, echo_r, half;
+        uint32_t echo_on = reg[0x198 / 2] | (uint32_t)reg[0x19A / 2] << 16; /* which voices are heard in the room */
+        int left = 0, right = 0, room_l = 0, room_r = 0, i;
         for (i = 0; i < 24; i++) {
             uint32_t pitch = reg[i * 8 + 2] > 0x4000 ? 0x4000 : reg[i * 8 + 2]; /* 0x1000 = recorded speed */
             int k, a, b, s;
@@ -116,6 +178,7 @@ void spu_tick(int samples) /* 44100 samples make a second */
             s = (s * voice[i].level) >> 15;
             left += (s * volume(reg[i * 8])) >> 15;
             right += (s * volume(reg[i * 8 + 1])) >> 15;
+            if (echo_on & (1u << i)) { room_l += (s * volume(reg[i * 8])) >> 15; room_r += (s * volume(reg[i * 8 + 1])) >> 15; }
             if (--voice[i].wait <= 0) envelope(i);
 
             voice[i].pos += pitch;
@@ -132,8 +195,9 @@ void spu_tick(int samples) /* 44100 samples make a second */
                 load_block(i);
             }
         }
-        left = clamp16((left * volume(reg[0x180 / 2])) >> 15);
-        right = clamp16((right * volume(reg[0x182 / 2])) >> 15);
+        if ((half ^= 1)) spu_reverb(clamp16(room_l), clamp16(room_r), &echo_l, &echo_r); /* ponytail: each echo sample is held for two */
+        left = clamp16(((left + echo_l) * volume(reg[0x180 / 2])) >> 15);
+        right = clamp16(((right + echo_r) * volume(reg[0x182 / 2])) >> 15);
         if (spu_out_n < (int)(sizeof spu_out / sizeof spu_out[0]) - 1) { /* nobody listening: drop */
             spu_out[spu_out_n++] = (int16_t)left;
             spu_out[spu_out_n++] = (int16_t)right;
