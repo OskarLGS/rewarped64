@@ -15,7 +15,7 @@ Common rules and knowledge: `~/cerebro/AGENTS.md` (do not repeat here what is al
 - **Familia:** personal
 - **Publicado:** not released
 - **En curso:** PC: playable with sound; all code translated to C (executable 1,235 of 1,296 functions, level files, the extra code file), interpreter kept as reference and fallback, since 19-12-2026
-- **Siguiente:** the author tries saving and loading, and plays more of the game (bosses, vehicles, water levels) to find what breaks; then the N64 layer (libdragon, ares)
+- **Siguiente:** the author tries saving and loading and a real gamepad; raise coverage (better automatic player, the never-entered list); then the N64 layer (libdragon, ares)
 
 ## Goals
 - **Main:** the recompiled game running on PC, then on N64 (ares, then real hardware with Expansion Pak).
@@ -88,12 +88,13 @@ python -I tools/dis.py extracted/usa/SCUS_942.44 800489F8 40                   #
 - Time is charged per block at block starts (`BLOCK` in the generated code, the same table in `interp.c`); interrupts and pauses happen only there. Any change to this rule must be made on both sides.
 - `build/level1.rec` and `build/level3.rec` were recorded before that rule existed: they no longer replay the same game (it depends on timer values), but still serve as input for the comparison. Recordings are tied to the build that made them.
 - Level-file code (19-12-2026): `recomp_levels.py` translates 57 distinct pieces (about 35,000 instructions, USA) plus the 14 KB module `S0/WARPSCUS.BIN` (built for `0x8006EA78`; Europe `WARPSCES.BIN` at `0x8006EC28`). Position-independent C, found at run time by content (`level_find` in `interp.c`), one instruction per block so the interpreter needs no table. Both reference sessions: 0 instructions interpreted, same final states as before. The generated file takes about 2.5 minutes to compile (`-O1`).
-- Level sweep (19-12-2026): `tools/sweep.py <trace> <exe> <image> <load function>` enters every level file from a new game (`R64_POKE` swaps the level number at the second load; load function, level in a1: USA `80014BC8`, Europe `80014C70`, Japan `80014D20`, Japanese demo `80014C78`) and plays it with `tools/autoplay.py` (seeded random pad) in both engines. `docs/05-testing-every-level.md` has the table of what each file is. Results are in that chapter; keep it current.
+- Level sweep (19-12-2026): `tools/sweep.py <trace> <exe> <image> <load function>` enters every level file from a new game (`R64_POKE` swaps the level number at the second load; load function, level in a1: USA `80014BC8`, Europe `80014C70`, Japan `80014D20`, Japanese demo `80014C78`) and plays it with `tools/autoplay.py` (seeded random pad) in both engines. `docs/05-testing-every-level.md` has the table of what each file is. Results are in that chapter; keep it current. On 19-12-2026: USA 42, Europe 46, Japan 42, Japanese demo 14 files, all with equal states in both engines and nothing interpreted (check that the states of one sweep are all different: equal states mean the swap did not happen). `cover=<file>` adds coverage: USA 74.7% of the executable's instructions and 870 of 1,296 functions in one sweep; 76.8% and 889 with `level1b.rec` and a second seed. `build/usa/never-entered.txt` lists the functions never run.
 - `make check IMAGE=<image> REC=<recording> [REGION=]` compares both engines over a recording. Passed 19-12-2026 for `build/level1b.rec` and `build/eur-level1.rec` (same states as above).
 - Overflow traps are not imitated; `R64_LOADDELAY=1` also counts overflows: none in either reference session.
 - Trace aids: `R64_CDLOG` (sector reads per frame), `R64_RAM=<file>` (memory dump at the end), `R64_WATCH=addr,addr` (changes per frame), `R64_STORES=addr` (who writes a word, interpreter only), `R64_POKE=addr,reg,value,skip`, `R64_PROFILE=<file>`.
 - `RECOMP_SKIP=addr,addr` makes `recomp.py` leave functions to the interpreter: use it to bisect a mismatch.
 - Speed with translated code: 3000 video frames in 11.7 s, about 257 per second unthrottled (175 interpreted, both with 380,000 instructions per frame).
+- Profile (19-12-2026, `-pg` plus `-Wl,--disable-dynamicbase`, three minutes of level 1): about 72% software graphics chip, 10% the top loop of `interp_run`, 5% all translated game code. A fast path for plain memory (`MEM_FAST` in `r64.h`) is in and verified, with no measurable gain on PC. Do not optimise the translation further for PC speed.
 - Run the trace with `timeout`: a kernel-side bug can make it run forever.
 
 ## Toolchain

@@ -3,6 +3,7 @@
 #ifndef R64_H
 #define R64_H
 
+#include <string.h>
 #include <stdint.h>
 
 typedef struct {
@@ -20,8 +21,21 @@ extern uint8_t ram[RAM_SIZE], scratch[0x400];
 
 /* Guest memory. Addresses are PSX addresses in any segment. */
 uint8_t *mem_ptr(uint32_t addr); /* host pointer into RAM/scratchpad, NULL for hardware */
-uint32_t mem_r8(uint32_t addr), mem_r16(uint32_t addr), mem_r32(uint32_t addr);
-void mem_w8(uint32_t addr, uint32_t v), mem_w16(uint32_t addr, uint32_t v), mem_w32(uint32_t addr, uint32_t v);
+uint32_t mem_r8_slow(uint32_t addr), mem_r16_slow(uint32_t addr), mem_r32_slow(uint32_t addr);
+void mem_w8_slow(uint32_t addr, uint32_t v), mem_w16_slow(uint32_t addr, uint32_t v), mem_w32_slow(uint32_t addr, uint32_t v);
+
+/* Nearly every access is to main memory, so that case is decided right where the access
+ * is made, with no call: one mask, one compare. Everything else (scratchpad, hardware,
+ * writes while the program has the cache "isolated") takes the slow road. */
+#define MEM_FAST(a) (((a) & 0x1FFFFFFF) < 0x800000) /* main memory, in any of its mirrors */
+#define MEM_AT(a) (ram + ((a) & (RAM_SIZE - 1)))
+#define MEM_WRITABLE (!(cpu.cop0[12] & 0x10000))
+static inline uint32_t mem_r8(uint32_t a) { return MEM_FAST(a) ? *MEM_AT(a) : mem_r8_slow(a); }
+static inline uint32_t mem_r16(uint32_t a) { uint16_t v; if (!MEM_FAST(a)) return mem_r16_slow(a); memcpy(&v, MEM_AT(a), 2); return v; }
+static inline uint32_t mem_r32(uint32_t a) { uint32_t v; if (!MEM_FAST(a)) return mem_r32_slow(a); memcpy(&v, MEM_AT(a), 4); return v; }
+static inline void mem_w8(uint32_t a, uint32_t v) { if (MEM_FAST(a) && MEM_WRITABLE) *MEM_AT(a) = (uint8_t)v; else mem_w8_slow(a, v); }
+static inline void mem_w16(uint32_t a, uint32_t v) { uint16_t x = (uint16_t)v; if (MEM_FAST(a) && MEM_WRITABLE) memcpy(MEM_AT(a), &x, 2); else mem_w16_slow(a, v); }
+static inline void mem_w32(uint32_t a, uint32_t v) { if (MEM_FAST(a) && MEM_WRITABLE) memcpy(MEM_AT(a), &v, 4); else mem_w32_slow(a, v); }
 
 /* Runs guest code at pc until it returns to RETURN_TO_HOST or the budget runs out.
  * Returns the number of instructions executed. */
@@ -124,6 +138,7 @@ extern int interp_force;
 void interp_flush_load(void);
 extern uint64_t interp_slow[3];             /* interpreted instructions: kernel area, executable, above it */
 extern uint32_t interp_watch, interp_poke[4];
+extern uint8_t *interp_cover;
 extern uint32_t *interp_profile;            /* set to 2 x 0x80000 zeroed words to collect what the interpreter runs */
 extern int interp_check_delay;              /* interpreter only: note instructions that depend on the load delay */
 void interp_delay_report(void);

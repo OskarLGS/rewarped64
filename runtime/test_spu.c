@@ -5,8 +5,10 @@
 #include "r64.h"
 
 void spu_reverb(int in_l, int in_r, int *out_l, int *out_r);
-uint32_t mem_r8(uint32_t a) { (void)a; return 0; }
-void mem_w8(uint32_t a, uint32_t v) { (void)a; (void)v; }
+Cpu cpu; /* the sound chip only touches the program's memory when asked to copy from it */
+uint8_t ram[RAM_SIZE];
+uint32_t mem_r8_slow(uint32_t a) { (void)a; return 0; }
+void mem_w8_slow(uint32_t a, uint32_t v) { (void)a; (void)v; }
 
 static void check(int ok, const char *what)
 {

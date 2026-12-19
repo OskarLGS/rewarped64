@@ -15,10 +15,10 @@ The game is the third of its series, the one that travels through time, released
 
 | Disc | Product code | State |
 |---|---|---|
-| North America | SCUS-94244 | The reference. First level played to the end; translated code and interpreter agree over a 21,157-frame recorded session. |
-| Europe | SCES-01420 | First level played to the end; both engines agree over an 11,050-frame recorded session. 50 Hz picture. Language menu and the other four languages not looked at. |
-| Japan | SCPS-10073 | Builds unchanged and reaches the opening scene; both engines agree over a scripted 4,000-frame start. Not played by a person. |
-| Japan, shop demo | PAPX-90070 | Builds unchanged and reaches the level hub; both engines agree over a scripted 4,000-frame start. Not played by a person. |
+| North America | SCUS-94244 | The reference. First level played to the end by a person. All 42 level files entered and run by the automatic test: translated code and interpreter agree in every one. |
+| Europe | SCES-01420 | First level played to the end by a person. All 46 level files pass the automatic test. 50 Hz picture. Language menu and the other four languages not looked at. |
+| Japan | SCPS-10073 | Builds unchanged. All 42 level files pass the automatic test. Not played by a person. |
+| Japan, shop demo | PAPX-90070 | Builds unchanged. All 14 level files pass the automatic test. Not played by a person. |
 
 To check which disc you have, compare the SHA-1 of its executable (the file on the disc named after the product code, as `tools/isols.py` extracts it):
 
@@ -50,7 +50,7 @@ Also: [decisions and their reasons](docs/decisions.md).
 
 **The game is playable on PC, with sound, running as translated C code.** All of the game's code is translated to C ahead of time: the executable (1,235 functions, 76,831 instructions), the machine code hidden inside the level files and a small code file loaded at run time. Our interpreter remains as the reference and as a fallback; in the recorded sessions it has nothing left to run. Around it sit our own replacements for the BIOS, the interrupt system, the timers, the CD drive, the controller port and memory card, the sound chip, the 3D coprocessor and the graphics chip. Two levels have been played from start to finish. The European disc builds and runs too (`make REGION=eur`), and its first level has been played through too.
 
-The translated code is checked against the interpreter: after minutes of recorded play, the whole machine state is identical in both.
+The translated code is checked against the interpreter: after minutes of recorded play, the whole machine state is identical in both. An automatic test enters every level file of all four discs (144 in total) and finds no difference and nothing left for the interpreter to run. About three quarters of the executable's code is exercised by those tests; chapter 5 says what is not.
 
 The PC version is close to complete; what is left is playing more of the game to find what breaks. Then the N64 port.
 

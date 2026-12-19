@@ -33,6 +33,7 @@ int main(int argc, char **argv)
     if (getenv("R64_POKE")) /* R64_POKE=address,register,value,visits to skip (hex): how the tests enter levels nobody played to */
         sscanf(getenv("R64_POKE"), "%x,%x,%x,%x", &interp_poke[0], &interp_poke[1], &interp_poke[2], &interp_poke[3]);
     if (getenv("R64_STORES")) interp_watch = (uint32_t)strtoul(getenv("R64_STORES"), 0, 16); /* with R64_INTERPRET: who writes this word */
+    if (getenv("R64_COVER")) interp_cover = calloc(RAM_SIZE / 4, 1); /* with R64_INTERPRET: which instructions ever ran */
     if (getenv("R64_PROFILE")) interp_profile = calloc(2 * 0x80000, sizeof *interp_profile); /* what the interpreter ran: counts, then words */
     if (argc > 4 && !(rec = fopen(argv[4], "rb"))) fatal("cannot open %s", argv[4]);
     interp_pc = pc;
@@ -83,6 +84,10 @@ int main(int argc, char **argv)
     if (interp_profile) {
         FILE *f = fopen(getenv("R64_PROFILE"), "wb");
         if (f) { fwrite(interp_profile, sizeof *interp_profile, 2 * 0x80000, f); fclose(f); }
+    }
+    if (interp_cover) {
+        FILE *f = fopen(getenv("R64_COVER"), "wb");
+        if (f) { fwrite(interp_cover, 1, RAM_SIZE / 4, f); fclose(f); }
     }
     if (getenv("R64_RAM")) { /* the whole memory, to look for a variable by comparing moments */
         FILE *f = fopen(getenv("R64_RAM"), "wb");

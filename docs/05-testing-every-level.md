@@ -78,7 +78,7 @@ So the 42 files are 30 levels, 5 boss fights, the hub, and 6 files of screens an
 ## What it found
 
 
-The first sweep covered the 42 files of the American disc.
+The first sweep covered the 42 files of the American disc, entered from a session played by hand.
 
 **No difference anywhere.** In every file the translated code and the interpreter ended in the same state, and nothing stopped with an error. The pictures show what they should: every kind of level draws.
 
@@ -91,6 +91,35 @@ After both, the interpreter has nothing left to run in any of the 42 files.
 
 **Other things measured on the way.** With the checks of chapter 3 switched on, no addition or subtraction overflows in the recorded sessions (on the console those would trap; neither engine imitates that), and the game never uses the sound chip's noise, pitch modulation or volume sweeps.
 
+## All four discs
+
+The sweep needs one fact about a disc: where its level-loading function is. The four executables are the same program built four times, so the function was found in the other three by looking for the American one's instructions with everything that moves between builds (addresses, offsets) masked out. In the European executable the function starts differently, and the best partial match had to be taken.
+
+| Disc | Level files | Final states agree | Left to the interpreter |
+|---|---|---|---|
+| SCUS-94244 | 42 | all 42 | nothing |
+| SCES-01420 | 46 | all 46 | nothing |
+| SCPS-10073 | 42 | all 42 | nothing |
+| PAPX-90070 (demo) | 14 | all 14 | nothing |
+
+Every file ends in a different state from every other on the same disc, which is the cheap proof that the swap really happened each time. That check exists because the first Japanese sweep had "passed" with 42 identical states: it had been run with a program built before the swap existed, and was comparing the same title screen with itself 42 times. A test that cannot fail is not a test; looking at the numbers it produces, not only at its verdict, is what caught it.
+
+## How much of the code has run at all
+
+Two engines agreeing says the translation is right *where execution went*. It says nothing about code that never ran. The interpreter can keep a record of every instruction it executes (`R64_COVER`), and the sweep can add those records up over all levels (`cover=<file>`) and compare them with the list of instructions the function finder reached.
+
+On the American disc, one sweep (42 files, 12,000 frames each): **74.7% of the executable's instructions ran, in 870 of its 1,296 functions.** The 426 functions never entered are not spread evenly:
+
+| Part of the executable | Never-entered functions | Their share of that part's instructions |
+|---|---|---|
+| The game's own code | 134 | 9% |
+| The hand-written drawing code | 15 | 3% |
+| The libraries linked into it | 277 | 25% |
+
+The libraries are the expected case: a program uses a fraction of what its libraries offer, and the rest is linked in anyway. The game's own unvisited code is what a blind player cannot reach: saving, endings, bonus stages, whatever lies deep in a level. Adding a session played by hand and a second sweep with another seed and longer runs raised the total to 76.8% and 889 functions; it grows slowly, as it should, since each new run mostly repeats the others.
+
+The number to remember is the other side: about a quarter of the translated instructions have never been executed by anything. They are translated by the same rules as the rest, and the rules have held everywhere they were tried, but "not yet contradicted" is the honest description. The list of never-entered functions (`build/<disc>/never-entered.txt`) is the to-do list for whoever plays next.
+
 ## What this does not show
 
 - That the picture and sound are *right*. Both engines share the graphics and sound chips, so a mistake there is the same mistake twice. Pictures were looked at; nothing checks them automatically.
@@ -101,5 +130,6 @@ It does show that entering any level from a cold start works, that every kind of
 
 ```sh
 python -I tools/sweep.py build/pc/trace.exe extracted/usa/<executable> "<image>.bin" <load function>
+python -I tools/sweep.py ... seed=2 frames=20000 cover=build/usa/never-entered.txt   # another player, and count what ran
 make check IMAGE="<image>.bin" REC=<recording>     # the same comparison for one recorded session
 ```

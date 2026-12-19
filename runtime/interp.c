@@ -25,15 +25,15 @@ uint8_t *mem_ptr(uint32_t addr)
     return 0;
 }
 
-uint32_t mem_r8(uint32_t a) { uint8_t *p = mem_ptr(a); return p ? *p : hw_read(a, 1); }
-uint32_t mem_r16(uint32_t a) { uint8_t *p = mem_ptr(a); uint16_t v; if (!p) return hw_read(a, 2); memcpy(&v, p, 2); return v; }
-uint32_t mem_r32(uint32_t a) { uint8_t *p = mem_ptr(a); uint32_t v; if (!p) return hw_read(a, 4); memcpy(&v, p, 4); return v; }
+uint32_t mem_r8_slow(uint32_t a) { uint8_t *p = mem_ptr(a); return p ? *p : hw_read(a, 1); }
+uint32_t mem_r16_slow(uint32_t a) { uint8_t *p = mem_ptr(a); uint16_t v; if (!p) return hw_read(a, 2); memcpy(&v, p, 2); return v; }
+uint32_t mem_r32_slow(uint32_t a) { uint8_t *p = mem_ptr(a); uint32_t v; if (!p) return hw_read(a, 4); memcpy(&v, p, 4); return v; }
 
 #define CACHE_ISOLATED (cpu.cop0[12] & 0x10000) /* writes go to the cache, not to memory */
 
-void mem_w8(uint32_t a, uint32_t v) { uint8_t *p = mem_ptr(a); if (!p) hw_write(a, v, 1); else if (!CACHE_ISOLATED) *p = (uint8_t)v; }
-void mem_w16(uint32_t a, uint32_t v) { uint8_t *p = mem_ptr(a); uint16_t x = (uint16_t)v; if (!p) hw_write(a, v, 2); else if (!CACHE_ISOLATED) memcpy(p, &x, 2); }
-void mem_w32(uint32_t a, uint32_t v) { uint8_t *p = mem_ptr(a); if (!p) hw_write(a, v, 4); else if (!CACHE_ISOLATED) memcpy(p, &v, 4); }
+void mem_w8_slow(uint32_t a, uint32_t v) { uint8_t *p = mem_ptr(a); if (!p) hw_write(a, v, 1); else if (!CACHE_ISOLATED) *p = (uint8_t)v; }
+void mem_w16_slow(uint32_t a, uint32_t v) { uint8_t *p = mem_ptr(a); uint16_t x = (uint16_t)v; if (!p) hw_write(a, v, 2); else if (!CACHE_ISOLATED) memcpy(p, &x, 2); }
+void mem_w32_slow(uint32_t a, uint32_t v) { uint8_t *p = mem_ptr(a); if (!p) hw_write(a, v, 4); else if (!CACHE_ISOLATED) memcpy(p, &v, 4); }
 
 /* Load delay check. On the real CPU the instruction right after a load still sees the
  * register's old value; neither engine imitates that. With interp_check_delay set, the
@@ -75,6 +75,7 @@ void interp_delay_report(void)
 uint64_t interp_slow[3];
 uint32_t interp_poke[4]; /* testing aid, interpreter only: at this address, set this register to this value, after skipping this many visits */
 uint32_t interp_watch = 0xFFFFFFFF; /* interpreter only: report 32-bit stores to this address */
+uint8_t *interp_cover; /* optional, interpreter only: one byte per word of memory, set when it is executed */
 uint32_t *interp_profile; /* optional: per word of memory, times interpreted, then the instruction seen there */
 
 /* Load delay. A value read from memory (or from a coprocessor) reaches its register one
@@ -192,6 +193,7 @@ uint64_t interp_run(uint32_t pc, uint64_t budget)
             fatal("jump to %08X (ra %08X)", pc, r[RA]);
 
         w = mem_r32(pc);
+        if (interp_cover) interp_cover[(pc & (RAM_SIZE - 1)) >> 2] = 1;
         if (pc == interp_poke[0] && interp_poke[3]-- == 0) { r[interp_poke[1] & 31] = interp_poke[2]; interp_poke[0] = 0; }
         if (interp_check_delay) {
             unsigned op = w >> 26, was = loaded, i;

@@ -113,7 +113,19 @@ One caveat for later: recognising memory compares bytes, which assumes the host 
 
 On the development PC, unthrottled, the game ran about 175 video frames per second in the interpreter and runs about 257 with translated code; the pure CPU side of the boot trace takes half the time. The gain is modest because much of each frame is our software graphics chip, which the translation does not touch, and because every memory access still goes through a function call. Neither matters on PC. Both will on the N64, where this is the starting point, not the result.
 
+### Where the time goes
+
+Before optimising anything, measure. A profiler run over three minutes of the first level (the compiler's `-pg` option and `gprof`; on Windows the program must also be linked with `-Wl,--disable-dynamicbase`, or no samples are collected) gives, after discounting the profiler's own cost:
+
+| Share of the time | What |
+|---|---|
+| about 72% | Our software graphics chip: filling and shading triangles |
+| about 10% | The top loop that hands execution to translated functions |
+| about 5% | The translated game code, all of it |
+| the rest | Sound chip, 3D coprocessor, timers |
+
+So the recompiled code is already the small part. An obvious improvement was tried anyway: deciding "is this plain memory?" right where each access is made, without a function call. Both engines still end in the same state with it, and the speed did not change measurably, which is what the table predicts. It stays in, because it is checked and costs nothing, but the lesson is the table: on PC the next gain is in drawing, not in the translation. On the N64 drawing moves to the console's own graphics chip, and the proportions will have to be measured again there.
+
 ## What is still missing
 
-- Memory accesses are function calls with a range check. A fast path for plain memory is the obvious next gain.
 - The European executable is translated the same way (`make REGION=eur`): same code, shifted addresses, 1,237 functions. Its scripted run also matches the interpreter exactly, which says the translator is not secretly fitted to one executable. A program checks at start that it is given the executable it was translated from.
