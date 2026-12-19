@@ -94,9 +94,11 @@ A command goes like this: the program writes parameters and a command number; so
 `rewarped.exe` is the same runtime with a window around it, using the SDL2 library. Its loop is short:
 
 1. Read the keyboard and turn it into the controller's 16 button bits.
-2. Run the interpreter until the next vertical blank.
+2. Run the interpreter until the next vertical blank, once for every console frame that is due by the clock.
 3. Copy the part of video memory that is on screen to the window, stretched to 4:3.
-4. Wait until 1/60 of a second has passed since the previous frame.
+4. Wait until the next console frame is due.
+
+Step 2 says "every frame that is due" for a reason found the hard way. At first the loop ran exactly one console frame per picture shown, and the game dropped to half speed whenever its window was not in front. Timing each step showed why: the interpreter needed 3 ms, but showing the picture took 30 ms, because the system holds background windows to 30 pictures per second. The game's pace must come from the clock, never from how fast pictures can be shown. (The first guess, imprecise sleeps, was wrong, and only measuring said so.)
 
 Video memory already has a pixel layout SDL understands (15 bits, red lowest), so step 3 needs no conversion.
 

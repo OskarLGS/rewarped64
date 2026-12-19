@@ -71,6 +71,7 @@ python -I tools/dis.py extracted/usa/SCUS_942.44 800489F8 40                   #
 - Sound chip (`spu.c`): no audio, but voices advance through their samples and end; the game waits on them (the opening scene froze without it).
 - Reproducing a bug: the window records the pad of every frame in `build/pc/input.rec`; `trace.exe <exe> <image> <millions> <recording>` replays it exactly. `build/mash.rec`-style scripted recordings work too (2 bytes per frame, little-endian, bit clear = pressed).
 - `build/level1.rec` is the author's recorded session through the first level (kept locally, not in git): the reference replay for checking the translator.
+- The window runs console frames by the clock and shows one picture per loop: with the window in the background, showing a picture takes 30 ms (system limit), and the game still advances 60.1 frames per second (measured). `build/level3.rec` is a second recorded session.
 - The European version has not been run yet.
 - `build/pc/vram.png` and `build/pc/frame.png` show the game's artwork: never commit or publish them.
 - Run the trace with `timeout`: a kernel-side bug can make it run forever.

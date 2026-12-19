@@ -11,6 +11,24 @@
 #include <SDL.h>
 #include "r64.h"
 
+#ifdef _WIN32
+#include <windows.h>
+/* Windows only honours precise sleeps for the program whose window is in front; for the
+ * rest a wait of a few milliseconds lasts 15 or more, and the game ran at half speed
+ * in the background. A high-resolution timer does not depend on that. */
+static void wait_ms(double ms)
+{
+    static HANDLE timer;
+    LARGE_INTEGER due;
+    if (!timer) timer = CreateWaitableTimerExW(0, 0, 0x2 /* high resolution */, TIMER_ALL_ACCESS);
+    due.QuadPart = -(LONGLONG)(ms * 10000); /* relative, in units of 100 ns */
+    if (timer && SetWaitableTimer(timer, &due, 0, 0, 0, 0)) WaitForSingleObject(timer, INFINITE);
+    else SDL_Delay((Uint32)ms);
+}
+#else
+static void wait_ms(double ms) { SDL_Delay((Uint32)ms); }
+#endif
+
 /* Controller bits, in the order the pad reports them. A bit is 0 while the button is held. */
 static const struct { SDL_Scancode key; int bit; } keys[] = {
     { SDL_SCANCODE_BACKSPACE, 0 }, { SDL_SCANCODE_RETURN, 3 },
@@ -52,42 +70,49 @@ int main(int argc, char *argv[])
     rec = limit ? 0 : fopen("build/pc/input.rec", "wb"); /* replayed by trace.exe to reproduce a session */
 
     while (running && interp_pc != RETURN_TO_HOST && (!limit || shown < limit)) {
-        unsigned long frame = hw_frames;
         const Uint8 *held = SDL_GetKeyboardState(0);
         SDL_Event e;
         SDL_Rect src;
         uint16_t buttons = 0xFFFF;
         Uint32 now;
         size_t i;
+        int ran = 0;
 
         while (SDL_PollEvent(&e))
             if (e.type == SDL_QUIT || (e.type == SDL_KEYDOWN && e.key.keysym.scancode == SDL_SCANCODE_ESCAPE)) running = 0;
         for (i = 0; i < sizeof keys / sizeof keys[0]; i++)
             if (held[keys[i].key]) buttons &= (uint16_t)~(1u << keys[i].bit);
         pad_buttons = buttons;
-        if (rec) { fputc(buttons & 0xFF, rec); fputc(buttons >> 8, rec); fflush(rec); }
 
-        while (hw_frames == frame && interp_pc != RETURN_TO_HOST) /* one video frame of the console */
-            interp_run(interp_pc, 20000);
+        /* The console shows 60 frames per second and the game must advance at that pace whatever
+         * the window does. Showing a picture can take long (a window that is not in front is held
+         * to 30 pictures per second by the system), so run every frame that is due, then show one. */
+        do {
+            unsigned long frame = hw_frames;
+            if (rec) { fputc(buttons & 0xFF, rec); fputc(buttons >> 8, rec); }
+            while (hw_frames == frame && interp_pc != RETURN_TO_HOST)
+                interp_run(interp_pc, 20000);
+            shown++; ran++;
+            due += 1000.0 / 60;
+        } while (!limit && ran < 4 && due <= SDL_GetTicks() && interp_pc != RETURN_TO_HOST);
+        if (rec) fflush(rec);
+        if (due < SDL_GetTicks()) due = SDL_GetTicks(); /* too far behind: slow down rather than rush later */
 
         gpu_display(&src.x, &src.y, &src.w, &src.h);
         SDL_UpdateTexture(texture, 0, gpu_vram(), GPU_VRAM_W * 2);
         SDL_RenderClear(renderer);
         SDL_RenderCopy(renderer, texture, &src, 0);
         SDL_RenderPresent(renderer);
-        shown++;
 
         now = SDL_GetTicks();
         if (now - second >= 1000) { /* game frames are counted by how often the game swaps its buffers */
             char title[96];
-            snprintf(title, sizeof title, "Rewarped 64 - %lu game frames per second", gpu_flips - flips_then);
+            snprintf(title, sizeof title, "Rewarped 64 - %lu game frames per second", (gpu_flips - flips_then) * 1000 / (now - second));
             SDL_SetWindowTitle(window, title);
             flips_then = gpu_flips;
             second = now;
         }
-        due += 1000.0 / 60; /* the console shows 60 frames per second */
-        if (due < now) due = now; /* running late: do not rush afterwards to make up for it */
-        else if (!limit) SDL_Delay((Uint32)(due - now));
+        if (!limit && due > now) wait_ms(due - now);
     }
 
     if (limit) {
