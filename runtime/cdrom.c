@@ -5,6 +5,7 @@
  * ponytail: data track only, no audio, no error conditions, and much faster than
  * a real drive. The N64 port will want to replace the library calls instead. */
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include "r64.h"
 
@@ -83,6 +84,7 @@ static void command(uint8_t c)
         break;
     case 0x06: case 0x1B:                                    /* ReadN, ReadS */
         read_lba = seek_lba; reading = 1; read_delay = SECTOR_DELAY;
+        if (getenv("R64_CDLOG")) printf("cdlog %lu %u\n", hw_frames, (unsigned)read_lba); /* which sector, when: tools map it to a file */
         stat |= 0x20;
         break;
     case 0x08: case 0x09:                                    /* Stop, Pause */

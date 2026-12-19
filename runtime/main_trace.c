@@ -8,6 +8,7 @@
  * recording repeats a played session exactly. */
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 #include "r64.h"
 
 int main(int argc, char **argv)
@@ -29,6 +30,7 @@ int main(int argc, char **argv)
 
     interp_compiled = !getenv("R64_INTERPRET");
     interp_check_delay = getenv("R64_LOADDELAY") != 0; /* needs R64_INTERPRET too */ /* set it to run the reference: everything interpreted */
+    if (getenv("R64_STORES")) interp_watch = (uint32_t)strtoul(getenv("R64_STORES"), 0, 16); /* with R64_INTERPRET: who writes this word */
     if (getenv("R64_PROFILE")) interp_profile = calloc(2 * 0x80000, sizeof *interp_profile); /* what the interpreter ran: counts, then words */
     if (argc > 4 && !(rec = fopen(argv[4], "rb"))) fatal("cannot open %s", argv[4]);
     interp_pc = pc;
@@ -42,6 +44,17 @@ int main(int argc, char **argv)
         }
         interp_stop = 0;
         while (hw_frames == frame && interp_pc != RETURN_TO_HOST) n += interp_run(interp_pc, ~0ull); /* always whole frames */
+        if (getenv("R64_WATCH")) { /* R64_WATCH=addr,addr: report when those words of memory change, frame by frame */
+            static uint32_t was[8];
+            const char *p = getenv("R64_WATCH");
+            int k;
+            for (k = 0; k < 8 && p && *p; k++) {
+                uint32_t a = (uint32_t)strtoul(p, 0, 16), v = mem_r32(a);
+                if (v != was[k]) printf("watch %lu %08X %08X\n", hw_frames, a, v);
+                was[k] = v;
+                p = strchr(p, ','); if (p) p++;
+            }
+        }
         if (wav) fwrite(spu_out, 2, (size_t)spu_out_n, wav);
         spu_out_n = 0;
         if (hw_frames % 600 == 0) printf("frame %lu: the game has swapped buffers %lu times\n", hw_frames, gpu_flips);
@@ -62,6 +75,10 @@ int main(int argc, char **argv)
     if (interp_profile) {
         FILE *f = fopen(getenv("R64_PROFILE"), "wb");
         if (f) { fwrite(interp_profile, sizeof *interp_profile, 2 * 0x80000, f); fclose(f); }
+    }
+    if (getenv("R64_RAM")) { /* the whole memory, to look for a variable by comparing moments */
+        FILE *f = fopen(getenv("R64_RAM"), "wb");
+        if (f) { fwrite(ram, 1, RAM_SIZE, f); fclose(f); }
     }
     gpu_dump("build/pc/vram.bin");
     {   /* One number for the whole machine state: two runs that agree here agree everywhere that matters. */

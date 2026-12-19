@@ -70,6 +70,7 @@ void interp_delay_report(void)
  * (our stand-in for kernel code), inside it (what the translator left out), above it (code
  * loaded from level files). */
 uint64_t interp_slow[3];
+uint32_t interp_watch = 1; /* interpreter only: report 32-bit stores to this address */
 uint32_t *interp_profile; /* optional: per word of memory, times interpreted, then the instruction seen there */
 
 /* Load delay. A value read from memory (or from a coprocessor) reaches its register one
@@ -291,7 +292,9 @@ uint64_t interp_run(uint32_t pc, uint64_t budget)
         case 0x28: mem_w8(ea, t); break;
         case 0x29: mem_w16(ea, t); break;
         case 0x2A: sh = (ea & 3) * 8; m = mem_r32(ea & ~3u); mem_w32(ea & ~3u, sh == 24 ? t : (m & (0xFFFFFF00u << sh)) | (t >> (24 - sh))); break;
-        case 0x2B: mem_w32(ea, t); break;
+        case 0x2B:
+            if (ea == interp_watch) printf("store %08X to %08X at %08X (ra %08X, a0 %08X, frame %lu)\n", t, ea, cur, r[RA], r[4], hw_frames);
+            mem_w32(ea, t); break;
         case 0x2E: sh = (ea & 3) * 8; m = mem_r32(ea & ~3u); mem_w32(ea & ~3u, sh ? (m & (0x00FFFFFFu >> (24 - sh))) | (t << sh) : t); break;
         case 0x32: gte_write(rt, mem_r32(ea)); break;
         case 0x3A: mem_w32(ea, gte_read(rt)); break;

@@ -3,10 +3,11 @@
 CC = gcc
 CFLAGS = -O2 -std=c99 -Wall -Wextra
 
-# Which disc: usa or eur (make REGION=eur). The executable is taken from the disc with
-# tools/isols.py; its translation to C is generated, and each region gets its own programs.
+# Which disc: the name of a folder under extracted/ (make REGION=eur). The disc's files are put
+# there with tools/isols.py; the executable is the file with a product code for a name. Its
+# translation to C is generated, and each disc gets its own programs.
 REGION = usa
-EXE = extracted/$(REGION)/$(if $(filter eur,$(REGION)),SCES_014.20,SCUS_942.44)
+EXE = $(firstword $(wildcard extracted/$(REGION)/S[CL][A-Z][A-Z]_[0-9][0-9][0-9].[0-9][0-9] extracted/$(REGION)/PAPX_[0-9][0-9][0-9].[0-9][0-9]))
 RECOMP = build/$(REGION)/recomp.c
 LEVELS = build/$(REGION)/recomp_levels.c
 OUT = build/pc$(if $(filter usa,$(REGION)),,-$(REGION))

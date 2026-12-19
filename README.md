@@ -9,6 +9,19 @@ This is a personal, non-profit project. It is not affiliated with the rights hol
 - **Included**: analysis and extraction scripts, the runtime that stands in for the console, and the documentation.
 - **Not included**: disc images, game files, game code or generated ROMs. None of that is stored in this repository or distributed. You need your own dump of the original disc.
 
+## Which discs
+
+The game is the third of its series, the one that travels through time, released for PSX in 1998. Discs are told apart by the product code printed on them, which is also the name of the executable on the disc. Nothing here is written for one particular disc: the tools read whatever executable and level files they are given, and each disc gets its own translation (`make REGION=<folder>`).
+
+| Disc | Product code | State |
+|---|---|---|
+| North America | SCUS-94244 | The reference. First level played to the end; translated code and interpreter agree over a 21,157-frame recorded session. |
+| Europe | SCES-01420 | First level played to the end; both engines agree over an 11,050-frame recorded session. 50 Hz picture. Language menu and the other four languages not looked at. |
+| Japan | SCPS-10073 | Builds unchanged and reaches the opening scene; both engines agree over a scripted 4,000-frame start. Not played by a person. |
+| Japan, shop demo | PAPX-90070 | Builds unchanged and reaches the level hub; both engines agree over a scripted 4,000-frame start. Not played by a person. |
+
+Other pressings (reprints, budget re-releases) have not been tried. A program refuses to start with an executable other than the one it was translated from, so a mismatch shows at once and cannot go wrong quietly.
+
 ## Documentation
 
 The documentation is the main product of this project: it is written so that someone who has never done this can follow how a console game is taken apart and made to run elsewhere.
@@ -47,7 +60,7 @@ python -I tools/entrystat.py extracted/usa                    # size by entry ty
 python -I tools/analyze.py extracted/usa/<executable>         # functions and hardware usage
 python -I tools/dis.py extracted/usa/<executable> <address>   # disassemble
 
-make                                                          # build everything (make REGION=eur for the European disc)
+make                                                          # build everything (make REGION=eur for files extracted to extracted/eur)
 make test                                                     # check the 3D coprocessor
 build/pc/rewarped.exe extracted/usa/<executable> "<image>.bin"    # the game in a window
 build/pc/trace.exe extracted/usa/<executable> "<image>.bin" 600   # boot trace, no window
