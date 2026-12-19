@@ -19,6 +19,7 @@ Common rules and knowledge: `~/cerebro/AGENTS.md` (do not repeat here what is al
 - **Main:** the recompiled game running on PC, then on N64 (ares, then real hardware with Expansion Pak).
 - **Optional:** the N64 ROM fits a 64 MB cartridge, the size of the largest games actually released for the console. Dropping the bundled demo of the other game, or shipping English only, is acceptable to get there.
 - **N64 testing:** ares is the reference (strict, closest to the console); Project64 must also run the ROM. Real hardware comes last.
+- **Optional, last:** a web interface for the recompilation (drop your own disc image, get the result). Open question how much can run in the browser; decide when the pipeline exists.
 - **Optional, last:** port the bundled demo of the other game as an easter egg. It is a different engine, so it is a second recompilation.
 
 ## How to run
@@ -35,6 +36,7 @@ python -I tools/dis.py extracted/usa/SCUS_942.44 800489F8 40                   #
 ## Layout
 - `tools/` — analysis and extraction scripts for the disc images.
 - `runtime/` — C code that runs the game: `interp.c` (MIPS I interpreter and guest memory), `bios.c` (BIOS replacements), `hw_stub.c` (placeholder hardware that logs what is touched), `main_trace.c` (boot trace program).
+- Planned split, as folders of this repo: the recompiler (`tools/`, platform independent), the shared runtime (`runtime/`) and one hardware layer per platform (PC, N64). Separate repos only if the recompiler becomes useful for other games.
 - `extracted/` — files taken from the discs (ignored by git).
 - `build/` — everything generated: function lists, later the recompiled C (ignored by git).
 
@@ -60,11 +62,14 @@ python -I tools/dis.py extracted/usa/SCUS_942.44 800489F8 40                   #
 - BIOS calls seen and not implemented yet: `A0(13)`, `A0(72)`, `B0(19)`, `B0(56)`, `B0(5B)`, `C0(0A)`.
 
 ## Toolchain
-- GCC and Make, on Windows through MSYS2 (UCRT64). Same compiler family and build style as libdragon, the N64 SDK. Not installed on the Windows PC yet; the first trace was built with the MSVC Build Tools that were already there, only as a stopgap.
+- GCC and Make, on Windows through MSYS2 (UCRT64), installed in `C:\msys64` (GCC 16.2, Make 4.4.1). Same compiler family and build style as libdragon, the N64 SDK.
+- Build from the MSYS2 UCRT64 shell: `make`. From another shell (Git Bash, an agent): `MSYSTEM=UCRT64 /c/msys64/usr/bin/bash.exe -lc "cd /c/Users/<user>/Documents/crash64warped && make"`.
+- Run the trace: `build/pc/trace.exe extracted/usa/SCUS_942.44 50`.
 
 ## Decisions
 In `docs/decisions.md`, with their reasons.
 
 ## Gotchas
 - `tools/unecm.py` leaves the error-correction bytes as zeros: the image it writes is good for reading data, it is not bit-identical to the disc.
+- Calling MSYS2's `gcc` or `make` straight from Git Bash fails with "Cannot create temporary file in C:\WINDOWS\": go through MSYS2's own bash with `MSYSTEM=UCRT64`.
 - Run the scripts with `python -I` and from outside `extracted/`.
