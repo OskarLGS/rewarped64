@@ -19,7 +19,7 @@ typedef struct { int x, y, u, v, r, g, b; } Vertex;
 static uint16_t vram[VW * VH];
 static uint32_t fifo[64];
 static int fifo_len;
-static struct { int x, y, w, i, n; } load, readback; /* transfers in progress, in pixels */
+static struct { int x, y, w, i, n, col, row; } load, readback; /* col, row: where pixel i falls (load only) */ /* transfers in progress, in pixels */
 static uint32_t read_latch;
 static int tex_x, tex_y, blend_mode, tex_depth;     /* texture page */
 static int win_mask_x, win_mask_y, win_off_x, win_off_y;
@@ -268,7 +268,7 @@ static void execute(void)
     else if (op >= 0x80 && op < 0xA0) copy();
     else if (op >= 0xA0 && op < 0xE0) { /* pixel transfer to (A0) or from (C0) video memory */
         int tw = (int)(((fifo[2] - 1) & 0x3FF) + 1), th = (int)((((fifo[2] >> 16) - 1) & 0x1FF) + 1);
-        if (op < 0xC0) { load.x = (int)(fifo[1] & 0x3FF); load.y = (int)((fifo[1] >> 16) & 0x1FF); load.w = tw; load.i = 0; load.n = tw * th; n_loads++; }
+        if (op < 0xC0) { load.x = (int)(fifo[1] & 0x3FF); load.y = (int)((fifo[1] >> 16) & 0x1FF); load.w = tw; load.i = 0; load.col = load.row = 0; load.n = tw * th; n_loads++; }
         else { readback.x = (int)(fifo[1] & 0x3FF); readback.y = (int)((fifo[1] >> 16) & 0x1FF); readback.w = tw; readback.i = 0; readback.n = tw * th; }
     }
     else switch (op) {
@@ -292,8 +292,10 @@ void gpu_gp0(uint32_t w)
 
     if (load.i < load.n) { /* two pixels per word */
         int k;
-        for (k = 0; k < 2 && load.i < load.n; k++, load.i++)
-            vram[((load.y + load.i / load.w) & (VH - 1)) * VW + ((load.x + load.i % load.w) & (VW - 1))] = (uint16_t)(w >> (k * 16));
+        for (k = 0; k < 2 && load.i < load.n; k++, load.i++) {
+            vram[((load.y + load.row) & (VH - 1)) * VW + ((load.x + load.col) & (VW - 1))] = (uint16_t)(w >> (k * 16));
+            if (++load.col == load.w) { load.col = 0; load.row++; }
+        }
         return;
     }
     if (fifo_len == 64) { log_once(0x690000FF, "GPU command too long, dropped"); fifo_len = 0; }

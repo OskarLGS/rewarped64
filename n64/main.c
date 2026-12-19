@@ -7,13 +7,8 @@
 #include <libdragon.h>
 #include "r64.h"
 
-/* ponytail: no translated level-file code yet (it does not fit in 8 MB next to everything
- * else until it is loaded per level); the interpreter runs that code, with the same result. */
-const struct level_unit level_units[1];
-const struct level_key level_keys[1];
-const uint32_t level_nkeys = 0;
-
 #define MILLIONS 20 /* compare with: trace.exe <executable> <image> 20 */
+#define NODRAW 1   /* 1: drawing commands dropped (compare with R64_NODRAW=1 on the PC); the software graphics chip is far too slow here */
 
 int main(void)
 {
@@ -22,10 +17,12 @@ int main(void)
 
     debug_init_isviewer();
     console_init();
-    console_set_debug(true); /* what the runtime prints goes to the debug channel too */
+    console_set_render_mode(RENDER_MANUAL); /* never draw the text: redrawing the screen for every line took most of the time */
+    console_set_debug(true);                /* what the runtime prints goes to the debug channel */
     debugf("rewarped64: %d MB\n", get_memory_size() >> 20);
     if (dfs_init(DFS_DEFAULT_LOCATION) != DFS_ESUCCESS) { debugf("no files in the ROM\n"); for (;;) {} }
 
+    gpu_nodraw = NODRAW;
     cd_open("rom:/disc.bin");
     card_open(0);
     kernel_init();

@@ -184,5 +184,12 @@ void cd_write(int reg, uint32_t v)
 
 void cd_dma(uint32_t addr, uint32_t bytes)
 {
+    uint32_t have = data_pos < data_len ? (uint32_t)(data_len - data_pos) : 0;
+    if (have > bytes) have = bytes;
+    /* the usual case in one go: a stretch of the sector into plain memory */
+    if (have && MEM_FAST(addr) && MEM_WRITABLE && (addr & (RAM_SIZE - 1)) + have <= RAM_SIZE) {
+        memcpy(MEM_AT(addr), data + data_pos, have);
+        addr += have; data_pos += (int)have; bytes -= have;
+    }
     while (bytes--) mem_w8(addr++, data_pos < data_len ? data[data_pos++] : 0);
 }

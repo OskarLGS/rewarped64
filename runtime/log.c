@@ -53,6 +53,7 @@ uint32_t load_exe(const char *path)
         if (recomp_words && sum != recomp_sum) fatal("%s is not the executable this program was translated from (build with REGION=...)", path);
     }
 
+    interp_find_wait();
     cpu.r[GP] = gp;
     cpu.r[SP] = cpu.r[FP] = sp;
     cpu.r[RA] = RETURN_TO_HOST;

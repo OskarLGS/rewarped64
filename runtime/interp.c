@@ -26,14 +26,14 @@ uint8_t *mem_ptr(uint32_t addr)
 }
 
 uint32_t mem_r8_slow(uint32_t a) { uint8_t *p = mem_ptr(a); return p ? *p : hw_read(a, 1); }
-uint32_t mem_r16_slow(uint32_t a) { uint8_t *p = mem_ptr(a); uint16_t v; if (!p) return hw_read(a, 2); memcpy(&v, p, 2); return LE16(v); }
-uint32_t mem_r32_slow(uint32_t a) { uint8_t *p = mem_ptr(a); uint32_t v; if (!p) return hw_read(a, 4); memcpy(&v, p, 4); return LE32(v); }
+uint32_t mem_r16_slow(uint32_t a) { uint8_t *p = mem_ptr(a); return p ? le_r16(p) : hw_read(a, 2); }
+uint32_t mem_r32_slow(uint32_t a) { uint8_t *p = mem_ptr(a); return p ? le_r32(p) : hw_read(a, 4); }
 
 #define CACHE_ISOLATED (cpu.cop0[12] & 0x10000) /* writes go to the cache, not to memory */
 
 void mem_w8_slow(uint32_t a, uint32_t v) { uint8_t *p = mem_ptr(a); if (!p) hw_write(a, v, 1); else if (!CACHE_ISOLATED) *p = (uint8_t)v; }
-void mem_w16_slow(uint32_t a, uint32_t v) { uint8_t *p = mem_ptr(a); uint16_t x = LE16(v); if (!p) hw_write(a, v, 2); else if (!CACHE_ISOLATED) memcpy(p, &x, 2); }
-void mem_w32_slow(uint32_t a, uint32_t v) { uint8_t *p = mem_ptr(a); uint32_t x = LE32(v); if (!p) hw_write(a, v, 4); else if (!CACHE_ISOLATED) memcpy(p, &x, 4); }
+void mem_w16_slow(uint32_t a, uint32_t v) { uint8_t *p = mem_ptr(a); if (!p) hw_write(a, v, 2); else if (!CACHE_ISOLATED) le_w16(p, v); }
+void mem_w32_slow(uint32_t a, uint32_t v) { uint8_t *p = mem_ptr(a); if (!p) hw_write(a, v, 4); else if (!CACHE_ISOLATED) le_w32(p, v); }
 
 /* Load delay check. On the real CPU the instruction right after a load still sees the
  * register's old value; neither engine imitates that. With interp_check_delay set, the
@@ -196,6 +196,56 @@ static const struct level_unit *level_find(uint32_t pc, uint32_t *base)
  * interpreter hands over to the compiled version of the function. */
 #define LOAD(value) do { interp_load_val = (value); interp_load_reg = rt; } while (0)
 
+/* Half of everything the game executes is one loop of the library: waiting for the next
+ * video frame. Each turn takes one off a time-out counter kept on the stack, and goes round
+ * again while a frame counter, which only the frame interrupt changes, is below a target:
+ *
+ *   head:  t = stack[0x10] - 1;  stack[0x10] = t;  if (t == -1) give up     8 instructions, one block
+ *   tail:  if (counter < a0) goto head                                      6 instructions, one block
+ *
+ * Nothing can happen between two clock ticks, so the turns that fit before the next tick
+ * are taken at once: same memory, same registers, same time charged, to the instruction.
+ * The loop is recognised by its instructions, so this works for every disc. */
+int interp_skip_wait = 1;
+static uint32_t wait_head, wait_counter; /* address of the loop, and of the frame counter it watches */
+
+void interp_find_wait(void)
+{
+    static const uint32_t head[8] = { 0x8FA20010, 0, 0x2442FFFF, 0xAFA20010, 0x8FA20010, 0, 0x1443000C, 0 };
+    uint32_t a, i;
+    wait_head = 0;
+    for (a = recomp_base; a < recomp_base + recomp_words * 4; a += 4) {
+        for (i = 0; i < 8 && mem_r32(a + i * 4) == head[i]; i++) {}
+        if (i < 8) continue;
+        if (mem_r32(a + 0x4C) >> 16 != 0x3C02 || mem_r32(a + 0x50) >> 16 != 0x8C42 || mem_r32(a + 0x54) != 0 ||
+            mem_r32(a + 0x58) != 0x0044102A || mem_r32(a + 0x5C) != 0x1440FFE8 || mem_r32(a + 0x60) != 0) continue;
+        if (recomp_code(a) != 8 || recomp_code(a + 0x4C) != 6) continue; /* the blocks both engines charge by */
+        wait_head = a;
+        wait_counter = (mem_r32(a + 0x4C) << 16) + (uint32_t)(int16_t)mem_r32(a + 0x50);
+        return;
+    }
+}
+
+/* At the head of the wait loop: take as many whole turns as fit before the next clock tick. */
+void interp_wait_turns(uint64_t room)
+{
+    if (!interp_skip_wait) return;
+    uint32_t slot = cpu.r[SP] + 0x10, t, k;
+    if (interp_event.any || interp_until_tick < 15 || cpu.r[3] != 0xFFFFFFFFu || interp_cover || interp_profile) return;
+    if ((slot & 3) || !MEM_FAST(slot) || !MEM_WRITABLE || !MEM_FAST(wait_counter)) return;
+    if (((slot ^ wait_counter) & (RAM_SIZE - 4)) == 0) return;                   /* the time-out must not be the counter itself */
+    if ((slot & (RAM_SIZE - 1)) - (wait_head & (RAM_SIZE - 1)) < 0x64) return;   /* nor the loop's own instructions */
+    if ((int32_t)mem_r32(wait_counter) >= (int32_t)cpu.r[A0]) return;            /* the wait is over: let the code say so */
+    t = mem_r32(slot);
+    k = (uint32_t)(interp_until_tick - 1) / 14;
+    if (k > t) k = t;                                 /* stop before the turn where the time-out runs out */
+    if (k > room / 14) k = (uint32_t)(room / 14);     /* and before the caller's instruction budget does */
+    if (!k) return;
+    mem_w32(slot, t - k);
+    cpu.r[V0] = 1;
+    interp_until_tick -= (int)(14 * k);
+}
+
 uint64_t interp_run(uint32_t pc, uint64_t budget)
 {
     uint32_t *r = cpu.r, npc = pc + 4;
@@ -218,6 +268,7 @@ uint64_t interp_run(uint32_t pc, uint64_t budget)
             loaded = 0; /* the real BIOS runs plenty of instructions in between */
             continue;
         }
+        if (pc == wait_head && wait_head && !in_slot && interp_count - start < budget) interp_wait_turns(budget - (interp_count - start));
         code = recomp_code(pc);
         if (in_slot) { /* never stop or interrupt here; in translated code the block has paid for it */
             if (!code && --interp_until_tick <= 0) interp_tick();

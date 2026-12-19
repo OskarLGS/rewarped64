@@ -9,7 +9,8 @@ include $(N64_INST)/include/n64.mk
 
 EXE := $(firstword $(wildcard ../extracted/$(REGION)/S[CL][UEP][SM]_*.* ../extracted/$(REGION)/PAPX_*.*))
 RUNTIME = interp bios hw cdrom gte gpu pad cardfs spu log
-OBJS = $(BUILD_DIR)/main.o $(RUNTIME:%=$(BUILD_DIR)/rt_%.o) $(BUILD_DIR)/recomp.o
+OBJS = $(BUILD_DIR)/main.o $(RUNTIME:%=$(BUILD_DIR)/rt_%.o) $(BUILD_DIR)/recomp.o $(BUILD_DIR)/recomp_module.o
+PYTHON ?= $(firstword $(wildcard /c/Python3*/python.exe) python3)
 # -Os: the translated code is big and memory is what the console lacks
 R64_CFLAGS = $(N64_CFLAGS) -Wno-error -Os -I../runtime
 
@@ -22,6 +23,14 @@ $(BUILD_DIR)/rt_%.o: ../runtime/%.c ../runtime/r64.h
 	$(CC) -c $(R64_CFLAGS) -o $@ $<
 $(BUILD_DIR)/recomp.o: ../build/$(REGION)/recomp.c ../runtime/r64.h
 	@mkdir -p $(BUILD_DIR)
+	$(CC) -c $(R64_CFLAGS) -Wno-unused-label -o $@ $<
+
+# ponytail: of the code in level files only the extra code file is translated here; all of it
+# does not fit in 8 MB until it is loaded per level. The interpreter runs the rest, same result.
+$(BUILD_DIR)/recomp_module.c: ../tools/recomp_levels.py ../tools/recomp.py
+	@mkdir -p $(BUILD_DIR)
+	$(PYTHON) -I ../tools/recomp_levels.py ../extracted/$(REGION) $@ module
+$(BUILD_DIR)/recomp_module.o: $(BUILD_DIR)/recomp_module.c ../runtime/r64.h
 	$(CC) -c $(R64_CFLAGS) -Wno-unused-label -o $@ $<
 
 # The files the program opens as rom:/game.exe and rom:/disc.bin

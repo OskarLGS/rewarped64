@@ -46,7 +46,7 @@ int hw_take_irq(int bit) /* the kernel handles this interrupt itself: acknowledg
     return 1;
 }
 
-static uint32_t io32(uint32_t off) { uint32_t v; memcpy(&v, io + off, 4); return LE32(v); }
+static uint32_t io32(uint32_t off) { return le_r32(io + off); }
 
 void hw_raise(int bit)
 {
@@ -144,8 +144,7 @@ static void dma_run(int ch)
         }
     } else log_once(0xD3A00000 | ch, "DMA channel %d not implemented", ch);
 
-    chcr = LE32(chcr);
-    memcpy(io + 0x88 + ch * 0x10, &chcr, 4); /* transfer finished */
+    le_w32(io + 0x88 + ch * 0x10, chcr); /* transfer finished */
     if ((dicr & (1u << (16 + ch))) && (dicr & (1u << 23))) {
         dicr |= (1u << (24 + ch)) | 0x80000000u;
         hw_raise(3);

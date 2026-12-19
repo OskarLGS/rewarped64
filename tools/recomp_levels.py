@@ -251,7 +251,8 @@ def module(path):
 
 def main():
     units = {}
-    for words in gool_entries(sys.argv[1]):
+    # a third argument, "module", leaves the level files out: only the extra code file (for the N64, until memory allows more)
+    for words in gool_entries(sys.argv[1]) if sys.argv[3:] != ["module"] else ():
         lo, hi = (words[4 + 1] // 4, words[4 + 2] // 4) if words[3] > 1 else (0, 0)  # the second item holds the bytecode
         u = Unit(words, lo, hi, [i + 1 for i in range(lo, hi) if words[i] == MARKER])
         if u.code:

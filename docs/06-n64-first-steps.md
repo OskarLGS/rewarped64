@@ -88,4 +88,26 @@ The executable and the disc image travel inside the ROM as files (`rom:/game.exe
 
 What it does not do yet: translated level-file code is left out (the interpreter runs that code instead, with the same result) because everything together does not fit; no picture, sound or controller.
 
-**Speed.** Those 20 million instructions took 19 seconds in the emulator: about a million a second, 2.8 frames a second, where 60 are needed. This is the PC program compiled for a 93 MHz processor and nothing more: every pixel drawn by the processor, every number turned over on its way to memory, half the instructions spent waiting for the next frame. The number is the starting point, and how exact the emulator's own timing is has not been checked.
+## Finding out why it is slow
+
+The first run took 19 seconds for those 53 frames: 2.8 frames a second, where 60 are needed. The console has no profiler at hand, so the program timed itself: the processor has a cycle counter, and a few lines around a suspect add up how long it took. Guesses were wrong four times in a row (the sound chip, the wait loop, reading the disc, the text console), which is the usual score for guesses. The counter found it:
+
+| Change | 53 frames take |
+|---|---|
+| First run | 19.2 s |
+| Numbers read byte by byte (the compiler was calling two library routines for every access to memory) | 18.7 s |
+| Text console not redrawn for every line printed | 14.4 s |
+| Sectors copied in one go, no divisions when loading textures | 13.9 s |
+| **Drawing commands dropped** | **5.7 s** |
+
+Nine of fourteen seconds went into the software graphics chip, painting pixels one at a time with a processor that has a graphics chip sitting next to it. So the N64 build now drops drawing commands (the same switch the quick tests use) until they go to the console's own hardware, which is the next big piece of work. With the switch on both sides, PC and console still end in the same state.
+
+## The wait for the next frame
+
+Chapter 7 found that half of everything the game executes is one loop that waits for the next video frame. Each turn takes one off a time-out counter on the stack and goes round again while a frame counter, which only the frame interrupt changes, is below a target.
+
+Nothing can happen between two ticks of this project's clock (every 256 instructions), so all the turns that fit before the next tick are now taken at once: the time-out goes down by that many, the same time is charged, and the registers end as they would have. The loop is recognised by its instructions, so it works on every disc, in both engines. `R64_NOSKIP=1` turns it off; the state at the end of a recorded session is the same either way.
+
+On the PC it makes no difference to the translated code (the loop was cheap there) and makes interpreting everything a third faster. During the console's first 53 frames it removes 900,000 turns.
+
+What is left of the 5.7 seconds has not been taken apart yet. The sound chip is about 2 of them: it mixes all 24 voices for every sample, silent or not.

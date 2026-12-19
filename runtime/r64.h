@@ -39,6 +39,20 @@ void mem_w8_slow(uint32_t addr, uint32_t v), mem_w16_slow(uint32_t addr, uint32_
 #define LE32C(v) (v)
 #endif
 
+/* A number in memory, low byte first, at any address. */
+#if defined(__BYTE_ORDER__) && __BYTE_ORDER__ == __ORDER_BIG_ENDIAN__
+/* byte by byte: the compiler would otherwise call memcpy and a swap routine for each access */
+static inline uint32_t le_r16(const uint8_t *p) { return p[0] | (uint32_t)p[1] << 8; }
+static inline uint32_t le_r32(const uint8_t *p) { return p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16 | (uint32_t)p[3] << 24; }
+static inline void le_w16(uint8_t *p, uint32_t v) { p[0] = (uint8_t)v; p[1] = (uint8_t)(v >> 8); }
+static inline void le_w32(uint8_t *p, uint32_t v) { p[0] = (uint8_t)v; p[1] = (uint8_t)(v >> 8); p[2] = (uint8_t)(v >> 16); p[3] = (uint8_t)(v >> 24); }
+#else
+static inline uint32_t le_r16(const uint8_t *p) { uint16_t v; memcpy(&v, p, 2); return v; }
+static inline uint32_t le_r32(const uint8_t *p) { uint32_t v; memcpy(&v, p, 4); return v; }
+static inline void le_w16(uint8_t *p, uint32_t v) { uint16_t x = (uint16_t)v; memcpy(p, &x, 2); }
+static inline void le_w32(uint8_t *p, uint32_t v) { memcpy(p, &v, 4); }
+#endif
+
 /* Nearly every access is to main memory, so that case is decided right where the access
  * is made, with no call: one mask, one compare. Everything else (scratchpad, hardware,
  * writes while the program has the cache "isolated") takes the slow road. */
@@ -46,11 +60,11 @@ void mem_w8_slow(uint32_t addr, uint32_t v), mem_w16_slow(uint32_t addr, uint32_
 #define MEM_AT(a) (ram + ((a) & (RAM_SIZE - 1)))
 #define MEM_WRITABLE (!(cpu.cop0[12] & 0x10000))
 static inline uint32_t mem_r8(uint32_t a) { return MEM_FAST(a) ? *MEM_AT(a) : mem_r8_slow(a); }
-static inline uint32_t mem_r16(uint32_t a) { uint16_t v; if (!MEM_FAST(a)) return mem_r16_slow(a); memcpy(&v, MEM_AT(a), 2); return LE16(v); }
-static inline uint32_t mem_r32(uint32_t a) { uint32_t v; if (!MEM_FAST(a)) return mem_r32_slow(a); memcpy(&v, MEM_AT(a), 4); return LE32(v); }
+static inline uint32_t mem_r16(uint32_t a) { return MEM_FAST(a) ? le_r16(MEM_AT(a)) : mem_r16_slow(a); }
+static inline uint32_t mem_r32(uint32_t a) { return MEM_FAST(a) ? le_r32(MEM_AT(a)) : mem_r32_slow(a); }
 static inline void mem_w8(uint32_t a, uint32_t v) { if (MEM_FAST(a) && MEM_WRITABLE) *MEM_AT(a) = (uint8_t)v; else mem_w8_slow(a, v); }
-static inline void mem_w16(uint32_t a, uint32_t v) { uint16_t x = LE16(v); if (MEM_FAST(a) && MEM_WRITABLE) memcpy(MEM_AT(a), &x, 2); else mem_w16_slow(a, v); }
-static inline void mem_w32(uint32_t a, uint32_t v) { uint32_t x = LE32(v); if (MEM_FAST(a) && MEM_WRITABLE) memcpy(MEM_AT(a), &x, 4); else mem_w32_slow(a, v); }
+static inline void mem_w16(uint32_t a, uint32_t v) { if (MEM_FAST(a) && MEM_WRITABLE) le_w16(MEM_AT(a), v); else mem_w16_slow(a, v); }
+static inline void mem_w32(uint32_t a, uint32_t v) { if (MEM_FAST(a) && MEM_WRITABLE) le_w32(MEM_AT(a), v); else mem_w32_slow(a, v); }
 
 /* Runs guest code at pc until it returns to RETURN_TO_HOST or the budget runs out.
  * Returns the number of instructions executed. */
@@ -177,6 +191,9 @@ extern uint64_t interp_count_base;
 #define interp_count (interp_count_base - (uint64_t)(int64_t)interp_until_tick)
 void interp_tick(void);                     /* the countdown ran out: the clock advances 256 instructions */
 int interp_touched(unsigned left);          /* translated level code, after a memory access that left an interrupt waiting */
+void interp_wait_turns(uint64_t room);      /* at the head of that loop: takes the turns that fit before the next clock tick */
+void interp_find_wait(void);                /* after loading the executable: looks for the library's wait-for-frame loop */
+extern int interp_skip_wait;                /* 0 = run that loop turn by turn, as the console does (same result, slower) */
 uint64_t state_hash(void);                  /* memory, processor and video memory in one number, the same on any host */
 uint32_t recomp_bad(uint32_t pc);           /* translated code entered where no block starts: stops the program */
 
