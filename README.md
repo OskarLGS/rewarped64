@@ -27,7 +27,7 @@ Also: [decisions and their reasons](docs/decisions.md).
 
 The translated code is checked against the interpreter: after minutes of recorded play, the whole machine state is identical in both.
 
-Still missing: reverb, and the N64 port.
+The PC version is close to complete; what is left is playing more of the game to find what breaks. Then the N64 port.
 
 No pictures of the game are included here: they are the game's artwork.
 

@@ -27,7 +27,8 @@ int main(int argc, char **argv)
     pc = load_exe(argv[1]);
     budget = (argc > 3 ? strtoull(argv[3], 0, 10) : 50) * 1000000;
 
-    interp_compiled = !getenv("R64_INTERPRET"); /* set it to run the reference: everything interpreted */
+    interp_compiled = !getenv("R64_INTERPRET");
+    interp_check_delay = getenv("R64_LOADDELAY") != 0; /* needs R64_INTERPRET too */ /* set it to run the reference: everything interpreted */
     if (argc > 4 && !(rec = fopen(argv[4], "rb"))) fatal("cannot open %s", argv[4]);
     interp_pc = pc;
     while (n < budget && interp_pc != RETURN_TO_HOST) { /* same stepping as the window, frame by frame */
@@ -53,6 +54,10 @@ int main(int argc, char **argv)
     gte_report();
     pad_report();
     spu_report();
+    printf("interpreted: %.2f%% of %llu instructions (kernel area %llu, executable %llu, level files %llu)\n",
+           100.0 * (double)(interp_slow[0] + interp_slow[1] + interp_slow[2]) / (double)(interp_count ? interp_count : 1), (unsigned long long)interp_count,
+           (unsigned long long)interp_slow[0], (unsigned long long)interp_slow[1], (unsigned long long)interp_slow[2]);
+    if (interp_check_delay) interp_delay_report();
     gpu_dump("build/pc/vram.bin");
     {   /* One number for the whole machine state: two runs that agree here agree everywhere that matters. */
         uint64_t h = 1469598103934665603ull;

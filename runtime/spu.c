@@ -16,7 +16,7 @@
  * Programs read the envelope to know whether a voice is still busy; this game waits
  * for speech that way.
  *
- * ponytail: no reverb, no noise generator, no pitch modulation, no volume sweeps, no
+ * ponytail: no reverb (this game leaves it off: see spu_report), no noise generator, no pitch modulation, no volume sweeps, no
  * chip interrupt, and samples are joined by straight lines where the chip uses a
  * smoother curve. Add them when something audibly needs them. */
 #include <stdio.h>
@@ -45,6 +45,9 @@ void spu_report(void)
     int i, on = 0;
     for (i = 0; i < 24; i++) on += voice[i].phase != OFF;
     printf("sound: %lu bytes uploaded, %lu voices started, %lu ran to their end, %d playing now\n", n_uploaded, n_keyon, n_ended, on);
+    /* Not implemented, so say whether the program wanted it. This game never turns it on. */
+    printf("reverb asked for: %s, voices %06X, output volume %04X %04X\n", (reg[0x1AA / 2] & 0x80) ? "yes" : "no",
+           (unsigned)(reg[0x198 / 2] | (uint32_t)reg[0x19A / 2] << 16), reg[0x184 / 2], reg[0x186 / 2]);
 }
 
 static int clamp16(int v) { return v < -32768 ? -32768 : v > 32767 ? 32767 : v; }

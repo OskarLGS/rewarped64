@@ -80,7 +80,7 @@ The chip cannot be ignored even by a build with no audio, because the program wa
 
 The window hands each frame's samples to the sound card through SDL. The sound card's clock and our instruction-counting clock are not the same clock, so a small cushion of queued sound absorbs the difference.
 
-Left out for now: reverb, the noise generator, pitch modulation and volume sweeps, and the chip's smoother way of joining samples (we draw straight lines between them). The music is sequenced, played by the game's own driver through these voices, so nothing else is needed for it.
+Reverb, the chip's echo effect, is not implemented, and here that costs nothing: the trace reports whether the program ever asks for it, and this game leaves it switched off with its volume at zero from start to finish. Also left out: the noise generator, pitch modulation and volume sweeps, and the chip's smoother way of joining samples (we draw straight lines between them). The music is sequenced, played by the game's own driver through these voices, so nothing else is needed for it.
 
 ## The 3D coprocessor (`gte.c`)
 
@@ -185,6 +185,7 @@ The lesson in all of them: the program depends on behaviour that is written down
 
 ## Known gaps
 
-- **Load delay.** On this CPU the instruction right after a load still sees the register's old value. The interpreter ignores that. `tools/analyze.py` finds 8 places in the hand-written code that read a register right after loading it; whether any of them depends on the old value has not been checked. The picture is right in the one scene inspected, which is not proof.
+- **Load delay.** On this CPU the instruction right after a load still sees the register's old value. Neither engine imitates that. A first check on the program text flagged 8 places, all false alarms: the load sat in the delay slot of a jump, so the "next" instruction in the file was not the next one executed. The real check is done while running: with `R64_LOADDELAY` set, the interpreter notes every executed instruction that reads a register loaded by the one before it. Over two complete recorded sessions, American and European, there is not one. (Returns from kernel calls and interrupts are not counted: on the console hundreds of kernel instructions sit in between.)
+- **Code in level files.** Chapter 1 found native code inside 54 object files. It is loaded at run time, so the translator never sees it and the interpreter runs it. Measured over a recorded session it is 0.08% of all instructions (0.13% on the European disc): not worth translating.
 - **Coprocessor commands.** Only the ones seen so far are implemented; others are logged when they appear.
 - **Memory cards.** Slot 1 only, and saving has not been exercised by the automatic checks: only the empty "load game" screen has.

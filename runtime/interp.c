@@ -8,6 +8,7 @@
  * depend on them. Add them if hand-written routines turn out to.
  * ponytail: memory access assumes a little-endian host. The N64 is big-endian:
  * swap here (or store RAM byte-swapped) when that port starts. */
+#include <stdio.h>
 #include <string.h>
 #include "r64.h"
 
@@ -35,6 +36,42 @@ void mem_w8(uint32_t a, uint32_t v) { uint8_t *p = mem_ptr(a); if (!p) hw_write(
 void mem_w16(uint32_t a, uint32_t v) { uint8_t *p = mem_ptr(a); uint16_t x = (uint16_t)v; if (!p) hw_write(a, v, 2); else if (!CACHE_ISOLATED) memcpy(p, &x, 2); }
 void mem_w32(uint32_t a, uint32_t v) { uint8_t *p = mem_ptr(a); if (!p) hw_write(a, v, 4); else if (!CACHE_ISOLATED) memcpy(p, &v, 4); }
 
+/* Load delay check. On the real CPU the instruction right after a load still sees the
+ * register's old value; neither engine imitates that. With interp_check_delay set, the
+ * interpreter notes every executed instruction that reads a register loaded by the one
+ * before it: each would behave differently on the console. */
+int interp_check_delay;
+static uint32_t delay_hits[64], delay_counts[64];
+
+static int reads_reg(uint32_t w, unsigned reg)
+{
+    unsigned op = w >> 26, rs = (w >> 21) & 31, rt = (w >> 16) & 31, fn = w & 63;
+    if (op == 0) {
+        if (fn == 0 || fn == 2 || fn == 3) return rt == reg;
+        if (fn == 8 || fn == 9 || fn == 0x11 || fn == 0x13) return rs == reg;
+        if (fn == 0x10 || fn == 0x12 || fn == 0xC || fn == 0xD) return 0;
+        return rs == reg || rt == reg;
+    }
+    if (op == 1 || op == 6 || op == 7 || (op >= 8 && op <= 0xE) || op == 0x32 || op == 0x3A) return rs == reg;
+    if (op == 4 || op == 5 || (op >= 0x28 && op <= 0x2E)) return rs == reg || rt == reg;
+    if (op == 0x10 || op == 0x12) return (rs == 4 || rs == 6) && rt == reg;
+    if (op >= 0x20 && op <= 0x26) return rs == reg || ((op == 0x22 || op == 0x26) && rt == reg);
+    return 0;
+}
+
+void interp_delay_report(void)
+{
+    int i;
+    for (i = 0; i < 64 && delay_hits[i]; i++)
+        printf("load delay: %08X reads a register loaded by the instruction before it (%u times)\n", delay_hits[i], delay_counts[i]);
+    if (!delay_hits[0]) printf("load delay: no executed instruction read a register loaded by the one before it\n");
+}
+
+/* Instructions the interpreter had to run itself, by where they are: below the executable
+ * (our stand-in for kernel code), inside it (what the translator left out), above it (code
+ * loaded from level files). */
+uint64_t interp_slow[3];
+
 int interp_stop, interp_depth, interp_compiled = 1, interp_until_tick;
 uint64_t interp_count;
 
@@ -50,6 +87,7 @@ uint64_t interp_run(uint32_t pc, uint64_t budget)
 {
     uint32_t *r = cpu.r, npc = pc + 4;
     uint64_t start = interp_count;
+    unsigned loaded = 0; /* register loaded by the previous instruction, for the load delay check */
     int branched = 0, in_slot; /* the instruction after a jump or branch, taken or not, is its delay slot */
 
     interp_depth++;
@@ -64,6 +102,7 @@ uint64_t interp_run(uint32_t pc, uint64_t budget)
         if (pc == 0xA0 || pc == 0xB0 || pc == 0xC0) { /* BIOS entry points */
             pc = bios_call(pc);
             npc = pc + 4;
+            loaded = 0; /* the real BIOS runs plenty of instructions in between */
             continue;
         }
         code = recomp_code(pc);
@@ -79,10 +118,12 @@ uint64_t interp_run(uint32_t pc, uint64_t budget)
                 continue;
             }
             interp_count += n;
+            if (!code) interp_slow[pc < recomp_base ? 0 : (pc - recomp_base) >> 2 < recomp_words ? 1 : 2]++;
             if ((interp_until_tick -= (int)n) <= 0) { interp_until_tick += 256; hw_tick(256); }
             if (hw_irq && (cpu.cop0[12] & 0x401) == 0x401) {
                 pc = exception_enter(pc);
                 npc = pc + 4;
+                loaded = 0;
                 continue;
             }
         }
@@ -90,6 +131,15 @@ uint64_t interp_run(uint32_t pc, uint64_t budget)
             fatal("jump to %08X (ra %08X)", pc, r[RA]);
 
         w = mem_r32(pc);
+        if (interp_check_delay) {
+            unsigned op = w >> 26, was = loaded, i;
+            loaded = ((op >= 0x20 && op <= 0x26) || ((op == 0x10 || op == 0x12) && !(w & (1 << 25)) && ((w >> 21) & 31) < 4)) ? (w >> 16) & 31 : 0;
+            /* lwl/lwr pairs on the same register are the standard unaligned load: the chip merges them */
+            if (was && reads_reg(w, was) && !((op == 0x22 || op == 0x26) && ((w >> 16) & 31) == was)) {
+                for (i = 0; i < 63 && delay_hits[i] && delay_hits[i] != pc; i++) ;
+                delay_hits[i] = pc; delay_counts[i]++;
+            }
+        }
         cur = pc;
         pc = npc;
         npc += 4;

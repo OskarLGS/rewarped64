@@ -65,6 +65,8 @@ Recorded sessions (chapter 3) make that a real test: minutes of play, with all t
 | Scripted start of a new game | 2,632 | match | match |
 | Recorded session 1 | 15,825 | match | match |
 | Recorded session 2 | 23,881 | match | match |
+| Recorded session, first level, final build | 21,157 | match | match |
+| European disc, recorded session, first level | 11,050 | match | match |
 
 The check earned its keep at once. When the hand-written routines were added, the two runs disagreed by **one instruction in a thousand million**. The cause was in the interpreter, not the translator: it recognised a delay slot by noticing that a branch had been taken, which is wrong when the branch is *not* taken, and so it charged one of those dual-use slot instructions twice. Without an exact comparison, an error that small would never have been seen.
 
@@ -76,7 +78,7 @@ On the development PC, unthrottled, the game ran about 175 video frames per seco
 
 ## What is still missing
 
-- Code inside level files (chapter 1 found native code in 54 object files) still runs in the interpreter.
+- Code inside level files (chapter 1 found native code in 54 object files) still runs in the interpreter, and will stay there: the trace counts what the interpreter has to run itself, and over a recorded session it is 0.08% of all instructions.
 - Memory accesses are function calls with a range check. A fast path for plain memory is the obvious next gain.
-- The load delay (chapter 3, known gaps) is ignored by both engines alike.
+- The load delay is ignored by both engines alike; chapter 3 shows that no executed instruction depends on it.
 - The European executable is translated the same way (`make REGION=eur`): same code, shifted addresses, 1,209 functions. Its scripted run also matches the interpreter exactly, which says the translator is not secretly fitted to one executable. A program checks at start that it is given the executable it was translated from.

@@ -15,7 +15,7 @@ Common rules and knowledge: `~/cerebro/AGENTS.md` (do not repeat here what is al
 - **Familia:** personal
 - **Publicado:** not released
 - **En curso:** PC: playable with sound, running as translated C (1,207 functions) with the interpreter as fallback and reference, since 19-12-2026
-- **Siguiente:** finish the PC version before the N64: the author tries saving and loading; native code in level files; reverb; load delay check
+- **Siguiente:** the author tries saving and loading, and plays more of the game (bosses, vehicles, water levels) to find what breaks; then the N64 layer (libdragon, ares)
 
 ## Goals
 - **Main:** the recompiled game running on PC, then on N64 (ares, then real hardware with Expansion Pak).
@@ -68,7 +68,7 @@ python -I tools/dis.py extracted/usa/SCUS_942.44 800489F8 40                   #
 - Memory card (19-12-2026): the game reaches it through the kernel's file calls, made by a module it loads above the executable (so `analyze.py` never saw those calls). The "load game" screen lists four empty slots on a fresh card; saving and loading a real save have not been tried. The window keeps the card in `card1.mcd` in the working directory (git-ignored); the trace uses a fresh card unless `R64_CARD=<file>`.
 - Scripted input: `tools/padscript.py out.rec <frames> frame:button[:hold] ...`; `700:start 1000:start 1300:start 1900:down 1960:x` reaches the load screen.
 - `build/level1b.rec` (21,157 frames) is the current reference session: it replays the same game and both engines end in state `D7EDB7AB1F403068`.
-- Not implemented: load delay in the interpreter (8 suspicious spots in the hand-written code, see `analyze.py`).
+- Measured 19-12-2026 over `build/level1b.rec` (USA) and `build/eur-level1.rec` (Europe, 11,050 frames; both engines end in `F78A7E2D1FDDFA20`): no executed instruction depends on the load delay (`R64_INTERPRET=1 R64_LOADDELAY=1`); the interpreter runs 0.08% (USA) and 0.13% (Europe) of all instructions, nearly all of it code from level files; the game never enables reverb. So none of the three is implemented, on purpose (see `docs/decisions.md`). The 8 static "load delay" hits of `analyze.py` are false alarms (loads in jump delay slots).
 - Speed, measured with `rewarped.exe ... 3000`: 3000 video frames in 12.4 s, about 243 per second unthrottled (60 needed). The game swapped buffers 1204 times in those frames. Keyboard input works (tried by the author).
 - A frame is 380,000 instructions (`FRAME` in `hw.c`): fewer makes the game drop frames, more than about 426,000 makes the library print "VSync: timeout". The speed figure above was measured with 150,000.
 - The pad acknowledge is delayed 300 instructions (`pad.c`); an instant one is cleared by the game's driver before it looks. In a 1,000 million instruction trace the pad is read completely 2,725 times in 2,756 frames.
@@ -76,7 +76,7 @@ python -I tools/dis.py extracted/usa/SCUS_942.44 800489F8 40                   #
 - Reproducing a bug: the window records the pad of every frame in `build/pc/input.rec`; `trace.exe <exe> <image> <millions> <recording>` replays it exactly. `build/mash.rec`-style scripted recordings work too (2 bytes per frame, little-endian, bit clear = pressed).
 - `build/level1.rec` is the author's recorded session through the first level (kept locally, not in git): the reference replay for checking the translator.
 - The window runs console frames by the clock and shows one picture per loop: with the window in the background, showing a picture takes 30 ms (system limit), and the game still advances 60.1 frames per second (measured). `build/level3.rec` is a second recorded session.
-- European version (19-12-2026): `make REGION=eur` builds `build/pc-eur/` from `extracted/eur/SCES_014.20` (1,209 functions translated). A scripted run of 6,579 frames reaches the opening scene; translated code and interpreter end in the same state. It selects the 50 Hz video standard (`hw_pal`): 50 frames per second, 882 sound samples and 314 scanlines per frame, picture 512x256. Not played by a person; the language menu and the other four languages have not been looked at.
+- European version (19-12-2026): `make REGION=eur` builds `build/pc-eur/` from `extracted/eur/SCES_014.20` (1,209 functions translated). A scripted run of 6,579 frames reaches the opening scene; translated code and interpreter end in the same state. It selects the 50 Hz video standard (`hw_pal`): 50 frames per second, 882 sound samples and 314 scanlines per frame, picture 512x256. the language menu and the other four languages have not been looked at.
 - Gamepad support (SDL game controller, first one plugged in) was added on 19-12-2026 and has never been tried with a real gamepad.
 - A program refuses to start with an executable other than the one it was translated from (checksum in the generated code).
 - `build/pc/vram.png` and `build/pc/frame.png` show the game's artwork: never commit or publish them.
