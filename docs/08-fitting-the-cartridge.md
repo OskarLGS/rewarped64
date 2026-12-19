@@ -63,7 +63,9 @@ Three checks, in growing order of trust:
 
 ## On the console
 
-`make -C n64 IMAGE=../build/usa/disc.pack` builds a ROM of 63.1 million bytes (60.2 MiB) with the whole USA game. In ares it runs as before; the only visible cost is unpacking while a level loads: about one second more on the first load, measured against the cut image. Reading is still paced as if a CD drive were there; removing that wait is the next step.
+`make -C n64 IMAGE=../build/usa/disc.pack` builds a ROM of 63.1 million bytes (60.2 MiB) with the whole USA game. In ares it runs as before; the only visible cost is unpacking while a level loads: about one second more on the first load, measured against the cut image. 
+
+**The wait for the drive, measured before removing it.** Our drive hands over a sector every 15,000 instructions, like the original at double speed. A cartridge needs no such wait, so the delay became a number that can be lowered (`cd_sector_delay`; `R64_CDDELAY=<n>` in the trace). Over the first 4,300 frames of a scripted start, 2,706 sectors are read; with the delay fifteen times shorter the same point of the game arrives 14 frames earlier, a quarter of a second, and with a delay of 300 the game's driver cannot keep up and crashes. Loading is paced by the game's own work, not by the drive. The delay stays as it was: nothing worth the risk.
 
 ## What is left to squeeze
 

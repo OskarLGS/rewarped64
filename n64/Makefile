@@ -56,6 +56,8 @@ $(BUILD_DIR)/rewarped64.dfs: $(EXE)
 	# ponytail: a file in the ROM's file system cannot pass 256 MB, and the game's own files sit in
 	# the first 250 MB of every disc (the rest is the other game's demo and padding). Pack by file later.
 	head -c $(DISC_BYTES) "$(IMAGE)" > $(N64_MKDFS_ROOT)/disc.bin
+	# REC=<recording>: a pad recording the ROM plays instead of reading the controller (for looking at a level without hands)
+	if [ -n "$(REC)" ]; then cp "$(REC)" $(N64_MKDFS_ROOT)/pad.rec; else : > $(N64_MKDFS_ROOT)/pad.rec; fi
 	$(N64_MKDFS) $@ $(N64_MKDFS_ROOT) >/dev/null
 
 # Where code sits matters on this console (docs/06): the functions busiest at the same time are

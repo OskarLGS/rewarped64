@@ -137,6 +137,7 @@ int hw_take_irq(int bit);  /* if that interrupt is waiting and enabled, acknowle
 
 /* CD-ROM drive, fed from a raw disc image. */
 void cd_open(const char *path);
+extern int cd_sector_delay;
 int pack_open(FILE *file);                      /* pack.c: sectors on the disc, 0 if the file is not a packed disc */
 void pack_sector(uint32_t lba, uint8_t *out);
 void cd_tick(int cycles);

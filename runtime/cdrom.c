@@ -9,7 +9,8 @@
 #include <string.h>
 #include "r64.h"
 
-enum { ACK_DELAY = 5000, DONE_DELAY = 20000, SECTOR_DELAY = 15000 }; /* in instructions */
+enum { ACK_DELAY = 5000, DONE_DELAY = 20000 }; /* in instructions */
+int cd_sector_delay = 15000; /* a sector at double speed; a cartridge can set it lower (the game must still get time to take each sector) */
 enum { INT_DATA = 1, INT_DONE = 2, INT_ACK = 3, INT_ERROR = 5 };
 
 typedef struct { int delay; uint8_t irq, n, bytes[8]; } Response;
@@ -85,7 +86,7 @@ static void command(uint8_t c)
         seek_lba = (unbcd(param[0]) * 60 + unbcd(param[1])) * 75 + unbcd(param[2]) - 150;
         break;
     case 0x06: case 0x1B:                                    /* ReadN, ReadS */
-        read_lba = seek_lba; reading = 1; read_delay = SECTOR_DELAY;
+        read_lba = seek_lba; reading = 1; read_delay = cd_sector_delay;
         if (getenv("R64_CDLOG")) printf("cdlog %lu %u\n", hw_frames, (unsigned)read_lba); /* which sector, when: tools map it to a file */
         stat |= 0x20;
         break;
@@ -151,7 +152,7 @@ void cd_tick(int cycles)
         }
         read_lba++;
         sectors_read++;
-        read_delay = SECTOR_DELAY;
+        read_delay = cd_sector_delay;
         deliver(INT_DATA, &s, 1);
     }
 }

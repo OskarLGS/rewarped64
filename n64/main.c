@@ -56,6 +56,8 @@ int main(void)
     surface_t *fb;
     uint32_t t_run = 0, t_show = 0, t;
     uint16_t pad_before = 0xFFFF;
+    FILE *rec;
+    int dumped = 0;
     unsigned snd_made = 0, snd_taken = 0;
     int snd_peak = 0;
     extern uint32_t draw_stat[6];
@@ -77,6 +79,7 @@ int main(void)
     audio_init(22050, 4);
     spu_half = 1; /* every second sample: half the mixing, and the console's output is no finer than that anyway */
     cd_open("rom:/disc.bin");
+    rec = fopen("rom:/pad.rec", "rb"); /* empty unless the ROM was built with REC= */
     card_open(0);
     kernel_init();
     spu_init();
@@ -85,7 +88,7 @@ int main(void)
     then = get_ticks_ms();
     while (interp_pc != RETURN_TO_HOST) {
         unsigned long frame = hw_frames;
-        pad_buttons = read_pad();
+        { int lo = rec ? getc(rec) : EOF, hi = rec ? getc(rec) : EOF; pad_buttons = hi == EOF ? read_pad() : (uint16_t)(lo | hi << 8); }
         if (pad_buttons != pad_before) debugf("pad %04X\n", pad_before = pad_buttons); /* for a script: what the game is being told */
         interp_stop = 0;
         t = C0_COUNT();
@@ -109,7 +112,7 @@ int main(void)
                 for (i = 0; i < (unsigned)(fb->stride / 2 * fb->height); i++) lit += (px[i] & 0xFFFE) != 0;
                 debugf("picture %lu: %u of %u pixels lit\n", flips, lit, (unsigned)(fb->width * fb->height));
 #ifdef DUMP_PICTURE /* that picture as text on the debug channel, for a script to turn into an image: -DDUMP_PICTURE=420 */
-                if (flips == DUMP_PICTURE) {
+                if (hw_frames >= DUMP_PICTURE && !dumped++) { /* the first picture from that frame on */
                     unsigned x, y;
                     for (y = 0; y < fb->height; y++) {
                         static char line[512 * 4 + 1];

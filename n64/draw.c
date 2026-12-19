@@ -59,9 +59,11 @@ void draw_written(int x, int y, int w, int h)
 static int sx11(uint32_t v) { return ((int)(v & 0x7FF) ^ 0x400) - 0x400; }
 
 /* A pixel of the original (5 bits each of red, green, blue from the low end) as this hardware wants it. All zeros is see-through. */
-static uint16_t pixel(uint16_t p)
+static int bl; /* 8 while the primitive being drawn is see-through (a bit of set_mode's number) */
+/* dark: for a primitive that adds to or takes from the picture, a black texel changes nothing: leave it out */
+static uint16_t pixel(uint16_t p, int dark)
 {
-    if (!p) return 0;
+    if (!p || (dark && !(p & 0x7FFF))) return 0;
     return (uint16_t)((p & 31) << 11 | ((p >> 5) & 31) << 6 | ((p >> 10) & 31) << 1 | 1);
 }
 
@@ -69,7 +71,7 @@ static uint16_t pixel(uint16_t p)
  * Gives back the patch's corner and shrink, to turn the game's texture coordinates into the tile's. */
 static const Tile *tile_for(uint32_t page, uint32_t clut, int u0, int v0, int u1, int v1, int *cu, int *cv, int *shrink)
 {
-    int depth = (int)((page >> 7) & 3), tw, th, s, i, j, slot;
+    int depth = (int)((page >> 7) & 3), tw, th, s, i, j, slot, dark = bl && (page & 0x60);
     int tx = (int)(page & 15) * 64, ty = (int)((page >> 4) & 1) * 256, cx = (int)(clut & 0x3F) * 16, cy = (int)((clut >> 6) & 0x1FF);
     const uint16_t *vram = gpu_vram();
     uint32_t key, patch;
@@ -84,7 +86,7 @@ static const Tile *tile_for(uint32_t page, uint32_t clut, int u0, int v0, int u1
         if (u1 < *cu + (tw << s) && v1 < *cv + (th << s)) break;
     }
     *shrink = s;
-    key = (page & 0x19F) | (depth < 2 ? clut << 9 : 0);
+    key = (page & 0x19F) | (depth < 2 ? clut << 9 : 0) | (uint32_t)dark << 31;
     patch = (uint32_t)*cu | (uint32_t)*cv << 8 | (uint32_t)s << 16;
     /* Four places where it may be, in a row from a hash of what it holds. If it is in none,
      * it takes an empty one, or the one unused for longest: two tiles needed in the same
@@ -121,11 +123,11 @@ static const Tile *tile_for(uint32_t page, uint32_t clut, int u0, int v0, int u1
                 uint8_t *b = &tex[j * (tw / 2) + i / 2];
                 *b = (i & 1) ? (uint8_t)(*b | k) : (uint8_t)(k << 4);
             } else if (depth == 1) tex[j * tw + i] = (uint8_t)(row[(tx + u / 2) & (VW - 1)] >> ((u & 1) * 8));
-            else ((uint16_t *)tex)[j * tw + i] = pixel(row[(tx + u) & (VW - 1)]);
+            else ((uint16_t *)tex)[j * tw + i] = pixel(row[(tx + u) & (VW - 1)], dark);
         }
     }
     if (depth < 2)
-        for (i = 0; i < (depth ? 256 : 16); i++) pal[i] = pixel(vram[cy * VW + ((cx + i) & (VW - 1))]);
+        for (i = 0; i < (depth ? 256 : 16); i++) pal[i] = pixel(vram[cy * VW + ((cx + i) & (VW - 1))], dark);
     if (loaded == t) loaded = 0;
     t->page = key; t->patch = patch; t->depth = (uint8_t)depth; t->live = 1;
     t->x0 = (uint16_t)(tx + (*cu >> (2 - depth))); t->x1 = (uint16_t)(tx + ((*cu + (tw << s)) >> (2 - depth)) + 1);
@@ -169,7 +171,6 @@ static void use(const Tile *t)
  *   back + front / 4       -> a = 1/4: the back comes out darker than it should
  * In a texture the original mixes only the texels that carry a mark; here all of them are.
  * ponytail: approximations, never compared with the exact picture; two-pass drawing if they show. */
-static int bl; /* 8 while the primitive being drawn is see-through (a bit of set_mode's number) */
 static float see(uint32_t *c)
 {
     int how = (int)(texpage >> 5) & 3;
