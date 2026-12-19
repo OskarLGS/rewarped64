@@ -220,7 +220,20 @@ On the console one more saving, this one audible in principle: `spu_half` makes 
 
 The program pushes each frame's samples to the console's audio output and prints, for scripts that cannot hear, how many it made and the loudest value. Measured: the right number of samples, far from silent, at a cost of 5 to 8% of the frame. Nobody has listened yet. And while the game runs at a third of its speed there is a third of the sound it needs: it will come out in bursts, with silence between, until the speed is there.
 
-## The controller
+## See-through things, and lines
+
+The original graphics chip can mix a primitive with the picture behind it in four ways: half of each, back plus front, back minus front, and back plus a quarter of the front. This console's blender does one thing reliably: front times *a* plus back times one minus *a*. (It can add, on paper, but a sum that overflows wraps around to dark instead of stopping at white.) So `n64/draw.c` translates:
+
+| Original | Here | How close |
+|---|---|---|
+| half of each | *a* = 1/2 | exact |
+| back + front | *a* = 1/2 | too dark |
+| back - front | black at *a* = 1/2 | a shadow of the right shape, whatever the colour was |
+| back + front/4 | *a* = 1/4 | the back comes out a little dark |
+
+One more shortcut: in a texture the original mixes only the texels that carry a mark and draws the others solid; here the whole primitive is mixed. These are approximations, behind no switch yet, and nobody has compared them with the exact picture; one dumped picture of the opening, with its see-through column of digits, looks plausible. If they show, the remedy is drawing such primitives in two passes.
+
+Lines are drawn as strips one pixel thick, two triangles each. Speed is unchanged.
 
 The game reads its pad through the controller port we imitate (`pad.c`), which only wants to know one thing from the platform: 16 bits, one per button, clear when pressed. On the PC the keyboard fills them in; on the console, `read_pad` in `n64/main.c` does, once per frame, from the first controller.
 

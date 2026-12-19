@@ -142,7 +142,8 @@ static void set_mode(int m)
     draw_stat[4]++;
     if (m == 1) return; /* fills set themselves up, with their colour */
     rdpq_set_mode_standard();
-    if (m == 0) { rdpq_mode_combiner(RDPQ_COMBINER_SHADE); return; }
+    if (m & 8) rdpq_mode_blender(RDPQ_BLENDER_MULTIPLY); /* see-through: mixed with what is already drawn */
+    if ((m & 7) == 0) { rdpq_mode_combiner(RDPQ_COMBINER_SHADE); return; }
     rdpq_mode_combiner((m & 3) == 2 ? RDPQ_COMBINER_TEX_SHADE : RDPQ_COMBINER_TEX_FLAT);
     rdpq_mode_alphacompare(1); /* see-through texels are not drawn */
     rdpq_mode_tlut((m & 4) ? TLUT_NONE : TLUT_RGBA16);
@@ -160,6 +161,34 @@ static void use(const Tile *t)
     rdpq_tex_upload(TILE0, &s, NULL);
 }
 
+/* See-through primitives. The original chip has four ways of mixing a primitive with the
+ * picture behind it; this console's blender has one that works: front * a + back * (1 - a).
+ *   half of each           -> a = 1/2: exact
+ *   back + front           -> a = 1/2: too dark (adding for real wraps around when it overflows)
+ *   back - front           -> black at a = 1/2: a shadow, whatever the front's colour
+ *   back + front / 4       -> a = 1/4: the back comes out darker than it should
+ * In a texture the original mixes only the texels that carry a mark; here all of them are.
+ * ponytail: approximations, never compared with the exact picture; two-pass drawing if they show. */
+static int bl; /* 8 while the primitive being drawn is see-through (a bit of set_mode's number) */
+static float see(uint32_t *c)
+{
+    int how = (int)(texpage >> 5) & 3;
+    if (!bl) return 1.0f;
+    if (how == 2) *c = 0;
+    return how == 3 ? 0.25f : 0.5f;
+}
+static void flat_quad(float p[4][9])
+{
+    set_mode(bl);
+    rdpq_triangle(&TRIFMT_SHADE, p[0], p[1], p[2]);
+    rdpq_triangle(&TRIFMT_SHADE, p[1], p[2], p[3]);
+}
+static void corner(float *q, float x, float y, uint32_t c)
+{
+    float a = see(&c);
+    q[0] = x; q[1] = y; q[5] = a;
+    q[2] = (float)(c & 255) / 255.0f; q[3] = (float)((c >> 8) & 255) / 255.0f; q[4] = (float)((c >> 16) & 255) / 255.0f;
+}
 static void box(int x, int y, int w, int h, uint32_t c)
 {
     if (x < 0) { w += x; x = 0; }
@@ -180,7 +209,7 @@ static uint32_t lit(uint32_t c, int op)
     return r | g << 8 | b << 16;
 }
 
-static void command(const uint32_t *f, int off_x, int off_y, int clip_x, int clip_y);
+static void command(const uint32_t *f, int n, int off_x, int off_y, int clip_x, int clip_y);
 
 /* One textured triangle. Each corner: x, y, red, green, blue, alpha, then its place in the
  * texture page (in texels) and a 1. A triangle whose patch of texture is too big for a tile
@@ -233,7 +262,7 @@ static void tex_triangle(uint32_t page, uint32_t clut, const float *a, const flo
         p[k][6] = (q[k][6] - (float)cu) / (float)(1 << shrink);
         p[k][7] = (q[k][7] - (float)cv) / (float)(1 << shrink);
     }
-    set_mode(t->depth == 2 ? 6 : 2);
+    set_mode((t->depth == 2 ? 6 : 2) | bl);
     use(t);
     rdpq_triangle(&TRIFMT_SHADE_TEX, p[0], p[1], p[2]);
 }
@@ -241,15 +270,16 @@ static void tex_triangle(uint32_t page, uint32_t clut, const float *a, const flo
 void draw_command(const uint32_t *f, int n, int off_x, int off_y, int clip_x, int clip_y)
 {
     uint32_t t = C0_COUNT();
-    (void)n;
-    command(f, off_x, off_y, clip_x, clip_y);
+    command(f, n, off_x, off_y, clip_x, clip_y);
     draw_stat[0] += C0_COUNT() - t;
     draw_stat[1]++;
 }
 
-static void command(const uint32_t *f, int off_x, int off_y, int clip_x, int clip_y)
+static void command(const uint32_t *f, int n, int off_x, int off_y, int clip_x, int clip_y)
 {
     int op = (int)(f[0] >> 24), textured = op & 4;
+
+    bl = (op >= 0x20 && op < 0x80 && (op & 2)) ? 8 : 0;
 
     if (op == 0xE1) texpage = f[0] & 0x1FF;
     else if (op == 0x02) { /* fill: its coordinates are places in video memory, not on the screen */
@@ -263,9 +293,7 @@ static void command(const uint32_t *f, int off_x, int off_y, int clip_x, int cli
             uint32_t c;
             if (k == 0 || (op & 0x10)) color = f[i++];
             c = lit(color, op);
-            p[k][0] = (float)(sx11(f[i]) + off_x - clip_x);
-            p[k][1] = (float)(sx11(f[i] >> 16) + off_y - clip_y);
-            p[k][2] = (float)(c & 255) / 255.0f; p[k][3] = (float)((c >> 8) & 255) / 255.0f; p[k][4] = (float)((c >> 16) & 255) / 255.0f; p[k][5] = 1.0f;
+            corner(p[k], (float)(sx11(f[i]) + off_x - clip_x), (float)(sx11(f[i] >> 16) + off_y - clip_y), c);
             i++;
             if (textured) {
                 u[k] = (int)(f[i] & 255); v[k] = (int)((f[i] >> 8) & 255);
@@ -279,7 +307,7 @@ static void command(const uint32_t *f, int off_x, int off_y, int clip_x, int cli
             }
         }
         if (!textured) {
-            set_mode(0);
+            set_mode(bl);
             rdpq_triangle(&TRIFMT_SHADE, p[0], p[1], p[2]);
             if (corners == 4) rdpq_triangle(&TRIFMT_SHADE, p[1], p[2], p[3]);
             return;
@@ -295,7 +323,7 @@ static void command(const uint32_t *f, int off_x, int off_y, int clip_x, int cli
                     p[k][7] = (float)(v[k] - cv) / (float)(1 << shrink);
                     p[k][8] = 1.0f;
                 }
-                set_mode(t->depth == 2 ? 6 : 2);
+                set_mode((t->depth == 2 ? 6 : 2) | bl);
                 use(t);
                 rdpq_triangle(&TRIFMT_SHADE_TEX, p[0], p[1], p[2]);
                 if (corners == 4) rdpq_triangle(&TRIFMT_SHADE_TEX, p[1], p[2], p[3]);
@@ -309,17 +337,36 @@ static void command(const uint32_t *f, int off_x, int off_y, int clip_x, int cli
         static const int sizes[4] = { 0, 1, 8, 16 };
         int i = textured ? 3 : 2, w = sizes[(op >> 3) & 3], h = w, x = sx11(f[1]) + off_x - clip_x, y = sx11(f[1] >> 16) + off_y - clip_y;
         uint32_t c = lit(f[0], op);
+        float a = see(&c);
         if (!w) { w = (int)(f[i] & 0x3FF); h = (int)((f[i] >> 16) & 0x1FF); }
+        if (!textured && bl) {
+            float p[4][9];
+            for (i = 0; i < 4; i++) corner(p[i], (float)(x + (i & 1) * w), (float)(y + (i >> 1) * h), c);
+            flat_quad(p);
+            return;
+        }
         if (!textured) { box(x, y, w, h, c); return; }
         if (w <= 0 || h <= 0) return;
         {
             int tu = (int)(f[2] & 255), tv = (int)((f[2] >> 8) & 255), cu = 0, cv = 0, shrink = 0;
             const Tile *t = tile_for(texpage, f[2] >> 16, tu, tv, tu + w - 1 > 255 ? 255 : tu + w - 1, tv + h - 1 > 255 ? 255 : tv + h - 1, &cu, &cv, &shrink);
             float k = 1.0f / (float)(1 << shrink);
-            set_mode(t->depth == 2 ? 7 : 3);
+            set_mode((t->depth == 2 ? 7 : 3) | bl);
             use(t);
-            rdpq_set_prim_color(RGBA32(c & 255, (c >> 8) & 255, (c >> 16) & 255, 255));
+            rdpq_set_prim_color(RGBA32(c & 255, (c >> 8) & 255, (c >> 16) & 255, (int)(a * 255.0f)));
             rdpq_texture_rectangle_scaled(TILE0, x, y, x + w, y + h, (float)(tu - cu) * k, (float)(tv - cv) * k, (float)(tu + w - cu) * k, (float)(tv + h - cv) * k);
+        }
+    } else if (op >= 0x40 && op < 0x60) { /* lines, perhaps a chain of them: each a strip one pixel thick */
+        int step = (op & 0x10) ? 2 : 1, i;
+        for (i = 1; i + step < n && (f[i + step] & 0xF000F000) != 0x50005000; i += step) {
+            uint32_t c0 = (op & 0x10) && i > 1 ? f[i - 1] : f[0], c1 = (op & 0x10) ? f[i + 1] : f[0];
+            float x0 = (float)(sx11(f[i]) + off_x - clip_x), y0 = (float)(sx11(f[i] >> 16) + off_y - clip_y);
+            float x1 = (float)(sx11(f[i + step]) + off_x - clip_x), y1 = (float)(sx11(f[i + step] >> 16) + off_y - clip_y);
+            int flat = (x1 > x0 ? x1 - x0 : x0 - x1) >= (y1 > y0 ? y1 - y0 : y0 - y1); /* nearer to lying down than to standing */
+            float p[4][9];
+            corner(p[0], x0, y0, c0); corner(p[1], x0 + (float)!flat, y0 + (float)flat, c0);
+            corner(p[2], x1, y1, c1); corner(p[3], x1 + (float)!flat, y1 + (float)flat, c1);
+            flat_quad(p);
         }
     }
 }
