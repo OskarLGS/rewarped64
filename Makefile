@@ -3,7 +3,7 @@
 CC = gcc
 CFLAGS = -O2 -std=c99 -Wall -Wextra
 
-RUNTIME = runtime/interp.c runtime/bios.c runtime/hw.c runtime/cdrom.c runtime/gte.c runtime/gpu.c runtime/pad.c runtime/log.c
+RUNTIME = runtime/interp.c runtime/bios.c runtime/hw.c runtime/cdrom.c runtime/gte.c runtime/gpu.c runtime/pad.c runtime/spu.c runtime/log.c
 
 all: build/pc/trace.exe build/pc/rewarped.exe
 

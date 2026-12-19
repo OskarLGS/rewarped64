@@ -1,6 +1,6 @@
 # 3. Running it
 
-This chapter describes the runtime in `runtime/`: the part that stands in for the PSX so the original program can run somewhere else. At this stage the whole program runs in an interpreter, draws into our own video memory and shows it in a window on PC. There is no sound yet. The point is to learn what the game asks of the machine, and to answer it.
+This chapter describes the runtime in `runtime/`: the part that stands in for the PSX so the original program can run somewhere else. At this stage the whole program runs in an interpreter, draws into our own video memory and shows it in a window on PC. There is no sound yet, though the sound chip keeps time. The point is to learn what the game asks of the machine, and to answer it.
 
 ## The design: recompiled code plus an interpreter
 
@@ -52,6 +52,12 @@ The replacement does the same three steps:
 
 Controllers and memory cards share a serial line. The program selects a slot and exchanges bytes one at a time; after each byte the device pulses an "acknowledge" line that the program sees as an interrupt. `pad.c` answers as a standard digital controller with nothing pressed, and as empty memory card slots. With no buttons ever pressed, the game falls back to its self-playing demo.
 
+## The sound chip, without the sound (`spu.c`)
+
+The chip has its own 512 KB of memory, where the program uploads compressed samples, and 24 voices. A voice is given the address of a sample and a playback speed, and switched on. Samples are stored in 16-byte blocks of 28 samples each, and one byte of every block carries flags: "last block", "loop instead of stopping", "the loop starts here".
+
+There is no audio yet, but the chip cannot simply be ignored, because the program watches it. This game checks every voice once per frame and, in story scenes, waits for the speech to end before going on. So `spu.c` keeps the uploaded samples and walks each playing voice through its blocks at the right speed, 44,100 samples per second, until an end block stops it. Nothing is decoded or mixed. Real sound will grow from this.
+
 ## The 3D coprocessor (`gte.c`)
 
 The PSX has no floating point. 3D maths is done by a coprocessor that works in fixed point: a number such as `0x1000` means 1.0. It holds a rotation matrix, a translation vector, a few more matrices for lighting, and a set of commands that operate on them.
@@ -98,6 +104,10 @@ Keys: arrows for the d-pad, `Z` cross, `X` circle, `A` square, `S` triangle, `Q`
 
 Measured on the development PC with the frame limiter off: about 240 video frames per second, four times what the console needs, with everything interpreted and every pixel drawn in software. Speed is not a problem on PC. It will be the whole problem on the N64.
 
+## Replaying a session
+
+Nothing in the runtime depends on real time: the clock is the instruction count. So a played session can be repeated exactly. The window writes the controller state of every frame to `build/pc/input.rec`, and the trace takes such a file as its fourth argument. A bug seen while playing can then be reproduced, as many times as needed, with all the counters of the trace. This is how the frozen opening scene was found.
+
 ## What the boot trace shows
 
 `main_trace.c` loads the executable, runs a given number of instructions and prints what happened:
@@ -137,6 +147,9 @@ Each one stopped everything and each one was a line or two.
 
 6. **The acknowledge that came too early.** The controller answered every byte and the game still ignored the keyboard. Its driver sends a byte, *then* clears the acknowledge flag, then waits for the acknowledge. On the console the acknowledge takes a moment, so that order is fine; ours was instant and got wiped before anyone looked. The driver gave up after two bytes on every frame. The acknowledge now arrives a few hundred instructions late.
 7. **Too little time per frame.** A "frame" was 150,000 instructions, far less work than the console's CPU does in a frame, so busy scenes did not finish in time and the game dropped frames. The figure cannot simply be huge either: the library's wait-for-frame loop counts turns and gives up after a fixed number. It is now 380,000, just under that limit.
+
+8. **The speech that never ended.** The opening scene froze on its first shot, still drawing 30 frames per second. The game was waiting for a voice of the sound chip to finish the character's line, and our placeholder chip never started it. A chip with no sound still has to keep time.
+9. **A measuring tool that lied.** The trace's sampler ran the interpreter one instruction at a time, and the interpreter advanced the hardware clock by 256 instructions at the start of every call. Sampled time flew 256 times too fast and the profile showed an interrupt storm that did not exist. The countdown to the next clock step now survives between calls.
 
 The lesson in all of them: the program depends on behaviour that is written down nowhere in the program itself. A trace that prints what was asked and what was answered is how you find it.
 

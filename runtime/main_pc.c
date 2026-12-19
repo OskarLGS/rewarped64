@@ -27,6 +27,8 @@ int main(int argc, char *argv[])
     unsigned long limit, shown = 0, flips_then = 0;
     Uint32 started, second;
     int running = 1;
+    FILE *rec;
+    double due;
 
     if (argc < 3) {
         printf("usage: rewarped <PS-X EXE> <disc image .bin> [frames to run]\n");
@@ -46,6 +48,8 @@ int main(int argc, char *argv[])
     texture = SDL_CreateTexture(renderer, SDL_PIXELFORMAT_ABGR1555, SDL_TEXTUREACCESS_STREAMING, GPU_VRAM_W, GPU_VRAM_H);
     if (!texture) fatal("SDL: %s", SDL_GetError());
     started = second = SDL_GetTicks();
+    due = started;
+    rec = limit ? 0 : fopen("build/pc/input.rec", "wb"); /* replayed by trace.exe to reproduce a session */
 
     while (running && interp_pc != RETURN_TO_HOST && (!limit || shown < limit)) {
         unsigned long frame = hw_frames;
@@ -53,7 +57,7 @@ int main(int argc, char *argv[])
         SDL_Event e;
         SDL_Rect src;
         uint16_t buttons = 0xFFFF;
-        Uint32 now, due;
+        Uint32 now;
         size_t i;
 
         while (SDL_PollEvent(&e))
@@ -61,6 +65,7 @@ int main(int argc, char *argv[])
         for (i = 0; i < sizeof keys / sizeof keys[0]; i++)
             if (held[keys[i].key]) buttons &= (uint16_t)~(1u << keys[i].bit);
         pad_buttons = buttons;
+        if (rec) { fputc(buttons & 0xFF, rec); fputc(buttons >> 8, rec); fflush(rec); }
 
         while (hw_frames == frame && interp_pc != RETURN_TO_HOST) /* one video frame of the console */
             interp_run(interp_pc, 20000);
@@ -80,8 +85,9 @@ int main(int argc, char *argv[])
             flips_then = gpu_flips;
             second = now;
         }
-        due = started + (Uint32)(shown * 1000 / 60); /* the console shows 60 frames per second */
-        if (!limit && due > now) SDL_Delay(due - now);
+        due += 1000.0 / 60; /* the console shows 60 frames per second */
+        if (due < now) due = now; /* running late: do not rush afterwards to make up for it */
+        else if (!limit) SDL_Delay((Uint32)(due - now));
     }
 
     if (limit) {

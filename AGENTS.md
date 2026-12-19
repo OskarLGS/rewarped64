@@ -38,7 +38,7 @@ python -I tools/dis.py extracted/usa/SCUS_942.44 800489F8 40                   #
 
 ## Layout
 - `tools/` — analysis and extraction scripts for the disc images.
-- `runtime/` — C code that runs the game: `interp.c` (MIPS I interpreter and guest memory), `bios.c` (BIOS replacement: calls, interrupt delivery on a kernel stack, events, handler chains), `hw.c` (interrupt controller, DMA, timers, sound placeholder, register access profile), `cdrom.c` (CD drive fed from the disc image), `pad.c` (controller port with one digital pad), `gte.c` (3D coprocessor) with `test_gte.c` (`make test`), `gpu.c` (software graphics chip), `log.c` (messages and the EXE loader), `main_pc.c` (the game in an SDL2 window, keyboard as controller), `main_trace.c` (boot trace program).
+- `runtime/` — C code that runs the game: `interp.c` (MIPS I interpreter and guest memory), `bios.c` (BIOS replacement: calls, interrupt delivery on a kernel stack, events, handler chains), `hw.c` (interrupt controller, DMA, timers, sound placeholder, register access profile), `cdrom.c` (CD drive fed from the disc image), `pad.c` (controller port with one digital pad), `spu.c` (sound chip: sample memory and voice timing, no audio), `gte.c` (3D coprocessor) with `test_gte.c` (`make test`), `gpu.c` (software graphics chip), `log.c` (messages and the EXE loader), `main_pc.c` (the game in an SDL2 window, keyboard as controller), `main_trace.c` (boot trace program).
 - `docs/` — the educational chapters (`01-the-disc.md`, `02-the-executable.md`, `03-running-it.md`) and `decisions.md`.
 - Planned split, as folders of this repo: the recompiler (`tools/`, platform independent), the shared runtime (`runtime/`) and one hardware layer per platform (PC, N64). Separate repos only if the recompiler becomes useful for other games.
 - `extracted/` — files taken from the discs (ignored by git).
@@ -64,10 +64,12 @@ python -I tools/dis.py extracted/usa/SCUS_942.44 800489F8 40                   #
 - USA, 600 million instructions, no fatal errors: boots, loads the start-up level, uploads textures (15 loads) and sound (20 uploads, discarded), then renders the self-playing demo: about 1.65 million polygons and 387,000 rectangles. Both display buffers (512x240 at x=0 and x=512) show a complete textured scene.
 - The black screen was timer 2: the game attaches a function to the kernel's timer-2 event and uses it as its clock. Fixed with a scaled timer in `hw.c` and event delivery in `exception_enter`.
 - Checked by eye on one dumped frame only. No automatic check of the picture exists.
-- Not implemented: memory card `B0(4A)`, `B0(4B)`; sound (uploads and voices); load delay in the interpreter (8 suspicious spots in the hand-written code, see `analyze.py`).
+- Not implemented: memory card `B0(4A)`, `B0(4B)`; audible sound; load delay in the interpreter (8 suspicious spots in the hand-written code, see `analyze.py`).
 - Speed, measured with `rewarped.exe ... 3000`: 3000 video frames in 12.4 s, about 243 per second unthrottled (60 needed). The game swapped buffers 1204 times in those frames. Keyboard input has not been tried by a person.
 - A frame is 380,000 instructions (`FRAME` in `hw.c`): fewer makes the game drop frames, more than about 426,000 makes the library print "VSync: timeout". The speed figure above was measured with 150,000.
 - The pad acknowledge is delayed 300 instructions (`pad.c`); an instant one is cleared by the game's driver before it looks. In a 1,000 million instruction trace the pad is read completely 2,725 times in 2,756 frames.
+- Sound chip (`spu.c`): no audio, but voices advance through their samples and end; the game waits on them (the opening scene froze without it).
+- Reproducing a bug: the window records the pad of every frame in `build/pc/input.rec`; `trace.exe <exe> <image> <millions> <recording>` replays it exactly. `build/mash.rec`-style scripted recordings work too (2 bytes per frame, little-endian, bit clear = pressed).
 - The European version has not been run yet.
 - `build/pc/vram.png` and `build/pc/frame.png` show the game's artwork: never commit or publish them.
 - Run the trace with `timeout`: a kernel-side bug can make it run forever.

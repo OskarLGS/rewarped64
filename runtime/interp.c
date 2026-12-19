@@ -37,6 +37,7 @@ void mem_w32(uint32_t a, uint32_t v) { uint8_t *p = mem_ptr(a); if (!p) hw_write
 
 uint64_t interp_run(uint32_t pc, uint64_t budget)
 {
+    static int until_tick;
     uint32_t *r = cpu.r, npc = pc + 4;
     uint64_t n;
 
@@ -51,8 +52,10 @@ uint64_t interp_run(uint32_t pc, uint64_t budget)
             npc = pc + 4;
             continue;
         }
-        if ((n & 255) == 0)
+        if (--until_tick <= 0) { /* counted across calls, or short runs would make time fly */
+            until_tick = 256;
             hw_tick(256);
+        }
         if (hw_irq && npc == pc + 4 && (cpu.cop0[12] & 0x401) == 0x401) {
             pc = exception_enter(pc);
             npc = pc + 4;
