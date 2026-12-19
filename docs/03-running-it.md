@@ -1,6 +1,6 @@
 # 3. Running it
 
-This chapter describes the runtime in `runtime/`: the part that stands in for the PSX so the original program can run somewhere else. At this stage the whole program runs in an interpreter, draws into our own video memory and shows it in a window on PC. There is no sound yet, though the sound chip keeps time. The point is to learn what the game asks of the machine, and to answer it.
+This chapter describes the runtime in `runtime/`: the part that stands in for the PSX so the original program can run somewhere else. At this stage the whole program runs in an interpreter, draws into our own video memory and shows it in a window on PC. Sound comes out of our own sound chip. The point is to learn what the game asks of the machine, and to answer it.
 
 ## The design: recompiled code plus an interpreter
 
@@ -52,11 +52,19 @@ The replacement does the same three steps:
 
 Controllers and memory cards share a serial line. The program selects a slot and exchanges bytes one at a time; after each byte the device pulses an "acknowledge" line that the program sees as an interrupt. `pad.c` answers as a standard digital controller with nothing pressed, and as empty memory card slots. With no buttons ever pressed, the game falls back to its self-playing demo.
 
-## The sound chip, without the sound (`spu.c`)
+## The sound chip (`spu.c`)
 
-The chip has its own 512 KB of memory, where the program uploads compressed samples, and 24 voices. A voice is given the address of a sample and a playback speed, and switched on. Samples are stored in 16-byte blocks of 28 samples each, and one byte of every block carries flags: "last block", "loop instead of stopping", "the loop starts here".
+The chip has its own 512 KB of memory, where the program uploads compressed samples, and 24 voices. A voice is given the address of a sample, a playback speed and a volume for each ear, and switched on. 44,100 times a second the chip takes the next sample of every voice, scales it, and adds everything into one left and one right value.
 
-There is no audio yet, but the chip cannot simply be ignored, because the program watches it. This game checks every voice once per frame and, in story scenes, waits for the speech to end before going on. So `spu.c` keeps the uploaded samples and walks each playing voice through its blocks at the right speed, 44,100 samples per second, until an end block stops it. Nothing is decoded or mixed. Real sound will grow from this.
+- **The samples** are stored in 16-byte blocks of 28 samples, 4 bits each. Four bits are enough because a sample is stored as a small correction to a prediction made from the two samples before it. The first byte of the block says how much to scale the corrections and which of five prediction formulas to use; the second carries flags: "last block", "loop instead of stopping", "the loop starts here".
+- **The envelope** shapes loudness over time, like a key on a piano: a quick rise (attack), a fall to a held level (decay, sustain), and a fade once the voice is switched off (release). Rates are stored as a shift and a step, and the slow ones only move every so many samples.
+- **Speed** is a fixed-point step: 0x1000 plays the sample as recorded, 0x2000 an octave higher.
+
+The chip cannot be ignored even by a build with no audio, because the program watches it: this game reads every voice's envelope once per frame and, in story scenes, waits for the speech to end. A first version of this file had no sound at all and only walked each voice through its blocks to keep time. That was enough to unfreeze the opening scene.
+
+The window hands each frame's samples to the sound card through SDL. The sound card's clock and our instruction-counting clock are not the same clock, so a small cushion of queued sound absorbs the difference.
+
+Left out for now: reverb, the noise generator, pitch modulation and volume sweeps, and the chip's smoother way of joining samples (we draw straight lines between them). The music is sequenced, played by the game's own driver through these voices, so nothing else is needed for it.
 
 ## The 3D coprocessor (`gte.c`)
 
@@ -123,7 +131,7 @@ The trace also prints, for a stretch of the run after the budget ends, which cod
 
 Where the USA version gets today, in 600 million instructions: it initialises the libraries, reads its start-up level from the disc image, uploads textures and sound data, and then **draws**. With nobody pressing a button it starts its demo, and the dump of video memory shows a complete, correctly textured 3D scene in both display buffers: about 1.6 million polygons and 390,000 rectangles in the run.
 
-What this is not, yet: there is no sound; game time is still counted in instructions and only paced to real time once per frame; and everything runs in the interpreter. Pictures of the game are the game's own artwork, so none are included in this repository.
+What this is not, yet: game time is still counted in instructions and only paced to real time once per frame; and everything runs in the interpreter. Pictures of the game are the game's own artwork, so none are included in this repository.
 
 ## The black screen, and how it was found
 

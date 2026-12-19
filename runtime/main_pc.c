@@ -45,6 +45,7 @@ int main(int argc, char *argv[])
     unsigned long limit, shown = 0, flips_then = 0;
     Uint32 started, second;
     int running = 1;
+    SDL_AudioDeviceID audio = 0;
     FILE *rec;
     double due;
 
@@ -55,9 +56,17 @@ int main(int argc, char *argv[])
     limit = argc > 3 ? strtoul(argv[3], 0, 10) : 0;
     cd_open(argv[2]);
     kernel_init();
+    spu_init();
     interp_pc = load_exe(argv[1]);
 
-    if (SDL_Init(SDL_INIT_VIDEO) != 0) fatal("SDL: %s", SDL_GetError());
+    if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_AUDIO) != 0) fatal("SDL: %s", SDL_GetError());
+    if (!limit) {
+        SDL_AudioSpec want;
+        SDL_zero(want);
+        want.freq = 44100; want.format = AUDIO_S16SYS; want.channels = 2; want.samples = 1024;
+        audio = SDL_OpenAudioDevice(0, 0, &want, 0, 0); /* no sound card is not an error: play silently */
+        if (audio) SDL_PauseAudioDevice(audio, 0);
+    }
     window = SDL_CreateWindow("Rewarped 64", SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, 960, 720, SDL_WINDOW_RESIZABLE);
     renderer = SDL_CreateRenderer(window, -1, SDL_RENDERER_ACCELERATED);
     if (!window || !renderer) fatal("SDL: %s", SDL_GetError());
@@ -97,6 +106,15 @@ int main(int argc, char *argv[])
             due += 1000.0 / 60;
         } while (!limit && ran < 4 && due <= SDL_GetTicks() && interp_pc != RETURN_TO_HOST);
         if (rec) fflush(rec);
+        /* Hand the sound of these frames to the sound card. Its clock and ours drift apart, so keep
+         * a small cushion: refill with a little silence when it runs dry, skip when it piles up. */
+        if (audio) {
+            static const int16_t silence[2 * 2205];
+            Uint32 queued = SDL_GetQueuedAudioSize(audio);
+            if (queued == 0) SDL_QueueAudio(audio, silence, sizeof silence);
+            if (queued < 44100 * 4 / 5) SDL_QueueAudio(audio, spu_out, (Uint32)spu_out_n * 2);
+        }
+        spu_out_n = 0;
         if (due < SDL_GetTicks()) due = SDL_GetTicks(); /* too far behind: slow down rather than rush later */
 
         gpu_display(&src.x, &src.y, &src.w, &src.h);

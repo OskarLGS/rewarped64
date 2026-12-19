@@ -64,6 +64,9 @@ void spu_write(uint32_t off, uint32_t v);
 void spu_dma(uint32_t addr, uint32_t bytes, int to_chip);
 void spu_tick(int samples);
 void spu_report(void);
+void spu_init(void);
+extern int16_t spu_out[];   /* sound produced since the platform last took it: left, right, left... */
+extern int spu_out_n;       /* how many values; the platform sets it back to 0 */
 void pad_report(void);
 extern uint16_t pad_buttons; /* bit clear = pressed */
 

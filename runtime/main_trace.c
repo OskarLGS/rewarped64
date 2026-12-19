@@ -13,7 +13,7 @@
 int main(int argc, char **argv)
 {
     uint64_t budget, n = 0;
-    FILE *rec = 0;
+    FILE *rec = 0, *wav = getenv("R64_WAV") ? fopen(getenv("R64_WAV"), "wb") : 0; /* raw 44100 Hz stereo, 16 bits */
     uint32_t pc;
 
     if (argc < 3) {
@@ -22,6 +22,7 @@ int main(int argc, char **argv)
     }
     cd_open(argv[2]);
     kernel_init();
+    spu_init();
     pc = load_exe(argv[1]);
     budget = (argc > 3 ? strtoull(argv[3], 0, 10) : 50) * 1000000;
 
@@ -38,6 +39,8 @@ int main(int argc, char **argv)
         }
         interp_stop = 0;
         while (hw_frames == frame && interp_pc != RETURN_TO_HOST) n += interp_run(interp_pc, ~0ull); /* always whole frames */
+        if (wav) fwrite(spu_out, 2, (size_t)spu_out_n, wav);
+        spu_out_n = 0;
         if (hw_frames % 600 == 0) printf("frame %lu: the game has swapped buffers %lu times\n", hw_frames, gpu_flips);
     }
     printf("\nran %llu instructions; stopped at %08X (ra %08X, sp %08X)\n",

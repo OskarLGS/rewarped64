@@ -14,8 +14,8 @@ Common rules and knowledge: `~/cerebro/AGENTS.md` (do not repeat here what is al
 <!-- Field names stay in Spanish: ~/cerebro/herramientas/estado.py parses them. -->
 - **Familia:** personal
 - **Publicado:** not released
-- **En curso:** PC: playable without sound, running as translated C (1,207 functions) with the interpreter as fallback and reference, since 19-12-2026
-- **Siguiente:** the author plays the translated build (new recordings); audible sound; then the N64 layer (libdragon, ares)
+- **En curso:** PC: playable with sound, running as translated C (1,207 functions) with the interpreter as fallback and reference, since 19-12-2026
+- **Siguiente:** the author judges the sound by ear and plays the translated build; then the N64 layer (libdragon, ares)
 
 ## Goals
 - **Main:** the recompiled game running on PC, then on N64 (ares, then real hardware with Expansion Pak).
@@ -39,7 +39,7 @@ python -I tools/dis.py extracted/usa/SCUS_942.44 800489F8 40                   #
 
 ## Layout
 - `tools/` — analysis and extraction scripts for the disc images, and `recomp.py`, the MIPS-to-C translator (uses `analyze.py`; writes `build/usa/recomp.c`).
-- `runtime/` — C code that runs the game: `interp.c` (MIPS I interpreter and guest memory), `bios.c` (BIOS replacement: calls, interrupt delivery on a kernel stack, events, handler chains), `hw.c` (interrupt controller, DMA, timers, sound placeholder, register access profile), `cdrom.c` (CD drive fed from the disc image), `pad.c` (controller port with one digital pad), `spu.c` (sound chip: sample memory and voice timing, no audio), `gte.c` (3D coprocessor) with `test_gte.c` (`make test`), `gpu.c` (software graphics chip), `log.c` (messages and the EXE loader), `main_pc.c` (the game in an SDL2 window, keyboard as controller), `main_trace.c` (boot trace program).
+- `runtime/` — C code that runs the game: `interp.c` (MIPS I interpreter and guest memory), `bios.c` (BIOS replacement: calls, interrupt delivery on a kernel stack, events, handler chains), `hw.c` (interrupt controller, DMA, timers, sound placeholder, register access profile), `cdrom.c` (CD drive fed from the disc image), `pad.c` (controller port with one digital pad), `spu.c` (sound chip: sample decoding, envelopes, mixing; no reverb), `gte.c` (3D coprocessor) with `test_gte.c` (`make test`), `gpu.c` (software graphics chip), `log.c` (messages and the EXE loader), `main_pc.c` (the game in an SDL2 window, keyboard as controller), `main_trace.c` (boot trace program).
 - `docs/` — the educational chapters (`01-the-disc.md`, `02-the-executable.md`, `03-running-it.md`, `04-translating-to-c.md`) and `decisions.md`.
 - Planned split, as folders of this repo: the recompiler (`tools/`, platform independent), the shared runtime (`runtime/`) and one hardware layer per platform (PC, N64). Separate repos only if the recompiler becomes useful for other games.
 - `extracted/` — files taken from the discs (ignored by git).
@@ -65,11 +65,11 @@ python -I tools/dis.py extracted/usa/SCUS_942.44 800489F8 40                   #
 - USA, 600 million instructions, no fatal errors: boots, loads the start-up level, uploads textures (15 loads) and sound (20 uploads, discarded), then renders the self-playing demo: about 1.65 million polygons and 387,000 rectangles. Both display buffers (512x240 at x=0 and x=512) show a complete textured scene.
 - The black screen was timer 2: the game attaches a function to the kernel's timer-2 event and uses it as its clock. Fixed with a scaled timer in `hw.c` and event delivery in `exception_enter`.
 - Checked by eye on one dumped frame only. No automatic check of the picture exists.
-- Not implemented: memory card `B0(4A)`, `B0(4B)`; audible sound; load delay in the interpreter (8 suspicious spots in the hand-written code, see `analyze.py`).
+- Not implemented: memory card `B0(4A)`, `B0(4B)`; load delay in the interpreter (8 suspicious spots in the hand-written code, see `analyze.py`).
 - Speed, measured with `rewarped.exe ... 3000`: 3000 video frames in 12.4 s, about 243 per second unthrottled (60 needed). The game swapped buffers 1204 times in those frames. Keyboard input works (tried by the author).
 - A frame is 380,000 instructions (`FRAME` in `hw.c`): fewer makes the game drop frames, more than about 426,000 makes the library print "VSync: timeout". The speed figure above was measured with 150,000.
 - The pad acknowledge is delayed 300 instructions (`pad.c`); an instant one is cleared by the game's driver before it looks. In a 1,000 million instruction trace the pad is read completely 2,725 times in 2,756 frames.
-- Sound chip (`spu.c`): no audio, but voices advance through their samples and end; the game waits on them (the opening scene froze without it).
+- Sound chip (`spu.c`): real audio since 19-12-2026 (decoding, envelopes, 24-voice stereo mix, SDL queue); no reverb, noise, pitch modulation or sweeps. Not judged by ear by anyone yet: only checked that the output is non-silent, rarely clips, and is identical in both engines. `R64_WAV=<file>` makes the trace write the raw sound (44100 Hz, stereo, 16-bit; the game's music: never commit). The game waits on voice envelopes (the opening scene froze without them).
 - Reproducing a bug: the window records the pad of every frame in `build/pc/input.rec`; `trace.exe <exe> <image> <millions> <recording>` replays it exactly. `build/mash.rec`-style scripted recordings work too (2 bytes per frame, little-endian, bit clear = pressed).
 - `build/level1.rec` is the author's recorded session through the first level (kept locally, not in git): the reference replay for checking the translator.
 - The window runs console frames by the clock and shows one picture per loop: with the window in the background, showing a picture takes 30 ms (system limit), and the game still advances 60.1 frames per second (measured). `build/level3.rec` is a second recorded session.
