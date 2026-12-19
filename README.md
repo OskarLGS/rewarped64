@@ -27,6 +27,10 @@ Still missing: sound, memory cards, and the two things the project is really abo
 
 No pictures of the game are included here: they are the game's artwork.
 
+## Two flavours
+
+The plan is one code base with two ways of running it. **Vanilla** behaves like the original, wobbly polygons and warped textures included, and is the reference for every check. **Enhanced** takes liberties: perspective-correct textures, other resolutions, steadier geometry, faster shortcuts. Only vanilla exists today.
+
 ## Usage
 
 Requires Python 3 for the tools, and GCC, Make and SDL2 for the runtime (on Windows: MSYS2, UCRT64 shell). Put the disc image in the repository root (git ignores it).

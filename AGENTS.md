@@ -20,6 +20,7 @@ Common rules and knowledge: `~/cerebro/AGENTS.md` (do not repeat here what is al
 ## Goals
 - **Main:** the recompiled game running on PC, then on N64 (ares, then real hardware with Expansion Pak).
 - **Optional:** the N64 ROM fits a 64 MB cartridge, the size of the largest games actually released for the console. Dropping the bundled demo of the other game, or shipping English only, is acceptable to get there.
+- **Two flavours, one code base:** "vanilla" reproduces the original as faithfully as possible and is the reference everything is checked against; "enhanced" takes liberties: perspective-correct textures, higher or different resolutions, sub-pixel vertex precision, performance shortcuts. The recompiled game code is the same in both; the differences live in the hardware layer (graphics, coprocessor) behind switches. Vanilla comes first.
 - **N64 testing:** ares is the reference (strict, closest to the console); Project64 must also run the ROM. Real hardware comes last.
 - **Optional, last:** a web interface for the recompilation (drop your own disc image, get the result). Open question how much can run in the browser; decide when the pipeline exists.
 - **Optional, last:** port the bundled demo of the other game as an easter egg. It is a different engine, so it is a second recompilation.
