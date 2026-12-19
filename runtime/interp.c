@@ -35,16 +35,30 @@ void mem_w8(uint32_t a, uint32_t v) { uint8_t *p = mem_ptr(a); if (!p) hw_write(
 void mem_w16(uint32_t a, uint32_t v) { uint8_t *p = mem_ptr(a); uint16_t x = (uint16_t)v; if (!p) hw_write(a, v, 2); else if (!CACHE_ISOLATED) memcpy(p, &x, 2); }
 void mem_w32(uint32_t a, uint32_t v) { uint8_t *p = mem_ptr(a); if (!p) hw_write(a, v, 4); else if (!CACHE_ISOLATED) memcpy(p, &v, 4); }
 
+int interp_stop, interp_depth, interp_compiled = 1, interp_until_tick;
+uint64_t interp_count;
+
+/* Runs from pc until the program returns to the host, the host asks for control back
+ * (interp_stop, set at every vertical blank) or about `budget` instructions have run.
+ *
+ * Time is charged at fixed places so that interpreted and compiled code agree exactly:
+ * in code the translator knows, once per block, at the block's first instruction, for the
+ * whole block; elsewhere, once per instruction. Interrupts are taken, and runs are paused,
+ * only at those places. With interp_compiled set, a block start is also where the
+ * interpreter hands over to the compiled version of the function. */
 uint64_t interp_run(uint32_t pc, uint64_t budget)
 {
-    static int until_tick;
     uint32_t *r = cpu.r, npc = pc + 4;
-    uint64_t n;
+    uint64_t start = interp_count;
+    int branched = 0, in_slot; /* the instruction after a jump or branch, taken or not, is its delay slot */
 
-    /* Never stops between a branch and its delay slot, so a run can be resumed at interp_pc. */
-    for (n = 0; n < budget || npc != pc + 4; n++) {
+    interp_depth++;
+    for (;;) {
         uint32_t w, cur, rs, rt, rd, s, t, imm, simm, ea, sh, m;
+        unsigned code;
 
+        in_slot = branched;
+        branched = 0;
         if (pc == RETURN_TO_HOST)
             break;
         if (pc == 0xA0 || pc == 0xB0 || pc == 0xC0) { /* BIOS entry points */
@@ -52,13 +66,25 @@ uint64_t interp_run(uint32_t pc, uint64_t budget)
             npc = pc + 4;
             continue;
         }
-        if (--until_tick <= 0) { /* counted across calls, or short runs would make time fly */
-            until_tick = 256;
-            hw_tick(256);
-        }
-        if (hw_irq && npc == pc + 4 && (cpu.cop0[12] & 0x401) == 0x401) {
-            pc = exception_enter(pc);
-            npc = pc + 4;
+        code = recomp_code(pc);
+        if (in_slot) { /* never stop or interrupt here; in translated code the block has paid for it */
+            if (!code) { interp_count++; if (--interp_until_tick <= 0) { interp_until_tick += 256; hw_tick(256); } }
+        } else if (code != 255) {
+            unsigned n = code ? code : 1;
+            if ((interp_stop && interp_depth == 1) || interp_count - start >= budget)
+                break;
+            if (code && interp_compiled) {
+                pc = recomp_fns[recomp_index[(pc - recomp_base) >> 2]](pc);
+                npc = pc + 4;
+                continue;
+            }
+            interp_count += n;
+            if ((interp_until_tick -= (int)n) <= 0) { interp_until_tick += 256; hw_tick(256); }
+            if (hw_irq && (cpu.cop0[12] & 0x401) == 0x401) {
+                pc = exception_enter(pc);
+                npc = pc + 4;
+                continue;
+            }
         }
         if ((pc & 3) || !mem_ptr(pc))
             fatal("jump to %08X (ra %08X)", pc, r[RA]);
@@ -82,8 +108,8 @@ uint64_t interp_run(uint32_t pc, uint64_t budget)
             case 0x04: r[rd] = t << (s & 31); break;
             case 0x06: r[rd] = t >> (s & 31); break;
             case 0x07: r[rd] = (uint32_t)((int32_t)t >> (s & 31)); break;
-            case 0x08: npc = s; break;
-            case 0x09: r[rd] = cur + 8; npc = s; break;
+            case 0x08: npc = s; branched = 1; break;
+            case 0x09: r[rd] = cur + 8; npc = s; branched = 1; break;
             case 0x0C: sys_call(); break;
             case 0x0D: fatal("break at %08X", cur); break;
             case 0x10: r[rd] = cpu.hi; break;
@@ -113,15 +139,16 @@ uint64_t interp_run(uint32_t pc, uint64_t budget)
             }
             break;
         case 0x01: /* bltz, bgez, bltzal, bgezal */
+            branched = 1;
             if ((rt & 0x1E) == 0x10) r[RA] = cur + 8;
             if (((int32_t)s < 0) != (rt & 1)) npc = cur + 4 + (simm << 2);
             break;
         case 0x03: r[RA] = cur + 8; /* fall through */
-        case 0x02: npc = (cur & 0xF0000000) | ((w & 0x3FFFFFF) << 2); break;
-        case 0x04: if (s == t) npc = cur + 4 + (simm << 2); break;
-        case 0x05: if (s != t) npc = cur + 4 + (simm << 2); break;
-        case 0x06: if ((int32_t)s <= 0) npc = cur + 4 + (simm << 2); break;
-        case 0x07: if ((int32_t)s > 0) npc = cur + 4 + (simm << 2); break;
+        case 0x02: npc = (cur & 0xF0000000) | ((w & 0x3FFFFFF) << 2); branched = 1; break;
+        case 0x04: branched = 1; if (s == t) npc = cur + 4 + (simm << 2); break;
+        case 0x05: branched = 1; if (s != t) npc = cur + 4 + (simm << 2); break;
+        case 0x06: branched = 1; if ((int32_t)s <= 0) npc = cur + 4 + (simm << 2); break;
+        case 0x07: branched = 1; if ((int32_t)s > 0) npc = cur + 4 + (simm << 2); break;
         case 0x08: case 0x09: r[rt] = s + simm; break;
         case 0x0A: r[rt] = (int32_t)s < (int32_t)simm; break;
         case 0x0B: r[rt] = s < simm; break;
@@ -161,6 +188,7 @@ uint64_t interp_run(uint32_t pc, uint64_t budget)
         }
         r[0] = 0;
     }
+    interp_depth--;
     interp_pc = pc;
-    return n;
+    return interp_count - start;
 }

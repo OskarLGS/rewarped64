@@ -90,8 +90,9 @@ int main(int argc, char *argv[])
         do {
             unsigned long frame = hw_frames;
             if (rec) { fputc(buttons & 0xFF, rec); fputc(buttons >> 8, rec); }
+            interp_stop = 0;
             while (hw_frames == frame && interp_pc != RETURN_TO_HOST)
-                interp_run(interp_pc, 20000);
+                interp_run(interp_pc, ~0ull);
             shown++; ran++;
             due += 1000.0 / 60;
         } while (!limit && ran < 4 && due <= SDL_GetTicks() && interp_pc != RETURN_TO_HOST);

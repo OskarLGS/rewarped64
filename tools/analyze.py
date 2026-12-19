@@ -206,8 +206,9 @@ def explore_guessed(exe, seeds, owner, stats, limit):
     return found
 
 
-def main():
-    exe = Exe(sys.argv[1])
+def discover(exe):
+    """Everything the other tools need: which function owns each reached instruction,
+    the function starts, the resolved jump tables and the statistics."""
     stats = new_stats()
     owner = {}
 
@@ -255,18 +256,26 @@ def main():
             break
         by_sweep += more
     by_gap += by_built + by_sweep
-    print(f"functions without prologue: {len(by_built)} from addresses built in code, {len(by_sweep)} from sweeping after function ends")
 
     code_end = max(owner) + 4
     unreached = [a for a in range(exe.base, code_end, 4) if a not in owner and exe.word(a) != 0]
     funcs = sorted(by_calls + by_pointer + by_gap)
+    stats["counts"] = (len(by_calls), len(by_pointer), len(by_gap), reached_calls, reached_ptr, len(by_built), len(by_sweep))
+    return owner, funcs, stats, code_end, unreached
+
+
+def main():
+    exe = Exe(sys.argv[1])
+    owner, funcs, stats, code_end, unreached = discover(exe)
+    n_calls, n_pointer, n_gap, reached_calls, reached_ptr, n_built, n_sweep = stats.pop("counts")
+    print(f"functions without prologue: {n_built} from addresses built in code, {n_sweep} from sweeping after function ends")
 
     print(f"image {exe.base:08X}-{exe.end:08X}, entry {exe.entry:08X}")
-    print(f"functions: {len(funcs)}  (from entry {len(by_calls)}, via pointers {len(by_pointer)}, unreferenced prologues {len(by_gap)})")
+    print(f"functions: {len(funcs)}  (from entry {n_calls}, via pointers {n_pointer}, unreferenced prologues {n_gap})")
     print(f"instructions reached: {len(owner)}  (from entry {reached_calls}, +pointers {reached_ptr - reached_calls}, +gaps {len(owner) - reached_ptr})")
     print(f"code ends near {code_end:08X}; after it {(exe.end - code_end) / 1024:.0f} KB of data")
     print(f"non-zero words before that not reached: {len(unreached)} ({len(unreached) * 4 / 1024:.1f} KB)")
-    for key in sorted(k for k in stats if k not in ("gte", "bios", "io", "tables", "unresolved")):
+    for key in sorted(k for k in stats if k not in ("gte", "bios", "io", "tables", "unresolved")):  # plain counters
         print(f"{key}: {stats[key]}")
     print("GTE commands:", ", ".join(f"{k} {v}" for k, v in stats["gte"].most_common()))
     print("hardware touched:", ", ".join(f"{k} {v}" for k, v in stats["io"].most_common()))

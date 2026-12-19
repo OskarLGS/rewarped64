@@ -25,13 +25,19 @@ int main(int argc, char **argv)
     pc = load_exe(argv[1]);
     budget = (argc > 3 ? strtoull(argv[3], 0, 10) : 50) * 1000000;
 
+    interp_compiled = !getenv("R64_INTERPRET"); /* set it to run the reference: everything interpreted */
     if (argc > 4 && !(rec = fopen(argv[4], "rb"))) fatal("cannot open %s", argv[4]);
     interp_pc = pc;
     while (n < budget && interp_pc != RETURN_TO_HOST) { /* same stepping as the window, frame by frame */
         unsigned long frame = hw_frames;
         uint8_t b[2];
-        pad_buttons = rec && fread(b, 1, 2, rec) == 2 ? (uint16_t)(b[0] | b[1] << 8) : 0xFFFF;
-        while (hw_frames == frame && interp_pc != RETURN_TO_HOST) n += interp_run(interp_pc, 20000);
+        pad_buttons = 0xFFFF;
+        if (rec) {
+            if (fread(b, 1, 2, rec) != 2) break; /* the recorded session ends here */
+            pad_buttons = (uint16_t)(b[0] | b[1] << 8);
+        }
+        interp_stop = 0;
+        while (hw_frames == frame && interp_pc != RETURN_TO_HOST) n += interp_run(interp_pc, ~0ull); /* always whole frames */
         if (hw_frames % 600 == 0) printf("frame %lu: the game has swapped buffers %lu times\n", hw_frames, gpu_flips);
     }
     printf("\nran %llu instructions; stopped at %08X (ra %08X, sp %08X)\n",
@@ -44,13 +50,23 @@ int main(int argc, char **argv)
     pad_report();
     spu_report();
     gpu_dump("build/pc/vram.bin");
+    {   /* One number for the whole machine state: two runs that agree here agree everywhere that matters. */
+        uint64_t h = 1469598103934665603ull;
+        const uint8_t *parts[] = { ram, scratch, (const uint8_t *)&cpu, (const uint8_t *)gpu_vram() };
+        size_t sizes[] = { RAM_SIZE, sizeof scratch, sizeof cpu, GPU_VRAM_W * GPU_VRAM_H * 2 }, k, i;
+        for (k = 0; k < 4; k++)
+            for (i = 0; i < sizes[k]; i++) h = (h ^ parts[k][i]) * 1099511628211ull;
+        printf("state after %lu frames (%s): %016llX\n", hw_frames, interp_compiled ? "translated code" : "interpreter only", (unsigned long long)h);
+    }
     if (interp_pc != RETURN_TO_HOST) {
         /* Where is it spinning, and what is it asking for? Sample a further stretch. */
         static uint32_t hits[RAM_SIZE / 64]; /* instructions per 64-byte stretch of code */
         uint32_t lo = 0xFFFFFFFF, hi = 0;
         int i, k;
         hw_profile_reset();
+        interp_compiled = 0; /* one instruction at a time */
         for (i = 0; i < 20000000; i++) {
+            interp_stop = 0;
             interp_run(interp_pc, 1);
             if (interp_pc < lo) lo = interp_pc;
             if (interp_pc > hi) hi = interp_pc;

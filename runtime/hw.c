@@ -56,6 +56,7 @@ void hw_tick(int cycles)
     if (now >= next_vblank) {
         next_vblank += FRAME;
         hw_frames++;
+        interp_stop = 1;
         kernel_vblank();
         hw_raise(0);
     }

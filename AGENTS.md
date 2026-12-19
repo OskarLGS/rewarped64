@@ -14,13 +14,14 @@ Common rules and knowledge: `~/cerebro/AGENTS.md` (do not repeat here what is al
 <!-- Field names stay in Spanish: ~/cerebro/herramientas/estado.py parses them. -->
 - **Familia:** personal
 - **Publicado:** not released
-- **En curso:** PC runtime: playable in an SDL window, in the interpreter, without sound; the author finished the first level with every crate on 19-12-2026
-- **Siguiente:** the MIPS-to-C translator, checked against the interpreter by replaying recorded sessions; audible sound after that
+- **En curso:** PC: playable without sound, running as translated C (1,207 functions) with the interpreter as fallback and reference, since 19-12-2026
+- **Siguiente:** the author plays the translated build (new recordings); audible sound; then the N64 layer (libdragon, ares)
 
 ## Goals
 - **Main:** the recompiled game running on PC, then on N64 (ares, then real hardware with Expansion Pak).
 - **Optional:** the N64 ROM fits a 64 MB cartridge, the size of the largest games actually released for the console. Dropping the bundled demo of the other game, or shipping English only, is acceptable to get there.
 - **Two flavours, one code base:** "vanilla" reproduces the original as faithfully as possible and is the reference everything is checked against; "enhanced" takes liberties: perspective-correct textures, higher or different resolutions, sub-pixel vertex precision, performance shortcuts. The recompiled game code is the same in both; the differences live in the hardware layer (graphics, coprocessor) behind switches. Vanilla comes first.
+- **Optional, last:** playable in a web browser (the runtime is C and SDL2, so Emscripten should build it; the disc image is picked from the user's own machine, never hosted).
 - **N64 testing:** ares is the reference (strict, closest to the console); Project64 must also run the ROM. Real hardware comes last.
 - **Optional, last:** a web interface for the recompilation (drop your own disc image, get the result). Open question how much can run in the browser; decide when the pipeline exists.
 - **Optional, last:** port the bundled demo of the other game as an easter egg. It is a different engine, so it is a second recompilation.
@@ -37,12 +38,12 @@ python -I tools/dis.py extracted/usa/SCUS_942.44 800489F8 40                   #
 ```
 
 ## Layout
-- `tools/` — analysis and extraction scripts for the disc images.
+- `tools/` — analysis and extraction scripts for the disc images, and `recomp.py`, the MIPS-to-C translator (uses `analyze.py`; writes `build/usa/recomp.c`).
 - `runtime/` — C code that runs the game: `interp.c` (MIPS I interpreter and guest memory), `bios.c` (BIOS replacement: calls, interrupt delivery on a kernel stack, events, handler chains), `hw.c` (interrupt controller, DMA, timers, sound placeholder, register access profile), `cdrom.c` (CD drive fed from the disc image), `pad.c` (controller port with one digital pad), `spu.c` (sound chip: sample memory and voice timing, no audio), `gte.c` (3D coprocessor) with `test_gte.c` (`make test`), `gpu.c` (software graphics chip), `log.c` (messages and the EXE loader), `main_pc.c` (the game in an SDL2 window, keyboard as controller), `main_trace.c` (boot trace program).
-- `docs/` — the educational chapters (`01-the-disc.md`, `02-the-executable.md`, `03-running-it.md`) and `decisions.md`.
+- `docs/` — the educational chapters (`01-the-disc.md`, `02-the-executable.md`, `03-running-it.md`, `04-translating-to-c.md`) and `decisions.md`.
 - Planned split, as folders of this repo: the recompiler (`tools/`, platform independent), the shared runtime (`runtime/`) and one hardware layer per platform (PC, N64). Separate repos only if the recompiler becomes useful for other games.
 - `extracted/` — files taken from the discs (ignored by git).
-- `build/` — everything generated: function lists, later the recompiled C (ignored by git).
+- `build/` — everything generated: function lists, the recompiled C (`build/usa/recomp.c`, 4 MB, the game's code in another language: never commit it), programs (ignored by git).
 
 ## Measured on the discs (19-12-2026)
 - Executable: 334 KB, loads at `0x80010000`, entry at `0x800489F8` (USA `SCUS_942.44`, Europe `SCES_014.20`).
@@ -74,6 +75,11 @@ python -I tools/dis.py extracted/usa/SCUS_942.44 800489F8 40                   #
 - The window runs console frames by the clock and shows one picture per loop: with the window in the background, showing a picture takes 30 ms (system limit), and the game still advances 60.1 frames per second (measured). `build/level3.rec` is a second recorded session.
 - The European version has not been run yet.
 - `build/pc/vram.png` and `build/pc/frame.png` show the game's artwork: never commit or publish them.
+- Translated code against interpreter: `trace.exe <exe> <image> <millions> [recording]` prints a state hash; with `R64_INTERPRET=1` in the environment it interprets everything. Both must match. Checked 19-12-2026 on a scripted start (2,632 frames) and both recorded sessions (15,825 and 23,881 frames): identical. With a recording the trace stops when the recording ends.
+- Time is charged per block at block starts (`BLOCK` in the generated code, the same table in `interp.c`); interrupts and pauses happen only there. Any change to this rule must be made on both sides.
+- `build/level1.rec` and `build/level3.rec` were recorded before that rule existed: they no longer replay the same game (it depends on timer values), but still serve as input for the comparison. Recordings are tied to the build that made them.
+- `RECOMP_SKIP=addr,addr` makes `recomp.py` leave functions to the interpreter: use it to bisect a mismatch.
+- Speed with translated code: 3000 video frames in 11.7 s, about 257 per second unthrottled (175 interpreted, both with 380,000 instructions per frame).
 - Run the trace with `timeout`: a kernel-side bug can make it run forever.
 
 ## Toolchain
@@ -90,3 +96,4 @@ In `docs/decisions.md`, with their reasons.
 - `tools/unecm.py` leaves the error-correction bytes as zeros: the image it writes is good for reading data, it is not bit-identical to the disc.
 - Calling MSYS2's `gcc` or `make` straight from Git Bash fails with "Cannot create temporary file in C:\WINDOWS\": go through MSYS2's own bash with `MSYSTEM=UCRT64`.
 - Run the scripts with `python -I` and from outside `extracted/`.
+- MSYS2 has no Python: the Makefile looks for `/c/Python3*/python.exe` to run the translator (`PYTHON=` to override). The generated C takes about 45 s to compile.

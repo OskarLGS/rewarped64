@@ -1,0 +1,329 @@
+"""Translate the functions of a PS-X EXE from MIPS to C.
+
+Usage: python -I tools/recomp.py <PS-X EXE> <output.c>
+
+Every function found by analyze.py becomes one C function. The C code works on the same
+register file and memory as the interpreter, one statement per instruction, so the two
+can be compared exactly. How the pieces fit is explained in docs/04-translating-to-c.md.
+"""
+import os
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # the tools run with python -I
+from analyze import Exe, discover, simm  # noqa: E402
+
+MAX_BLOCK = 200  # instructions; the map stores a block's length in one byte
+
+
+def is_control(w):
+    op, rt, fn = w >> 26, (w >> 16) & 31, w & 63
+    return (op == 0 and fn in (8, 9)) or op in (2, 3, 4, 5, 6, 7) or (op == 1 and rt in (0, 1, 0x10, 0x11))
+
+
+def reg(n):
+    return f"R[{n}]" if n else "0u"
+
+
+def assign(n, expr):
+    """Register 0 is always zero: writes to it vanish, but a load still has to happen."""
+    return f"R[{n}] = {expr};" if n else f"(void)({expr});"
+
+
+def plain(w, pc):
+    """C for one instruction that is not a jump or branch."""
+    op, rs, rt, rd, sa, fn = w >> 26, (w >> 21) & 31, (w >> 16) & 31, (w >> 11) & 31, (w >> 6) & 31, w & 63
+    S, T, imm = reg(rs), reg(rt), w & 0xFFFF
+    sx = f"0x{simm(w) & 0xFFFFFFFF:X}u"
+    ea = f"{S} + {sx}" if rs else sx
+    if w == 0:
+        return ";"
+    if op == 0:
+        simple = {0x00: f"{T} << {sa}", 0x02: f"{T} >> {sa}", 0x03: f"(uint32_t)((int32_t){T} >> {sa})",
+                  0x04: f"{T} << ({S} & 31)", 0x06: f"{T} >> ({S} & 31)", 0x07: f"(uint32_t)((int32_t){T} >> ({S} & 31))",
+                  0x10: "cpu.hi", 0x12: "cpu.lo",
+                  0x20: f"{S} + {T}", 0x21: f"{S} + {T}", 0x22: f"{S} - {T}", 0x23: f"{S} - {T}",
+                  0x24: f"{S} & {T}", 0x25: f"{S} | {T}", 0x26: f"{S} ^ {T}", 0x27: f"~({S} | {T})",
+                  0x2A: f"(int32_t){S} < (int32_t){T}", 0x2B: f"{S} < {T}"}
+        if fn in simple:
+            return assign(rd, simple[fn])
+        return {0x0C: "sys_call();", 0x0D: f'fatal("break at %08X", 0x{pc:08X}u);',
+                0x11: f"cpu.hi = {S};", 0x13: f"cpu.lo = {S};",
+                0x18: f"op_mult({S}, {T});", 0x19: f"op_multu({S}, {T});",
+                0x1A: f"op_div({S}, {T});", 0x1B: f"op_divu({S}, {T});"}.get(
+                    fn, f'fatal("unknown instruction %08X at %08X", 0x{w:08X}u, 0x{pc:08X}u);')
+    if op in (8, 9):
+        return assign(rt, ea)
+    if op == 0x0A:
+        return assign(rt, f"(int32_t){S} < (int32_t){sx}")
+    if op == 0x0B:
+        return assign(rt, f"{S} < {sx}")
+    if op in (0x0C, 0x0D, 0x0E):
+        return assign(rt, f"{S} {'&|^'[op - 0x0C]} 0x{imm:X}u")
+    if op == 0x0F:
+        return assign(rt, f"0x{imm << 16:X}u")
+    if op == 0x10:
+        if rs == 0:
+            return assign(rt, f"cpu.cop0[{rd}]")
+        if rs == 4:
+            return f"cpu.cop0[{rd}] = {T};"
+        if rs == 0x10:
+            return "cpu.cop0[12] = (cpu.cop0[12] & ~0xFu) | ((cpu.cop0[12] >> 2) & 0xF);"
+    if op == 0x12:
+        if w & (1 << 25):
+            return f"gte_command(0x{w:08X}u);"
+        if rs in (0, 2):
+            return assign(rt, f"gte_read({rd + (32 if rs == 2 else 0)})")
+        if rs in (4, 6):
+            return f"gte_write({rd + (32 if rs == 6 else 0)}, {T});"
+    loads = {0x20: f"(uint32_t)(int8_t)mem_r8({ea})", 0x21: f"(uint32_t)(int16_t)mem_r16({ea})",
+             0x22: f"op_lwl({T}, {ea})", 0x23: f"mem_r32({ea})", 0x24: f"mem_r8({ea})",
+             0x25: f"mem_r16({ea})", 0x26: f"op_lwr({T}, {ea})"}
+    if op in loads:
+        return assign(rt, loads[op])
+    stores = {0x28: "mem_w8", 0x29: "mem_w16", 0x2A: "op_swl", 0x2B: "mem_w32", 0x2E: "op_swr"}
+    if op in stores:
+        return f"{stores[op]}({ea}, {T});"
+    if op == 0x32:
+        return f"gte_write({rt}, mem_r32({ea}));"
+    if op == 0x3A:
+        return f"mem_w32({ea}, gte_read({rt}));"
+    return f'fatal("unknown instruction %08X at %08X", 0x{w:08X}u, 0x{pc:08X}u);'
+
+
+class Function:
+    def __init__(self, exe, start, addrs, owner, tables):
+        self.exe, self.start, self.owner, self.tables = exe, start, owner, tables
+        self.addrs = sorted(addrs)
+        self.own = set(addrs)
+        self.ok = True
+        self.slots = set()    # delay slots: emitted together with their branch
+        self.foreign = set()  # functions that own one of our delay slots
+        self.leaders = set()  # block starts: the only places where execution can enter
+        self.find_blocks()
+
+    def find_blocks(self):
+        exe, own = self.exe, self.own
+        leaders = {self.start}
+        for pc in self.addrs:
+            w = exe.word(pc)
+            if not is_control(w):
+                continue
+            if pc + 4 not in self.owner or is_control(exe.word(pc + 4)):
+                self.ok = False  # a jump in a delay slot, or a slot nobody reached: not code
+                return
+            if pc + 4 in own:
+                self.slots.add(pc + 4)
+            else:  # hand-written code: the slot is the first instruction of the next function
+                self.foreign.add(self.owner[pc + 4])
+            op = w >> 26
+            leaders.add(pc + 8)
+            if op in (1, 4, 5, 6, 7):
+                leaders.add(pc + 4 + simm(w) * 4)
+            elif op == 2:
+                leaders.add((pc & 0xF0000000) | ((w & 0x3FFFFFF) << 2))
+            leaders.update(self.tables.get(pc, ()))
+        leaders &= own
+        # Whatever is not reached by falling through from the previous instruction is a block start too.
+        prev = None
+        for pc in self.addrs:
+            if prev != pc - 4 or (pc - 8 in own and is_control(exe.word(pc - 8))):
+                leaders.add(pc)
+            prev = pc
+        # Hand-written code also jumps straight into delay slots. Such a slot is emitted twice:
+        # with its branch, and as a one-instruction block of its own.
+        run = 0
+        for pc in self.addrs:  # split very long blocks
+            run = 1 if pc in leaders else run + 1
+            if run > MAX_BLOCK and pc not in self.slots:
+                leaders.add(pc)
+                run = 1
+        self.leaders = leaders
+
+    def block_length(self, pc):
+        n = 0
+        while pc in self.own and (n == 0 or pc not in self.leaders):
+            n += 1
+            if is_control(self.exe.word(pc)):
+                return n + 1
+            pc += 4
+        return n
+
+    def emit(self, out, compiled):
+        """compiled: address -> start of the compiled function that has a block there."""
+        exe, name = self.exe, f"f_{self.start:08X}"
+
+        def go(t):  # leave this function for address t
+            if t in (0xA0, 0xB0, 0xC0):
+                return f"return bios_call(0x{t:X}u);"
+            if t in compiled:
+                return f"return f_{compiled[t]:08X}(0x{t:08X}u);"
+            return f"return 0x{t:08X}u;"
+
+        def jump(t):
+            return f"goto L_{t:08X};" if t in self.leaders else go(t)
+
+        out.append(f"static uint32_t {name}(uint32_t pc)\n{{")
+        out.append("    switch (pc) {")
+        for a in sorted(self.leaders):
+            out.append(f"    case 0x{a:08X}u: goto L_{a:08X};")
+        out.append(f'    default: fatal("{name} entered at %08X", pc);\n    }}')
+        falls = False
+        prev = None
+        for pc in self.addrs:
+            if pc in self.slots and pc not in self.leaders:
+                continue
+            if falls and prev != pc - 4:
+                out.append("    " + go(prev + 4))
+            if pc in self.leaders:
+                out.append(f"L_{pc:08X}: BLOCK(0x{pc:08X}u, {self.block_length(pc)});")
+            w = exe.word(pc)
+            op, rs, rt, rd, fn = w >> 26, (w >> 21) & 31, (w >> 16) & 31, (w >> 11) & 31, w & 63
+            falls, prev = True, pc
+            if not is_control(w):
+                out.append("    " + plain(w, pc))
+                continue
+            slot = plain(exe.word(pc + 4), pc + 4)
+            ret = pc + 8
+            prev = pc + 4
+            # After a call, execution goes on at ret, in this function, only if the callee really
+            # returned there. Anything else (an interrupt, a longjmp, a return address kept in
+            # another register) is passed up until someone can deal with it.
+            check = f"if (p != 0x{ret:08X}u) return p;"
+            if op == 0 and fn == 8:  # jr
+                cases = [c for c in dict.fromkeys(self.tables.get(pc, ())) if c in self.leaders]
+                body = f"uint32_t t = {reg(rs)}; {slot} "
+                if cases:
+                    body += "switch (t) { " + " ".join(f"case 0x{c:08X}u: goto L_{c:08X};" for c in cases) + " } "
+                out.append(f"    {{ {body}return {'t' if rs == 31 else 'recomp_jump(t)'}; }}")
+                falls = False
+            elif op == 0 and fn == 9:  # jalr
+                out.append(f"    {{ uint32_t t = {reg(rs)}, p; {assign(rd, f'0x{ret:08X}u')} {slot} p = recomp_call(t); {check} }}")
+            elif op == 2:  # j
+                out.append(f"    {slot} {jump((pc & 0xF0000000) | ((w & 0x3FFFFFF) << 2))}")
+                falls = False
+            elif op == 3:  # jal
+                t = (pc & 0xF0000000) | ((w & 0x3FFFFFF) << 2)
+                call = f"f_{compiled[t]:08X}(0x{t:08X}u)" if t in compiled else f"0x{t:08X}u"
+                out.append(f"    {{ uint32_t p; R[31] = 0x{ret:08X}u; {slot} p = {call}; {check} }}")
+            else:  # conditional branches
+                S, T = reg(rs), reg(rt)
+                cond = {4: f"{S} == {T}", 5: f"{S} != {T}", 6: f"(int32_t){S} <= 0", 7: f"(int32_t){S} > 0",
+                        1: f"(int32_t){S} {'>=' if rt & 1 else '<'} 0"}[op]
+                link = f" R[31] = 0x{ret:08X}u;" if op == 1 and rt & 0x10 else ""
+                target = jump(pc + 4 + simm(w) * 4)
+                if w >> 16 == 0x1000:  # beq zero,zero: always taken
+                    out.append(f"    {slot} {target}")
+                    falls = False
+                else:
+                    out.append(f"    {{ int c = {cond};{link} {slot} if (c) {target} }}")
+            if falls and pc + 4 in self.leaders:  # the slot is a block too: step over it
+                out.append("    " + jump(ret))
+                falls = False
+        if falls:
+            out.append("    " + go(prev + 4))
+        out.append("}\n")
+
+
+HEADER = """/* Generated by tools/recomp.py from the game's executable. Do not edit, do not publish. */
+#include "r64.h"
+
+#define R cpu.r
+
+/* Start of a block. Time is charged here for the whole block, and this is the only place
+ * where compiled code can be left for an interrupt or because the host wants control back.
+ * The interpreter follows the same rule at the same addresses, so both keep the same time. */
+#define BLOCK(addr, n) do { \\
+    if (interp_stop && interp_depth == 1) return addr; \\
+    interp_count += n; \\
+    if ((interp_until_tick -= n) <= 0) { interp_until_tick += 256; hw_tick(256); } \\
+    if (hw_irq && (cpu.cop0[12] & 0x401) == 0x401) return exception_enter(addr); \\
+} while (0)
+
+static inline void op_mult(uint32_t s, uint32_t t) { int64_t x = (int64_t)(int32_t)s * (int32_t)t; cpu.lo = (uint32_t)x; cpu.hi = (uint32_t)(x >> 32); }
+static inline void op_multu(uint32_t s, uint32_t t) { uint64_t x = (uint64_t)s * t; cpu.lo = (uint32_t)x; cpu.hi = (uint32_t)(x >> 32); }
+static inline void op_div(uint32_t s, uint32_t t)
+{
+    if (t == 0) { cpu.lo = (int32_t)s < 0 ? 1 : 0xFFFFFFFF; cpu.hi = s; }
+    else if (s == 0x80000000 && t == 0xFFFFFFFF) { cpu.lo = s; cpu.hi = 0; }
+    else { cpu.lo = (uint32_t)((int32_t)s / (int32_t)t); cpu.hi = (uint32_t)((int32_t)s % (int32_t)t); }
+}
+static inline void op_divu(uint32_t s, uint32_t t)
+{
+    if (t == 0) { cpu.lo = 0xFFFFFFFF; cpu.hi = s; }
+    else { cpu.lo = s / t; cpu.hi = s % t; }
+}
+static inline uint32_t op_lwl(uint32_t t, uint32_t ea) { uint32_t sh = (ea & 3) * 8; return (t & (0x00FFFFFFu >> sh)) | (mem_r32(ea & ~3u) << (24 - sh)); }
+static inline uint32_t op_lwr(uint32_t t, uint32_t ea) { uint32_t sh = (ea & 3) * 8, m = mem_r32(ea & ~3u); return sh ? (t & (0xFFFFFF00u << (24 - sh))) | (m >> sh) : m; }
+static inline void op_swl(uint32_t ea, uint32_t t) { uint32_t sh = (ea & 3) * 8, m = mem_r32(ea & ~3u); mem_w32(ea & ~3u, sh == 24 ? t : (m & (0xFFFFFF00u << sh)) | (t >> (24 - sh))); }
+static inline void op_swr(uint32_t ea, uint32_t t) { uint32_t sh = (ea & 3) * 8, m = mem_r32(ea & ~3u); mem_w32(ea & ~3u, sh ? (m & (0x00FFFFFFu >> (24 - sh))) | (t << sh) : t); }
+
+/* A call through a register: straight into compiled code if there is any at that address. */
+static inline uint32_t recomp_call(uint32_t t)
+{
+    RecompFn f = recomp_lookup(t);
+    return f ? f(t) : t;
+}
+
+/* A jump through a register that is not a plain return: the BIOS is entered this way. */
+static inline uint32_t recomp_jump(uint32_t t)
+{
+    return (t == 0xA0 || t == 0xB0 || t == 0xC0) ? bios_call(t) : t;
+}
+"""
+
+
+def main():
+    exe = Exe(sys.argv[1])
+    owner, starts, stats, code_end, _ = discover(exe)
+    by_func = {}
+    for a, f in owner.items():
+        by_func.setdefault(f, []).append(a)
+    funcs = [Function(exe, s, by_func[s], owner, stats["tables"]) for s in starts if s in by_func]
+    for f in funcs:  # debugging aid: RECOMP_SKIP=addr,addr leaves those functions to the interpreter
+        if f"{f.start:08X}" in os.environ.get("RECOMP_SKIP", "").upper().split(","):
+            f.ok = False
+    by_start = {f.start: f for f in funcs}
+    while True:  # a borrowed delay slot must itself be in translated code, or time would be counted differently
+        bad = [f for f in funcs if f.ok and any(not by_start[o].ok for o in f.foreign)]
+        if not bad:
+            break
+        for f in bad:
+            f.ok = False
+    good = [f for f in funcs if f.ok]
+    compiled = {a: f.start for f in good for a in f.leaders}
+
+    out = [HEADER]
+    out += [f"static uint32_t f_{f.start:08X}(uint32_t pc);" for f in good]
+    out.append("")
+    for f in good:
+        f.emit(out, compiled)
+
+    # The map: one byte per instruction of the image. 0 = not compiled (the interpreter runs it
+    # and charges time per instruction), 255 = inside a compiled block, otherwise the length of
+    # the block that starts here.
+    words = (code_end - exe.base) // 4
+    codes, index = [0] * words, [0] * words
+    for n, f in enumerate(good):
+        for a in f.addrs:
+            codes[(a - exe.base) // 4] = 255
+        for a in f.leaders:
+            codes[(a - exe.base) // 4] = f.block_length(a)
+            index[(a - exe.base) // 4] = n
+    assert all(0 < codes[(a - exe.base) // 4] < 255 for a in compiled)
+    out.append(f"const uint32_t recomp_base = 0x{exe.base:08X}u, recomp_words = {words};")
+    out.append("const uint8_t recomp_map[] = {" + ",".join(map(str, codes)) + "};")
+    out.append("const uint16_t recomp_index[] = {" + ",".join(map(str, index)) + "};")
+    out.append("const RecompFn recomp_fns[] = {" + ",".join(f"f_{f.start:08X}" for f in good) + "};")
+    with open(sys.argv[2], "w", newline="\n") as f:
+        f.write("\n".join(out) + "\n")
+    n_instr = sum(len(f.addrs) for f in good)
+    print(f"{len(good)} of {len(funcs)} functions translated: {n_instr} instructions in {len(compiled)} blocks")
+    if os.environ.get("RECOMP_LIST"):
+        print("special:", ",".join(f"{f.start:08X}" for f in good if f.foreign or f.leaders & f.slots))
+    left = [f for f in funcs if not f.ok]
+    print(f"left to the interpreter: {sum(len(f.addrs) for f in left)} instructions in {len(left)} functions, the largest at "
+          + ", ".join(f"{f.start:08X} ({len(f.addrs)})" for f in sorted(left, key=lambda f: -len(f.addrs))[:5]))
+
+
+if __name__ == "__main__":
+    main()
