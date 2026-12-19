@@ -27,6 +27,7 @@ static uint8_t *pool;               /* texels and palettes, where the graphics h
 static const Tile *loaded;          /* the tile the hardware holds now */
 static int mode = -1;               /* how the hardware is set up: see set_mode */
 static uint32_t texpage;            /* the current texture page, as the game last set it */
+uint32_t draw_stat[6]; /* for the speed report: processor ticks spent here, primitives, tiles converted, tiles loaded, mode changes */
 static const int tile_w[3] = { 64, 64, 32 }, tile_h[3] = { 64, 32, 32 };
 
 void draw_begin(surface_t *fb)
@@ -86,6 +87,7 @@ static const Tile *tile_for(uint32_t page, uint32_t clut, int u0, int v0, int u1
     t = &tiles[slot];
     if (t->live && t->page == key && t->patch == patch) return t;
 
+    draw_stat[2]++;
     tex = pool + slot * (TILE_BYTES + PAL_BYTES);
     pal = (uint16_t *)(tex + TILE_BYTES);
     for (j = 0; j < th; j++) {
@@ -115,6 +117,7 @@ static void set_mode(int m)
 {
     if (m == mode) return;
     mode = m;
+    draw_stat[4]++;
     if (m == 1) return; /* fills set themselves up, with their colour */
     rdpq_set_mode_standard();
     if (m == 0) { rdpq_mode_combiner(RDPQ_COMBINER_SHADE); return; }
@@ -129,6 +132,7 @@ static void use(const Tile *t)
     surface_t s;
     if (t == loaded) return;
     loaded = t;
+    draw_stat[3]++;
     if (t->depth < 2) rdpq_tex_upload_tlut((uint16_t *)(tex + TILE_BYTES), 0, t->depth ? 256 : 16);
     s = surface_make_linear(tex, t->depth == 0 ? FMT_CI4 : t->depth == 1 ? FMT_CI8 : FMT_RGBA16, (uint16_t)tile_w[t->depth], (uint16_t)tile_h[t->depth]);
     rdpq_tex_upload(TILE0, &s, NULL);
@@ -154,10 +158,20 @@ static uint32_t lit(uint32_t c, int op)
     return r | g << 8 | b << 16;
 }
 
+static void command(const uint32_t *f, int off_x, int off_y, int clip_x, int clip_y);
+
 void draw_command(const uint32_t *f, int n, int off_x, int off_y, int clip_x, int clip_y)
 {
-    int op = (int)(f[0] >> 24), textured = op & 4;
+    uint32_t t = C0_COUNT();
     (void)n;
+    command(f, off_x, off_y, clip_x, clip_y);
+    draw_stat[0] += C0_COUNT() - t;
+    draw_stat[1]++;
+}
+
+static void command(const uint32_t *f, int off_x, int off_y, int clip_x, int clip_y)
+{
+    int op = (int)(f[0] >> 24), textured = op & 4;
 
     if (op == 0xE1) texpage = f[0] & 0x1FF;
     else if (op == 0x02) { /* fill: its coordinates are places in video memory, not on the screen */

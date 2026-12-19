@@ -19,6 +19,8 @@ int main(void)
     unsigned long flips = 0, frames_then = 0;
     uint32_t then;
     surface_t *fb;
+    uint32_t t_run = 0, t_show = 0, t;
+    extern uint32_t draw_stat[6];
 
     debug_init_isviewer();
     hook_stdio_calls(&out);
@@ -41,7 +43,10 @@ int main(void)
         unsigned long frame = hw_frames;
         pad_buttons = 0xFFFF;
         interp_stop = 0;
+        t = C0_COUNT();
         while (hw_frames == frame && interp_pc != RETURN_TO_HOST) interp_run(interp_pc, ~0ull);
+        t_run += C0_COUNT() - t;
+        t = C0_COUNT();
         if (gpu_flips != flips) { /* the game shows the buffer it has just drawn: so do we */
             flips = gpu_flips;
             if (flips % 30 == 0) { /* now and then, look at what was drawn: lit pixels, for a script that cannot see the screen */
@@ -64,10 +69,17 @@ int main(void)
             } else rdpq_detach_show();
             draw_begin(fb = display_get());
         }
+        t_show += C0_COUNT() - t;
         if (hw_frames % 60 == 0) { /* how fast, and a state number to compare with the PC (trace with R64_NODRAW=1) */
             uint32_t now = get_ticks_ms();
             debugf("frame %lu: %lu ms for 60 frames (%lu per second, 60 needed); pictures %lu\n", hw_frames, (unsigned long)(now - then),
                    (hw_frames - frames_then) * 1000ul / (unsigned long)(now - then ? now - then : 1), flips);
+            /* where the time went (ms): everything the game ran, of which drawing commands; waiting to show the picture */
+            debugf("  ms: game %lu (drawing %lu), showing %lu; primitives %lu, tiles converted %lu, loaded %lu, mode changes %lu\n",
+                   (unsigned long)(t_run / 46875), (unsigned long)(draw_stat[0] / 46875), (unsigned long)(t_show / 46875),
+                   (unsigned long)draw_stat[1], (unsigned long)draw_stat[2], (unsigned long)draw_stat[3], (unsigned long)draw_stat[4]);
+            t_run = t_show = 0;
+            memset(draw_stat, 0, sizeof draw_stat);
             then = now; frames_then = hw_frames;
         }
     }

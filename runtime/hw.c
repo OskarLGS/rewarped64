@@ -56,10 +56,21 @@ void hw_raise(int bit)
 
 static uint64_t spu_clock;
 
+/* The sound chip is not run at every tick of the clock: its samples are owed, and made in
+ * one go when somebody could notice (the program touches the chip, or the frame ends).
+ * Same samples, same answers; far fewer visits to its data, which is what costs on a
+ * machine with a small cache. */
+static void spu_catch_up(void)
+{
+    if (spu_clock >= FRAME) { spu_tick((int)(spu_clock / FRAME)); spu_clock %= FRAME; }
+}
+
 void hw_tick(int cycles)
 {
     now += (uint64_t)cycles;
+    spu_clock += (uint64_t)cycles * FRAME_SAMPLES; /* 44100 samples a second */
     if (now >= next_vblank) {
+        spu_catch_up(); /* the platform takes the frame's samples after this */
         next_vblank += FRAME;
         hw_frames++;
         interp_stop = 1;
@@ -73,8 +84,6 @@ void hw_tick(int cycles)
     }
     cd_tick(cycles);
     sio_tick(cycles);
-    spu_clock += (uint64_t)cycles * FRAME_SAMPLES; /* 44100 samples a second */
-    if (spu_clock >= FRAME) { spu_tick((int)(spu_clock / FRAME)); spu_clock %= FRAME; }
 }
 
 /* How often each register is touched: shows what the program is polling while it waits. */
@@ -136,7 +145,7 @@ static void dma_run(int ch)
         }
     }
     else if (ch == 3) cd_dma(addr, words * 4);
-    else if (ch == 4) spu_dma(addr, words * (((chcr >> 9) & 3) == 1 ? bcr >> 16 : 1) * 4, chcr & 1);
+    else if (ch == 4) spu_catch_up(), spu_dma(addr, words * (((chcr >> 9) & 3) == 1 ? bcr >> 16 : 1) * 4, chcr & 1);
     else if (ch == 6) { /* build an empty ordering table: each entry points to the one below */
         while (words--) {
             mem_w32(addr, words ? (addr - 4) & 0xFFFFFF : 0xFFFFFF);
@@ -174,7 +183,7 @@ uint32_t hw_read(uint32_t addr, int size)
     }
     if (p >= 0x1F801800 && p < 0x1F801804) return cd_read((int)(p & 3));
     if (p >= 0x1F801040 && p < 0x1F801050) return sio_read(p & 0xF);
-    if (p >= 0x1F801C00 && p < 0x1F801E00) return spu_read(p - 0x1F801C00);
+    if (p >= 0x1F801C00 && p < 0x1F801E00) { spu_catch_up(); return spu_read(p - 0x1F801C00); }
     if (p < 0x1F801000 || p >= 0x1F803000) {
         log_once(0x10000000 | (p & 0xFFFFFF), "read from unmapped address %08X (%d bytes)", addr, size);
         return 0;
@@ -207,7 +216,7 @@ void hw_write(uint32_t addr, uint32_t v, int size)
     }
     if (p >= 0x1F801800 && p < 0x1F801804) { cd_write((int)(p & 3), v); return; }
     if (p >= 0x1F801040 && p < 0x1F801050) { sio_write(p & 0xF, v); return; }
-    if (p >= 0x1F801C00 && p < 0x1F801E00) { spu_write(p - 0x1F801C00, v); return; }
+    if (p >= 0x1F801C00 && p < 0x1F801E00) { spu_catch_up(); spu_write(p - 0x1F801C00, v); return; }
     if (p < 0x1F801000 || p >= 0x1F803000) {
         log_once(0x20000000 | (p & 0xFFFFFF), "write to unmapped address %08X = %08X (%d bytes)", addr, v, size);
         return;

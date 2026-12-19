@@ -61,6 +61,10 @@ void spu_report(void)
 
 static int clamp16(int v) { return v < -32768 ? -32768 : v > 32767 ? 32767 : v; }
 
+/* Nobody listening (a test, or a platform with no sound yet): everything the program can
+ * notice still happens (envelopes, voices running to their end), but nothing is mixed. */
+int spu_mute;
+
 static void load_block(int i)
 {
     static const int f0[8] = { 0, 60, 115, 98, 122, 0, 0, 0 }, f1[8] = { 0, 0, -52, -55, -60, 0, 0, 0 };
@@ -196,9 +200,6 @@ void spu_reverb(int in_l, int in_r, int *out_l, int *out_r)
     rv_pos = (rv_pos + 2) % size;
 }
 
-/* Nobody listening (a test, or a platform with no sound yet): everything the program can
- * notice still happens (envelopes, voices running to their end), but nothing is mixed. */
-int spu_mute;
 
 void spu_tick(int samples) /* 44100 samples make a second */
 {
