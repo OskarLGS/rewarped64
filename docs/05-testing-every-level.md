@@ -134,18 +134,32 @@ This is cheap (a minute for every function of the executable, four situations ea
 
 Starting only where functions begin still leaves the insides of many functions untouched, because a function fed nonsense tends to notice and give up early. The translated code can be entered at the start of any block (chapter 4), so the test can start there too: 14,745 starting points instead of 1,296.
 
+Two refinements were needed before the numbers meant what they seemed to:
+
+- **Runs that end in an error count.** A run where both engines stop with the same error is a perfectly good comparison, but at first such runs were not adding to the record of what had been executed, because the record was written at the normal end of the program. It is now written on the way out, whatever the way.
+- **Short runs.** A whole frame of nonsense is long enough for some library routines to wipe half of memory, program included, which makes the run useless. Stopping after a few hundred instructions instead (`short=512`) lets the same starting point count before the damage is done.
+
 | Test (American disc) | Differences | Instructions of the executable that ran |
 |---|---|---|
 | Level sweeps and one played session | 0 | 76.9% |
-| Every function, 16 situations each | 0 | 65.4% |
-| Every block, 2 situations each | 0 | 95.4% |
-| All together | 0 | 98.3% |
+| Every function, 16 situations each | 0 | 66.5% |
+| Every block, 4 situations each, plus 2 short ones | 0 | 99.4% |
+| All together | 0 | 99.7% |
 
-The other three discs pass the function test as well, with no differences.
+The missing 0.3% is almost all the data mentioned above, which is not translated. Of the 76,817 translated instructions, **seven** have never run in a comparable test: one is dead code (it sits right behind a trap that stops the program, and nothing jumps to it), and six are a single block that loads two values and calls a library routine which, given made-up values, overwrites tens of thousands of instructions within a few hundred steps, every time. The block itself is as plain as code gets.
+
+The code from level files gets the same treatment (`levels=`): each piece is placed in memory and entered at every one of its instructions.
+
+| Disc | Executable: blocks tested, differences | Level-file code: entry points, differences, share that ran |
+|---|---|---|
+| SCUS-94244 | 14,745, none | 33,685, none, 100% |
+| SCES-01420 | 14,770, none | 33,961, none, 100% |
+| SCPS-10073 | 14,795, none | 33,228, none, 99.9% |
+| PAPX-90070 (demo) | 14,785, none | 20,268, none, 99.8% |
 
 To see that the test can fail, one line of the translator was broken on purpose (exclusive-or turned into or) and everything rebuilt: differences appeared at once. A test that has never been seen failing has not been shown to test anything.
 
-What is left outside that 98.3% is half the data mentioned above and half instructions that every attempt so far reached only in runs that had to be set aside. Two kinds of evidence now cover the translation: real situations for three quarters of it, and made-up ones for almost all of it. They are not the same kind. Made-up states prove that each piece of translated code computes what the interpreter computes; only real play shows that the pieces are entered the way the game really enters them.
+Two kinds of evidence now cover the translation: real situations for three quarters of it, and made-up ones for practically all of it. They are not the same kind. Made-up states prove that each piece of translated code computes what the interpreter computes; only real play shows that the pieces are entered the way the game really enters them, and that what both engines compute is what the original machine would have.
 
 ## What this does not show
 
@@ -161,4 +175,5 @@ python -I tools/sweep.py ... seed=2 frames=20000 cover=build/usa/never-entered.t
 make check IMAGE="<image>.bin" REC=<recording>     # the same comparison for one recorded session
 python -I tools/fuzz.py build/pc/trace.exe extracted/usa/<executable> "<image>.bin"                              # every function, made-up states
 python -I tools/fuzz.py build/pc/trace.exe extracted/usa/<executable> "<image>.bin" blocks=build/usa/recomp.c  # every block
+python -I tools/fuzz.py build/pc/trace.exe extracted/usa/<executable> "<image>.bin" levels=build/usa/recomp_levels.c  # level-file code
 ```
