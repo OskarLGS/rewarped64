@@ -23,11 +23,11 @@ Also: [decisions and their reasons](docs/decisions.md).
 
 ## Status
 
-**The game is playable on PC, with sound, running as translated C code.** The executable is translated to C ahead of time (1,207 functions, 76,275 instructions); what cannot be translated falls back to our interpreter. Around it sit our own replacements for the BIOS, the interrupt system, the timers, the CD drive, the controller port, the sound chip, the 3D coprocessor and the graphics chip. Two levels have been played from start to finish.
+**The game is playable on PC, with sound, running as translated C code.** The executable is translated to C ahead of time (1,207 functions, 76,275 instructions); what cannot be translated falls back to our interpreter. Around it sit our own replacements for the BIOS, the interrupt system, the timers, the CD drive, the controller port and memory card, the sound chip, the 3D coprocessor and the graphics chip. Two levels have been played from start to finish.
 
 The translated code is checked against the interpreter: after minutes of recorded play, the whole machine state is identical in both.
 
-Still missing: memory cards (saving), reverb, and the N64 port.
+Still missing: reverb, the European version, and the N64 port.
 
 No pictures of the game are included here: they are the game's artwork.
 

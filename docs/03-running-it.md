@@ -50,7 +50,23 @@ The replacement does the same three steps:
 
 ## The controller port (`pad.c`)
 
-Controllers and memory cards share a serial line. The program selects a slot and exchanges bytes one at a time; after each byte the device pulses an "acknowledge" line that the program sees as an interrupt. `pad.c` answers as a standard digital controller with nothing pressed, and as empty memory card slots. With no buttons ever pressed, the game falls back to its self-playing demo.
+Controllers and memory cards share a serial line. The program selects a slot and exchanges bytes one at a time; after each byte the device pulses an "acknowledge" line that the program sees as an interrupt. The first byte says who is addressed: the controller or the card. `pad.c` answers as a standard digital controller and as a memory card, both in slot 1. With no buttons ever pressed, the game falls back to its self-playing demo.
+
+## Memory cards (`pad.c`, `cardfs.c`)
+
+A memory card is 128 KB of flash memory: 1024 sectors of 128 bytes, read and written one sector at a time, each transfer protected by a checksum. On top of that the console's kernel keeps a tiny file system: 16 blocks of 8 KB, the first of which is a directory with one sector per block (in use or free, file name, size, which block comes next). A saved game is a file of one or more whole blocks.
+
+There are three ways a program can reach a card, and all three had to exist:
+
+- **The serial line itself**, byte by byte. `pad.c` implements the card's read, write and identify conversations.
+- **The kernel's sector calls**, "read or write sector N", which report completion through events.
+- **The kernel's file calls**: is there a card, list the files, open, read, write, close, delete. This is what the game actually uses, through a small module it loads from the disc when the save screen opens. `cardfs.c` implements them on the real directory layout.
+
+The real kernel does card work in the background, a little on each interrupt, and signals the end with an event. Ours does the work at once and delivers the event immediately. The program cannot tell, because it always clears and then polls the events.
+
+The card is kept in a file, `card1.mcd`, in the plain 128 KB format other emulators use, so saves can be moved in and out. It starts as an empty formatted card.
+
+How the missing piece was found is the usual method: a scripted run pressed its way to the "load game" screen, which said no card was inserted, and the trace listed the kernel call nobody had answered.
 
 ## The sound chip (`spu.c`)
 
@@ -167,4 +183,4 @@ The lesson in all of them: the program depends on behaviour that is written down
 
 - **Load delay.** On this CPU the instruction right after a load still sees the register's old value. The interpreter ignores that. `tools/analyze.py` finds 8 places in the hand-written code that read a register right after loading it; whether any of them depends on the old value has not been checked. The picture is right in the one scene inspected, which is not proof.
 - **Coprocessor commands.** Only the ones seen so far are implemented; others are logged when they appear.
-- **Memory cards.** Two BIOS calls of the card driver are missing; the game carries on without them.
+- **Memory cards.** Slot 1 only, and saving has not been exercised by the automatic checks: only the empty "load game" screen has.

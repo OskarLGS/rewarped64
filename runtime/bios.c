@@ -2,6 +2,7 @@
  * part of the kernel that delivers interrupts.
  * Anything not implemented is logged once and returns 0, so a run shows what is missing. */
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include "r64.h"
 
@@ -41,6 +42,7 @@ static struct { uint32_t cls, spec, mode, func; int open, enabled, fired; unsign
  * A handler may instead finish with ReturnFromException: that ends the call too, and
  * returned_from_exception tells the caller to resume the interrupted program. */
 static int call_depth, returned_from_exception;
+static int file_nowait; /* the last file was opened "do not wait": reads and writes report through an event */
 
 static void guest_call(uint32_t func)
 {
@@ -221,6 +223,8 @@ uint32_t bios_call(uint32_t table)
     switch (key) {
     case 0xA013: save_jmp(a0); break;                                      /* setjmp */
     case 0xA014: return load_jmp(a0, a1);                                  /* longjmp */
+    case 0xA015: strcat(str(a0), str(a1)); *v0 = a0; break;
+    case 0xA017: *v0 = (uint32_t)strcmp(str(a0), str(a1)); break;
     case 0xA018: *v0 = (uint32_t)strncmp(str(a0), str(a1), a2); break;
     case 0xA019: strcpy(str(a0), str(a1)); *v0 = a0; break;
     case 0xA01B: *v0 = (uint32_t)strlen(str(a0)); break;
@@ -231,6 +235,8 @@ uint32_t bios_call(uint32_t table)
     case 0xA03F: guest_printf(); break;
     case 0xA049: gpu_gp0(a0); break;                                       /* GPU_cw: one word to the graphics chip */
     case 0xA044: break;                                                    /* FlushCache: nothing to flush */
+    case 0xA010: *v0 = (uint32_t)atoi(str(a0)); break;
+    case 0xA02E: { char *q = p0 ? memchr(p0, (int)a1, a2) : 0; *v0 = q ? a0 + (uint32_t)(q - (char *)p0) : 0; break; }
     case 0xA070: case 0xA072: break;                                       /* _bu_init, CdRemove */
     case 0xB007: event_deliver(a0, a1); break;                             /* DeliverEvent */
     case 0xB008: *v0 = event_open(a0, a1, a2, cpu.r[A3]); break;           /* OpenEvent */
@@ -264,6 +270,44 @@ uint32_t bios_call(uint32_t table)
         if (e && e == a1) { if (prev) mem_w32(prev, mem_r32(e)); else chain[a0 & 3] = mem_r32(e); }
         break;
     }
+    /* Files. Only the memory card has any: the game reads the disc through its own library. */
+    case 0xA000: case 0xB032:                                              /* open(name, mode) */
+        *v0 = (uint32_t)cardfs_open(str(a0), a1); file_nowait = (a1 >> 15) & 1;
+        if ((int32_t)*v0 < 0) printf("open %s (mode %X) failed\n", str(a0), a1);
+        break;
+    case 0xA001: case 0xB033: *v0 = (uint32_t)cardfs_seek((int)a0, (int32_t)a1, (int)a2); break;
+    case 0xA002: case 0xB034: case 0xA003: case 0xB035:                    /* read, write(file, buffer, bytes) */
+        *v0 = (uint32_t)cardfs_rw((int)a0, p1, a2, (fn & 0xF) == 3 || (fn & 0xF) == 5);
+        if (file_nowait) { event_deliver(0xF4000001, (int32_t)*v0 < 0 ? 0x8000 : 0x0004); if ((int32_t)*v0 >= 0) *v0 = 0; }
+        break;
+    case 0xA004: case 0xB036: *v0 = (uint32_t)cardfs_close((int)a0); break;
+    case 0xB045: *v0 = (uint32_t)cardfs_erase(str(a0)); break;
+    case 0xB042: case 0xB043: {                                            /* firstfile(pattern, entry), nextfile(entry) */
+        char name[21]; uint32_t size = 0, entry = key == 0xB042 ? a1 : a0;
+        int block = key == 0xB042 ? cardfs_first(str(a0), name, &size) : cardfs_next(name, &size);
+        *v0 = 0;
+        if (block && mem_ptr(entry)) {
+            memset(mem_ptr(entry), 0, 0x28);
+            strcpy((char *)mem_ptr(entry), name);
+            mem_w32(entry + 0x14, 0x50); mem_w32(entry + 0x18, size); mem_w32(entry + 0x20, (uint32_t)block);
+            *v0 = entry;
+        }
+        break;
+    }
+    case 0xA0AB: case 0xA0AC:                                              /* _card_info, _card_load(port): is a card there? */
+        event_deliver(0xF4000001, a0 < 0x10 ? 0x0004 : 0x0100);            /* slot 1: ready; slot 2: nobody answers */
+        *v0 = 1;
+        break;
+    /* Memory card. The kernel's card driver works in the background and reports through events;
+     * here a sector is read or written on the spot and the "done" event delivered at once. */
+    case 0xB04A: case 0xB04B: case 0xB04C: case 0xB050: *v0 = 1; break;    /* InitCARD, StartCARD, StopCARD, _new_card */
+    case 0xB04E: case 0xB04F:                                              /* _card_write, _card_read(port, sector, buffer) */
+        if (a0 >= 0x10 || a1 >= 0x400 || !mem_ptr(a2)) { event_deliver(0xF0000011, 0x8000); break; } /* slot 2 or nonsense: error */
+        if (key == 0xB04E) card_write_sector(a1, mem_ptr(a2));
+        else memcpy(mem_ptr(a2), card_sector_ptr(a1), 128);
+        event_deliver(0xF0000011, 0x0004);
+        *v0 = 1;
+        break;
     case 0xB05B: case 0xC00A: break;                                       /* ChangeClearPAD, ChangeClearRCnt */
     default:
         log_once(0xB1000000 | key, "BIOS %X(%02X) not implemented (a0=%08X a1=%08X a2=%08X ra=%08X)",

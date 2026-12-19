@@ -15,3 +15,5 @@
 extracted/
 build/
 __pycache__/
+*.mcd
+*.rec

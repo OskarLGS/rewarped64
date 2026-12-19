@@ -55,6 +55,7 @@ int main(int argc, char *argv[])
     }
     limit = argc > 3 ? strtoul(argv[3], 0, 10) : 0;
     cd_open(argv[2]);
+    card_open(limit ? 0 : "card1.mcd"); /* raw 128 KB image, the format other emulators use */
     kernel_init();
     spu_init();
     interp_pc = load_exe(argv[1]);

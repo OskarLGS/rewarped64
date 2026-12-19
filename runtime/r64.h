@@ -68,6 +68,16 @@ void spu_init(void);
 extern int16_t spu_out[];   /* sound produced since the platform last took it: left, right, left... */
 extern int spu_out_n;       /* how many values; the platform sets it back to 0 */
 void pad_report(void);
+void card_open(const char *path);                           /* the memory card file; 0 = a fresh card, never saved */
+void card_write_sector(unsigned sector, const uint8_t *data);
+const uint8_t *card_sector_ptr(unsigned sector);
+int cardfs_first(const char *path, char name[21], uint32_t *size); /* files on the card (cardfs.c) */
+int cardfs_next(char name[21], uint32_t *size);
+int cardfs_open(const char *path, uint32_t mode);
+int cardfs_close(int fd);
+int cardfs_seek(int fd, int32_t offset, int whence);
+int cardfs_rw(int fd, uint8_t *buf, uint32_t len, int write);
+int cardfs_erase(const char *path);
 extern uint16_t pad_buttons; /* bit clear = pressed */
 
 /* BIOS replacement. bios_call and exception_enter return the address to continue at. */

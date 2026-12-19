@@ -21,6 +21,7 @@ int main(int argc, char **argv)
         return 2;
     }
     cd_open(argv[2]);
+    card_open(getenv("R64_CARD")); /* by default a fresh card that is never saved */
     kernel_init();
     spu_init();
     pc = load_exe(argv[1]);
