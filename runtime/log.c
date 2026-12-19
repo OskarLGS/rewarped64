@@ -36,20 +36,17 @@ void fatal(const char *fmt, ...)
 /* Loads a PS-X EXE into guest memory and sets the registers as the console's loader would. Returns the entry point. */
 uint32_t load_exe(const char *path)
 {
-    static uint8_t file[RAM_SIZE];
+    uint8_t file[0x800]; /* the header; the rest goes straight into guest memory */
     uint32_t pc, gp, load, size, sp, i;
-    size_t got;
     FILE *f = fopen(path, "rb");
 
     if (!f) fatal("cannot open %s", path);
-    got = fread(file, 1, sizeof file, f);
-    fclose(f);
-    if (got < 0x800 || file[0] != 'P' || file[1] != 'S' || file[2] != '-' || file[3] != 'X') fatal("%s is not a PS-X EXE", path);
+    if (fread(file, 1, sizeof file, f) != sizeof file || file[0] != 'P' || file[1] != 'S' || file[2] != '-' || file[3] != 'X') fatal("%s is not a PS-X EXE", path);
 #define WORD(off) ((uint32_t)file[off] | (uint32_t)file[(off) + 1] << 8 | (uint32_t)file[(off) + 2] << 16 | (uint32_t)file[(off) + 3] << 24)
     pc = WORD(0x10); gp = WORD(0x14); load = WORD(0x18); size = WORD(0x1C); sp = WORD(0x30);
 #undef WORD
-    if (size > got - 0x800 || !mem_ptr(load) || (load & (RAM_SIZE - 1)) + size > RAM_SIZE) fatal("bad EXE header in %s", path);
-    for (i = 0; i < size; i++) mem_ptr(load)[i] = file[0x800 + i];
+    if (!mem_ptr(load) || (load & (RAM_SIZE - 1)) + (uint64_t)size > RAM_SIZE || fread(mem_ptr(load), 1, size, f) != size) fatal("bad EXE header in %s", path);
+    fclose(f);
     {   /* The translated code is this executable in another form: with any other one it would be nonsense. */
         uint32_t sum = 0;
         for (i = 0; i + 3 < size; i += 4) sum += mem_r32(load + i);
@@ -60,4 +57,22 @@ uint32_t load_exe(const char *path)
     cpu.r[SP] = cpu.r[FP] = sp;
     cpu.r[RA] = RETURN_TO_HOST;
     return pc;
+}
+
+/* One number for the whole machine state: two runs that agree here agree everywhere that
+ * matters. Numbers go in low byte first, so every host gets the same answer. */
+uint64_t state_hash(void)
+{
+    uint64_t h = 1469598103934665603ull;
+    const uint32_t *c = (const uint32_t *)&cpu;
+    const uint16_t *v = gpu_vram();
+    size_t i;
+    int k;
+#define BYTE(b) (h = (h ^ (uint8_t)(b)) * 1099511628211ull)
+    for (i = 0; i < RAM_SIZE; i++) BYTE(ram[i]);
+    for (i = 0; i < sizeof scratch; i++) BYTE(scratch[i]);
+    for (i = 0; i < sizeof cpu / 4; i++) for (k = 0; k < 32; k += 8) BYTE(c[i] >> k);
+    for (i = 0; i < GPU_VRAM_W * GPU_VRAM_H; i++) { BYTE(v[i]); BYTE(v[i] >> 8); }
+#undef BYTE
+    return h;
 }

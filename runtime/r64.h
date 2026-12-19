@@ -177,6 +177,7 @@ extern uint64_t interp_count_base;
 #define interp_count (interp_count_base - (uint64_t)(int64_t)interp_until_tick)
 void interp_tick(void);                     /* the countdown ran out: the clock advances 256 instructions */
 int interp_touched(unsigned left);          /* translated level code, after a memory access that left an interrupt waiting */
+uint64_t state_hash(void);                  /* memory, processor and video memory in one number, the same on any host */
 uint32_t recomp_bad(uint32_t pc);           /* translated code entered where no block starts: stops the program */
 
 static inline unsigned recomp_code(uint32_t pc)

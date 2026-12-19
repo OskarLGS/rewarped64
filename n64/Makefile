@@ -1,13 +1,43 @@
 # N64 build. Needs libdragon and its toolchain; N64_INST says where (see docs/06).
-# From the MSYS2 UCRT64 shell:  make -C n64
+# From the MSYS2 UCRT64 shell:  make -C n64 IMAGE="<disc image>.bin"
+# The ROM contains the game: it is for your own use and must never be published.
+REGION ?= usa
+# How much of the disc goes in. Over about 60 MB of ROM the emulator's debug channel (IS-Viewer) stops working.
+DISC_BYTES ?= 250000000
 BUILD_DIR = ../build/n64
 include $(N64_INST)/include/n64.mk
+
+EXE := $(firstword $(wildcard ../extracted/$(REGION)/S[CL][UEP][SM]_*.* ../extracted/$(REGION)/PAPX_*.*))
+RUNTIME = interp bios hw cdrom gte gpu pad cardfs spu log
+OBJS = $(BUILD_DIR)/main.o $(RUNTIME:%=$(BUILD_DIR)/rt_%.o) $(BUILD_DIR)/recomp.o
+# -Os: the translated code is big and memory is what the console lacks
+R64_CFLAGS = $(N64_CFLAGS) -Wno-error -Os -I../runtime
 
 # The ROM lands next to this file (libdragon's rules want it so); *.z64 is ignored by git.
 all: rewarped64.z64
 
-$(BUILD_DIR)/rewarped64.elf: $(BUILD_DIR)/main.o
+$(BUILD_DIR)/main.o: CFLAGS += -I../runtime
+$(BUILD_DIR)/rt_%.o: ../runtime/%.c ../runtime/r64.h
+	@mkdir -p $(BUILD_DIR)
+	$(CC) -c $(R64_CFLAGS) -o $@ $<
+$(BUILD_DIR)/recomp.o: ../build/$(REGION)/recomp.c ../runtime/r64.h
+	@mkdir -p $(BUILD_DIR)
+	$(CC) -c $(R64_CFLAGS) -Wno-unused-label -o $@ $<
+
+# The files the program opens as rom:/game.exe and rom:/disc.bin
+N64_MKDFS_ROOT = $(BUILD_DIR)/filesystem
+# (the image is not listed as a prerequisite: its name usually has spaces, which make cannot handle)
+$(BUILD_DIR)/rewarped64.dfs: $(EXE)
+	@mkdir -p $(N64_MKDFS_ROOT)
+	cp "$(EXE)" $(N64_MKDFS_ROOT)/game.exe
+	# ponytail: a file in the ROM's file system cannot pass 256 MB, and the game's own files sit in
+	# the first 250 MB of every disc (the rest is the other game's demo and padding). Pack by file later.
+	head -c $(DISC_BYTES) "$(IMAGE)" > $(N64_MKDFS_ROOT)/disc.bin
+	$(N64_MKDFS) $@ $(N64_MKDFS_ROOT) >/dev/null
+
+$(BUILD_DIR)/rewarped64.elf: $(OBJS)
 rewarped64.z64: N64_ROM_TITLE = "Rewarped 64"
+rewarped64.z64: $(BUILD_DIR)/rewarped64.dfs
 
 clean:
 	rm -rf $(BUILD_DIR) rewarped64.z64

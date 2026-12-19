@@ -142,14 +142,7 @@ int main(int argc, char **argv)
         if (f) { fwrite(ram, 1, RAM_SIZE, f); fwrite(scratch, 1, sizeof scratch, f); fwrite(&cpu, 1, sizeof cpu, f); fclose(f); } /* then scratchpad and processor */
     }
     if (!getenv("R64_FUZZ")) gpu_dump("build/pc/vram.bin");
-    {   /* One number for the whole machine state: two runs that agree here agree everywhere that matters. */
-        uint64_t h = 1469598103934665603ull;
-        const uint8_t *parts[] = { ram, scratch, (const uint8_t *)&cpu, (const uint8_t *)gpu_vram() };
-        size_t sizes[] = { RAM_SIZE, sizeof scratch, sizeof cpu, GPU_VRAM_W * GPU_VRAM_H * 2 }, k, i;
-        for (k = 0; k < 4; k++)
-            for (i = 0; i < sizes[k]; i++) h = (h ^ parts[k][i]) * 1099511628211ull;
-        printf("state after %lu frames (%s): %016llX\n", hw_frames, interp_compiled ? "translated code" : "interpreter only", (unsigned long long)h);
-    }
+    printf("state after %lu frames (%s): %016llX\n", hw_frames, interp_compiled ? "translated code" : "interpreter only", (unsigned long long)state_hash());
     if (interp_pc != RETURN_TO_HOST && !getenv("R64_FUZZ")) {
         /* Where is it spinning, and what is it asking for? Sample a further stretch. */
         static uint32_t hits[RAM_SIZE / 64]; /* instructions per 64-byte stretch of code */

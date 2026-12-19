@@ -50,7 +50,7 @@ memory: 8 MB (Expansion Pak)
 rewarped64: alive, 8 MB
 ```
 
-That is the state of the N64 port today: one program that says hello, in one emulator. Not yet tried in Project64 or on a console.
+That was the first program: one that says hello, in one emulator.
 
 ## What comes next
 
@@ -59,3 +59,33 @@ The plan is to bring the game over in the order that keeps it testable:
 1. **The core, blind and mute.** Interpreter, kernel replacement and translated code, compiled for the console, with the disc's contents inside the ROM. No picture, no sound. It should reach the same machine state as the PC build after the same number of frames, and print it over the debug channel. Three known obstacles: byte order (the console stores numbers the other way round from both the original machine and a PC), memory (everything must fit in 8 MB), and size (the levels must fit in a cartridge).
 2. **Picture**, drawn by the console's own graphics chip instead of by our software one.
 3. **Sound and controller.**
+
+## The core runs
+
+Step 1 of the plan is done for its first stretch: the game's code runs on the console, and ends in the same state as on the PC.
+
+```sh
+make -C n64 IMAGE="../<image>.bin" DISC_BYTES=16000000
+timeout 200 /c/n64/ares/ares-v148/ares.exe n64/rewarped64.z64
+build/pc/trace.exe <executable> "<image>.bin" 20
+```
+
+| | Instructions run | Frames | State |
+|---|---|---|---|
+| PC | 20,147,865 | 53 | `D6120E725E59C5DF` |
+| N64 (ares) | 20,147,865 | 53 | `D6120E725E59C5DF` |
+
+Three things had to change, all in the shared code, none of them visible on the PC:
+
+- **Byte order.** The original console and a PC store a number low byte first; the N64 stores it high byte first. The game's memory is kept byte for byte as the original has it, and on a host of the other kind every number is turned over as it goes in or out (`LE16`, `LE32` in `runtime/r64.h`). The alternative, storing whole numbers the host's way, is faster but needs care wherever bytes are copied; it waits until a measurement asks for it.
+- **The state number.** It was computed over memory as the host holds it, so two hosts could never agree. It now takes every number low byte first (`state_hash`).
+- **Memory.** The loader read the executable into a 2 MB buffer before copying it; on a machine with 8 MB that buffer is a quarter of everything. It now reads straight into the game's memory.
+
+The executable and the disc image travel inside the ROM as files (`rom:/game.exe`, `rom:/disc.bin`), and the shared code opens them with the same calls as on the PC. Two limits showed up at once:
+
+- A file inside the ROM cannot pass 256 MB, and the disc is 285. The game's own files are in the first 173 MB; the rest is the other game's demo and padding.
+- The emulator's debug channel stops working when the ROM is over about 60 MB. So this first test carries only the first 16 MB of the disc, enough for what the game reads in its first seconds.
+
+What it does not do yet: translated level-file code is left out (the interpreter runs that code instead, with the same result) because everything together does not fit; no picture, sound or controller.
+
+**Speed.** Those 20 million instructions took 19 seconds in the emulator: about a million a second, 2.8 frames a second, where 60 are needed. This is the PC program compiled for a 93 MHz processor and nothing more: every pixel drawn by the processor, every number turned over on its way to memory, half the instructions spent waiting for the next frame. The number is the starting point, and how exact the emulator's own timing is has not been checked.
