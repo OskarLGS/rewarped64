@@ -21,7 +21,9 @@ Also: [decisions and their reasons](docs/decisions.md).
 
 ## Status
 
-The original program boots and runs its main loop inside our interpreter, with our own replacements for the BIOS, the interrupt system and the CD drive. It loads its files from the disc image. **Nothing is drawn or heard yet**: the graphics chip, the 3D coprocessor and the sound chip are placeholders, and the translation to C has not started.
+The original program boots and runs its main loop inside our interpreter, with our own replacements for the BIOS, the interrupt system, the CD drive, the 3D coprocessor and the graphics chip. It loads its start-up level from the disc image and uploads textures.
+
+**The screen is still black**: the game clears it 30 times a second and draws nothing, waiting for something the runtime does not provide yet. There is no sound, no controller input, and the translation to C has not started.
 
 ## Usage
 
@@ -36,13 +38,15 @@ python -I tools/analyze.py extracted/usa/<executable>         # functions and ha
 python -I tools/dis.py extracted/usa/<executable> <address>   # disassemble
 
 make                                                          # build the boot trace
+make test                                                     # check the 3D coprocessor
 build/pc/trace.exe extracted/usa/<executable> "<image>.bin" 600
+python -I tools/vram2png.py build/pc/vram.bin build/pc/vram.png   # look at video memory
 ```
 
 ## Plan
 
 1. Analysis of the disc and the executable. *(done)*
-2. Runtime: interpreter, BIOS, interrupts and CD drive. *(boots; graphics, 3D coprocessor and sound pending)*
+2. Runtime: interpreter, BIOS, interrupts, CD drive, 3D coprocessor, graphics chip. *(boots to a black screen; sound and controller pending)*
 3. Recompilation of the code to C, checked against the interpreter.
 4. Hardware layer for N64 with [libdragon](https://libdragon.dev), tested in [ares](https://ares-emu.net).
 5. Real console.

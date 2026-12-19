@@ -14,8 +14,8 @@ Common rules and knowledge: `~/cerebro/AGENTS.md` (do not repeat here what is al
 <!-- Field names stay in Spanish: ~/cerebro/herramientas/estado.py parses them. -->
 - **Familia:** personal
 - **Publicado:** not released
-- **En curso:** PC runtime: the game boots and runs its main loop in the interpreter, since 19-12-2026
-- **Siguiente:** 3D coprocessor (GTE), then the graphics chip so there is a picture on PC; then the MIPS-to-C translator, checked against the interpreter
+- **En curso:** PC runtime: the game boots to a black screen in the interpreter (GTE and software GPU in place), since 19-12-2026
+- **Siguiente:** find what the game waits for before it draws (suspects: sound upload, memory card BIOS calls, controller port, `SysEnqIntRP`); then a window on PC, then the MIPS-to-C translator
 
 ## Goals
 - **Main:** the recompiled game running on PC, then on N64 (ares, then real hardware with Expansion Pak).
@@ -37,7 +37,7 @@ python -I tools/dis.py extracted/usa/SCUS_942.44 800489F8 40                   #
 
 ## Layout
 - `tools/` — analysis and extraction scripts for the disc images.
-- `runtime/` — C code that runs the game: `interp.c` (MIPS I interpreter and guest memory), `bios.c` (BIOS replacement: calls, interrupt delivery, events), `hw.c` (interrupt controller, DMA, timers, placeholders for graphics and sound), `cdrom.c` (CD drive fed from the disc image), `main_trace.c` (boot trace program).
+- `runtime/` — C code that runs the game: `interp.c` (MIPS I interpreter and guest memory), `bios.c` (BIOS replacement: calls, interrupt delivery, events), `hw.c` (interrupt controller, DMA, timers, sound placeholder, register access profile), `cdrom.c` (CD drive fed from the disc image), `gte.c` (3D coprocessor) with `test_gte.c` (`make test`), `gpu.c` (software graphics chip), `main_trace.c` (boot trace program).
 - `docs/` — the educational chapters (`01-the-disc.md`, `02-the-executable.md`, `03-running-it.md`) and `decisions.md`.
 - Planned split, as folders of this repo: the recompiler (`tools/`, platform independent), the shared runtime (`runtime/`) and one hardware layer per platform (PC, N64). Separate repos only if the recompiler becomes useful for other games.
 - `extracted/` — files taken from the discs (ignored by git).
@@ -60,11 +60,13 @@ python -I tools/dis.py extracted/usa/SCUS_942.44 800489F8 40                   #
 - The European version has the same structure with shifted addresses (checked only with the first pass of the analysis).
 
 ## Boot trace (19-12-2026)
-- USA, 600 million instructions: libraries initialised, CD drive conversation working, 527 sectors loaded from the disc image, then a per-frame loop that uses the 3D coprocessor. No fatal errors.
-- Placeholders still in the way of a picture: 3D coprocessor commands (first one hit: `0x12`), graphics DMA (channel 2), sound DMA (channel 4).
-- BIOS calls seen and not implemented: memory card `B0(4A)`, `B0(4B)`; interrupt chain `C0(02)`, `C0(03)`.
+- USA, 600 million instructions, no fatal errors: libraries initialised, CD conversation working, display set to 512x240, 527 sectors read (file system, the memory card module, the index and 16 pages of the start-up level `S3/S000003C`), 2 texture uploads, then a steady 30 fps loop.
+- **Black screen:** 8 polygons in total at the start, then only one screen clear per frame. Cause not found yet.
+- Ruled out: a hardware polling loop (the register profile shows only the music driver's tick on the sound chip).
+- Not implemented and possibly the cause: sound DMA (channel 4, completion is signalled but no data moves), memory card `B0(4A)`, `B0(4B)`, interrupt chain `C0(02)`, `C0(03)`, controller port (the game does not use the BIOS pad driver, so it will need the serial port or a library-level replacement).
+- Sectors asked for, in order: 16, 18, 187-190, 1505, 191, 193, 225, 257, 1409, 1249.
 - The European version has not been run yet.
-- The run ends by budget, not by reaching a known point: "main loop" is inferred from the steady per-frame pattern, not confirmed.
+- `build/pc/vram.png` shows the game's textures: it is game material, never commit or publish it.
 
 ## Toolchain
 - GCC and Make, on Windows through MSYS2 (UCRT64), installed in `C:\msys64` (GCC 16.2, Make 4.4.1). Same compiler family and build style as libdragon, the N64 SDK.

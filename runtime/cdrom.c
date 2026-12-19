@@ -72,7 +72,7 @@ static void command(uint8_t c)
     uint8_t b[8] = { stat };
     int second = 0; /* commands that answer twice: acknowledge, then done */
 
-    if (commands++ < 40) /* the start of the conversation is the useful part of a trace */
+    if (commands++ < 64) /* the start of the conversation is the useful part of a trace */
         printf("CD command %02X (%d parameters: %02X %02X %02X), status %02X\n", c, nparam, param[0], param[1], param[2], stat);
     last_command = c;
 

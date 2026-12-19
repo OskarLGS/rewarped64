@@ -73,14 +73,26 @@ int main(int argc, char **argv)
     gpu_dump("build/pc/vram.bin");
     if (interp_pc != RETURN_TO_HOST) {
         /* Where is it spinning? Sample the range of addresses of a further stretch. */
+        static uint32_t hits[RAM_SIZE / 64]; /* instructions per 64-byte stretch of code */
         uint32_t lo = 0xFFFFFFFF, hi = 0;
-        int i;
-        for (i = 0; i < 100000; i++) {
+        int i, k;
+        hw_profile_reset();
+        for (i = 0; i < 1000000; i++) {
             interp_run(interp_pc, 1);
             if (interp_pc < lo) lo = interp_pc;
             if (interp_pc > hi) hi = interp_pc;
+            hits[(interp_pc & (RAM_SIZE - 1)) / 64]++;
         }
-        printf("next 100000 instructions stay within %08X-%08X\n", lo, hi);
+        hw_profile_report();
+        printf("next million instructions stay within %08X-%08X; busiest code:\n", lo, hi);
+        for (k = 0; k < 8; k++) {
+            uint32_t best = 0;
+            for (i = 0; i < RAM_SIZE / 64; i++)
+                if (hits[i] > hits[best]) best = (uint32_t)i;
+            if (!hits[best]) break;
+            printf("  %08X  %4.1f%%\n", 0x80000000u + best * 64, hits[best] / 10000.0);
+            hits[best] = 0;
+        }
     }
     return 0;
 }

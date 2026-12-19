@@ -12,12 +12,20 @@ static Cpu saved;                 /* interrupted state, restored by ReturnFromEx
 static uint32_t saved_pc;
 static uint32_t pad_buf[2];
 static int pads_started;
-static unsigned long exceptions, unhandled;
+static unsigned long exceptions, unhandled, calls[3][256];
 
 void kernel_report(void)
 {
     printf("kernel: %lu interrupts delivered, %lu with no handler installed; status register %08X, exit hook %08X\n",
            exceptions, unhandled, cpu.cop0[12], exit_hook);
+    {
+        int t, f;
+        printf("BIOS calls:");
+        for (t = 0; t < 3; t++)
+            for (f = 0; f < 256; f++)
+                if (calls[t][f]) printf(" %X(%02X)x%lu", 0xA0 + t * 16, f, calls[t][f]);
+        printf("\n");
+    }
 }
 
 /* Kernel events: how drivers tell the game that something finished. An event is opened
@@ -145,6 +153,7 @@ uint32_t bios_call(uint32_t table)
     uint8_t *p0 = mem_ptr(a0), *p1 = mem_ptr(a1);
     int ev = (int)(a0 & 31); /* for the calls that take an event handle */
 
+    calls[(table - 0xA0) >> 4][fn & 255]++;
     *v0 = 0;
     switch (key) {
     case 0xA013: save_jmp(a0); break;                                      /* setjmp */

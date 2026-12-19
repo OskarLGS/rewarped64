@@ -35,6 +35,33 @@ void hw_tick(int cycles)
     cd_tick(cycles);
 }
 
+/* How often each register is touched: shows what the program is polling while it waits. */
+static uint32_t n_reads[0x2000], n_writes[0x2000];
+
+void hw_profile_reset(void)
+{
+    memset(n_reads, 0, sizeof n_reads);
+    memset(n_writes, 0, sizeof n_writes);
+}
+
+void hw_profile_report(void)
+{
+    int pass, k, i;
+    for (pass = 0; pass < 2; pass++) {
+        uint32_t *n = pass ? n_writes : n_reads;
+        printf("most %s registers:", pass ? "written" : "read");
+        for (k = 0; k < 10; k++) {
+            int best = 0;
+            for (i = 0; i < 0x2000; i++)
+                if (n[i] > n[best]) best = i;
+            if (!n[best]) break;
+            printf(" %08X x%u", 0x1F801000 + best, n[best]);
+            n[best] = 0;
+        }
+        printf("\n");
+    }
+}
+
 void hw_report(void)
 {
     printf("hardware: interrupt status %04X, mask %04X, DMA interrupt register %08X, %llu frames\n",
@@ -82,6 +109,7 @@ uint32_t hw_read(uint32_t addr, int size)
 {
     uint32_t p = addr & 0x1FFFFFFF, v = 0;
 
+    if (p >= 0x1F801000 && p < 0x1F803000) n_reads[p - 0x1F801000]++;
     switch (p) {
     case 0x1F801070: return i_stat;
     case 0x1F801074: return i_mask;
@@ -107,6 +135,7 @@ void hw_write(uint32_t addr, uint32_t v, int size)
 {
     uint32_t p = addr & 0x1FFFFFFF;
 
+    if (p >= 0x1F801000 && p < 0x1F803000) n_writes[p - 0x1F801000]++;
     switch (p) {
     case 0x1F801070: i_stat &= v; hw_irq = (i_stat & i_mask) != 0; return;
     case 0x1F801074: i_mask = v; hw_irq = (i_stat & i_mask) != 0; return;

@@ -1,6 +1,6 @@
 # 3. Running it
 
-This chapter describes the runtime in `runtime/`: the part that stands in for the PSX so the original program can run somewhere else. At this stage the whole program runs in an interpreter and there is no picture or sound yet. The point is to learn what the game asks of the machine, and to answer it.
+This chapter describes the runtime in `runtime/`: the part that stands in for the PSX so the original program can run somewhere else. At this stage the whole program runs in an interpreter; the screen is still black and there is no sound. The point is to learn what the game asks of the machine, and to answer it.
 
 ## The design: recompiled code plus an interpreter
 
@@ -42,7 +42,32 @@ The replacement does the same three steps:
 - **Interrupt controller.** A status word with one bit per device and a mask. `hw_raise(bit)` sets a status bit; if the mask allows it, the interpreter delivers an interrupt.
 - **Time.** There is no real clock yet: a "frame" is a fixed number of instructions, after which the vertical-blank interrupt is raised.
 - **DMA.** Block transfers between memory and a device. Two are implemented: reading from the CD, and building an empty *ordering table*, the linked list the graphics chip walks to draw a frame. A finished transfer raises its own interrupt.
-- **Graphics and sound chips.** Placeholders that answer "ready".
+- **Sound chip.** A placeholder that remembers what is written and answers "ready".
+
+## The 3D coprocessor (`gte.c`)
+
+The PSX has no floating point. 3D maths is done by a coprocessor that works in fixed point: a number such as `0x1000` means 1.0. It holds a rotation matrix, a translation vector, a few more matrices for lighting, and a set of commands that operate on them.
+
+The command that matters most takes a vertex, rotates and translates it, and divides by its depth to get a position on screen. That division is done the way the chip does it, with a small table of reciprocals and one refinement step, so results match the hardware instead of merely being close. Other commands average depths (to decide the drawing order), compute which way a triangle faces, and fade colours towards a fog colour.
+
+Every command also fills in a *flag* register that says what overflowed. Programs read it to discard geometry that went behind the camera, so the flags have to be right too.
+
+Only the commands this game was seen to use are implemented. `runtime/test_gte.c` checks them against cases small enough to work out by hand (`make test`): for example, an object 1000 units away seen through a lens of 500 must appear at half size.
+
+## The graphics chip (`gpu.c`)
+
+The chip owns 1 MB of *video memory*: a grid of 1024 x 512 pixels, 15 bits each. The picture being shown is one rectangle of it. The rest holds the hidden buffer the next frame is drawn into, and every texture and palette.
+
+The chip knows nothing about 3D. It receives flat shapes that are already projected: triangles and four-sided polygons (plain, shaded or textured), rectangles, lines, and block copies to and from video memory. Two consequences shape the look of the console:
+
+- **No depth buffer.** Shapes are drawn in the order they arrive, so the program sorts them back to front. It does that with an *ordering table*: a linked list with one slot per depth, which the chip walks from far to near.
+- **No perspective correction.** Textures are stretched linearly across each triangle, which is why they seem to swim on large surfaces.
+
+`gpu.c` draws all of this in software, one pixel at a time, with the simplest method that is correct: for each pixel in a triangle's bounding box, three *edge functions* say whether it is inside, and the same three numbers weight the colours and texture coordinates of the corners. A fill rule (pixels on the top and left edges belong to the triangle, the others do not) keeps neighbouring triangles from drawing a shared edge twice.
+
+Textures come in three depths: 4 and 8 bits per pixel look colours up in a palette, itself stored in video memory; 15 bits are direct colours. A texel of zero is transparent.
+
+`gpu_dump` writes video memory to a file and `tools/vram2png.py` turns it into a picture. Looking at the whole of video memory, not just the screen, is the best debugging view there is: you can see at a glance whether textures arrived.
 
 ## The CD drive (`cdrom.c`)
 
@@ -59,7 +84,11 @@ make
 build/pc/trace.exe extracted/usa/<executable> "<image>.bin" 600
 ```
 
-Where the USA version gets today: it initialises the libraries, talks to the CD drive, resets the graphics chip, loads 527 sectors (about 1 MB) from the disc and settles into a loop that runs once per frame and uses the 3D coprocessor. Nothing is drawn because the graphics chip, the 3D coprocessor and the sound chip are still placeholders.
+The trace also prints, for a stretch of the run after the budget ends, which code is busiest and which hardware registers are read and written most. That shows what a waiting program is waiting *for*.
+
+Where the USA version gets today: it initialises the libraries, talks to the CD drive, sets the display to 512 x 240, reads the index of its start-up level and 16 of that level's pages, uploads two blocks of textures (a font and a sheet of icons are recognisable in video memory) and then runs a steady loop at 30 frames per second, clearing the screen each time.
+
+**The screen stays black.** After the first few frames the program sends no shapes at all, only the clear. It is waiting for something the runtime does not provide yet. The register counts rule out a simple polling loop on the hardware: the only registers touched are the sound chip's, by the music driver's regular tick. What is still missing and could be the cause: sound data upload, the memory card driver (two of its BIOS calls are not implemented), the controller port, and a BIOS call that adds a handler to the interrupt chain. Finding out which is the next step.
 
 ## Three bugs worth remembering
 

@@ -52,7 +52,8 @@ void gpu_dump(const char *path); /* raw video memory, for tools/vram2png.py */
 /* BIOS replacement. bios_call and exception_enter return the address to continue at. */
 void kernel_init(void);
 void kernel_vblank(void);
-void kernel_report(void), hw_report(void), cd_report(void); /* print state, for the trace */
+void kernel_report(void), hw_report(void), cd_report(void);
+void hw_profile_reset(void), hw_profile_report(void); /* register access counts over a stretch of the run */ /* print state, for the trace */
 uint32_t bios_call(uint32_t table); /* table is 0xA0, 0xB0 or 0xC0; function number in t1 */
 uint32_t exception_enter(uint32_t pc);
 void sys_call(void);
