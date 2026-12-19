@@ -20,10 +20,15 @@ GENERATED = $(OUT)/recomp.o $(OUT)/recomp_levels.o
 all: $(OUT)/trace.exe $(OUT)/rewarped.exe
 
 # The game in a window.
-$(OUT)/rewarped.exe: $(RUNTIME) $(GENERATED) runtime/main_pc.c runtime/r64.h
+$(OUT)/rewarped.exe: $(RUNTIME) $(GENERATED) runtime/main_pc.c runtime/r64.h $(OUT)/icon.o
 	mkdir -p $(OUT)
-	$(CC) $(CFLAGS) -o $@ $(RUNTIME) $(GENERATED) runtime/main_pc.c $(shell pkg-config --cflags --libs sdl2) -mconsole
+	$(CC) $(CFLAGS) -o $@ $(RUNTIME) $(GENERATED) $(OUT)/icon.o runtime/main_pc.c $(shell pkg-config --cflags --libs sdl2) -mconsole
 	-cp /ucrt64/bin/SDL2.dll $(OUT)/ 2>/dev/null   # so the program also starts outside the MSYS2 shell
+
+# The program's icon (Windows): the file's icon in Explorer, and SDL uses it for the window too.
+$(OUT)/icon.o: runtime/rewarped.rc assets/rewarped.ico
+	mkdir -p $(OUT)
+	windres $< -o $@
 
 # The boot trace: no window, runs a fixed number of instructions and reports.
 $(OUT)/trace.exe: $(RUNTIME) $(GENERATED) runtime/main_trace.c runtime/r64.h

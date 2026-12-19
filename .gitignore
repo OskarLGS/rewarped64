@@ -17,3 +17,4 @@ build/
 __pycache__/
 *.mcd
 *.rec
+Gemini_Generated_Image_*.png

@@ -1,5 +1,7 @@
 # Rewarped 64
 
+<p align="center"><img src="assets/logo.png" alt="Rewarped 64 logo" width="360"></p>
+
 Tools to statically recompile a PSX platform game from **your own copy of the disc**, with the goal of running it on PC and on N64 (emulator and real hardware with the Expansion Pak).
 
 This is a personal, non-profit project. It is not affiliated with the rights holders of the game or with the console manufacturers.
