@@ -44,7 +44,7 @@ The first version refused 77 functions. Most turned out to be data mistaken for 
 - **Jumping into a delay slot.** A branch elsewhere targets the slot of another branch, using that one instruction both as "the thing after the branch" and as an ordinary instruction. The translator emits such an instruction twice: once with its branch, once as a tiny block of its own.
 - **A slot that belongs to the next function.** The last jump of a routine uses the first instruction of the following routine as its delay slot. The translator copies that instruction into the place where it is needed.
 
-After that, 1,235 of 1,294 "functions" are translated: 76,436 instructions. The 59 left over, 348 instructions, are almost all jump tables and other data that the function finder took for code; they are never executed.
+After that, 1,235 of 1,296 "functions" are translated: 76,831 instructions. The 61 left over, 376 instructions, are almost all jump tables and other data that the function finder took for code; they are never executed.
 
 ## The load delay
 
@@ -105,7 +105,7 @@ Identical pieces are translated once: 149 object files with machine code boil do
 
 **Leftovers in the executable.** The last 0.002% were a few tiny hand-written routines that the function finder of chapter 2 had missed: they are reached only through computed jumps, and sit behind a few zero words of padding instead of right behind the previous routine. The "sweep" rule now skips such padding, which found 28 more functions.
 
-After all three, the trace reports for both recorded sessions, American and European: **interpreted: 0.00%, of 8,000 million and 4,200 million instructions, not one**; and the final states are the same as before. The interpreter is still in every build, as the reference and as a safety net: other levels may hold a jump the translator could not follow, and then it simply takes over for that stretch.
+After all three, the trace reports for both recorded sessions, American and European: **interpreted: 0.00%, of 8,000 million and 4,200 million instructions, not one**; and the final states are the same as before. The interpreter is still in every build, as the reference and as a safety net: other levels may hold a jump the translator could not follow, and then it simply takes over for that stretch. Chapter 5 goes looking for exactly that, in every level of the disc.
 
 One caveat for later: recognising memory compares bytes, which assumes the host stores numbers the way the original console does (low byte first). A PC does; the N64 does not, so there the tables will be written in the other order.
 

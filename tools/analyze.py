@@ -254,7 +254,10 @@ def discover(exe):
                 if n >> 26 == 9 and (n >> 21) & 31 == (w >> 16) & 31:
                     built.add(((w & 0xFFFF) << 16) + simm(n))
                     break
-    by_built = explore_guessed(exe, [a for a in built if exe.has(a) and a < code_end and after_end(a)], owner, stats, code_end)
+    # An address built in code needs no function end before it: the hand-written drawing code
+    # keeps tables of such addresses for its inner pieces, which start in the middle of a routine.
+    by_built = explore_guessed(exe, [a for a in built if not a & 3 and exe.has(a) and a < code_end and exe.word(a) and valid(exe.word(a))],
+                               owner, stats, code_end)
     by_sweep = []
     while True:
         more = explore_guessed(exe, [a for a in range(exe.base, code_end, 4) if a not in owner and after_end(a)], owner, stats, code_end)

@@ -169,8 +169,8 @@ def module(path):
     """The one code file besides the executable. It is built for a fixed address that the file
     does not state, but its own calls give it away: try every address they allow and keep the
     one where most calls land right behind the end of another function (a "jr ra" and its
-    delay slot). Functions are then looked for at those call targets and behind every such end;
-    the program enters the file through pointers, which nothing here can follow."""
+    delay slot). Functions are then looked for at those call targets, behind every such end,
+    and where the table of pointers at the start of the file points."""
     JR_RA = 0x03E00008
     with open(path, "rb") as f:
         data = f.read()
@@ -183,7 +183,12 @@ def module(path):
 
     address = max(range(0x80010000, 0x80200000 - len(data), 4), key=lambda a: len(ends.intersection(inside(a))))
     print(f"{os.path.basename(path)}: built for {address:08X} ({len(ends.intersection(inside(address)))} of {len(inside(address))} calls into it start a function)")
-    return Unit(words, 0, len(words), sorted(ends | set(inside(address))), address)
+    table = []  # the file opens with a table of pointers into itself: the doors the program comes in through
+    for w in words:
+        if not address <= w < address + len(data) or w & 3:
+            break
+        table.append((w - address) // 4)
+    return Unit(words, len(table), len(words), sorted(ends | set(inside(address)) | set(table)), address)
 
 
 def main():

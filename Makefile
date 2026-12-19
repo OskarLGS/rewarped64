@@ -55,7 +55,16 @@ test: runtime/gte.c runtime/test_gte.c runtime/spu.c runtime/test_spu.c runtime/
 	$(CC) $(CFLAGS) -o build/pc/test_spu.exe runtime/spu.c runtime/test_spu.c
 	build/pc/test_spu.exe
 
+# The check that matters: replay a recorded session in the translated code and in the
+# interpreter; both must end in the same machine state. A recording is what the window
+# writes to build/pc/input.rec, or what tools/padscript.py makes.
+check: $(OUT)/trace.exe
+	@test -n "$(IMAGE)" -a -n "$(REC)" || { echo 'usage: make check IMAGE=<disc image> REC=<recording> [REGION=...]'; exit 2; }
+	@a=$$($(OUT)/trace.exe $(EXE) "$(IMAGE)" 999999 "$(REC)" | grep -a '^state' | sed 's/.*: //'); \
+	b=$$(R64_INTERPRET=1 $(OUT)/trace.exe $(EXE) "$(IMAGE)" 999999 "$(REC)" | grep -a '^state' | sed 's/.*: //'); \
+	echo "translated code: $$a   interpreter: $$b"; test -n "$$a" -a "$$a" = "$$b"
+
 clean:
 	rm -rf build/pc build/pc-eur
 
-.PHONY: all clean test
+.PHONY: all check clean test

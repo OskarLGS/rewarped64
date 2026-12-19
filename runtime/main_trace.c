@@ -45,6 +45,11 @@ int main(int argc, char **argv)
             pad_buttons = (uint16_t)(b[0] | b[1] << 8);
         }
         interp_stop = 0;
+        if (!interp_compiled && !interp_poke[0] && getenv("R64_POKE")) /* the poke has just happened: count from here */
+        {
+            interp_slow[0] = interp_slow[1] = interp_slow[2] = 0;
+            if (interp_profile) memset(interp_profile, 0, 2 * 0x80000 * sizeof *interp_profile);
+        }
         interp_compiled = !getenv("R64_INTERPRET") && !interp_poke[0]; /* a poke is waited for in the interpreter; both engines keep the same time */
         while (hw_frames == frame && interp_pc != RETURN_TO_HOST) n += interp_run(interp_pc, ~0ull); /* always whole frames */
         if (getenv("R64_WATCH")) { /* R64_WATCH=addr,addr: report when those words of memory change, frame by frame */

@@ -42,12 +42,13 @@ The documentation is the main product of this project: it is written so that som
 3. [Running it](docs/03-running-it.md): the interpreter, the BIOS and hardware replacements, and what the boot trace shows.
 
 4. [Translating to C](docs/04-translating-to-c.md): the static recompilation itself, how it copes with code that will not sit still, and how it is checked.
+5. [Testing every level without playing](docs/05-testing-every-level.md): how to get into any level from a cold start, a player that does not look, what each level file holds, and what the test found.
 
 Also: [decisions and their reasons](docs/decisions.md).
 
 ## Status
 
-**The game is playable on PC, with sound, running as translated C code.** All of the game's code is translated to C ahead of time: the executable (1,235 functions, 76,436 instructions), the machine code hidden inside the level files and a small code file loaded at run time. Our interpreter remains as the reference and as a fallback; in the recorded sessions it has nothing left to run. Around it sit our own replacements for the BIOS, the interrupt system, the timers, the CD drive, the controller port and memory card, the sound chip, the 3D coprocessor and the graphics chip. Two levels have been played from start to finish. The European disc builds and runs too (`make REGION=eur`), and its first level has been played through too.
+**The game is playable on PC, with sound, running as translated C code.** All of the game's code is translated to C ahead of time: the executable (1,235 functions, 76,831 instructions), the machine code hidden inside the level files and a small code file loaded at run time. Our interpreter remains as the reference and as a fallback; in the recorded sessions it has nothing left to run. Around it sit our own replacements for the BIOS, the interrupt system, the timers, the CD drive, the controller port and memory card, the sound chip, the 3D coprocessor and the graphics chip. Two levels have been played from start to finish. The European disc builds and runs too (`make REGION=eur`), and its first level has been played through too.
 
 The translated code is checked against the interpreter: after minutes of recorded play, the whole machine state is identical in both.
 
@@ -72,7 +73,8 @@ python -I tools/analyze.py extracted/usa/<executable>         # functions and ha
 python -I tools/dis.py extracted/usa/<executable> <address>   # disassemble
 
 make                                                          # build everything (make REGION=eur for files extracted to extracted/eur)
-make test                                                     # check the 3D coprocessor
+make test                                                     # check the 3D coprocessor and the sound chip
+make check IMAGE="<image>.bin" REC=<recording>                # translated code against interpreter over a recorded session
 build/pc/rewarped.exe extracted/usa/<executable> "<image>.bin"    # the game in a window
 build/pc/trace.exe extracted/usa/<executable> "<image>.bin" 600   # boot trace, no window
 python -I tools/vram2png.py build/pc/vram.bin build/pc/vram.png   # look at video memory

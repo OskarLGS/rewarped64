@@ -19,7 +19,7 @@ It keeps the 32 registers and the multiply/divide results in a `Cpu` structure a
 
 **Memory** goes through a handful of functions. The PSX maps the same 2 MB of RAM at three addresses (`0x00000000`, `0x80000000`, `0xA0000000`), so the top bits are masked off. The 1 KB scratchpad is a second small array. Everything else is a hardware register and is passed to `hw.c`.
 
-Simplifications, on purpose: no load delay and no arithmetic overflow traps. Compiled code does not rely on either.
+One simplification, on purpose: no arithmetic overflow traps. Compiled code does not rely on them, and a check (see "Known gaps") finds no overflow in the recorded sessions. The load delay is imitated.
 
 ## Replacing the BIOS (`bios.c`)
 
@@ -80,7 +80,13 @@ The chip cannot be ignored even by a build with no audio, because the program wa
 
 The window hands each frame's samples to the sound card through SDL. The sound card's clock and our instruction-counting clock are not the same clock, so a small cushion of queued sound absorbs the difference.
 
-Reverb is the chip's echo effect. It keeps the recent past of the sound in a ring buffer at the top of its own memory and builds the echo of a room out of it in three steps: reflections off the walls (the sound fed back into the buffer, a little duller on every pass), a comb filter (four copies of the past at different delays, added together), and two all-pass filters that smear the result. Every delay and every strength is a register, 32 of them, so each program describes its own room. It is implemented, with one honest caveat: the trace reports whether the program ever switches it on, and in everything played so far this game does not (the reverb volume stays at zero). So it has never been heard, only tested on its own: `make test` sends a click through a room with a real setting and checks that an echo comes back about 40 ms later, quieter, and dies away; breaking the feedback, a filter or the buffer's speed on purpose makes the test fail. Also left out: the noise generator, pitch modulation and volume sweeps, and the chip's smoother way of joining samples (we draw straight lines between them). The music is sequenced, played by the game's own driver through these voices, so nothing else is needed for it.
+Reverb is the chip's echo effect. It keeps the recent past of the sound in a ring buffer at the top of its own memory and builds the echo of a room out of it in three steps: reflections off the walls (the sound fed back into the buffer, a little duller on every pass), a comb filter (four copies of the past at different delays, added together), and two all-pass filters that smear the result. Every delay and every strength is a register, 32 of them, so each program describes its own room. It is implemented, with one honest caveat: the trace reports whether the program ever switches it on, and in everything played so far this game does not (the reverb volume stays at zero). So it has never been heard, only tested on its own: `make test` sends a click through a room with a real setting and checks that an echo comes back about 40 ms later, quieter, and dies away; breaking the feedback, a filter or the buffer's speed on purpose makes the test fail. Three more extras, each switched on per voice, are implemented and tested the same way (by `make test`, each test failing when its feature is broken on purpose):
+
+- **Noise.** The voice plays a hiss in place of its sample. The hiss comes from a 16-bit shift register whose new bit is computed from four of its old ones, stepped at a programmable rate. One quirk is kept: after the rate is changed, the old countdown still has to run out, so a switch from very slow to fast takes a while to show. Our own test fell for that.
+- **Pitch modulation.** The voice before this one bends its speed: what the neighbour is playing at this instant, loud and positive or loud and negative, makes this voice run faster or slower. It is how vibrato and sirens are made out of two voices.
+- **Volume sweeps.** A volume is normally a fixed number. With its top bit set it becomes a rate, and the volume glides up or down by itself, using the same rate machinery as the envelopes.
+
+The trace reports which of the three the program ever used. Still left out: the chip's smoother way of joining samples (we draw straight lines between them) and its interrupt. The music is sequenced, played by the game's own driver through these voices, so nothing else is needed for it.
 
 ## The 3D coprocessor (`gte.c`)
 
@@ -186,6 +192,7 @@ The lesson in all of them: the program depends on behaviour that is written down
 ## Known gaps
 
 - **Load delay.** On this CPU a value read from memory reaches its register one instruction late: the instruction right after a load still sees the register's old value. Both engines imitate it (chapter 4 explains how the translated code does). It turned out not to matter in anything played so far: with `R64_LOADDELAY` set, the interpreter notes every executed instruction that reads a register loaded by the one before it, and over two complete recorded sessions, American and European, there is not one. It is implemented anyway, because two sessions are not the whole game. (A first check on the program text had flagged 8 places, all false alarms: the load sat in the delay slot of a jump, so the "next" instruction in the file was not the next one executed.)
+- **Overflow traps.** Three instructions trap on the console when a signed addition or subtraction overflows. Neither engine does that. With `R64_LOADDELAY` set the interpreter also counts those overflows: none in two complete recorded sessions.
 - **Code in level files.** Chapter 1 found native code inside the object files. It is loaded at run time, at no fixed address; chapter 4 explains how it is translated all the same.
 - **Coprocessor commands.** Only the ones seen so far are implemented; others are logged when they appear.
 - **Memory cards.** Slot 1 only, and saving has not been exercised by the automatic checks: only the empty "load game" screen has.

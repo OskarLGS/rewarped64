@@ -40,7 +40,8 @@ void mem_w32(uint32_t a, uint32_t v) { uint8_t *p = mem_ptr(a); if (!p) hw_write
  * interpreter notes every executed instruction that reads a register loaded by the one
  * before it: each would behave differently on the console. */
 int interp_check_delay;
-static uint32_t delay_hits[64], delay_counts[64];
+static uint32_t delay_hits[64], delay_counts[64], overflow_first;
+static unsigned long overflow_count;
 
 static int reads_reg(uint32_t w, unsigned reg)
 {
@@ -64,6 +65,8 @@ void interp_delay_report(void)
     for (i = 0; i < 64 && delay_hits[i]; i++)
         printf("load delay: %08X reads a register loaded by the instruction before it (%u times)\n", delay_hits[i], delay_counts[i]);
     if (!delay_hits[0]) printf("load delay: no executed instruction read a register loaded by the one before it\n");
+    if (overflow_count) printf("overflow: %lu additions or subtractions would have trapped on the console, the first at %08X\n", overflow_count, overflow_first);
+    else printf("overflow: no addition or subtraction overflowed\n");
 }
 
 /* Instructions the interpreter had to run itself, by where they are: below the executable
@@ -207,6 +210,11 @@ uint64_t interp_run(uint32_t pc, uint64_t budget)
         imm = w & 0xFFFF;
         simm = (uint32_t)(int16_t)imm;
         ea = s + simm;
+        if (interp_check_delay) { /* the same kind of check for the other thing we leave out: arithmetic that traps on overflow */
+            unsigned op = w >> 26, fn = w & 63;
+            uint32_t ov = (op == 0 && fn == 0x20) ? ~(s ^ t) & (s ^ (s + t)) : (op == 0 && fn == 0x22) ? (s ^ t) & (s ^ (s - t)) : op == 8 ? ~(s ^ simm) & (s ^ (s + simm)) : 0;
+            if (ov >> 31) { if (!overflow_count++) overflow_first = cur; }
+        }
         if (interp_load_reg) { /* the previous instruction's load arrives now: after our reads, before our write */
             if (((w >> 26) == 0x22 || (w >> 26) == 0x26) && rt == interp_load_reg) t = interp_load_val; /* these two merge with it */
             r[interp_load_reg] = interp_load_val;

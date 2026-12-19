@@ -16,9 +16,13 @@
  * Programs read the envelope to know whether a voice is still busy; this game waits
  * for speech that way.
  *
- * ponytail: no noise generator, no pitch modulation, no volume sweeps, no
- * chip interrupt, and samples are joined by straight lines where the chip uses a
- * smoother curve. Add them when something audibly needs them. */
+ * Three extras, each switched on per voice: noise (the voice plays a hiss made by a
+ * shift register in place of its sample), pitch modulation (the voice before it bends
+ * this one's speed, for vibrato and sirens) and volume sweeps (a volume that glides by
+ * itself, at a rate, where normally it is a fixed number).
+ *
+ * ponytail: no chip interrupt, and samples are joined by straight lines where the chip
+ * uses a smoother curve. Add them when something audibly needs them. */
 #include <stdio.h>
 #include "r64.h"
 
@@ -34,7 +38,12 @@ static struct {
     int16_t pcm[28];               /* the block, expanded */
     int last, old, older;          /* last sample of the previous block; the filter's memory */
     int phase, level, wait;        /* envelope: phase, level 0-0x7FFF, samples until the next step */
+    int vol[2], vol_wait[2];       /* left and right volume while it sweeps */
+    int out;                       /* what the voice last played, for the next voice's pitch modulation */
 } voice[24];
+static int main_vol[2], main_wait[2];
+static int noise_level, noise_timer;
+static unsigned asked;             /* extras the program has used: 1 noise, 2 pitch modulation, 4 volume sweep */
 static unsigned long n_keyon, n_ended, n_uploaded;
 
 int16_t spu_out[2 * 8192]; /* interleaved left and right, taken by the platform every frame */
@@ -47,6 +56,7 @@ void spu_report(void)
     printf("sound: %lu bytes uploaded, %lu voices started, %lu ran to their end, %d playing now\n", n_uploaded, n_keyon, n_ended, on);
     printf("reverb: %s, voices %06X, output volume %04X %04X\n", (reg[0x1AA / 2] & 0x80) ? "on" : "off",
            (unsigned)(reg[0x198 / 2] | (uint32_t)reg[0x19A / 2] << 16), reg[0x184 / 2], reg[0x186 / 2]);
+    printf("used by the program: noise %s, pitch modulation %s, volume sweeps %s\n", (asked & 1) ? "yes" : "no", (asked & 2) ? "yes" : "no", (asked & 4) ? "yes" : "no");
 }
 
 static int clamp16(int v) { return v < -32768 ? -32768 : v > 32767 ? 32767 : v; }
@@ -69,12 +79,23 @@ static void load_block(int i)
     }
 }
 
-/* One step of the envelope. Rates are a shift and a step; slow rates wait several samples
- * between steps, exponential ones scale the step by the current level. */
+/* One step of a level that moves by itself, 0 to 0x7FFF. Rates are a shift and a step; slow
+ * rates wait several samples between steps, exponential ones scale the step by the level. */
+static int ramp(int v, int shift, int step, int exponential, int *wait)
+{
+    int cycles = 1 << (shift > 11 ? shift - 11 : 0);
+    step = step * (1 << (shift < 11 ? 11 - shift : 0));
+    if (exponential && step > 0 && v > 0x6000) cycles *= 4;
+    if (exponential && step < 0) step = step * v / 0x8000;
+    *wait = cycles;
+    v += step;
+    return v < 0 ? 0 : v > 0x7FFF ? 0x7FFF : v;
+}
+
 static void envelope(int i)
 {
     uint32_t lo = reg[i * 8 + 4], hi = reg[i * 8 + 5];
-    int shift, step, exponential, cycles, v = voice[i].level;
+    int shift, step, exponential, v;
 
     switch (voice[i].phase) {
     case ATTACK:  shift = (lo >> 10) & 31; step = 7 - (int)((lo >> 8) & 3); exponential = (lo >> 15) & 1; break;
@@ -84,21 +105,35 @@ static void envelope(int i)
     case RELEASE: shift = hi & 31; step = -8; exponential = (hi >> 5) & 1; break;
     default: return;
     }
-    cycles = 1 << (shift > 11 ? shift - 11 : 0);
-    step = step * (1 << (shift < 11 ? 11 - shift : 0));
-    if (exponential && step > 0 && v > 0x6000) cycles *= 4;
-    if (exponential && step < 0) step = step * v / 0x8000;
-    voice[i].wait = cycles;
-    v += step;
-    if (v < 0) v = 0;
-    if (v > 0x7FFF) v = 0x7FFF;
-    voice[i].level = v;
+    voice[i].level = v = ramp(voice[i].level, shift, step, exponential, &voice[i].wait);
     if (voice[i].phase == ATTACK && v >= 0x7FFF) voice[i].phase = DECAY;
     else if (voice[i].phase == DECAY && v <= (int)((lo & 15) + 1) * 0x800) voice[i].phase = SUSTAIN;
     else if (voice[i].phase == RELEASE && v == 0) voice[i].phase = OFF;
 }
 
 static int volume(uint16_t v) { return (int16_t)(v << 1); } /* 15 bits, signed, as a 16-bit factor */
+
+/* A volume register is either a fixed volume or, with its top bit set, a sweep: the volume
+ * glides up or down at a rate, and can be flipped in sign. *level is the gliding value. */
+static int swept(uint16_t r, int *level, int *wait)
+{
+    if (!(r & 0x8000)) return *level = volume(r);
+    if (*level < 0) *level = -*level;
+    if (--*wait <= 0) *level = ramp(*level, (r >> 2) & 31, (r & 0x2000) ? -8 + (r & 3) : 7 - (r & 3), (r >> 14) & 1, wait);
+    return (r & 0x1000) ? -*level : *level;
+}
+
+static int noise(void) /* one hiss for all voices: a 16-bit shift register stepped at a programmable rate */
+{
+    noise_timer -= 4 + ((reg[0x1AA / 2] >> 8) & 3);
+    if (noise_timer < 0) {
+        int span = 0x20000 >> ((reg[0x1AA / 2] >> 10) & 15);
+        noise_level = (noise_level << 1 | (((noise_level >> 15) ^ (noise_level >> 12) ^ (noise_level >> 11) ^ (noise_level >> 10) ^ 1) & 1)) & 0xFFFF;
+        noise_timer += span;
+        if (noise_timer < 0) noise_timer += span;
+    }
+    return (int16_t)noise_level;
+}
 
 /* Reverb: the echo of a room. The chip keeps the recent past of the sound in a ring buffer
  * at the top of its own memory and builds the echo out of it in three steps: reflections
@@ -166,19 +201,25 @@ void spu_tick(int samples) /* 44100 samples make a second */
     for (; samples > 0; samples--) {
         static int echo_l, echo_r, half;
         uint32_t echo_on = reg[0x198 / 2] | (uint32_t)reg[0x19A / 2] << 16; /* which voices are heard in the room */
-        int left = 0, right = 0, room_l = 0, room_r = 0, i;
+        uint32_t bent = reg[0x190 / 2] | (uint32_t)reg[0x192 / 2] << 16, hiss_on = reg[0x194 / 2] | (uint32_t)reg[0x196 / 2] << 16;
+        int left = 0, right = 0, room_l = 0, room_r = 0, i, hiss = noise();
         for (i = 0; i < 24; i++) {
-            uint32_t pitch = reg[i * 8 + 2] > 0x4000 ? 0x4000 : reg[i * 8 + 2]; /* 0x1000 = recorded speed */
-            int k, a, b, s;
-            if (voice[i].phase == OFF) continue;
+            uint32_t pitch = reg[i * 8 + 2]; /* 0x1000 = recorded speed */
+            int k, a, b, s, vl, vr;
+            if (i && (bent & (1u << i))) pitch = (uint32_t)(((int)(int16_t)pitch * (voice[i - 1].out + 0x8000)) >> 15) & 0xFFFF;
+            if (pitch > 0x4000) pitch = 0x4000;
+            vl = swept(reg[i * 8], &voice[i].vol[0], &voice[i].vol_wait[0]);
+            vr = swept(reg[i * 8 + 1], &voice[i].vol[1], &voice[i].vol_wait[1]);
+            if (voice[i].phase == OFF) { voice[i].out = 0; continue; }
             k = (int)(voice[i].pos >> 12);
             a = k ? voice[i].pcm[k - 1] : voice[i].last;
             b = voice[i].pcm[k];
             s = a + (((b - a) * (int)(voice[i].pos & 0xFFF)) >> 12);
-            s = (s * voice[i].level) >> 15;
-            left += (s * volume(reg[i * 8])) >> 15;
-            right += (s * volume(reg[i * 8 + 1])) >> 15;
-            if (echo_on & (1u << i)) { room_l += (s * volume(reg[i * 8])) >> 15; room_r += (s * volume(reg[i * 8 + 1])) >> 15; }
+            if (hiss_on & (1u << i)) s = hiss; /* the sample still runs underneath, and can still end the voice */
+            voice[i].out = s = (s * voice[i].level) >> 15;
+            left += (s * vl) >> 15;
+            right += (s * vr) >> 15;
+            if (echo_on & (1u << i)) { room_l += (s * vl) >> 15; room_r += (s * vr) >> 15; }
             if (--voice[i].wait <= 0) envelope(i);
 
             voice[i].pos += pitch;
@@ -196,8 +237,8 @@ void spu_tick(int samples) /* 44100 samples make a second */
             }
         }
         if ((half ^= 1)) spu_reverb(clamp16(room_l), clamp16(room_r), &echo_l, &echo_r); /* ponytail: each echo sample is held for two */
-        left = clamp16(((left + echo_l) * volume(reg[0x180 / 2])) >> 15);
-        right = clamp16(((right + echo_r) * volume(reg[0x182 / 2])) >> 15);
+        left = clamp16(((left + echo_l) * swept(reg[0x180 / 2], &main_vol[0], &main_wait[0])) >> 15);
+        right = clamp16(((right + echo_r) * swept(reg[0x182 / 2], &main_vol[1], &main_wait[1])) >> 15);
         if (spu_out_n < (int)(sizeof spu_out / sizeof spu_out[0]) - 1) { /* nobody listening: drop */
             spu_out[spu_out_n++] = (int16_t)left;
             spu_out[spu_out_n++] = (int16_t)right;
@@ -240,6 +281,9 @@ static void key(uint32_t bits, int on)
 void spu_write(uint32_t off, uint32_t v)
 {
     reg[off / 2] = (uint16_t)v;
+    if ((off == 0x194 || off == 0x196) && (v & 0xFFFF)) asked |= 1;
+    if ((off == 0x190 || off == 0x192) && (v & 0xFFFF)) asked |= 2;
+    if (((off < 0x180 && (off & 0xF) < 4) || off == 0x180 || off == 0x182) && (v & 0x8000)) asked |= 4;
     if (off < 0x180 && (off & 0xF) == 0xE) voice[off >> 4].loop = (v & 0xFFFF) << 3;
     else switch (off) {
     case 0x188: key(v & 0xFFFF, 1); break;
