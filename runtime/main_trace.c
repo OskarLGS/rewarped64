@@ -141,7 +141,7 @@ int main(int argc, char **argv)
     }
     if (getenv("R64_RAM")) { /* the whole memory, to look for a variable by comparing moments */
         FILE *f = fopen(getenv("R64_RAM"), "wb");
-        if (f) { fwrite(ram, 1, RAM_SIZE, f); fwrite(scratch, 1, sizeof scratch, f); fwrite(&cpu, 1, sizeof cpu, f); fclose(f); } /* then scratchpad and processor */
+        if (f) { for (size_t i = 0; i < RAM_SIZE; i++) fputc(ram[i ^ BX], f); for (size_t i = 0; i < sizeof scratch; i++) fputc(scratch[i ^ BX], f); fwrite(&cpu, 1, sizeof cpu, f); fclose(f); } /* then scratchpad and processor */
     }
     if (!getenv("R64_FUZZ")) gpu_dump("build/pc/vram.bin");
     printf("state after %lu frames (%s): %016llX\n", hw_frames, interp_compiled ? "translated code" : "interpreter only", (unsigned long long)state_hash());

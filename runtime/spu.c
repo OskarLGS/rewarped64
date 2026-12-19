@@ -201,8 +201,41 @@ void spu_reverb(int in_l, int in_r, int *out_l, int *out_r)
 }
 
 
+/* A voice moves on by one sample: its envelope, its place in the recording. */
+static void step(int i, uint32_t pitch)
+{
+    if (--voice[i].wait <= 0) envelope(i);
+
+    voice[i].pos += pitch;
+    if (voice[i].pos >= BLOCK) { /* the block is finished: on to the next one */
+        uint8_t flags = sram[(voice[i].addr + 1) & (SPU_RAM - 1)];
+        voice[i].pos -= BLOCK;
+        voice[i].last = voice[i].pcm[27];
+        voice[i].addr = (voice[i].addr + 16) & (SPU_RAM - 1);
+        if (flags & 1) {
+            endx |= 1u << i;
+            voice[i].addr = voice[i].loop;
+            if (!(flags & 2)) { voice[i].phase = OFF; voice[i].level = 0; n_ended++; }
+        }
+        load_block(i);
+    }
+}
+
 void spu_tick(int samples) /* 44100 samples make a second */
 {
+    if (spu_mute && !(reg[0x190 / 2] | reg[0x192 / 2])) {
+        /* Nobody listening and no voice bending another: the voices do not meet, so each one
+         * is taken through all the samples by itself, and a silent voice costs nothing. */
+        int i, n;
+        for (i = 0; i < 24; i++) {
+            uint32_t pitch = reg[i * 8 + 2] > 0x4000 ? 0x4000 : reg[i * 8 + 2];
+            for (n = samples; n > 0; n--) {
+                if (voice[i].phase == OFF) { voice[i].out = 0; break; }
+                step(i, pitch);
+            }
+        }
+        return;
+    }
     for (; samples > 0; samples--) {
         static int echo_l, echo_r, half;
         uint32_t echo_on = reg[0x198 / 2] | (uint32_t)reg[0x19A / 2] << 16; /* which voices are heard in the room */
@@ -230,21 +263,7 @@ void spu_tick(int samples) /* 44100 samples make a second */
             right += (s * vr) >> 15;
             if (echo_on & (1u << i)) { room_l += (s * vl) >> 15; room_r += (s * vr) >> 15; }
         advance:
-            if (--voice[i].wait <= 0) envelope(i);
-
-            voice[i].pos += pitch;
-            if (voice[i].pos >= BLOCK) { /* the block is finished: on to the next one */
-                uint8_t flags = sram[(voice[i].addr + 1) & (SPU_RAM - 1)];
-                voice[i].pos -= BLOCK;
-                voice[i].last = voice[i].pcm[27];
-                voice[i].addr = (voice[i].addr + 16) & (SPU_RAM - 1);
-                if (flags & 1) {
-                    endx |= 1u << i;
-                    voice[i].addr = voice[i].loop;
-                    if (!(flags & 2)) { voice[i].phase = OFF; voice[i].level = 0; n_ended++; }
-                }
-                load_block(i);
-            }
+            step(i, pitch);
         }
         if (mute) continue;
         if ((half ^= 1)) spu_reverb(clamp16(room_l), clamp16(room_r), &echo_l, &echo_r); /* ponytail: each echo sample is held for two */

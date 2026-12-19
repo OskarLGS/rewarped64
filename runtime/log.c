@@ -45,7 +45,8 @@ uint32_t load_exe(const char *path)
 #define WORD(off) ((uint32_t)file[off] | (uint32_t)file[(off) + 1] << 8 | (uint32_t)file[(off) + 2] << 16 | (uint32_t)file[(off) + 3] << 24)
     pc = WORD(0x10); gp = WORD(0x14); load = WORD(0x18); size = WORD(0x1C); sp = WORD(0x30);
 #undef WORD
-    if (!mem_ptr(load) || (load & (RAM_SIZE - 1)) + (uint64_t)size > RAM_SIZE || fread(mem_ptr(load), 1, size, f) != size) fatal("bad EXE header in %s", path);
+    if (!mem_ptr(load) || (load & 3) || (load & (RAM_SIZE - 1)) + (uint64_t)size > RAM_SIZE || fread(mem_ptr(load), 1, size, f) != size) fatal("bad EXE header in %s", path);
+    for (i = 0; MEM_FLIP && i + 3 < size; i += 4) ram_w32(mem_ptr(load) + i, le_r32(mem_ptr(load) + i)); /* the file is in byte order; memory may not be */
     fclose(f);
     {   /* The translated code is this executable in another form: with any other one it would be nonsense. */
         uint32_t sum = 0;
@@ -70,8 +71,8 @@ uint64_t state_hash(void)
     size_t i;
     int k;
 #define BYTE(b) (h = (h ^ (uint8_t)(b)) * 1099511628211ull)
-    for (i = 0; i < RAM_SIZE; i++) BYTE(ram[i]);
-    for (i = 0; i < sizeof scratch; i++) BYTE(scratch[i]);
+    for (i = 0; i < RAM_SIZE; i++) BYTE(ram[i ^ BX]);
+    for (i = 0; i < sizeof scratch; i++) BYTE(scratch[i ^ BX]);
     for (i = 0; i < sizeof cpu / 4; i++) for (k = 0; k < 32; k += 8) BYTE(c[i] >> k);
     for (i = 0; i < GPU_VRAM_W * GPU_VRAM_H; i++) { BYTE(v[i]); BYTE(v[i] >> 8); }
 #undef BYTE

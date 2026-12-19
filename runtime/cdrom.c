@@ -188,7 +188,7 @@ void cd_dma(uint32_t addr, uint32_t bytes)
     if (have > bytes) have = bytes;
     /* the usual case in one go: a stretch of the sector into plain memory */
     if (have && MEM_FAST(addr) && MEM_WRITABLE && (addr & (RAM_SIZE - 1)) + have <= RAM_SIZE) {
-        memcpy(MEM_AT(addr), data + data_pos, have);
+        mem_put(addr, data + data_pos, have);
         addr += have; data_pos += (int)have; bytes -= have;
     }
     while (bytes--) mem_w8(addr++, data_pos < data_len ? data[data_pos++] : 0);

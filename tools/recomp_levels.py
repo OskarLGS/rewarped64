@@ -202,7 +202,7 @@ class Unit:
 
 
 EXTRA = """
-#define W(x) LE32C(x) /* the pieces' own words, in the console's byte order: they are compared with memory as bytes */
+#define W(x) MEMWC(x) /* the pieces' own words, as memory keeps them: they are compared with it directly */
 /* Level-file code is charged one instruction at a time by the interpreter, with a possible
  * stop before any of them. Translated, a run of instructions is charged at once, which gives
  * the same result as long as nothing could have stopped it inside: no clock tick falls in the

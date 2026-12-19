@@ -154,10 +154,10 @@ int cardfs_seek(int fd, int32_t offset, int whence)
 }
 
 /* Reads or writes whole sectors at the file's position. Returns the bytes done, or -1. */
-int cardfs_rw(int fd, uint8_t *buf, uint32_t len, int write)
+int cardfs_rw(int fd, uint32_t buf, uint32_t len, int write) /* buf: an address in the program's memory */
 {
     uint32_t done;
-    if (fd < 0 || fd >= MAX_OPEN || !open_files[fd].used || !buf || (len % SECTOR) || (open_files[fd].pos % SECTOR)) return -1;
+    if (fd < 0 || fd >= MAX_OPEN || !open_files[fd].used || !mem_byte(buf) || (len % SECTOR) || (open_files[fd].pos % SECTOR)) return -1;
     for (done = 0; done < len && open_files[fd].pos < open_files[fd].size; done += SECTOR, open_files[fd].pos += SECTOR) {
         uint8_t e[SECTOR];
         int block = open_files[fd].first, hops = (int)(open_files[fd].pos / BLOCK_BYTES);
@@ -168,8 +168,8 @@ int cardfs_rw(int fd, uint8_t *buf, uint32_t len, int write)
             if (block < 1 || block > 15) return -1;
         }
         sector = (unsigned)block * 64 + (open_files[fd].pos % BLOCK_BYTES) / SECTOR;
-        if (write) card_write_sector(sector, buf + done);
-        else memcpy(buf + done, card_sector_ptr(sector), SECTOR);
+        if (write) { mem_get(e, buf + done, SECTOR); card_write_sector(sector, e); }
+        else mem_put(buf + done, card_sector_ptr(sector), SECTOR);
     }
     return (int)done;
 }

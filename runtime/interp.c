@@ -12,7 +12,7 @@
 #include "r64.h"
 
 Cpu cpu;
-uint8_t ram[RAM_SIZE], scratch[0x400];
+uint8_t ram[RAM_SIZE] __attribute__((aligned(8))), scratch[0x400] __attribute__((aligned(8)));
 uint32_t interp_pc;
 
 uint8_t *mem_ptr(uint32_t addr)
@@ -25,15 +25,64 @@ uint8_t *mem_ptr(uint32_t addr)
     return 0;
 }
 
-uint32_t mem_r8_slow(uint32_t a) { uint8_t *p = mem_ptr(a); return p ? *p : hw_read(a, 1); }
-uint32_t mem_r16_slow(uint32_t a) { uint8_t *p = mem_ptr(a); return p ? le_r16(p) : hw_read(a, 2); }
-uint32_t mem_r32_slow(uint32_t a) { uint8_t *p = mem_ptr(a); return p ? le_r32(p) : hw_read(a, 4); }
+uint8_t *mem_byte(uint32_t addr)
+{
+    uint8_t *p = mem_ptr(addr & ~3u);
+    return p ? p + ((addr & 3) ^ BX) : 0;
+}
+
+void mem_get(void *dst, uint32_t addr, uint32_t n)
+{
+    uint8_t *d = dst, *p;
+    while (n--) { p = mem_byte(addr++); *d++ = p ? *p : 0; }
+}
+
+void mem_put(uint32_t addr, const void *src, uint32_t n)
+{
+    const uint8_t *s = src;
+    uint8_t *p;
+    if (!(addr & 3)) /* whole words while they last: this is how the disc's data comes in */
+        for (; n >= 4 && (p = mem_ptr(addr)) != 0; addr += 4, s += 4, n -= 4) ram_w32(p, le_r32(s));
+    for (; n; n--, addr++) if ((p = mem_byte(addr)) != 0) *p = *s++; else s++;
+}
+
+/* A number that is not at a multiple of its size, where the layout keeps bytes out of order. */
+static uint32_t bytes_r(uint32_t a, int n)
+{
+    uint32_t v = 0;
+    int i;
+    for (i = 0; i < n; i++) { uint8_t *p = mem_byte(a + (uint32_t)i); if (p) v |= (uint32_t)*p << (8 * i); }
+    return v;
+}
+static void bytes_w(uint32_t a, uint32_t v, int n)
+{
+    int i;
+    for (i = 0; i < n; i++) { uint8_t *p = mem_byte(a + (uint32_t)i); if (p) *p = (uint8_t)(v >> (8 * i)); }
+}
+
+uint32_t mem_r8_slow(uint32_t a) { uint8_t *p = mem_byte(a); return p ? *p : hw_read(a, 1); }
+uint32_t mem_r16_slow(uint32_t a) { uint8_t *p = mem_ptr(a & ~3u); return !p ? hw_read(a, 2) : MEM_FLIP && (a & 1) ? bytes_r(a, 2) : ram_r16(p + ((a & 3) ^ HX)); }
+uint32_t mem_r32_slow(uint32_t a) { uint8_t *p = mem_ptr(a & ~3u); return !p ? hw_read(a, 4) : MEM_FLIP && (a & 3) ? bytes_r(a, 4) : ram_r32(p + (a & 3)); }
 
 #define CACHE_ISOLATED (cpu.cop0[12] & 0x10000) /* writes go to the cache, not to memory */
 
-void mem_w8_slow(uint32_t a, uint32_t v) { uint8_t *p = mem_ptr(a); if (!p) hw_write(a, v, 1); else if (!CACHE_ISOLATED) *p = (uint8_t)v; }
-void mem_w16_slow(uint32_t a, uint32_t v) { uint8_t *p = mem_ptr(a); if (!p) hw_write(a, v, 2); else if (!CACHE_ISOLATED) le_w16(p, v); }
-void mem_w32_slow(uint32_t a, uint32_t v) { uint8_t *p = mem_ptr(a); if (!p) hw_write(a, v, 4); else if (!CACHE_ISOLATED) le_w32(p, v); }
+void mem_w8_slow(uint32_t a, uint32_t v) { uint8_t *p = mem_byte(a); if (!p) hw_write(a, v, 1); else if (!CACHE_ISOLATED) *p = (uint8_t)v; }
+void mem_w16_slow(uint32_t a, uint32_t v)
+{
+    uint8_t *p = mem_ptr(a & ~3u);
+    if (!p) hw_write(a, v, 2);
+    else if (CACHE_ISOLATED) return;
+    else if (MEM_FLIP && (a & 1)) bytes_w(a, v, 2);
+    else ram_w16(p + ((a & 3) ^ HX), v);
+}
+void mem_w32_slow(uint32_t a, uint32_t v)
+{
+    uint8_t *p = mem_ptr(a & ~3u);
+    if (!p) hw_write(a, v, 4);
+    else if (CACHE_ISOLATED) return;
+    else if (MEM_FLIP && (a & 3)) bytes_w(a, v, 4);
+    else ram_w32(p + (a & 3), v);
+}
 
 /* Load delay check. On the real CPU the instruction right after a load still sees the
  * register's old value; neither engine imitates that. With interp_check_delay set, the
@@ -160,8 +209,8 @@ int block_slow(uint32_t addr, unsigned n, uint32_t reads)
  * word at pc is looked up among all entry points, and a candidate counts only if the whole
  * piece is in memory around it, word for word. The last answer for each address is kept,
  * and checked again every time, because pages come and go.
- * The check compares bytes, so the pieces' own words are kept in the console's byte order
- * (LE32C in the generated tables). */
+ * The check compares memory as it is kept here, so the pieces' own words are written that
+ * way too (MEMWC in the generated tables). */
 static const struct level_unit *level_find(uint32_t pc, uint32_t *base)
 {
     static struct { uint32_t pc, base, word; const struct level_unit *u; } cache[4096], *c;

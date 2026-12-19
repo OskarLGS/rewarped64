@@ -111,8 +111,8 @@ void kernel_vblank(void)
     static const uint8_t no_buttons[4] = { 0x00, 0x41, 0xFF, 0xFF }; /* ok, digital pad, nothing pressed */
     uint8_t *p;
     if (!pads_started) return;
-    if ((p = mem_ptr(pad_buf[0])) != 0) memcpy(p, no_buttons, 4);
-    if ((p = mem_ptr(pad_buf[1])) != 0) p[0] = 0xFF; /* second pad not connected */
+    if (mem_byte(pad_buf[0])) mem_put(pad_buf[0], no_buttons, 4);
+    if ((p = mem_byte(pad_buf[1])) != 0) p[0] = 0xFF; /* second pad not connected */
 }
 
 /* jmp_buf layout: ra, sp, fp, s0-s7, gp */
@@ -180,10 +180,42 @@ uint32_t exception_enter(uint32_t pc)
     return exit_hook ? load_jmp(exit_hook, 1) : exception_leave();
 }
 
-static char *str(uint32_t addr)
+/* The program's memory is not kept in byte order on every host (see r64.h), so the kernel's
+ * string and memory routines go through it a byte at a time.
+ * ponytail: byte loops. The game calls these a handful of times; word loops if a profile ever says so. */
+static uint32_t g8(uint32_t a) { uint8_t *p = mem_byte(a); return p ? *p : 0; }
+static void p8(uint32_t a, uint32_t v) { uint8_t *p = mem_byte(a); if (p) *p = (uint8_t)v; }
+static uint32_t g_len(uint32_t a) { uint32_t n = 0; while (n < RAM_SIZE && g8(a + n)) n++; return n; }
+static void g_move(uint32_t d, uint32_t s, uint32_t n) /* overlapping or not */
 {
-    char *p = (char *)mem_ptr(addr);
-    return p ? p : "";
+    uint32_t i;
+    if (n > RAM_SIZE) n = RAM_SIZE;
+    if (d - s < n) while (n--) p8(d + n, g8(s + n));
+    else for (i = 0; i < n; i++) p8(d + i, g8(s + i));
+}
+static void g_set(uint32_t d, uint32_t v, uint32_t n) { if (n > RAM_SIZE) n = RAM_SIZE; while (n--) p8(d + n, v); }
+static uint32_t g_cmp(uint32_t a, uint32_t b, uint32_t n) /* -1, 0 or 1 */
+{
+    uint32_t i, x, y;
+    if (n > RAM_SIZE) n = RAM_SIZE;
+    for (i = 0; i < n; i++) {
+        x = g8(a + i); y = g8(b + i);
+        if (x != y) return x < y ? ~0u : 1;
+        if (!x) break;
+    }
+    return 0;
+}
+
+/* A string of the program's, copied out for the host's own routines. Four can be held at once. */
+static const char *str(uint32_t addr)
+{
+    static char held[4][256];
+    static int turn;
+    char *s = held[turn = (turn + 1) & 3];
+    int i;
+    for (i = 0; i < 255 && (s[i] = (char)g8(addr + (uint32_t)i)) != 0; i++) {}
+    s[i] = 0;
+    return s;
 }
 
 static void guest_printf(void)
@@ -218,7 +250,7 @@ uint32_t bios_call(uint32_t table)
     uint32_t dummy = (interp_flush_load(), 0); /* the kernel reads the registers as they will be */
     uint32_t fn = cpu.r[T1], a0 = cpu.r[A0], a1 = cpu.r[A1], a2 = cpu.r[A2];
     uint32_t key = (table << 8) | fn, *v0 = &cpu.r[V0];
-    uint8_t *p0 = mem_ptr(a0), *p1 = mem_ptr(a1);
+    uint8_t *p0 = mem_byte(a0), *p1 = mem_byte(a1); /* only to ask whether there is memory there */
     int ev = (int)(a0 & 31); /* for the calls that take an event handle */
 
     (void)dummy;
@@ -227,20 +259,20 @@ uint32_t bios_call(uint32_t table)
     switch (key) {
     case 0xA013: save_jmp(a0); break;                                      /* setjmp */
     case 0xA014: return load_jmp(a0, a1);                                  /* longjmp */
-    case 0xA015: strcat(str(a0), str(a1)); *v0 = a0; break;
-    case 0xA017: *v0 = (uint32_t)strcmp(str(a0), str(a1)); break;
-    case 0xA018: *v0 = (uint32_t)strncmp(str(a0), str(a1), a2); break;
-    case 0xA019: strcpy(str(a0), str(a1)); *v0 = a0; break;
-    case 0xA01B: *v0 = (uint32_t)strlen(str(a0)); break;
-    case 0xA027: if (p0 && p1) memmove(p1, p0, a2); break;                 /* bcopy(src, dst, n) */
-    case 0xA028: if (p0) memset(p0, 0, a1); break;                         /* bzero */
-    case 0xA02A: if (p0 && p1) memmove(p0, p1, a2); *v0 = a0; break;       /* memcpy */
-    case 0xA02B: if (p0) memset(p0, (int)a1, a2); *v0 = a0; break;         /* memset */
+    case 0xA015: g_move(a0 + g_len(a0), a1, g_len(a1) + 1); *v0 = a0; break; /* strcat */
+    case 0xA017: *v0 = g_cmp(a0, a1, ~0u); break;                           /* strcmp */
+    case 0xA018: *v0 = g_cmp(a0, a1, a2); break;                            /* strncmp */
+    case 0xA019: g_move(a0, a1, g_len(a1) + 1); *v0 = a0; break;           /* strcpy */
+    case 0xA01B: *v0 = g_len(a0); break;                                   /* strlen */
+    case 0xA027: if (p0 && p1) g_move(a1, a0, a2); break;                 /* bcopy(src, dst, n) */
+    case 0xA028: if (p0) g_set(a0, 0, a1); break;                               /* bzero */
+    case 0xA02A: if (p0 && p1) g_move(a0, a1, a2); *v0 = a0; break;       /* memcpy */
+    case 0xA02B: if (p0) g_set(a0, a1, a2); *v0 = a0; break;               /* memset */
     case 0xA03F: guest_printf(); break;
     case 0xA049: gpu_gp0(a0); break;                                       /* GPU_cw: one word to the graphics chip */
     case 0xA044: break;                                                    /* FlushCache: nothing to flush */
     case 0xA010: *v0 = (uint32_t)atoi(str(a0)); break;
-    case 0xA02E: { char *q = p0 ? memchr(p0, (int)a1, a2) : 0; *v0 = q ? a0 + (uint32_t)(q - (char *)p0) : 0; break; }
+    case 0xA02E: { uint32_t i; for (i = 0; p0 && i < a2 && i < RAM_SIZE; i++) if (g8(a0 + i) == (a1 & 255)) { *v0 = a0 + i; break; } break; } /* memchr */
     case 0xA070: case 0xA072: break;                                       /* _bu_init, CdRemove */
     case 0xB007: event_deliver(a0, a1); break;                             /* DeliverEvent */
     case 0xB008: *v0 = event_open(a0, a1, a2, cpu.r[A3]); break;           /* OpenEvent */
@@ -281,7 +313,7 @@ uint32_t bios_call(uint32_t table)
         break;
     case 0xA001: case 0xB033: *v0 = (uint32_t)cardfs_seek((int)a0, (int32_t)a1, (int)a2); break;
     case 0xA002: case 0xB034: case 0xA003: case 0xB035:                    /* read, write(file, buffer, bytes) */
-        *v0 = (uint32_t)cardfs_rw((int)a0, p1, a2, (fn & 0xF) == 3 || (fn & 0xF) == 5);
+        *v0 = (uint32_t)cardfs_rw((int)a0, a1, a2, (fn & 0xF) == 3 || (fn & 0xF) == 5);
         if (file_nowait) { event_deliver(0xF4000001, (int32_t)*v0 < 0 ? 0x8000 : 0x0004); if ((int32_t)*v0 >= 0) *v0 = 0; }
         break;
     case 0xA004: case 0xB036: *v0 = (uint32_t)cardfs_close((int)a0); break;
@@ -290,9 +322,10 @@ uint32_t bios_call(uint32_t table)
         char name[21]; uint32_t size = 0, entry = key == 0xB042 ? a1 : a0;
         int block = key == 0xB042 ? cardfs_first(str(a0), name, &size) : cardfs_next(name, &size);
         *v0 = 0;
-        if (block && mem_ptr(entry)) {
-            memset(mem_ptr(entry), 0, 0x28);
-            strcpy((char *)mem_ptr(entry), name);
+        if (block && mem_byte(entry)) {
+            char e[0x28] = { 0 };
+            strcpy(e, name);
+            mem_put(entry, e, sizeof e);
             mem_w32(entry + 0x14, 0x50); mem_w32(entry + 0x18, size); mem_w32(entry + 0x20, (uint32_t)block);
             *v0 = entry;
         }
@@ -306,9 +339,9 @@ uint32_t bios_call(uint32_t table)
      * here a sector is read or written on the spot and the "done" event delivered at once. */
     case 0xB04A: case 0xB04B: case 0xB04C: case 0xB050: *v0 = 1; break;    /* InitCARD, StartCARD, StopCARD, _new_card */
     case 0xB04E: case 0xB04F:                                              /* _card_write, _card_read(port, sector, buffer) */
-        if (a0 >= 0x10 || a1 >= 0x400 || !mem_ptr(a2)) { event_deliver(0xF0000011, 0x8000); break; } /* slot 2 or nonsense: error */
-        if (key == 0xB04E) card_write_sector(a1, mem_ptr(a2));
-        else memcpy(mem_ptr(a2), card_sector_ptr(a1), 128);
+        if (a0 >= 0x10 || a1 >= 0x400 || !mem_byte(a2)) { event_deliver(0xF0000011, 0x8000); break; } /* slot 2 or nonsense: error */
+        if (key == 0xB04E) { uint8_t sector[128]; mem_get(sector, a2, 128); card_write_sector(a1, sector); }
+        else mem_put(a2, card_sector_ptr(a1), 128);
         event_deliver(0xF0000011, 0x0004);
         *v0 = 1;
         break;

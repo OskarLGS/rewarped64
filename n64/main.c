@@ -13,6 +13,15 @@ void draw_written(int x, int y, int w, int h);
 
 static int to_debug(char *buf, unsigned int len) { fwrite(buf, 1, len, stderr); return (int)len; } /* what the runtime prints */
 
+#ifdef PROFILE
+/* Where the console's time goes: a timer looks, 2,500 times a second, at which instruction was
+ * running, and counts per 128 bytes of program. Printed once; tools/n64prof.py names the functions.
+ * Build with N64_CFLAGS+=" -DPROFILE=1200" to watch the 60 frames from frame 1200. */
+static uint16_t prof[0x8000];
+static volatile int prof_on;
+static void prof_tick(int ovfl) { (void)ovfl; if (prof_on) { uint32_t i = ((uint32_t)C0_EPC() - 0x80000400u) >> 7; prof[i < 0x8000 ? i : 0x7FFF]++; } }
+#endif
+
 int main(void)
 {
     static stdio_t out = { 0, to_debug, 0 };
@@ -29,6 +38,10 @@ int main(void)
     display_init(RESOLUTION_512x240, DEPTH_16_BPP, 2, GAMMA_NONE, FILTERS_DISABLED);
     rdpq_init();
 
+#ifdef PROFILE
+    timer_init();
+    new_timer(TIMER_TICKS(397), TF_CONTINUOUS, prof_tick);
+#endif
     gpu_draw = draw_command;
     gpu_written = draw_written;
     spu_mute = 1; /* no sound output yet */
@@ -78,6 +91,10 @@ int main(void)
             debugf("  ms: game %lu (drawing %lu), showing %lu; primitives %lu, tiles converted %lu, loaded %lu, mode changes %lu\n",
                    (unsigned long)(t_run / 46875), (unsigned long)(draw_stat[0] / 46875), (unsigned long)(t_show / 46875),
                    (unsigned long)draw_stat[1], (unsigned long)draw_stat[2], (unsigned long)draw_stat[3], (unsigned long)draw_stat[4]);
+#ifdef PROFILE
+            if (hw_frames == PROFILE) prof_on = 1;
+            if (hw_frames == PROFILE + 60) { int i; prof_on = 0; for (i = 0; i < 0x8000; i++) if (prof[i]) debugf("prof %08lX %u\n", 0x80000400ul + (unsigned long)i * 128, prof[i]); }
+#endif
             t_run = t_show = 0;
             memset(draw_stat, 0, sizeof draw_stat);
             then = now; frames_then = hw_frames;

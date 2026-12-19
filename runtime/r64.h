@@ -20,23 +20,21 @@ extern Cpu cpu;
 extern uint8_t ram[RAM_SIZE], scratch[0x400];
 
 /* Guest memory. Addresses are PSX addresses in any segment. */
-uint8_t *mem_ptr(uint32_t addr); /* host pointer into RAM/scratchpad, NULL for hardware */
+uint8_t *mem_ptr(uint32_t addr);  /* where the words at an address (a multiple of 4) are kept; NULL for hardware */
+uint8_t *mem_byte(uint32_t addr); /* where one byte is kept; NULL for hardware. Never walk from it: use these */
+void mem_get(void *dst, uint32_t addr, uint32_t n);       /* bytes out of memory (zeros where there is none) */
+void mem_put(uint32_t addr, const void *src, uint32_t n); /* bytes into memory */
 uint32_t mem_r8_slow(uint32_t addr), mem_r16_slow(uint32_t addr), mem_r32_slow(uint32_t addr);
 void mem_w8_slow(uint32_t addr, uint32_t v), mem_w16_slow(uint32_t addr, uint32_t v), mem_w32_slow(uint32_t addr, uint32_t v);
 
-/* The console stores numbers low byte first, and its memory is kept here exactly as it is
- * there, byte for byte. A host that stores them the other way round (the N64) turns each
- * number over as it goes in or out; on a PC these do nothing.
- * ponytail: a swap per access. If it shows in a profile, store host-order words and flip the
- * address of byte accesses instead; then every place that copies bytes needs the same care. */
+/* The console stores numbers low byte first. Files, tables and registers kept as bytes
+ * are read with these; on a PC they do nothing. (Main memory has its own rule: below.) */
 #if defined(__BYTE_ORDER__) && __BYTE_ORDER__ == __ORDER_BIG_ENDIAN__
 #define LE16(v) __builtin_bswap16((uint16_t)(v))
 #define LE32(v) __builtin_bswap32((uint32_t)(v))
-#define LE32C(v) ((uint32_t)(v) >> 24 | ((uint32_t)(v) >> 8 & 0xFF00u) | ((uint32_t)(v) << 8 & 0xFF0000u) | (uint32_t)(v) << 24) /* for constants in tables */
 #else
 #define LE16(v) ((uint16_t)(v))
 #define LE32(v) ((uint32_t)(v))
-#define LE32C(v) (v)
 #endif
 
 /* A number in memory, low byte first, at any address. */
@@ -53,18 +51,59 @@ static inline void le_w16(uint8_t *p, uint32_t v) { uint16_t x = (uint16_t)v; me
 static inline void le_w32(uint8_t *p, uint32_t v) { memcpy(p, &v, 4); }
 #endif
 
+/* How main memory is laid out here.
+ * On a PC: byte for byte as on the console.
+ * On a host that stores numbers high byte first (the N64): each group of four bytes is
+ * kept turned over, so that a 32-bit number, by far the commonest access, is read with one
+ * instruction and no swapping. The price: the byte at address a lives at a ^ 3 (BX) and the
+ * 16-bit number at a ^ 2 (HX), and nothing may copy bytes in or out without knowing
+ * (mem_get, mem_put, mem_byte). -DR64_FLIP makes a PC use that layout too, swapping as
+ * it goes: slower, but it lets every test on the PC check the layout the N64 runs. */
+#if (defined(__BYTE_ORDER__) && __BYTE_ORDER__ == __ORDER_BIG_ENDIAN__) || defined(R64_FLIP)
+#define MEM_FLIP 1
+#define BX 3u
+#define HX 2u
+#if defined(__BYTE_ORDER__) && __BYTE_ORDER__ == __ORDER_BIG_ENDIAN__
+#define MEMW(v) ((uint32_t)(v))
+#define MEMH(v) ((uint16_t)(v))
+#define MEMWC(v) (v)
+#else
+#define MEMW(v) __builtin_bswap32((uint32_t)(v))
+#define MEMH(v) __builtin_bswap16((uint16_t)(v))
+#define MEMWC(v) ((uint32_t)(v) >> 24 | ((uint32_t)(v) >> 8 & 0xFF00u) | ((uint32_t)(v) << 8 & 0xFF0000u) | (uint32_t)(v) << 24)
+#endif
+typedef uint32_t __attribute__((may_alias)) mem_u32;
+typedef uint16_t __attribute__((may_alias)) mem_u16;
+/* a number at its place in memory; the place must be a multiple of its size */
+static inline uint32_t ram_r16(const uint8_t *p) { return MEMH(*(const mem_u16 *)p); }
+static inline uint32_t ram_r32(const uint8_t *p) { return MEMW(*(const mem_u32 *)p); }
+static inline void ram_w16(uint8_t *p, uint32_t v) { *(mem_u16 *)p = MEMH(v); }
+static inline void ram_w32(uint8_t *p, uint32_t v) { *(mem_u32 *)p = MEMW(v); }
+#define MEM_OK(a, n) (!((a) & (0x1F800000u | ((n) - 1u)))) /* main memory, and a multiple of n */
+#else
+#define MEM_FLIP 0
+#define BX 0u
+#define HX 0u
+#define MEMWC(v) (v)
+#define ram_r16 le_r16
+#define ram_r32 le_r32
+#define ram_w16 le_w16
+#define ram_w32 le_w32
+#define MEM_OK(a, n) MEM_FAST(a)
+#endif
+
 /* Nearly every access is to main memory, so that case is decided right where the access
  * is made, with no call: one mask, one compare. Everything else (scratchpad, hardware,
  * writes while the program has the cache "isolated") takes the slow road. */
 #define MEM_FAST(a) (((a) & 0x1FFFFFFF) < 0x800000) /* main memory, in any of its mirrors */
 #define MEM_AT(a) (ram + ((a) & (RAM_SIZE - 1)))
 #define MEM_WRITABLE (!(cpu.cop0[12] & 0x10000))
-static inline uint32_t mem_r8(uint32_t a) { return MEM_FAST(a) ? *MEM_AT(a) : mem_r8_slow(a); }
-static inline uint32_t mem_r16(uint32_t a) { return MEM_FAST(a) ? le_r16(MEM_AT(a)) : mem_r16_slow(a); }
-static inline uint32_t mem_r32(uint32_t a) { return MEM_FAST(a) ? le_r32(MEM_AT(a)) : mem_r32_slow(a); }
-static inline void mem_w8(uint32_t a, uint32_t v) { if (MEM_FAST(a) && MEM_WRITABLE) *MEM_AT(a) = (uint8_t)v; else mem_w8_slow(a, v); }
-static inline void mem_w16(uint32_t a, uint32_t v) { if (MEM_FAST(a) && MEM_WRITABLE) le_w16(MEM_AT(a), v); else mem_w16_slow(a, v); }
-static inline void mem_w32(uint32_t a, uint32_t v) { if (MEM_FAST(a) && MEM_WRITABLE) le_w32(MEM_AT(a), v); else mem_w32_slow(a, v); }
+static inline uint32_t mem_r8(uint32_t a) { return MEM_FAST(a) ? *MEM_AT(a ^ BX) : mem_r8_slow(a); }
+static inline uint32_t mem_r16(uint32_t a) { return MEM_OK(a, 2) ? ram_r16(MEM_AT(a ^ HX)) : mem_r16_slow(a); }
+static inline uint32_t mem_r32(uint32_t a) { return MEM_OK(a, 4) ? ram_r32(MEM_AT(a)) : mem_r32_slow(a); }
+static inline void mem_w8(uint32_t a, uint32_t v) { if (MEM_FAST(a) && MEM_WRITABLE) *MEM_AT(a ^ BX) = (uint8_t)v; else mem_w8_slow(a, v); }
+static inline void mem_w16(uint32_t a, uint32_t v) { if (MEM_OK(a, 2) && MEM_WRITABLE) ram_w16(MEM_AT(a ^ HX), v); else mem_w16_slow(a, v); }
+static inline void mem_w32(uint32_t a, uint32_t v) { if (MEM_OK(a, 4) && MEM_WRITABLE) ram_w32(MEM_AT(a), v); else mem_w32_slow(a, v); }
 
 /* Runs guest code at pc until it returns to RETURN_TO_HOST or the budget runs out.
  * Returns the number of instructions executed. */
@@ -141,7 +180,7 @@ int cardfs_next(char name[21], uint32_t *size);
 int cardfs_open(const char *path, uint32_t mode);
 int cardfs_close(int fd);
 int cardfs_seek(int fd, int32_t offset, int whence);
-int cardfs_rw(int fd, uint8_t *buf, uint32_t len, int write);
+int cardfs_rw(int fd, uint32_t buf, uint32_t len, int write);
 int cardfs_erase(const char *path);
 extern uint16_t pad_buttons; /* bit clear = pressed */
 

@@ -11,8 +11,10 @@ EXE := $(firstword $(wildcard ../extracted/$(REGION)/S[CL][UEP][SM]_*.* ../extra
 RUNTIME = interp bios hw cdrom gte gpu pad cardfs spu log
 OBJS = $(BUILD_DIR)/main.o $(BUILD_DIR)/draw.o $(RUNTIME:%=$(BUILD_DIR)/rt_%.o) $(BUILD_DIR)/recomp.o $(BUILD_DIR)/recomp_module.o
 PYTHON ?= $(firstword $(wildcard /c/Python3*/python.exe) python3)
-# -Os: the translated code is big and memory is what the console lacks
-R64_CFLAGS = $(N64_CFLAGS) -Wno-error -Os -I../runtime
+# The runtime is small and hot: -O2. The translated code is big, and memory is what the console lacks: -Os
+# (all of it at -O2 does not fit in 8 MB).
+OPT ?= -O2
+R64_CFLAGS = $(N64_CFLAGS) -Wno-error $(OPT) -I../runtime
 
 # The ROM lands next to this file (libdragon's rules want it so); *.z64 is ignored by git.
 all: rewarped64.z64
@@ -23,7 +25,7 @@ $(BUILD_DIR)/rt_%.o: ../runtime/%.c ../runtime/r64.h
 	$(CC) -c $(R64_CFLAGS) -o $@ $<
 $(BUILD_DIR)/recomp.o: ../build/$(REGION)/recomp.c ../runtime/r64.h
 	@mkdir -p $(BUILD_DIR)
-	$(CC) -c $(R64_CFLAGS) -Wno-unused-label -o $@ $<
+	$(CC) -c $(R64_CFLAGS) -Os -Wno-unused-label -o $@ $<
 
 # ponytail: of the code in level files only the extra code file is translated here; all of it
 # does not fit in 8 MB until it is loaded per level. The interpreter runs the rest, same result.
@@ -31,7 +33,7 @@ $(BUILD_DIR)/recomp_module.c: ../tools/recomp_levels.py ../tools/recomp.py
 	@mkdir -p $(BUILD_DIR)
 	$(PYTHON) -I ../tools/recomp_levels.py ../extracted/$(REGION) $@ module
 $(BUILD_DIR)/recomp_module.o: $(BUILD_DIR)/recomp_module.c ../runtime/r64.h
-	$(CC) -c $(R64_CFLAGS) -Wno-unused-label -o $@ $<
+	$(CC) -c $(R64_CFLAGS) -Os -Wno-unused-label -o $@ $<
 
 # The files the program opens as rom:/game.exe and rom:/disc.bin
 N64_MKDFS_ROOT = $(BUILD_DIR)/filesystem
