@@ -46,7 +46,7 @@ int hw_take_irq(int bit) /* the kernel handles this interrupt itself: acknowledg
     return 1;
 }
 
-static uint32_t io32(uint32_t off) { uint32_t v; memcpy(&v, io + off, 4); return v; }
+static uint32_t io32(uint32_t off) { uint32_t v; memcpy(&v, io + off, 4); return LE32(v); }
 
 void hw_raise(int bit)
 {
@@ -144,6 +144,7 @@ static void dma_run(int ch)
         }
     } else log_once(0xD3A00000 | ch, "DMA channel %d not implemented", ch);
 
+    chcr = LE32(chcr);
     memcpy(io + 0x88 + ch * 0x10, &chcr, 4); /* transfer finished */
     if ((dicr & (1u << (16 + ch))) && (dicr & (1u << 23))) {
         dicr |= (1u << (24 + ch)) | 0x80000000u;
@@ -154,6 +155,7 @@ static void dma_run(int ch)
 uint32_t hw_read(uint32_t addr, int size)
 {
     uint32_t p = addr & 0x1FFFFFFF, v = 0;
+    int i;
 
     if (p >= 0x1F801000 && p < 0x1F803000) n_reads[p - 0x1F801000]++;
     switch (p) {
@@ -180,13 +182,14 @@ uint32_t hw_read(uint32_t addr, int size)
     }
     if (p < 0x1F801C00 || p >= 0x1F802000) /* the sound chip is too chatty to log */
         log_once(0x10000000 | (p & 0xFFFFFF), "hardware read  %08X (%d bytes)", p, size);
-    memcpy(&v, io + (p - 0x1F801000), (size_t)size);
+    for (v = 0, i = 0; i < size; i++) v |= (uint32_t)io[p - 0x1F801000 + (uint32_t)i] << (8 * i); /* low byte first, whatever the host */
     return v;
 }
 
 void hw_write(uint32_t addr, uint32_t v, int size)
 {
     uint32_t p = addr & 0x1FFFFFFF;
+    int i;
 
     if (p >= 0x1F801000 && p < 0x1F803000) n_writes[p - 0x1F801000]++;
     switch (p) {
@@ -212,7 +215,7 @@ void hw_write(uint32_t addr, uint32_t v, int size)
     }
     if (p < 0x1F801C00 || p >= 0x1F802000)
         log_once(0x20000000 | (p & 0xFFFFFF), "hardware write %08X = %08X (%d bytes)", p, v, size);
-    memcpy(io + (p - 0x1F801000), &v, (size_t)size);
+    for (i = 0; i < size; i++) io[p - 0x1F801000 + (uint32_t)i] = (uint8_t)(v >> (8 * i));
     if (p >= 0x1F801080 && p < 0x1F8010F0 && (p & 0xF) == 8 && (v & 0x01000000))
         dma_run((int)((p - 0x1F801080) >> 4));
 }

@@ -55,7 +55,7 @@ static int find(char name[21], uint32_t *size)
         get_entry(find_next, e);
         if (e[0] != 0x51 || !matches(find_pattern, (char *)e + 10)) continue;
         memcpy(name, e + 10, 20); name[20] = 0;
-        memcpy(size, e + 4, 4);
+        memcpy(size, e + 4, 4); *size = LE32(*size);
         return find_next++;
     }
     return 0;
@@ -129,7 +129,7 @@ int cardfs_open(const char *path, uint32_t mode)
             memset(e, 0, SECTOR);
             e[0] = i == 0 ? 0x51 : i + 1 < n ? 0x52 : 0x53;
             e[8] = (uint8_t)next; e[9] = (uint8_t)(next >> 8);
-            if (i == 0) { memcpy(e + 4, &size, 4); strncpy((char *)e + 10, p, 20); }
+            if (i == 0) { uint32_t le = LE32(size); memcpy(e + 4, &le, 4); strncpy((char *)e + 10, p, 20); }
             put_entry(chain[i], e);
         }
         block = chain[0];

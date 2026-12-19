@@ -26,14 +26,14 @@ uint8_t *mem_ptr(uint32_t addr)
 }
 
 uint32_t mem_r8_slow(uint32_t a) { uint8_t *p = mem_ptr(a); return p ? *p : hw_read(a, 1); }
-uint32_t mem_r16_slow(uint32_t a) { uint8_t *p = mem_ptr(a); uint16_t v; if (!p) return hw_read(a, 2); memcpy(&v, p, 2); return v; }
-uint32_t mem_r32_slow(uint32_t a) { uint8_t *p = mem_ptr(a); uint32_t v; if (!p) return hw_read(a, 4); memcpy(&v, p, 4); return v; }
+uint32_t mem_r16_slow(uint32_t a) { uint8_t *p = mem_ptr(a); uint16_t v; if (!p) return hw_read(a, 2); memcpy(&v, p, 2); return LE16(v); }
+uint32_t mem_r32_slow(uint32_t a) { uint8_t *p = mem_ptr(a); uint32_t v; if (!p) return hw_read(a, 4); memcpy(&v, p, 4); return LE32(v); }
 
 #define CACHE_ISOLATED (cpu.cop0[12] & 0x10000) /* writes go to the cache, not to memory */
 
 void mem_w8_slow(uint32_t a, uint32_t v) { uint8_t *p = mem_ptr(a); if (!p) hw_write(a, v, 1); else if (!CACHE_ISOLATED) *p = (uint8_t)v; }
-void mem_w16_slow(uint32_t a, uint32_t v) { uint8_t *p = mem_ptr(a); uint16_t x = (uint16_t)v; if (!p) hw_write(a, v, 2); else if (!CACHE_ISOLATED) memcpy(p, &x, 2); }
-void mem_w32_slow(uint32_t a, uint32_t v) { uint8_t *p = mem_ptr(a); if (!p) hw_write(a, v, 4); else if (!CACHE_ISOLATED) memcpy(p, &v, 4); }
+void mem_w16_slow(uint32_t a, uint32_t v) { uint8_t *p = mem_ptr(a); uint16_t x = LE16(v); if (!p) hw_write(a, v, 2); else if (!CACHE_ISOLATED) memcpy(p, &x, 2); }
+void mem_w32_slow(uint32_t a, uint32_t v) { uint8_t *p = mem_ptr(a); uint32_t x = LE32(v); if (!p) hw_write(a, v, 4); else if (!CACHE_ISOLATED) memcpy(p, &x, 4); }
 
 /* Load delay check. On the real CPU the instruction right after a load still sees the
  * register's old value; neither engine imitates that. With interp_check_delay set, the
@@ -160,8 +160,8 @@ int block_slow(uint32_t addr, unsigned n, uint32_t reads)
  * word at pc is looked up among all entry points, and a candidate counts only if the whole
  * piece is in memory around it, word for word. The last answer for each address is kept,
  * and checked again every time, because pages come and go.
- * ponytail: the check compares bytes, so it assumes the host stores words like the console
- * (low byte first); a big-endian host such as the N64 needs the tables in the other order. */
+ * The check compares bytes, so the pieces' own words are kept in the console's byte order
+ * (LE32C in the generated tables). */
 static const struct level_unit *level_find(uint32_t pc, uint32_t *base)
 {
     static struct { uint32_t pc, base, word; const struct level_unit *u; } cache[4096], *c;

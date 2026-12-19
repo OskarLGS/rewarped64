@@ -202,6 +202,7 @@ class Unit:
 
 
 EXTRA = """
+#define W(x) LE32C(x) /* the pieces' own words, in the console's byte order: they are compared with memory as bytes */
 /* Level-file code is charged one instruction at a time by the interpreter, with a possible
  * stop before any of them. Translated, a run of instructions is charged at once, which gives
  * the same result as long as nothing could have stopped it inside: no clock tick falls in the
@@ -262,7 +263,7 @@ def main():
 
     out = [HEADER.replace("tools/recomp.py from the game's executable", "tools/recomp_levels.py from the game's level files"), EXTRA]
     for n, u in enumerate(units):
-        out.append(f"static const uint32_t w_{n}[] = {{" + ",".join(f"0x{w:X}" for w in u.words) + "};")
+        out.append(f"static const uint32_t w_{n}[] = {{" + ",".join(f"W(0x{w:X})" for w in u.words) + "};")
         u.emit(out, f"g_{n}")
     keys = sorted((u.words[i], n, i) for n, u in enumerate(units) for i in u.heads)
     out.append("const struct level_unit level_units[] = {" + ",".join(f"{{w_{n},{len(u.words)},g_{n}}}" for n, u in enumerate(units)) + "};")

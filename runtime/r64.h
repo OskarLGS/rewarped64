@@ -24,6 +24,21 @@ uint8_t *mem_ptr(uint32_t addr); /* host pointer into RAM/scratchpad, NULL for h
 uint32_t mem_r8_slow(uint32_t addr), mem_r16_slow(uint32_t addr), mem_r32_slow(uint32_t addr);
 void mem_w8_slow(uint32_t addr, uint32_t v), mem_w16_slow(uint32_t addr, uint32_t v), mem_w32_slow(uint32_t addr, uint32_t v);
 
+/* The console stores numbers low byte first, and its memory is kept here exactly as it is
+ * there, byte for byte. A host that stores them the other way round (the N64) turns each
+ * number over as it goes in or out; on a PC these do nothing.
+ * ponytail: a swap per access. If it shows in a profile, store host-order words and flip the
+ * address of byte accesses instead; then every place that copies bytes needs the same care. */
+#if defined(__BYTE_ORDER__) && __BYTE_ORDER__ == __ORDER_BIG_ENDIAN__
+#define LE16(v) __builtin_bswap16((uint16_t)(v))
+#define LE32(v) __builtin_bswap32((uint32_t)(v))
+#define LE32C(v) ((uint32_t)(v) >> 24 | ((uint32_t)(v) >> 8 & 0xFF00u) | ((uint32_t)(v) << 8 & 0xFF0000u) | (uint32_t)(v) << 24) /* for constants in tables */
+#else
+#define LE16(v) ((uint16_t)(v))
+#define LE32(v) ((uint32_t)(v))
+#define LE32C(v) (v)
+#endif
+
 /* Nearly every access is to main memory, so that case is decided right where the access
  * is made, with no call: one mask, one compare. Everything else (scratchpad, hardware,
  * writes while the program has the cache "isolated") takes the slow road. */
@@ -31,11 +46,11 @@ void mem_w8_slow(uint32_t addr, uint32_t v), mem_w16_slow(uint32_t addr, uint32_
 #define MEM_AT(a) (ram + ((a) & (RAM_SIZE - 1)))
 #define MEM_WRITABLE (!(cpu.cop0[12] & 0x10000))
 static inline uint32_t mem_r8(uint32_t a) { return MEM_FAST(a) ? *MEM_AT(a) : mem_r8_slow(a); }
-static inline uint32_t mem_r16(uint32_t a) { uint16_t v; if (!MEM_FAST(a)) return mem_r16_slow(a); memcpy(&v, MEM_AT(a), 2); return v; }
-static inline uint32_t mem_r32(uint32_t a) { uint32_t v; if (!MEM_FAST(a)) return mem_r32_slow(a); memcpy(&v, MEM_AT(a), 4); return v; }
+static inline uint32_t mem_r16(uint32_t a) { uint16_t v; if (!MEM_FAST(a)) return mem_r16_slow(a); memcpy(&v, MEM_AT(a), 2); return LE16(v); }
+static inline uint32_t mem_r32(uint32_t a) { uint32_t v; if (!MEM_FAST(a)) return mem_r32_slow(a); memcpy(&v, MEM_AT(a), 4); return LE32(v); }
 static inline void mem_w8(uint32_t a, uint32_t v) { if (MEM_FAST(a) && MEM_WRITABLE) *MEM_AT(a) = (uint8_t)v; else mem_w8_slow(a, v); }
-static inline void mem_w16(uint32_t a, uint32_t v) { uint16_t x = (uint16_t)v; if (MEM_FAST(a) && MEM_WRITABLE) memcpy(MEM_AT(a), &x, 2); else mem_w16_slow(a, v); }
-static inline void mem_w32(uint32_t a, uint32_t v) { if (MEM_FAST(a) && MEM_WRITABLE) memcpy(MEM_AT(a), &v, 4); else mem_w32_slow(a, v); }
+static inline void mem_w16(uint32_t a, uint32_t v) { uint16_t x = LE16(v); if (MEM_FAST(a) && MEM_WRITABLE) memcpy(MEM_AT(a), &x, 2); else mem_w16_slow(a, v); }
+static inline void mem_w32(uint32_t a, uint32_t v) { uint32_t x = LE32(v); if (MEM_FAST(a) && MEM_WRITABLE) memcpy(MEM_AT(a), &x, 4); else mem_w32_slow(a, v); }
 
 /* Runs guest code at pc until it returns to RETURN_TO_HOST or the budget runs out.
  * Returns the number of instructions executed. */
