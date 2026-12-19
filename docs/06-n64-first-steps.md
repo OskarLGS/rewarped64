@@ -199,3 +199,20 @@ One more thing the measurements showed, by accident: a build with one extra debu
 
 Two lessons. Compare speeds only between builds that differ in what is being measured, and distrust differences under a tenth. And the translated code, seven times the size of the original, is spread over far more cache than the game's authors ever had to think about: placing the busiest functions next to each other is a lever not pulled yet.
 
+## Sound, by a quicker road
+
+The sound chip's own way of working is sample by sample and, inside each sample, voice by voice: 24 voices, 44,100 times a second. It has to be, in general: a voice can bend the pitch of the next one, and the reverb listens to all of them at once. On this console that loop alone would eat a sixth of the processor.
+
+But the game uses none of that. In the reference session not one sample needs it: no bending, no noise, no gliding volumes, reverb off. When that is so, the voices do not meet until they are added up, and the work can be turned inside out: take one voice through all the samples of the frame, then the next. A voice alone is simple. Between two events of its own (its envelope taking a step, its block of 28 samples running out) its loudness and its data stay put, so those samples are a five-line loop, and the events are found by arithmetic instead of by counting. A silent voice costs nothing.
+
+`spu.c` now has both roads and takes the quick one whenever its conditions hold, checked again before every chunk; the slow one remains for whatever the game might do elsewhere. Two things keep the quick road honest:
+
+- `make test` plays the same three voices (different speeds, rising, falling and released envelopes, one that ends) down both roads and compares every sample. Sabotaged on purpose (one wrong shift in the interpolation), it fails at the second sample.
+- Over the whole reference session, the sound written by the trace is the same file, byte for byte, with the quick road and with `R64_SPUSLOW=1`: 62 MB of it.
+
+The trace reports how many samples went down each road.
+
+On the console one more saving, this one audible in principle: `spu_half` makes only every second sample, for an output at 22,050 Hz. The voices still advance exactly as before (the game can tell), only what is heard is thinner.
+
+The program pushes each frame's samples to the console's audio output and prints, for scripts that cannot hear, how many it made and the loudest value. Measured: the right number of samples, far from silent, at a cost of 5 to 8% of the frame. Nobody has listened yet. And while the game runs at a third of its speed there is a third of the sound it needs: it will come out in bursts, with silence between, until the speed is there.
+

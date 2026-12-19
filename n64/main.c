@@ -29,6 +29,8 @@ int main(void)
     uint32_t then;
     surface_t *fb;
     uint32_t t_run = 0, t_show = 0, t;
+    unsigned snd_made = 0, snd_taken = 0;
+    int snd_peak = 0;
     extern uint32_t draw_stat[6];
 
     debug_init_isviewer();
@@ -44,7 +46,8 @@ int main(void)
 #endif
     gpu_draw = draw_command;
     gpu_written = draw_written;
-    spu_mute = 1; /* no sound output yet */
+    audio_init(22050, 4);
+    spu_half = 1; /* every second sample: half the mixing, and the console's output is no finer than that anyway */
     cd_open("rom:/disc.bin");
     card_open(0);
     kernel_init();
@@ -59,6 +62,14 @@ int main(void)
         t = C0_COUNT();
         while (hw_frames == frame && interp_pc != RETURN_TO_HOST) interp_run(interp_pc, ~0ull);
         t_run += C0_COUNT() - t;
+        /* The frame's sound. While the game runs slower than the real thing there is not enough of it,
+         * and it comes out in bursts with silence between: nothing to do about that but run faster. */
+        {
+            int i, taken = audio_push(spu_out, spu_out_n / 2, false);
+            for (i = 0; i < spu_out_n; i++) if (abs(spu_out[i]) > snd_peak) snd_peak = abs(spu_out[i]);
+            snd_made += (unsigned)spu_out_n / 2; snd_taken += (unsigned)taken;
+            spu_out_n = 0;
+        }
         t = C0_COUNT();
         if (gpu_flips != flips) { /* the game shows the buffer it has just drawn: so do we */
             flips = gpu_flips;
@@ -95,6 +106,9 @@ int main(void)
             if (hw_frames == PROFILE) prof_on = 1;
             if (hw_frames == PROFILE + 60) { int i; prof_on = 0; for (i = 0; i < 0x8000; i++) if (prof[i]) debugf("prof %08lX %u\n", 0x80000400ul + (unsigned long)i * 128, prof[i]); }
 #endif
+            /* sound, for a script that cannot hear: samples made, how many the output took, the loudest (of 32767) */
+            debugf("  sound: %u samples made, %u taken, loudest %d\n", snd_made, snd_taken, snd_peak);
+            snd_made = snd_taken = 0; snd_peak = 0;
             t_run = t_show = 0;
             memset(draw_stat, 0, sizeof draw_stat);
             then = now; frames_then = hw_frames;

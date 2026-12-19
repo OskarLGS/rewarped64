@@ -167,6 +167,8 @@ void spu_write(uint32_t off, uint32_t v);
 void spu_dma(uint32_t addr, uint32_t bytes, int to_chip);
 void spu_tick(int samples);
 void spu_report(void);
+extern int spu_slow;       /* always sample by sample, for the test that compares the two roads */
+extern int spu_half;       /* make every second sample only: the platform plays at 22,050 Hz */
 extern int spu_mute;       /* nothing is mixed; what the program can notice of the chip still happens */
 void spu_init(void);
 extern int16_t spu_out[];   /* sound produced since the platform last took it: left, right, left... */

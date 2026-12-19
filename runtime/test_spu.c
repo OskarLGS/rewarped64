@@ -51,6 +51,63 @@ static int level_after(int ticks) /* left output after so many samples */
     return spu_out[0];
 }
 
+/* The quick road against the slow one: three voices with different speeds, envelopes that
+ * rise, fall and release, one voice that ends, taken in chunks like a frame's. */
+static void played(int16_t *out, int slow)
+{
+    static const uint16_t wave[7] = { 0x1234, 0x9ABC, 0x0F71, 0xE2D4, 0x5A69, 0x8C3B, 0x47F0 };
+    int b, k, n = 0, chunk;
+    spu_write(0x1AA, 0); spu_write(0x184, 0); spu_write(0x186, 0);
+    spu_write(0x180, 0x3000); spu_write(0x182, 0x2800);
+    spu_write(0x1A6, 0x3000 >> 3);
+    for (b = 0; b < 12; b++) { /* a sample that moves: shift 3, each of the filters in turn, looping */
+        spu_write(0x1A8, (uint32_t)(b == 11 ? 3 : 0) << 8 | (uint32_t)(b == 0 ? 4 : 0) << 8 | (uint32_t)(b % 5) << 4 | 3);
+        for (k = 0; k < 7; k++) spu_write(0x1A8, wave[(k + b) % 7]);
+    }
+    for (k = 0; k < 3; k++) {
+        static const uint16_t pitch[3] = { 0x1000, 0x0A31, 0x2F03 }, lo[3] = { 0x000F, 0x8F1F, 0x2A85 }, hi[3] = { 0x0000, 0x1FC6, 0x9F4B };
+        uint32_t r = (uint32_t)k * 16;
+        spu_write(r + 0, 0x3FFF - (uint32_t)k * 0x700); spu_write(r + 2, 0x1000 + (uint32_t)k * 0x900);
+        spu_write(r + 4, pitch[k]);
+        spu_write(r + 6, (k == 2 ? 0x2000 : 0x3000) >> 3); /* the third one plays the sample that ends */
+        spu_write(r + 8, lo[k]); spu_write(r + 10, hi[k]);
+    }
+    spu_slow = slow;
+    spu_write(0x188, 7);
+    for (chunk = 0; chunk < 12; chunk++) {
+        if (chunk == 6) spu_write(0x18C, 2); /* let one go */
+        spu_out_n = 0;
+        spu_tick(735);
+        memcpy(out + n, spu_out, (size_t)spu_out_n * 2);
+        n += spu_out_n;
+    }
+    spu_slow = 0;
+    spu_write(0x18C, 7);
+    spu_out_n = 0;
+    spu_tick(3000);
+    check(n == 12 * 735 * 2, "every sample asked for is made");
+}
+
+static void roads(void)
+{
+    static int16_t slow[12 * 735 * 2], quick[12 * 735 * 2];
+    int i, loud = 0;
+    extern unsigned long spu_quick_n;
+    unsigned long before;
+    upload(0x2000, 10, 0);
+    played(quick, 0);            /* once to leave the voices as a run leaves them */
+    played(slow, 1);
+    before = spu_quick_n;
+    played(quick, 0);
+    check(spu_quick_n - before >= 12 * 735, "the quick road was taken");
+    for (i = 0; i < 12 * 735 * 2; i++) {
+        if (slow[i] != quick[i]) { printf("sample %d: %d against %d\n", i / 2, slow[i], quick[i]); check(0, "the quick road gives the slow road's samples"); }
+        if (abs(slow[i]) > 2000) loud++;
+    }
+    check(loud > 2000, "and they are not silence");
+    printf("quick road checks passed (%d loud values of %d)\n", loud, 12 * 735 * 2);
+}
+
 static void extras(void)
 {
     int plain, bent, i, a, b, c, lo = 0, hi = 0, changes = 0, prev = 0;
@@ -131,5 +188,6 @@ int main(void)
     check(late < peak / 20, "the echo dies away");
     printf("reverb checks passed (first echo after %d steps, peak %d, level after five seconds %d)\n", first, peak, late);
     extras();
+    roads();
     return 0;
 }
