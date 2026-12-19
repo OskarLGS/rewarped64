@@ -126,3 +126,11 @@ The discs carry a demo of another game and a padding file, about 98 MB that the 
 
 Sector numbers stay as they were, so nothing else changes: a recorded session ends in the same state on the cut image. The Japanese disc has other files among the game's own, which stay. Left for later: taking away the hidden way into the demo from the title screen, and repacking by file to get under 64 MB.
 
+## A first picture
+
+The game does its own 3D: what it hands to the graphics chip is a flat list of triangles and rectangles in screen coordinates, already sorted from back to front. That is close to what the N64's graphics hardware takes, so the hardware layer gained one hook (`gpu_draw` in `runtime/r64.h`): a platform that sets it receives each drawing command as the game sent it, and the software graphics chip stays out of the way. `n64/draw.c` turns them into calls to libdragon's `rdpq`.
+
+This is a first stage, and it shows: every polygon and rectangle is drawn in its own colours, with no textures, no transparency and no lines. Shapes and movement are there; the surfaces are not. Textures are the real work: the original keeps them in its video memory, in three colour depths with separate palettes, and this hardware takes textures of at most 4 KB at a time, so pieces of that memory have to be converted and cached.
+
+With it the console runs the opening at about 20 frames a second and the self-playing demo at 8 to 11, measured by the program itself in the emulator. Whether the picture is right has been judged by nobody yet.
+

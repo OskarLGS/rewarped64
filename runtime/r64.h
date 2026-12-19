@@ -103,6 +103,10 @@ void cd_write(int reg, uint32_t v);
 void cd_dma(uint32_t addr, uint32_t bytes);
 
 /* Graphics chip. */
+/* A platform with graphics hardware takes the drawing commands itself (fills, polygons, lines,
+ * rectangles), as the game sent them, with the drawing offset and the corner of the drawing
+ * area in video memory. Video memory is then no longer drawn to. */
+extern void (*gpu_draw)(const uint32_t *words, int n, int off_x, int off_y, int clip_x, int clip_y);
 extern int gpu_nodraw;       /* drawing commands are read and dropped: faster, for tests that compare the two engines */
 void gpu_gp0(uint32_t word); /* drawing commands and pixel data */
 void gpu_gp1(uint32_t word); /* display control */

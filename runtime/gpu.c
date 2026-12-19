@@ -248,13 +248,17 @@ static int command_length(uint32_t w)
 }
 
 int gpu_nodraw;
+void (*gpu_draw)(const uint32_t *words, int n, int off_x, int off_y, int clip_x, int clip_y);
 
 static void execute(void)
 {
     uint32_t w = fifo[0];
     int op = (int)(w >> 24);
 
-    if (gpu_nodraw && (op == 0x02 || (op >= 0x20 && op < 0x80))) return; /* tests of the game's code do not need the picture */
+    if (op == 0x02 || (op >= 0x20 && op < 0x80)) {
+        if (gpu_draw) { gpu_draw(fifo, fifo_len, off_x, off_y, clip_x0, clip_y0); return; } /* the platform's own graphics hardware */
+        if (gpu_nodraw) return;
+    } /* tests of the game's code do not need the picture */
     if (op == 0x02) fill();
     else if (op >= 0x20 && op < 0x40) polygon();
     else if (op >= 0x40 && op < 0x60) {

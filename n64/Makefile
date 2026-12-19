@@ -9,7 +9,7 @@ include $(N64_INST)/include/n64.mk
 
 EXE := $(firstword $(wildcard ../extracted/$(REGION)/S[CL][UEP][SM]_*.* ../extracted/$(REGION)/PAPX_*.*))
 RUNTIME = interp bios hw cdrom gte gpu pad cardfs spu log
-OBJS = $(BUILD_DIR)/main.o $(RUNTIME:%=$(BUILD_DIR)/rt_%.o) $(BUILD_DIR)/recomp.o $(BUILD_DIR)/recomp_module.o
+OBJS = $(BUILD_DIR)/main.o $(BUILD_DIR)/draw.o $(RUNTIME:%=$(BUILD_DIR)/rt_%.o) $(BUILD_DIR)/recomp.o $(BUILD_DIR)/recomp_module.o
 PYTHON ?= $(firstword $(wildcard /c/Python3*/python.exe) python3)
 # -Os: the translated code is big and memory is what the console lacks
 R64_CFLAGS = $(N64_CFLAGS) -Wno-error -Os -I../runtime
@@ -17,7 +17,7 @@ R64_CFLAGS = $(N64_CFLAGS) -Wno-error -Os -I../runtime
 # The ROM lands next to this file (libdragon's rules want it so); *.z64 is ignored by git.
 all: rewarped64.z64
 
-$(BUILD_DIR)/main.o: CFLAGS += -I../runtime
+$(BUILD_DIR)/main.o $(BUILD_DIR)/draw.o: CFLAGS += -I../runtime
 $(BUILD_DIR)/rt_%.o: ../runtime/%.c ../runtime/r64.h
 	@mkdir -p $(BUILD_DIR)
 	$(CC) -c $(R64_CFLAGS) -o $@ $<

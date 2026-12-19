@@ -1,43 +1,55 @@
 /* The game's core on the N64: the translated executable and the machine around it, with
- * no picture, sound or controller yet. It runs a fixed number of instructions and prints
- * the same state number as the PC trace program, so the two can be compared: if they
- * agree, the console is running the same game. Text goes to the emulator's debug channel.
+ * picture drawn by the console's graphics hardware (see draw.c); no sound or controller yet.
+ * Text goes to the emulator's debug channel.
  *
  * The disc image and the executable are files inside the ROM (see the Makefile). */
 #include <libdragon.h>
+#include <system.h>
 #include "r64.h"
 
-#define MILLIONS 20 /* compare with: trace.exe <executable> <image> 20 */
-#define NODRAW 1   /* 1: drawing commands dropped (compare with R64_NODRAW=1 on the PC); the software graphics chip is far too slow here */
+void draw_begin(surface_t *fb);
+void draw_command(const uint32_t *words, int n, int off_x, int off_y, int clip_x, int clip_y);
+
+static int to_debug(char *buf, unsigned int len) { fwrite(buf, 1, len, stderr); return (int)len; } /* what the runtime prints */
 
 int main(void)
 {
-    uint64_t n = 0;
-    uint32_t t0;
+    static stdio_t out = { 0, to_debug, 0 };
+    unsigned long flips = 0, frames_then = 0;
+    uint32_t then;
 
     debug_init_isviewer();
-    console_init();
-    console_set_render_mode(RENDER_MANUAL); /* never draw the text: redrawing the screen for every line took most of the time */
-    console_set_debug(true);                /* what the runtime prints goes to the debug channel */
+    hook_stdio_calls(&out);
     debugf("rewarped64: %d MB\n", get_memory_size() >> 20);
     if (dfs_init(DFS_DEFAULT_LOCATION) != DFS_ESUCCESS) { debugf("no files in the ROM\n"); for (;;) {} }
+    display_init(RESOLUTION_512x240, DEPTH_16_BPP, 3, GAMMA_NONE, FILTERS_DISABLED);
+    rdpq_init();
 
-    gpu_nodraw = NODRAW;
+    gpu_draw = draw_command;
     spu_mute = 1; /* no sound output yet */
     cd_open("rom:/disc.bin");
     card_open(0);
     kernel_init();
     spu_init();
     interp_pc = load_exe("rom:/game.exe");
-    t0 = get_ticks_ms();
-    while (n < MILLIONS * 1000000ull && interp_pc != RETURN_TO_HOST) { /* whole frames, like the trace program */
+    draw_begin(display_get());
+    then = get_ticks_ms();
+    while (interp_pc != RETURN_TO_HOST) {
         unsigned long frame = hw_frames;
         pad_buttons = 0xFFFF;
         interp_stop = 0;
-        while (hw_frames == frame && interp_pc != RETURN_TO_HOST) n += interp_run(interp_pc, ~0ull);
-        if (hw_frames % 10 == 0) debugf("frame %lu\n", hw_frames);
+        while (hw_frames == frame && interp_pc != RETURN_TO_HOST) interp_run(interp_pc, ~0ull);
+        if (gpu_flips != flips) { /* the game shows the buffer it has just drawn: so do we */
+            flips = gpu_flips;
+            rdpq_detach_show();
+            draw_begin(display_get());
+        }
+        if (hw_frames % 60 == 0) { /* how fast, and a state number to compare with the PC (trace with R64_NODRAW=1) */
+            uint32_t now = get_ticks_ms();
+            debugf("frame %lu: %lu ms for 60 frames (%lu per second, 60 needed); pictures %lu\n", hw_frames, (unsigned long)(now - then),
+                   (hw_frames - frames_then) * 1000ul / (unsigned long)(now - then ? now - then : 1), flips);
+            then = now; frames_then = hw_frames;
+        }
     }
-    debugf("ran %llu instructions in %lu ms\n", (unsigned long long)n, (unsigned long)(get_ticks_ms() - t0));
-    debugf("state after %lu frames: %016llX\n", hw_frames, (unsigned long long)state_hash());
     for (;;) {}
 }
