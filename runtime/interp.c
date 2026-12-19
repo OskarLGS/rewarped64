@@ -116,19 +116,22 @@ int run_slow(unsigned k, uint32_t reads)
 
 /* The start of a translated block when something may need doing: the host wants control,
  * a loaded value has to land, the clock is due, or an interrupt waits. This is the full
- * rule; the translated code only decides, in one test, whether to come here. Returns the
- * address to leave the translated code at, or 0 to go on with the block. */
-uint32_t block_slow(uint32_t addr, unsigned n, uint32_t reads)
+ * rule; the translated code only decides, in one test, whether to come here. Returns 1 to
+ * leave the translated code at interp_leave, or 0 to go on with the block. */
+uint32_t interp_leave;
+
+int block_slow(uint32_t addr, unsigned n, uint32_t reads)
 {
-    if (interp_stop && interp_depth == 1) return addr;
+    interp_leave = addr;
+    if (interp_stop && interp_depth == 1) return 1;
     if (interp_load_reg) { /* let it land, unless this block reads that register first */
-        if ((reads >> interp_load_reg) & 1) { interp_force = 1; return addr; } /* the interpreter does that exactly */
+        if ((reads >> interp_load_reg) & 1) { interp_force = 1; return 1; } /* the interpreter does that exactly */
         cpu.r[interp_load_reg] = interp_load_val;
         interp_load_reg = 0;
     }
     interp_count += n;
     if ((interp_until_tick -= (int)n) <= 0) { interp_until_tick += 256; hw_tick(256); }
-    if (hw_irq && (cpu.cop0[12] & 0x401) == 0x401) return exception_enter(addr);
+    if (hw_irq && (cpu.cop0[12] & 0x401) == 0x401) { interp_leave = exception_enter(addr); return 1; }
     return 0;
 }
 

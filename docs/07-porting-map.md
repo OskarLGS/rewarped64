@@ -95,4 +95,6 @@ Both were done the same day, and nothing else changed:
 
 That last path taught a lesson about tests. Broken on purpose, it changed nothing in a recorded session nor in the sweep of all 42 level files: the game never does that. A path no test runs is not verified, however careful the reasoning. So the made-up-state test of chapter 5 got a new kind of situation (interrupts let through, some waiting behind a closed mask, and registers pointing at the mask): with it the broken version shows 168 differences and the right one none.
 
+The same new situations then found a real mistake in the first change. The shared function answered "carry on" with the number 0 and "leave" with the address to leave at; but 0 is an address too, and an interrupt handler set up from nonsense can send the program there. One block out of 14,745 showed it. No played session ever would have. The answer and the address are now two separate things.
+
 4.7 MB of code plus the game's 2 MB now fits in 8, with little to spare for picture and sound. The executable's 2.5 MB is next: most of it is the checks around every memory access and the registers kept in memory.

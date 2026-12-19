@@ -52,7 +52,8 @@ extern union interp_event {
 #define interp_stop interp_event.b.stop         /* set at every vertical blank: the run returns to the host */
 #define interp_load_reg interp_event.b.load_reg /* register a loaded value is on its way to; 0 = none */
 #define hw_irq interp_event.b.irq               /* non-zero while an enabled interrupt is waiting */
-uint32_t block_slow(uint32_t addr, unsigned n, uint32_t reads); /* a block start that needs attention; 0 = carry on */
+int block_slow(uint32_t addr, unsigned n, uint32_t reads); /* a block start that needs attention; 1 = leave, for interp_leave */
+extern uint32_t interp_leave;                              /* (not the return value: any address is possible, 0 too) */
 int run_slow(unsigned k, uint32_t reads);                       /* the same for a run of level-file code; 1 = leave */
 
 /* Hardware registers. */
