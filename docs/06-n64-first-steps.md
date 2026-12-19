@@ -130,7 +130,20 @@ Sector numbers stay as they were, so nothing else changes: a recorded session en
 
 The game does its own 3D: what it hands to the graphics chip is a flat list of triangles and rectangles in screen coordinates, already sorted from back to front. That is close to what the N64's graphics hardware takes, so the hardware layer gained one hook (`gpu_draw` in `runtime/r64.h`): a platform that sets it receives each drawing command as the game sent it, and the software graphics chip stays out of the way. `n64/draw.c` turns them into calls to libdragon's `rdpq`.
 
-This is a first stage, and it shows: every polygon and rectangle is drawn in its own colours, with no textures, no transparency and no lines. Shapes and movement are there; the surfaces are not. Textures are the real work: the original keeps them in its video memory, in three colour depths with separate palettes, and this hardware takes textures of at most 4 KB at a time, so pieces of that memory have to be converted and cached.
+The first stage drew every polygon in its own colours only. It ran, and nobody could tell whether it was right, because a script cannot look at an emulator's window (and a screenshot of the desktop is not something to take from someone's computer). So the ROM learned to describe its own picture: it counts the lit pixels of what it has drawn now and then, and built with `-DDUMP_PICTURE=<n>` it writes picture n as text on the debug channel, which a few lines of Python turn into an image. That image is the game's artwork: it stays on the machine.
 
-With it the console runs the opening at about 20 frames a second and the self-playing demo at 8 to 11, measured by the program itself in the emulator. Whether the picture is right has been judged by nobody yet.
+## Textures
 
+The original keeps its textures in video memory: 256x256 "pages" in three depths (4 or 8 bits through a palette, 15 bits direct), and each primitive names a page, a palette and the corners of the patch it wants. The N64's graphics hardware holds 4 KB of texture at a time, with its own layouts for each depth.
+
+`n64/draw.c` bridges the two with a cache of small tiles (2 KB each: 64x64 at 4 bits, 64x32 at 8, 32x32 at 15):
+
+- For a primitive, take the rectangle its texture coordinates cover. Snap its corner to half a tile, so that neighbouring primitives land on the same tile.
+- If the rectangle does not fit a tile, shrink: take every 2nd texel, or every 4th. Big patches are rare and far away.
+- Convert that piece of video memory (texels and palette) into the console's layout, once, and keep it. A slot of the cache is picked by a hash of what it holds.
+- When the game writes to video memory (`gpu_written`), tiles made from that area, or using a palette there, are forgotten.
+- The hardware is told to load a tile only when it differs from the one it holds.
+
+The first dumped picture, from the opening, shows the scene textured as on the PC. That is one picture, looked at once. Still missing: transparency between primitives (only see-through texels work), lines, colours brighter than the texture's own, and the texture window.
+
+With textures the console runs the opening at about 17 frames a second and the self-playing demo at 6 to 7, measured by the program itself in the emulator.

@@ -9,6 +9,7 @@
 
 void draw_begin(surface_t *fb);
 void draw_command(const uint32_t *words, int n, int off_x, int off_y, int clip_x, int clip_y);
+void draw_written(int x, int y, int w, int h);
 
 static int to_debug(char *buf, unsigned int len) { fwrite(buf, 1, len, stderr); return (int)len; } /* what the runtime prints */
 
@@ -17,22 +18,24 @@ int main(void)
     static stdio_t out = { 0, to_debug, 0 };
     unsigned long flips = 0, frames_then = 0;
     uint32_t then;
+    surface_t *fb;
 
     debug_init_isviewer();
     hook_stdio_calls(&out);
     debugf("rewarped64: %d MB\n", get_memory_size() >> 20);
     if (dfs_init(DFS_DEFAULT_LOCATION) != DFS_ESUCCESS) { debugf("no files in the ROM\n"); for (;;) {} }
-    display_init(RESOLUTION_512x240, DEPTH_16_BPP, 3, GAMMA_NONE, FILTERS_DISABLED);
+    display_init(RESOLUTION_512x240, DEPTH_16_BPP, 2, GAMMA_NONE, FILTERS_DISABLED);
     rdpq_init();
 
     gpu_draw = draw_command;
+    gpu_written = draw_written;
     spu_mute = 1; /* no sound output yet */
     cd_open("rom:/disc.bin");
     card_open(0);
     kernel_init();
     spu_init();
     interp_pc = load_exe("rom:/game.exe");
-    draw_begin(display_get());
+    draw_begin(fb = display_get());
     then = get_ticks_ms();
     while (interp_pc != RETURN_TO_HOST) {
         unsigned long frame = hw_frames;
@@ -41,8 +44,25 @@ int main(void)
         while (hw_frames == frame && interp_pc != RETURN_TO_HOST) interp_run(interp_pc, ~0ull);
         if (gpu_flips != flips) { /* the game shows the buffer it has just drawn: so do we */
             flips = gpu_flips;
-            rdpq_detach_show();
-            draw_begin(display_get());
+            if (flips % 30 == 0) { /* now and then, look at what was drawn: lit pixels, for a script that cannot see the screen */
+                const uint16_t *px = fb->buffer;
+                unsigned lit = 0, i;
+                rdpq_detach_wait();
+                for (i = 0; i < (unsigned)(fb->stride / 2 * fb->height); i++) lit += (px[i] & 0xFFFE) != 0;
+                debugf("picture %lu: %u of %u pixels lit\n", flips, lit, (unsigned)(fb->width * fb->height));
+#ifdef DUMP_PICTURE /* that picture as text on the debug channel, for a script to turn into an image: -DDUMP_PICTURE=420 */
+                if (flips == DUMP_PICTURE) {
+                    unsigned x, y;
+                    for (y = 0; y < fb->height; y++) {
+                        static char line[512 * 4 + 1];
+                        for (x = 0; x < fb->width; x++) sprintf(line + x * 4, "%04X", px[y * (fb->stride / 2) + x]);
+                        debugf("px %s\n", line);
+                    }
+                }
+#endif
+                display_show(fb);
+            } else rdpq_detach_show();
+            draw_begin(fb = display_get());
         }
         if (hw_frames % 60 == 0) { /* how fast, and a state number to compare with the PC (trace with R64_NODRAW=1) */
             uint32_t now = get_ticks_ms();

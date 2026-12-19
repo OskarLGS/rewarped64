@@ -107,6 +107,7 @@ void cd_dma(uint32_t addr, uint32_t bytes);
  * rectangles), as the game sent them, with the drawing offset and the corner of the drawing
  * area in video memory. Video memory is then no longer drawn to. */
 extern void (*gpu_draw)(const uint32_t *words, int n, int off_x, int off_y, int clip_x, int clip_y);
+extern void (*gpu_written)(int x, int y, int w, int h); /* that rectangle of video memory is about to change: textures made from it are stale */
 extern int gpu_nodraw;       /* drawing commands are read and dropped: faster, for tests that compare the two engines */
 void gpu_gp0(uint32_t word); /* drawing commands and pixel data */
 void gpu_gp1(uint32_t word); /* display control */
