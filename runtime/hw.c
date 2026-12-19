@@ -5,11 +5,12 @@
 #include <string.h>
 #include "r64.h"
 
-/* Instructions per video frame. ponytail: a made-up figure, not real timing. It has to stay
- * under ~190000: the library's wait-for-frame loop gives up ("VSync: timeout") after a fixed
- * number of turns, tuned for a real console where each turn takes far longer than here.
- * The playable builds will take frames from the host clock instead. */
-enum { FRAME = 150000 };
+/* Instructions per video frame. ponytail: a made-up figure, not real timing.
+ * Too few and the game cannot finish a frame's work in time, so it drops frames.
+ * Too many and the library's wait-for-frame loop gives up ("VSync: timeout"): it counts
+ * 32768 turns of about 13 instructions per frame waited, some 426000 instructions,
+ * tuned for a real console where each turn takes much longer than here. */
+enum { FRAME = 380000 };
 
 static uint8_t io[0x2000]; /* 0x1F801000-0x1F802FFF */
 static uint32_t i_stat, i_mask, dicr;
@@ -62,6 +63,7 @@ void hw_tick(int cycles)
         t2_next = (period && (t2_mode & 0x40)) ? t2_next + period : 0; /* repeat, or one shot */
     }
     cd_tick(cycles);
+    sio_tick(cycles);
 }
 
 /* How often each register is touched: shows what the program is polling while it waits. */

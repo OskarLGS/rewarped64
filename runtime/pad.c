@@ -9,15 +9,37 @@
  *     answer    --    41    5A    buttons    buttons
  * 0x41 says "digital pad, one word of data follows". Buttons are 0 when pressed.
  *
+ * The acknowledge must arrive a little after the byte, as on the real thing:
+ * the game's driver clears the acknowledge flag right after sending and only
+ * then waits for it. An instant acknowledge is wiped before anyone looks.
+ *
  * ponytail: one digital pad, no memory cards (they never acknowledge, which is
  * how an empty slot looks), no analog modes. */
+#include <stdio.h>
 #include "r64.h"
+
+enum { ACK_DELAY = 300 }; /* instructions between a byte and its acknowledge */
 
 uint16_t pad_buttons = 0xFFFF; /* set by the platform; bit clear = pressed */
 
 static uint16_t ctrl, mode, baud;
 static uint8_t rx;
-static int rx_full, ack_flag, step;
+static int rx_full, ack_flag, ack_delay, step;
+static unsigned long reads_done;
+
+void pad_report(void)
+{
+    printf("controller: read completely %lu times\n", reads_done);
+}
+
+void sio_tick(int cycles)
+{
+    if (ack_delay && (ack_delay -= cycles) <= 0) {
+        ack_delay = 0;
+        ack_flag = 1;
+        if (ctrl & 0x1000) hw_raise(7);
+    }
+}
 
 uint32_t sio_read(uint32_t reg)
 {
@@ -44,20 +66,17 @@ void sio_write(uint32_t reg, uint32_t v)
         case 1: if (v == 0x42) { rx = 0x41; step = 2; ack = 1; } else step = 0; break;
         case 2: rx = 0x5A; step = 3; ack = 1; break;
         case 3: rx = (uint8_t)pad_buttons; step = 4; ack = 1; break;
-        default: rx = (uint8_t)(pad_buttons >> 8); step = 0; break;   /* last byte: no acknowledge */
+        default: rx = (uint8_t)(pad_buttons >> 8); step = 0; reads_done++; break; /* last byte: no acknowledge */
         }
         rx_full = 1;
-        if (ack) {
-            ack_flag = 1;
-            if (ctrl & 0x1000) hw_raise(7);
-        }
+        ack_delay = ack ? ACK_DELAY : 0;
         break;
     case 0x8: mode = (uint16_t)v; break;
     case 0xA:
-        if (v & 0x40) { ctrl = mode = baud = 0; rx_full = ack_flag = step = 0; break; } /* reset */
-        if (v & 0x10) ack_flag = 0;                                                     /* acknowledge */
+        if (v & 0x40) { ctrl = mode = baud = 0; rx_full = ack_flag = ack_delay = step = 0; break; } /* reset */
+        if (v & 0x10) ack_flag = 0;                                                                 /* acknowledge */
         ctrl = (uint16_t)(v & ~0x50u);
-        if (!(ctrl & 0x0002)) step = 0; /* deselecting ends the conversation */
+        if (!(ctrl & 0x0002)) { step = 0; ack_delay = 0; } /* deselecting ends the conversation */
         break;
     case 0xE: baud = (uint16_t)v; break;
     default: break;

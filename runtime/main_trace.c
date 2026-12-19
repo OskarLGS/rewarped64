@@ -28,6 +28,7 @@ int main(int argc, char **argv)
     cd_report();
     gpu_report();
     gte_report();
+    pad_report();
     gpu_dump("build/pc/vram.bin");
     if (interp_pc != RETURN_TO_HOST) {
         /* Where is it spinning, and what is it asking for? Sample a further stretch. */

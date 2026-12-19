@@ -135,6 +135,9 @@ Each one stopped everything and each one was a line or two.
 4. **A handler that never came back.** A handler queued with the kernel may finish by calling `ReturnFromException` instead of returning. Run as a plain nested call, it resumed the *whole program* inside that call and the trace never ended. The kernel replacement now treats that call as the end of the handler.
 5. **The stack pointer that was not a stack pointer.** After 1,710 good timer interrupts the program jumped to address 0. The interrupt had arrived in the middle of the game's hand-written drawing code, which uses the stack pointer register as ordinary storage for speed, and the kernel replacement was calling the timer function on "the program's stack". The real kernel never does that: it has its own stack. Now so does ours.
 
+6. **The acknowledge that came too early.** The controller answered every byte and the game still ignored the keyboard. Its driver sends a byte, *then* clears the acknowledge flag, then waits for the acknowledge. On the console the acknowledge takes a moment, so that order is fine; ours was instant and got wiped before anyone looked. The driver gave up after two bytes on every frame. The acknowledge now arrives a few hundred instructions late.
+7. **Too little time per frame.** A "frame" was 150,000 instructions, far less work than the console's CPU does in a frame, so busy scenes did not finish in time and the game dropped frames. The figure cannot simply be huge either: the library's wait-for-frame loop counts turns and gives up after a fixed number. It is now 380,000, just under that limit.
+
 The lesson in all of them: the program depends on behaviour that is written down nowhere in the program itself. A trace that prints what was asked and what was answered is how you find it.
 
 ## Known gaps

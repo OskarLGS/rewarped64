@@ -58,6 +58,8 @@ extern unsigned long gpu_flips;                     /* times the program changed
 /* Controller port. */
 uint32_t sio_read(uint32_t reg);
 void sio_write(uint32_t reg, uint32_t v);
+void sio_tick(int cycles);
+void pad_report(void);
 extern uint16_t pad_buttons; /* bit clear = pressed */
 
 /* BIOS replacement. bios_call and exception_enter return the address to continue at. */
