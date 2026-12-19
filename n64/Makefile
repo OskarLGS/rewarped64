@@ -12,7 +12,7 @@ include $(N64_INST)/include/n64.mk
 N64_CFLAGS += $(EXTRA)
 
 EXE := $(firstword $(wildcard ../extracted/$(REGION)/S[CL][UEP][SM]_*.* ../extracted/$(REGION)/PAPX_*.*))
-RUNTIME = interp bios hw cdrom gte gpu pad cardfs spu log
+RUNTIME = interp bios hw cdrom pack gte gpu pad cardfs spu log
 OBJS = $(BUILD_DIR)/main.o $(BUILD_DIR)/draw.o $(RUNTIME:%=$(BUILD_DIR)/rt_%.o) $(BUILD_DIR)/recomp.o $(BUILD_DIR)/recomp_module.o
 PYTHON ?= $(firstword $(wildcard /c/Python3*/python.exe) python3)
 # The runtime is small and hot: -O2. The translated code is big, and memory is what the console lacks: -Os

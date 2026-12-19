@@ -3,6 +3,7 @@
 #ifndef R64_H
 #define R64_H
 
+#include <stdio.h>
 #include <string.h>
 #include <stdint.h>
 
@@ -136,6 +137,8 @@ int hw_take_irq(int bit);  /* if that interrupt is waiting and enabled, acknowle
 
 /* CD-ROM drive, fed from a raw disc image. */
 void cd_open(const char *path);
+int pack_open(FILE *file);                      /* pack.c: sectors on the disc, 0 if the file is not a packed disc */
+void pack_sector(uint32_t lba, uint8_t *out);
 void cd_tick(int cycles);
 uint32_t cd_read(int reg);
 void cd_write(int reg, uint32_t v);

@@ -19,7 +19,7 @@ endif
 # MSYS2 has no Python of its own unless you install one: point this at yours.
 PYTHON = $(firstword $(wildcard /c/Python3*/python.exe) python3)
 
-RUNTIME = runtime/interp.c runtime/bios.c runtime/hw.c runtime/cdrom.c runtime/gte.c runtime/gpu.c runtime/pad.c runtime/cardfs.c runtime/spu.c runtime/log.c
+RUNTIME = runtime/interp.c runtime/bios.c runtime/hw.c runtime/cdrom.c runtime/pack.c runtime/gte.c runtime/gpu.c runtime/pad.c runtime/cardfs.c runtime/spu.c runtime/log.c
 GENERATED = $(OUT)/recomp.o $(OUT)/recomp_levels.o
 
 all: $(OUT)/trace.exe $(OUT)/rewarped.exe
@@ -65,6 +65,12 @@ test: runtime/gte.c runtime/test_gte.c runtime/spu.c runtime/test_spu.c runtime/
 	$(CC) $(CFLAGS) -o build/pc/test_spu.exe runtime/spu.c runtime/test_spu.c
 	build/pc/test_spu.exe
 
+# A packed disc (tools/pack.py) against the image it came from, sector by sector.
+packcheck: runtime/pack.c runtime/test_pack.c runtime/r64.h
+	mkdir -p build/pc
+	$(CC) $(CFLAGS) -o build/pc/test_pack.exe runtime/pack.c runtime/test_pack.c
+	build/pc/test_pack.exe "$(PACK)" "$(IMAGE)"
+
 # The check that matters: replay a recorded session in the translated code and in the
 # interpreter; both must end in the same machine state. A recording is what the window
 # writes to build/pc/input.rec, or what tools/padscript.py makes.
@@ -77,4 +83,4 @@ check: $(OUT)/trace.exe
 clean:
 	rm -rf build/pc build/pc-eur
 
-.PHONY: all check clean test
+.PHONY: all check clean test packcheck

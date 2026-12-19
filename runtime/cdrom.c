@@ -16,6 +16,7 @@ typedef struct { int delay; uint8_t irq, n, bytes[8]; } Response;
 
 static FILE *disc;
 static uint32_t disc_sectors;
+static int packed; /* the file is a packed disc (pack.c), not an image */
 static uint8_t index_reg, int_enable = 0x1F /* as the BIOS leaves it */, int_flag, stat = 0x02 /* motor on */, mode;
 static uint8_t param[16], nparam, resp[8], nresp, rpos;
 static uint8_t sector[2352];
@@ -32,6 +33,7 @@ void cd_open(const char *path)
 {
     disc = fopen(path, "rb");
     if (!disc) fatal("cannot open disc image %s", path);
+    if ((disc_sectors = (uint32_t)pack_open(disc)) != 0) { packed = 1; return; }
     fseek(disc, 0, SEEK_END);
     disc_sectors = (uint32_t)(ftell(disc) / 2352);
 }
@@ -138,7 +140,12 @@ void cd_tick(int cycles)
     } else if (reading && (read_delay -= cycles) <= 0) {
         uint8_t s = stat;
         memset(sector, 0, sizeof sector);
-        if (disc && read_lba < disc_sectors) {
+        if (packed) { /* data only: the sector's address is made up, its sub-header and error codes are left zero */
+            memset(sector + 1, 0xFF, 10);
+            msf(read_lba, sector + 12);
+            sector[15] = 2;
+            pack_sector(read_lba, sector + 24);
+        } else if (disc && read_lba < disc_sectors) {
             fseek(disc, (long)read_lba * 2352, SEEK_SET);
             if (fread(sector, 1, sizeof sector, disc) != sizeof sector) log_once(0xCDEE0000, "short read from disc image");
         }

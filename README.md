@@ -47,6 +47,7 @@ The documentation is the main product of this project: it is written so that som
 5. [Testing every level without playing](docs/05-testing-every-level.md): how to get into any level from a cold start, a player that does not look, what each level file holds, and what the test found.
 6. [N64: first steps](docs/06-n64-first-steps.md): the tools, installing them, the smallest possible ROM, and how to check it from a script.
 7. [A map for porting](docs/07-porting-map.md): what is shared and what a new platform must supply, where the time goes, and how big the translated code is on the N64.
+8. [Fitting the cartridge](docs/08-fitting-the-cartridge.md): what the disc is made of, and how the whole game goes into a 64 MB ROM without changing what it reads.
 
 Also: [decisions and their reasons](docs/decisions.md).
 
@@ -94,5 +95,5 @@ python -I tools/vram2png.py build/pc/vram.bin build/pc/vram.png   # look at vide
 4. Hardware layer for N64 with [libdragon](https://libdragon.dev), tested in [ares](https://ares-emu.net).
 5. Real console.
 
-Optional goal: make the N64 ROM fit a 64 MB cartridge, the size of the largest games actually released for the console.
+Optional goal, reached for the USA disc on 19-12-2026: the N64 ROM fits a 64 MB cartridge, the size of the largest games actually released for the console (63.1 million bytes, nothing of the game left out; chapter 8).
 
