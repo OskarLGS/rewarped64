@@ -13,6 +13,32 @@ void draw_written(int x, int y, int w, int h);
 
 static int to_debug(char *buf, unsigned int len) { fwrite(buf, 1, len, stderr); return (int)len; } /* what the runtime prints */
 
+/* The first controller as the original machine's pad: 16 bits, a clear bit is a pressed button.
+ * The stick counts as the direction buttons. The layout follows the hands, not the letters:
+ * A jumps (the original's cross) and B, left of it, is the other main button (square).
+ * ponytail: nothing is mapped to "select"; the original's two lower shoulder buttons are C left and C right. */
+static uint16_t read_pad(void)
+{
+    joypad_inputs_t in;
+    unsigned b = 0;
+    joypad_poll();
+    in = joypad_get_inputs(JOYPAD_PORT_1);
+    if (in.btn.start) b |= 1u << 3;
+    if (in.btn.d_up || in.stick_y > 40) b |= 1u << 4;
+    if (in.btn.d_right || in.stick_x > 40) b |= 1u << 5;
+    if (in.btn.d_down || in.stick_y < -40) b |= 1u << 6;
+    if (in.btn.d_left || in.stick_x < -40) b |= 1u << 7;
+    if (in.btn.c_left) b |= 1u << 8;            /* lower left shoulder */
+    if (in.btn.c_right) b |= 1u << 9;           /* lower right shoulder */
+    if (in.btn.l) b |= 1u << 10;                /* upper left shoulder */
+    if (in.btn.r) b |= 1u << 11;                /* upper right shoulder */
+    if (in.btn.c_up) b |= 1u << 12;             /* triangle */
+    if (in.btn.z || in.btn.c_down) b |= 1u << 13; /* circle */
+    if (in.btn.a) b |= 1u << 14;                /* cross */
+    if (in.btn.b) b |= 1u << 15;                /* square */
+    return (uint16_t)~b;
+}
+
 #ifdef PROFILE
 /* Where the console's time goes: a timer looks, 2,500 times a second, at which instruction was
  * running, and counts per 128 bytes of program. Printed once; tools/n64prof.py names the functions.
@@ -29,6 +55,7 @@ int main(void)
     uint32_t then;
     surface_t *fb;
     uint32_t t_run = 0, t_show = 0, t;
+    uint16_t pad_before = 0xFFFF;
     unsigned snd_made = 0, snd_taken = 0;
     int snd_peak = 0;
     extern uint32_t draw_stat[6];
@@ -46,6 +73,7 @@ int main(void)
 #endif
     gpu_draw = draw_command;
     gpu_written = draw_written;
+    joypad_init();
     audio_init(22050, 4);
     spu_half = 1; /* every second sample: half the mixing, and the console's output is no finer than that anyway */
     cd_open("rom:/disc.bin");
@@ -57,7 +85,8 @@ int main(void)
     then = get_ticks_ms();
     while (interp_pc != RETURN_TO_HOST) {
         unsigned long frame = hw_frames;
-        pad_buttons = 0xFFFF;
+        pad_buttons = read_pad();
+        if (pad_buttons != pad_before) debugf("pad %04X\n", pad_before = pad_buttons); /* for a script: what the game is being told */
         interp_stop = 0;
         t = C0_COUNT();
         while (hw_frames == frame && interp_pc != RETURN_TO_HOST) interp_run(interp_pc, ~0ull);

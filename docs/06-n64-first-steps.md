@@ -220,3 +220,23 @@ On the console one more saving, this one audible in principle: `spu_half` makes 
 
 The program pushes each frame's samples to the console's audio output and prints, for scripts that cannot hear, how many it made and the loudest value. Measured: the right number of samples, far from silent, at a cost of 5 to 8% of the frame. Nobody has listened yet. And while the game runs at a third of its speed there is a third of the sound it needs: it will come out in bursts, with silence between, until the speed is there.
 
+## The controller
+
+The game reads its pad through the controller port we imitate (`pad.c`), which only wants to know one thing from the platform: 16 bits, one per button, clear when pressed. On the PC the keyboard fills them in; on the console, `read_pad` in `n64/main.c` does, once per frame, from the first controller.
+
+The two pads do not have the same buttons, so the mapping goes by where the hands are, not by what is printed on the buttons:
+
+| Original pad | This console's controller |
+|---|---|
+| Directions | Stick or direction pad |
+| Cross (jump) | A |
+| Square | B |
+| Circle | Z, or C down |
+| Triangle | C up |
+| Upper shoulder buttons | L and R |
+| Lower shoulder buttons | C left and C right |
+| Start | Start |
+| Select | nothing yet |
+
+The program prints the 16 bits whenever they change. Not tried by a person yet: a script cannot press buttons on someone's desktop.
+
