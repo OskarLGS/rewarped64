@@ -41,11 +41,11 @@ This reaches 448 functions. The rest are never called directly, so more passes a
 | Pointers in data | A word that holds the address of a function prologue (`addiu sp,sp,-N`) is probably a callback | 96 |
 | Unreferenced prologues | A prologue nobody points to is still almost surely a function | 278 |
 | Addresses built in code | A `lui`/`addiu` pair that produces an address right after the end of another function | 72 |
-| Sweep | Whatever starts right after a function ends | 372 |
+| Sweep | Whatever starts right after a function ends, or after the zeros that pad the space behind it | 400 |
 
 The last two find routines with no prologue, which is how hand-written assembly looks. They are guesses, so every guess is tested: the tool explores it on a copy of its state and **throws it away if it hits an invalid instruction or runs off the end of the code**. That check removed about 160 false functions that were really data.
 
-Result: **1,266 functions, 76,623 instructions**. About 9 KB before the end of the code is still unreached: half of it is data (text, tables of pointers), and at least one block of valid code is not reached yet.
+Result: **1,294 functions, 76,784 instructions**. About 9 KB before the end of the code is still unreached: half of it is data (text, tables of pointers), and at least one block of valid code is not reached yet.
 
 ### Jump tables
 

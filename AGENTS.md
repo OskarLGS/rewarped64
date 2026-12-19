@@ -14,7 +14,7 @@ Common rules and knowledge: `~/cerebro/AGENTS.md` (do not repeat here what is al
 <!-- Field names stay in Spanish: ~/cerebro/herramientas/estado.py parses them. -->
 - **Familia:** personal
 - **Publicado:** not released
-- **En curso:** PC: playable with sound, running as translated C (1,207 functions) with the interpreter as fallback and reference, since 19-12-2026
+- **En curso:** PC: playable with sound; all code translated to C (executable 1,235 functions, level files, the extra code file), interpreter kept as reference and fallback, since 19-12-2026
 - **Siguiente:** the author tries saving and loading, and plays more of the game (bosses, vehicles, water levels) to find what breaks; then the N64 layer (libdragon, ares)
 
 ## Goals
@@ -38,12 +38,12 @@ python -I tools/dis.py extracted/usa/SCUS_942.44 800489F8 40                   #
 ```
 
 ## Layout
-- `tools/` — analysis and extraction scripts for the disc images, and `recomp.py`, the MIPS-to-C translator (uses `analyze.py`; writes `build/usa/recomp.c`).
+- `tools/` — analysis and extraction scripts for the disc images, `recomp.py`, the MIPS-to-C translator for the executable (uses `analyze.py`; writes `build/usa/recomp.c`), and `recomp_levels.py`, the same for the machine code inside level files and `S0/WARP*.BIN` (writes `build/usa/recomp_levels.c`).
 - `runtime/` — C code that runs the game: `interp.c` (MIPS I interpreter and guest memory), `bios.c` (BIOS replacement: calls, interrupt delivery on a kernel stack, events, handler chains), `hw.c` (interrupt controller, DMA, timers, sound placeholder, register access profile), `cdrom.c` (CD drive fed from the disc image), `pad.c` (controller port: one digital pad and one memory card), `cardfs.c` (the kernel's file calls on the card), `spu.c` (sound chip: sample decoding, envelopes, mixing, reverb) with `test_spu.c`, `gte.c` (3D coprocessor) with `test_gte.c` (`make test`), `gpu.c` (software graphics chip), `log.c` (messages and the EXE loader), `main_pc.c` (the game in an SDL2 window, keyboard as controller), `main_trace.c` (boot trace program).
 - `docs/` — the educational chapters (`01-the-disc.md`, `02-the-executable.md`, `03-running-it.md`, `04-translating-to-c.md`) and `decisions.md`.
 - Planned split, as folders of this repo: the recompiler (`tools/`, platform independent), the shared runtime (`runtime/`) and one hardware layer per platform (PC, N64). Separate repos only if the recompiler becomes useful for other games.
 - `extracted/` — files taken from the discs (ignored by git).
-- `build/` — everything generated: function lists, the recompiled C (`build/usa/recomp.c`, 4 MB, the game's code in another language: never commit it), programs (ignored by git).
+- `build/` — everything generated: function lists, the recompiled C (`build/usa/recomp.c` and `recomp_levels.c`, 4 MB each, the game's code in another language: never commit them), programs (ignored by git).
 
 ## Measured on the discs (19-12-2026)
 - Executable: 334 KB, loads at `0x80010000`, entry at `0x800489F8` (USA `SCUS_942.44`, Europe `SCES_014.20`).
@@ -54,8 +54,8 @@ python -I tools/dis.py extracted/usa/SCUS_942.44 800489F8 40                   #
 - 54 of the 118 object code entries (GOOL) in USA contain what looks like native MIPS (an aligned `jr ra`). The recompiler has to handle that code too, not only the executable.
 
 ## Measured on the USA executable (19-12-2026)
-- 1,266 functions found and 76,623 instructions reached. 722 of those functions come from guesses (unreferenced prologue, address built in code, or whatever starts right after another function ends): guesses that run into an invalid instruction are dropped, but they are not verified one by one.
-- 9.1 KB remain unreached before `0x8005DDC4`: half is data (strings and pointer tables at the start and between the libraries) and there is at least one 1.5 KB block of valid code at `0x80042648` that is never reached.
+- 1,294 functions found and 76,784 instructions reached. 750 of those functions come from guesses (unreferenced prologue, address built in code, or whatever starts right after another function ends): guesses that run into an invalid instruction are dropped, but they are not verified one by one.
+- 8.6 KB remain unreached before `0x8005DDC4`: half is data (strings and pointer tables at the start and between the libraries) and there is at least one 1.5 KB block of valid code at `0x80042648` that is never reached.
 - 30 jump tables resolved. 44 indirect jumps cannot be resolved before running, in 25 functions (10.5 KB of code, marked `dispatch` in `functions.txt`), almost all in the hand-written assembly between `0x80038E28` and `0x80042ED4`. Seen so far: return addresses kept in registers other than `ra` (`at` is the most common), computed jumps into unrolled loops, tables whose address is loaded at run time, and two thunks that jump through pointers stored above the executable image.
 - It barely touches the hardware directly: 39 distinct BIOS calls, 3 timer accesses and 2 to the sound chip; graphics, CD and pad go through the libraries linked into the executable. Heavy use of the scratchpad.
 - 3D coprocessor: 9 distinct commands (MVMVA, RTPT, RTPS, DPCS, AVSZ4, NCLIP, AVSZ3, DPCT, GPL).
@@ -77,13 +77,15 @@ python -I tools/dis.py extracted/usa/SCUS_942.44 800489F8 40                   #
 - Reproducing a bug: the window records the pad of every frame in `build/pc/input.rec`; `trace.exe <exe> <image> <millions> <recording>` replays it exactly. `build/mash.rec`-style scripted recordings work too (2 bytes per frame, little-endian, bit clear = pressed).
 - `build/level1.rec` is the author's recorded session through the first level (kept locally, not in git): the reference replay for checking the translator.
 - The window runs console frames by the clock and shows one picture per loop: with the window in the background, showing a picture takes 30 ms (system limit), and the game still advances 60.1 frames per second (measured). `build/level3.rec` is a second recorded session.
-- European version (19-12-2026): `make REGION=eur` builds `build/pc-eur/` from `extracted/eur/SCES_014.20` (1,209 functions translated). A scripted run of 6,579 frames reaches the opening scene; translated code and interpreter end in the same state. It selects the 50 Hz video standard (`hw_pal`): 50 frames per second, 882 sound samples and 314 scanlines per frame, picture 512x256. the language menu and the other four languages have not been looked at.
+- European version (19-12-2026): `make REGION=eur` builds `build/pc-eur/` from `extracted/eur/SCES_014.20` (1,237 functions translated). A scripted run of 6,579 frames reaches the opening scene; translated code and interpreter end in the same state. It selects the 50 Hz video standard (`hw_pal`): 50 frames per second, 882 sound samples and 314 scanlines per frame, picture 512x256. the language menu and the other four languages have not been looked at.
 - Gamepad support (SDL game controller, first one plugged in) was added on 19-12-2026 and has never been tried with a real gamepad.
 - A program refuses to start with an executable other than the one it was translated from (checksum in the generated code).
 - `build/pc/vram.png` and `build/pc/frame.png` show the game's artwork: never commit or publish them.
 - Translated code against interpreter: `trace.exe <exe> <image> <millions> [recording]` prints a state hash; with `R64_INTERPRET=1` in the environment it interprets everything. Both must match. Checked 19-12-2026 on a scripted start (2,632 frames) and both recorded sessions (15,825 and 23,881 frames): identical. With a recording the trace stops when the recording ends.
 - Time is charged per block at block starts (`BLOCK` in the generated code, the same table in `interp.c`); interrupts and pauses happen only there. Any change to this rule must be made on both sides.
 - `build/level1.rec` and `build/level3.rec` were recorded before that rule existed: they no longer replay the same game (it depends on timer values), but still serve as input for the comparison. Recordings are tied to the build that made them.
+- Level-file code (19-12-2026): `recomp_levels.py` translates 57 distinct pieces (about 35,000 instructions, USA) plus the 14 KB module `S0/WARPSCUS.BIN` (built for `0x8006EA78`; Europe `WARPSCES.BIN` at `0x8006EC28`). Position-independent C, found at run time by content (`level_find` in `interp.c`), one instruction per block so the interpreter needs no table. Both reference sessions: 0 instructions interpreted, same final states as before. The generated file takes about 2.5 minutes to compile (`-O1`).
+- `R64_PROFILE=<file>` makes the trace write what the interpreter ran (0x80000 counts, then 0x80000 instruction words, one per word of RAM): the way to find code the translator misses.
 - `RECOMP_SKIP=addr,addr` makes `recomp.py` leave functions to the interpreter: use it to bisect a mismatch.
 - Speed with translated code: 3000 video frames in 11.7 s, about 257 per second unthrottled (175 interpreted, both with 380,000 instructions per frame).
 - Run the trace with `timeout`: a kernel-side bug can make it run forever.

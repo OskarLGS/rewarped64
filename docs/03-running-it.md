@@ -7,7 +7,7 @@ This chapter describes the runtime in `runtime/`: the part that stands in for th
 The plan is a hybrid:
 
 - **Recompiled C** for the bulk of the program: each original function becomes a C function. This is fast and portable. *(Not written yet.)*
-- **An interpreter** for what cannot be translated ahead of time: the 25 functions with unpredictable jumps (chapter 2) and the machine code that arrives inside level files (chapter 1).
+- **An interpreter**: the exact reference everything else is checked against, and the fallback for any code the translator did not find. Chapter 4 ends with it having nothing left to run in the recorded sessions.
 
 The interpreter is needed anyway, so it was written first. It has two more uses: it shows how far the game boots with each piece we add, and later it will be the reference the recompiled code is compared against, function by function.
 
@@ -186,6 +186,6 @@ The lesson in all of them: the program depends on behaviour that is written down
 ## Known gaps
 
 - **Load delay.** On this CPU a value read from memory reaches its register one instruction late: the instruction right after a load still sees the register's old value. Both engines imitate it (chapter 4 explains how the translated code does). It turned out not to matter in anything played so far: with `R64_LOADDELAY` set, the interpreter notes every executed instruction that reads a register loaded by the one before it, and over two complete recorded sessions, American and European, there is not one. It is implemented anyway, because two sessions are not the whole game. (A first check on the program text had flagged 8 places, all false alarms: the load sat in the delay slot of a jump, so the "next" instruction in the file was not the next one executed.)
-- **Code in level files.** Chapter 1 found native code inside 54 object files. It is loaded at run time, so the translator never sees it and the interpreter runs it. Measured over a recorded session it is 0.08% of all instructions (0.13% on the European disc): not worth translating.
+- **Code in level files.** Chapter 1 found native code inside the object files. It is loaded at run time, at no fixed address; chapter 4 explains how it is translated all the same.
 - **Coprocessor commands.** Only the ones seen so far are implemented; others are logged when they appear.
 - **Memory cards.** Slot 1 only, and saving has not been exercised by the automatic checks: only the empty "load game" screen has.

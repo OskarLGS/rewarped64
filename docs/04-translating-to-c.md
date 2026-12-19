@@ -33,7 +33,7 @@ It follows that execution can leave translated code at any block start and come 
 
 - **Calls that do not come back where expected.** After a call, the caller checks that the callee returned to the instruction after the call. Normally it did, and execution continues. If it did not, because the BIOS did a long jump, or the hand-written code keeps return addresses in odd registers, the caller simply returns that address to *its* caller, and so on up to the top, where a small loop looks at the address and decides who runs it. The C stack is only a prediction of how the game will return; when the prediction fails, it is thrown away and nothing breaks.
 - **Interrupts.** A real interrupt can stop the program between any two instructions. In translated code we only allow it at block starts: the block's first act is to ask "is an interrupt waiting?", and if so the function returns the address of the interrupt handler. When the handler finishes, execution re-enters the function at that same block.
-- **The code we cannot translate.** Jumps through a register whose target is unknown before running, and code loaded from level files, go to the interpreter. The top loop is the interpreter itself: whenever it arrives at the start of a translated block it calls the translated function instead, and carries on with whatever address comes back.
+- **The code we cannot translate.** A jump through a register whose target is unknown before running, or into code the translator never found, goes to the interpreter. The top loop is the interpreter itself: whenever it arrives at the start of a translated block it calls the translated function instead, and carries on with whatever address comes back.
 
 An earlier plan (see `decisions.md`) kept the 25 functions with unresolvable jumps away from the translator entirely. With this rule that is not needed: such a jump just returns its target to the top loop.
 
@@ -44,7 +44,7 @@ The first version refused 77 functions. Most turned out to be data mistaken for 
 - **Jumping into a delay slot.** A branch elsewhere targets the slot of another branch, using that one instruction both as "the thing after the branch" and as an ordinary instruction. The translator emits such an instruction twice: once with its branch, once as a tiny block of its own.
 - **A slot that belongs to the next function.** The last jump of a routine uses the first instruction of the following routine as its delay slot. The translator copies that instruction into the place where it is needed.
 
-After that, 1,207 of 1,266 "functions" are translated: 76,275 instructions. The 59 left over, 348 instructions, are almost all jump tables and other data that the function finder took for code; they are never executed.
+After that, 1,235 of 1,294 "functions" are translated: 76,436 instructions. The 59 left over, 348 instructions, are almost all jump tables and other data that the function finder took for code; they are never executed.
 
 ## The load delay
 
@@ -80,12 +80,34 @@ Recorded sessions (chapter 3) make that a real test: minutes of play, with all t
 | Scripted start of a new game | 2,632 | match | match |
 | Recorded session 1 | 15,825 | match | match |
 | Recorded session 2 | 23,881 | match | match |
-| Recorded session, first level, final build | 21,157 | match | match |
+| Recorded session, first level, current timing rule | 21,157 | match | match |
 | European disc, recorded session, first level | 11,050 | match | match |
 
 The check earned its keep at once. When the hand-written routines were added, the two runs disagreed by **one instruction in a thousand million**. The cause was in the interpreter, not the translator: it recognised a delay slot by noticing that a branch had been taken, which is wrong when the branch is *not* taken, and so it charged one of those dual-use slot instructions twice. Without an exact comparison, an error that small would never have been seen.
 
 One honest limit: changing the timing rule changed the timing, so sessions recorded before this chapter no longer replay as the same game (the game's behaviour depends on its timer down to that level). They still feed both engines the same input, which is all the comparison needs, but they are no longer "the first level played to the end". Recordings are tied to the build that made them.
+
+## The code that is not in the executable
+
+With the executable translated, the trace was taught to count what the interpreter still had to run itself. Over a recorded session of the first level: 0.08% of all instructions. Small enough to ignore for speed, but the goal is a base with no surprises, so it was chased down to zero. It came from three places.
+
+**Machine code inside the level files.** The game's objects (crates, enemies, the hero himself) are driven by a bytecode of the game's own, stored in the level files, and that bytecode has an instruction meaning "what follows is real machine code". The piece of machine code runs and then jumps back into the bytecode interpreter through a register kept for that purpose. There are about 6,000 such pieces on the disc, most of them a handful of instructions long.
+
+Finding them is easy: the marker is a fixed word that can never be a valid instruction, so every occurrence in a bytecode section starts a piece, and from there the code is followed the usual way. The hard part is that **this code has no address**. A level page is loaded wherever there is room, so the same piece runs at different addresses at different moments, and what sits at an address changes as pages come and go. Three decisions deal with that:
+
+- *The C is written relative to a base.* The code turns out to be position-independent (it only branches relative to itself and calls fixed addresses in the executable), so each function takes the base address as a second argument and computes every address it needs from it.
+- *Memory is recognised by its contents.* When execution arrives at an address above the executable, the instruction word found there is looked up in a table of all entry points, sorted by word. Each candidate says "if this is me, my piece starts so many bytes earlier"; it is accepted only if the whole piece is in memory there, word for word. The answer is remembered per address, and checked again every time it is used. No knowledge of how the game loads or moves its pages is needed, and a stale answer is impossible.
+- *Every instruction is its own block.* In the executable, time is charged per block and the interpreter reads the same table, so both agree. Here there is no table the interpreter could share (it would have to recognise the code too, and it is the reference: it should stay simple). So this code charges time one instruction at a time, exactly as the interpreter does for code it knows nothing about, and can be entered and left at every instruction. It is slower than block-wise code and it does not matter: it is 0.08% of the work. It also meant the final state of the recorded sessions had to come out *identical to what it was before*, which is the strongest check available.
+
+Identical pieces are translated once: 149 object files with machine code boil down to 57 distinct ones, about 35,000 instructions.
+
+**A small code file of its own.** One 14 KB file on the disc is plain machine code that the game loads above the executable; the memory card screens live there. It is built for one fixed address, which the file does not state. Its own calls give it away: of all possible addresses, exactly one makes nearly every internal call land right behind the end of another function. From there it is translated with the same machinery as the level code (recognised by content, one instruction per block), since it too is not there until the game loads it.
+
+**Leftovers in the executable.** The last 0.002% were a few tiny hand-written routines that the function finder of chapter 2 had missed: they are reached only through computed jumps, and sit behind a few zero words of padding instead of right behind the previous routine. The "sweep" rule now skips such padding, which found 28 more functions.
+
+After all three, the trace reports for both recorded sessions, American and European: **interpreted: 0.00%, of 8,000 million and 4,200 million instructions, not one**; and the final states are the same as before. The interpreter is still in every build, as the reference and as a safety net: other levels may hold a jump the translator could not follow, and then it simply takes over for that stretch.
+
+One caveat for later: recognising memory compares bytes, which assumes the host stores numbers the way the original console does (low byte first). A PC does; the N64 does not, so there the tables will be written in the other order.
 
 ## Speed
 
@@ -93,6 +115,5 @@ On the development PC, unthrottled, the game ran about 175 video frames per seco
 
 ## What is still missing
 
-- Code inside level files (chapter 1 found native code in 54 object files) still runs in the interpreter, and will stay there: the trace counts what the interpreter has to run itself, and over a recorded session it is 0.08% of all instructions.
 - Memory accesses are function calls with a range check. A fast path for plain memory is the obvious next gain.
-- The European executable is translated the same way (`make REGION=eur`): same code, shifted addresses, 1,209 functions. Its scripted run also matches the interpreter exactly, which says the translator is not secretly fitted to one executable. A program checks at start that it is given the executable it was translated from.
+- The European executable is translated the same way (`make REGION=eur`): same code, shifted addresses, 1,237 functions. Its scripted run also matches the interpreter exactly, which says the translator is not secretly fitted to one executable. A program checks at start that it is given the executable it was translated from.

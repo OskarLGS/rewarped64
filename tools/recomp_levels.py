@@ -1,0 +1,216 @@
+"""Translate the native code found inside the level files from MIPS to C.
+
+Usage: python -I tools/recomp_levels.py <dir with extracted files> <output.c>
+
+The game's objects are driven by a bytecode of its own, stored in "GOOL" entries of the
+level files. That bytecode can switch to real MIPS instructions and back: a marker word,
+then machine code, until the code jumps back to the bytecode interpreter. This tool finds
+those pieces, follows them and writes them as C.
+
+Unlike the executable, this code has no fixed address: a level page lands wherever there
+is room. So the C is written relative to a base address, every instruction is a place where
+the function can be entered, and at run time a piece of memory is recognised by its
+contents (see level_find in runtime/interp.c). docs/04-translating-to-c.md has the story.
+"""
+import glob
+import os
+import struct
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # the tools run with python -I
+from analyze import simm, valid  # noqa: E402
+from recomp import HEADER, assign, is_control, load_target, plain, read_mask, reg, sees_old  # noqa: E402
+
+PAGE = 0x10000
+GOOL = 11            # entry type
+MARKER = 0x49BE0BE0  # bytecode instruction "machine code follows"
+BACK = 21            # register s5: where the bytecode interpreter wants to be called back
+
+
+def gool_entries(folder):
+    """Every distinct GOOL entry of every level file, as a tuple of words."""
+    seen = {}
+    for path in sorted(glob.glob(os.path.join(folder, "**", "*.NSF"), recursive=True)):
+        with open(path, "rb") as f:
+            data = f.read()
+        for off in range(0, len(data), PAGE):
+            page = data[off:off + PAGE]
+            magic, kind, _, n = struct.unpack_from("<HHII", page)
+            if magic != 0x1234 or kind != 0:
+                continue
+            offsets = struct.unpack_from(f"<{n + 1}I", page, 16)
+            for a, b in zip(offsets, offsets[1:]):
+                entry = page[a:b]
+                if len(entry) >= 16 and struct.unpack_from("<I", entry)[0] == 0x100FFFF and struct.unpack_from("<I", entry, 8)[0] == GOOL:
+                    seen.setdefault(entry[:len(entry) & ~3], None)
+    return [struct.unpack(f"<{len(e) // 4}I", e) for e in seen]
+
+
+def translatable(w, i):
+    return valid(w) and not (w >> 26 == 0 and w & 63 in (0x0C, 0x0D)) and (is_control(w) or "fatal(" not in plain(w, i * 4))
+
+
+class Unit:
+    """The machine code of one entry: the words from the first to the last instruction reached."""
+
+    def __init__(self, words, lo, hi, seeds, address=None):
+        """words[lo:hi] may hold code; seeds are instructions known to be reached. address: where
+        the words are loaded, if that is fixed (then calls inside them can be followed)."""
+        self.code = set()    # instructions that start with a check: places the function can be entered
+        self.slots = set()   # delay slots, run together with their branch
+        todo = list(seeds)
+        while todo:
+            i = todo.pop()
+            if i in self.code or not lo <= i < hi or not translatable(words[i], i):
+                continue
+            w = words[i]
+            if not is_control(w):
+                self.code.add(i)
+                todo.append(i + 1)
+                continue
+            # a branch and its delay slot go together, or not at all
+            if i + 1 >= hi or is_control(words[i + 1]) or not translatable(words[i + 1], i + 1):
+                continue
+            op, rs, fn = w >> 26, (w >> 21) & 31, w & 63
+            if op not in (0, 2, 3) and not lo <= i + 1 + simm(w) < hi:
+                continue                 # a branch out of the bytecode: this is not code, we strayed into data
+            self.code.add(i)
+            self.slots.add(i + 1)
+            if op == 0 and fn == 8:      # jr: gone
+                continue
+            if op == 0 and fn == 9:      # jalr: a call, except the one that goes back to the bytecode
+                if rs != BACK or address is not None:
+                    todo.append(i + 2)
+                continue
+            if op in (2, 3) and address is not None:
+                todo.append(((0x80000000 | (w & 0x3FFFFFF) << 2) - address) // 4)
+            if op == 2:                  # j
+                continue
+            if op != 3:                  # a branch
+                todo.append(i + 1 + simm(w))
+            if w >> 16 != 0x1000:        # anything but "always taken"
+                todo.append(i + 2)
+        if self.code:
+            self.lo, self.hi = min(self.code), max(self.code | self.slots) + 1
+            self.words = words[self.lo:self.hi]
+            self.code = {i - self.lo for i in self.code}
+            self.slots = {i - self.lo for i in self.slots}
+
+    def emit(self, out, name):
+        words, code = self.words, self.code
+
+        def at(i):
+            return f"base + 0x{i * 4 & 0xFFFFFFFF:X}u"
+
+        def jump(i):
+            return f"goto L_{i};" if i in code else f"return {at(i)};"
+
+        def instr(i, in_slot):
+            w = words[i]
+            r = load_target(w)
+            late = r and (in_slot or i + 1 >= len(words) or sees_old(words[i + 1], r))
+            return plain(w, i * 4, bool(late))
+
+        out.append(f"static uint32_t {name}(uint32_t pc, uint32_t base)\n{{")
+        out.append("    switch ((pc - base) >> 2) {")
+        out.append("    " + " ".join(f"case {i}: goto L_{i};" for i in sorted(code)))
+        out.append(f'    default: fatal("{name} entered at %08X", pc);\n    }}')
+        falls = None  # the instruction the previous one runs into, if any
+        for i in sorted(code):
+            if falls is not None and falls != i:
+                out.append(f"    return {at(falls)};")
+            w = words[i]
+            op, rs, rt, rd, fn = w >> 26, (w >> 21) & 31, (w >> 16) & 31, (w >> 11) & 31, w & 63
+            out.append(f"L_{i}: BLOCK({at(i)}, 1, 0x{read_mask(w):08X}u);")
+            if not is_control(w):
+                out.append("    " + instr(i, False))
+                falls = i + 1
+                continue
+            slot = "SLOT(); " + instr(i + 1, True)
+            ret = at(i + 2)
+            falls = None
+            if op == 0 and fn == 8:
+                out.append(f"    {{ uint32_t t = {reg(rs)}; {slot} return t; }}")
+                continue
+            if op == 0 and fn == 9:
+                done = "return p;" if i + 2 not in code else f"if (p != {ret}) return p;"
+                out.append(f"    {{ uint32_t t = {reg(rs)}, p; {assign(rd, ret)} {slot} p = recomp_call(t); {done} }}")
+                if i + 2 not in code:
+                    continue
+            elif op in (2, 3):
+                t = f"0x{0x80000000 | ((w & 0x3FFFFFF) << 2):08X}u"  # level pages all live in the same quarter of the address space
+                if op == 2:
+                    out.append(f"    {slot} return {t};")
+                    continue
+                out.append(f"    {{ uint32_t p; R[31] = {ret}; {slot} p = recomp_call({t}); if (p != {ret}) return p; }}")
+            else:
+                S, T = reg(rs), reg(rt)
+                cond = {4: f"{S} == {T}", 5: f"{S} != {T}", 6: f"(int32_t){S} <= 0", 7: f"(int32_t){S} > 0",
+                        1: f"(int32_t){S} {'>=' if rt & 1 else '<'} 0"}[op]
+                link = f" R[31] = {ret};" if op == 1 and rt & 0x10 else ""
+                target = jump(i + 1 + simm(w))
+                if w >> 16 == 0x1000:
+                    out.append(f"    {slot} {target}")
+                    continue
+                out.append(f"    {{ int c = {cond};{link} {slot} if (c) {target} }}")
+            out.append("    " + jump(i + 2))  # step over the delay slot, which may be an entry of its own
+        if falls is not None:
+            out.append(f"    return {at(falls)};")
+        out.append("}\n")
+
+
+EXTRA = """
+/* A delay slot: it costs time like any instruction, but nothing can stop the program here. */
+#define SLOT() do { interp_count++; if (--interp_until_tick <= 0) { interp_until_tick += 256; hw_tick(256); } } while (0)
+"""
+
+
+def module(path):
+    """The one code file besides the executable. It is built for a fixed address that the file
+    does not state, but its own calls give it away: try every address they allow and keep the
+    one where most calls land right behind the end of another function (a "jr ra" and its
+    delay slot). Functions are then looked for at those call targets and behind every such end;
+    the program enters the file through pointers, which nothing here can follow."""
+    JR_RA = 0x03E00008
+    with open(path, "rb") as f:
+        data = f.read()
+    words = struct.unpack(f"<{len(data) // 4}I", data)
+    calls = sorted({0x80000000 | (w & 0x3FFFFFF) << 2 for w in words if w >> 26 == 3})
+    ends = {i + 2 for i, w in enumerate(words) if w == JR_RA}
+
+    def inside(address):
+        return [(t - address) // 4 for t in calls if 0 <= t - address < len(data)]
+
+    address = max(range(0x80010000, 0x80200000 - len(data), 4), key=lambda a: len(ends.intersection(inside(a))))
+    print(f"{os.path.basename(path)}: built for {address:08X} ({len(ends.intersection(inside(address)))} of {len(inside(address))} calls into it start a function)")
+    return Unit(words, 0, len(words), sorted(ends | set(inside(address))), address)
+
+
+def main():
+    units = {}
+    for words in gool_entries(sys.argv[1]):
+        lo, hi = (words[4 + 1] // 4, words[4 + 2] // 4) if words[3] > 1 else (0, 0)  # the second item holds the bytecode
+        u = Unit(words, lo, hi, [i + 1 for i in range(lo, hi) if words[i] == MARKER])
+        if u.code:
+            units.setdefault(u.words, u)  # the same code in several entries is translated once
+    units = list(units.values())
+    for path in sorted(glob.glob(os.path.join(sys.argv[1], "**", "WARP*.BIN"), recursive=True)):
+        units.append(module(path))
+    assert len(units) < 65536 and all(len(u.words) < 65536 for u in units)
+
+    out = [HEADER.replace("tools/recomp.py from the game's executable", "tools/recomp_levels.py from the game's level files"), EXTRA]
+    for n, u in enumerate(units):
+        out.append(f"static const uint32_t w_{n}[] = {{" + ",".join(f"0x{w:X}" for w in u.words) + "};")
+        u.emit(out, f"g_{n}")
+    keys = sorted((u.words[i], n, i) for n, u in enumerate(units) for i in u.code)
+    out.append("const struct level_unit level_units[] = {" + ",".join(f"{{w_{n},{len(u.words)},g_{n}}}" for n, u in enumerate(units)) + "};")
+    out.append("const struct level_key level_keys[] = {" + ",".join(f"{{0x{w:X},{n},{i}}}" for w, n, i in keys) + "};")
+    out.append(f"const uint32_t level_nkeys = {len(keys)};")
+    with open(sys.argv[2], "w", newline="\n") as f:
+        f.write("\n".join(out) + "\n")
+    print(f"{len(units)} pieces of machine code from the level files translated: "
+          f"{sum(len(u.code) + len(u.slots - u.code) for u in units)} instructions, {len(keys)} entry points")
+
+
+if __name__ == "__main__":
+    main()

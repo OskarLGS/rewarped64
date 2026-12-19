@@ -23,7 +23,7 @@ Also: [decisions and their reasons](docs/decisions.md).
 
 ## Status
 
-**The game is playable on PC, with sound, running as translated C code.** The executable is translated to C ahead of time (1,207 functions, 76,275 instructions); what cannot be translated falls back to our interpreter. Around it sit our own replacements for the BIOS, the interrupt system, the timers, the CD drive, the controller port and memory card, the sound chip, the 3D coprocessor and the graphics chip. Two levels have been played from start to finish. The European disc builds and runs too (`make REGION=eur`), though nobody has played it yet.
+**The game is playable on PC, with sound, running as translated C code.** All of the game's code is translated to C ahead of time: the executable (1,235 functions, 76,436 instructions), the machine code hidden inside the level files and a small code file loaded at run time. Our interpreter remains as the reference and as a fallback; in the recorded sessions it has nothing left to run. Around it sit our own replacements for the BIOS, the interrupt system, the timers, the CD drive, the controller port and memory card, the sound chip, the 3D coprocessor and the graphics chip. Two levels have been played from start to finish. The European disc builds and runs too (`make REGION=eur`), and its first level has been played through too.
 
 The translated code is checked against the interpreter: after minutes of recorded play, the whole machine state is identical in both.
 
@@ -58,7 +58,7 @@ python -I tools/vram2png.py build/pc/vram.bin build/pc/vram.png   # look at vide
 
 1. Analysis of the disc and the executable. *(done)*
 2. Runtime: interpreter, BIOS, interrupts, CD drive, 3D coprocessor, graphics chip. *(playable on PC with sound)*
-3. Recompilation of the code to C, checked against the interpreter. *(done for the executable; code inside level files still interpreted)*
+3. Recompilation of the code to C, checked against the interpreter. *(done: executable, level files and the extra code file)*
 4. Hardware layer for N64 with [libdragon](https://libdragon.dev), tested in [ares](https://ares-emu.net).
 5. Real console.
 

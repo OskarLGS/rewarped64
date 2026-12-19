@@ -70,6 +70,7 @@ void interp_delay_report(void)
  * (our stand-in for kernel code), inside it (what the translator left out), above it (code
  * loaded from level files). */
 uint64_t interp_slow[3];
+uint32_t *interp_profile; /* optional: per word of memory, times interpreted, then the instruction seen there */
 
 /* Load delay. A value read from memory (or from a coprocessor) reaches its register one
  * instruction late: the instruction right after the load still sees the old value. The load
@@ -85,6 +86,37 @@ void interp_flush_load(void) /* for the kernel replacement, which reads register
 
 int interp_stop, interp_depth, interp_compiled = 1, interp_until_tick;
 uint64_t interp_count;
+
+/* Is the instruction at pc part of a translated piece of level code? Level pages are loaded
+ * wherever there is room, so the answer comes from the contents of memory: the instruction
+ * word at pc is looked up among all entry points, and a candidate counts only if the whole
+ * piece is in memory around it, word for word. The last answer for each address is kept,
+ * and checked again every time, because pages come and go.
+ * ponytail: the check compares bytes, so it assumes the host stores words like the console
+ * (low byte first); a big-endian host such as the N64 needs the tables in the other order. */
+static const struct level_unit *level_find(uint32_t pc, uint32_t *base)
+{
+    static struct { uint32_t pc, base, word; const struct level_unit *u; } cache[4096], *c;
+    uint32_t w = mem_r32(pc), lo = 0, hi = level_nkeys, room = 0x80200000u - pc;
+
+    c = &cache[(pc >> 2) & 4095];
+    if (c->pc == pc) {
+        if (!c->u) { if (c->word == w) return 0; } /* not ours last time, and it has not changed */
+        else if (!memcmp(mem_ptr(c->base), c->u->words, c->u->count * 4)) { *base = c->base; return c->u; }
+    }
+    c->pc = pc; c->word = w; c->u = 0;
+    while (lo < hi) {
+        uint32_t mid = (lo + hi) / 2;
+        if (level_keys[mid].word < w) lo = mid + 1; else hi = mid;
+    }
+    for (; lo < level_nkeys && level_keys[lo].word == w; lo++) {
+        const struct level_unit *u = &level_units[level_keys[lo].unit];
+        uint32_t off = (uint32_t)level_keys[lo].off * 4;
+        if (pc - off < 0x80000000u + (recomp_base & 0xFFFFFF) || (u->count * 4 - off) > room) continue;
+        if (!memcmp(mem_ptr(pc - off), u->words, u->count * 4)) { c->base = *base = pc - off; return c->u = u; }
+    }
+    return 0;
+}
 
 /* Runs from pc until the program returns to the host, the host asks for control back
  * (interp_stop, set at every vertical blank) or about `budget` instructions have run.
@@ -130,9 +162,19 @@ uint64_t interp_run(uint32_t pc, uint64_t budget)
                 npc = pc + 4;
                 continue;
             }
+            if (!code && interp_compiled && !interp_force && pc - recomp_base - recomp_words * 4 < 0x80200000u - recomp_base - recomp_words * 4 && !(pc & 3)) {
+                uint32_t base; /* above the executable: perhaps code from a level file */
+                const struct level_unit *u = level_find(pc, &base);
+                if (u) {
+                    pc = u->fn(pc, base);
+                    npc = pc + 4;
+                    continue;
+                }
+            }
             interp_force = 0;
             interp_count += n;
             if (!code) interp_slow[pc < recomp_base ? 0 : (pc - recomp_base) >> 2 < recomp_words ? 1 : 2]++;
+            if (!code && interp_profile) { uint32_t i = (pc & 0x1FFFFF) >> 2; interp_profile[i]++; interp_profile[0x80000 + i] = mem_r32(pc); }
             if ((interp_until_tick -= (int)n) <= 0) { interp_until_tick += 256; hw_tick(256); }
             if (hw_irq && (cpu.cop0[12] & 0x401) == 0x401) {
                 pc = exception_enter(pc);

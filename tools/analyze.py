@@ -232,11 +232,17 @@ def discover(exe):
 
     # Hand-written routines have no prologue. They are found as addresses built in code
     # (lui + addiu) or simply as whatever starts right after another function ends.
-    def after_end(addr):
-        if not exe.has(addr - 8) or not valid(exe.word(addr)) or exe.word(addr) == 0:
-            return False
-        w = exe.word(addr - 8)
+    def ends(addr):
+        w = exe.word(addr) if exe.has(addr) else 0
         return (w >> 26 == 0 and w & 63 == 8) or w >> 26 == 2 or w >> 16 == 0x1000
+
+    def after_end(addr):
+        if not valid(exe.word(addr)) or exe.word(addr) == 0:
+            return False
+        last = addr - 4  # the last instruction before the padding (zeros) that may sit in between
+        while exe.has(last) and exe.word(last) == 0 and addr - last < 64:
+            last -= 4
+        return ends(addr - 8) or (addr - last > 4 and (ends(last) or ends(last - 4)))
 
     code_end = max(owner) + 4
     built = set()
