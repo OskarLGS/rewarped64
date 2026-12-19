@@ -152,7 +152,7 @@ With textures the console runs the opening at about 17 frames a second and the s
 
 Guessing what is slow had failed four times, and putting a stopwatch around one suspect at a time only answers the question you thought of. A profiler answers the one you did not.
 
-The simplest kind needs nothing but a timer. Built with `-DPROFILE=<frame>`, the ROM sets a timer that fires 2,500 times a second; each time, it notes which instruction of *our* program was interrupted (the processor keeps that address for the return) and adds one to a counter for that 128-byte stretch of the program. After 60 frames it prints the counters. `tools/n64prof.py` reads them next to the program's symbol list and prints the share of each function:
+The simplest kind needs nothing but a timer. Built with `-DPROFILE=<frame>`, the ROM sets a timer that fires 2,500 times a second; each time, it notes which instruction of *our* program was interrupted (the processor keeps that address for the return) and adds one to a counter for that 32-byte stretch of the program (it was 128 at first, longer than many functions, and charged some functions with their neighbours' time). After 60 frames it prints the counters. `tools/n64prof.py` reads them next to the program's symbol list and prints the share of each function:
 
 ```sh
 make -C n64 IMAGE=... DISC_BYTES=16000000 EXTRA="-DPROFILE=900"
@@ -256,7 +256,7 @@ The first attempt used a constant *a*, and the first look inside a level showed 
 - **The shadow is a mesh, not a picture of a shadow.** Many small triangles that follow the ground, all with the same flat grey texture, each corner with its own colour: grey in the middle, black at the rim. "Back minus front" then takes a lot in the middle and nothing at the rim. The amount is in the colours, so *a* has to follow them. For this mode the tile's palette is converted to "black, with alpha equal to the texel's brightness", and the corner's alpha carries the colour's share.
 - **The hero is drawn "see-through".** In a texture the original mixes only texels that carry a mark, and draws the others solid; the hero's textures have a few marked texels among hundreds of plain ones. Mixing the whole primitive would have made him a ghost. A tile most of whose palette carries no mark is now drawn solid, whatever the primitive says.
 
-These are approximations. The exact answer for mixed tiles is to draw twice (solid texels, then marked ones); it costs speed and waits until something visibly needs it. **The corrected version has not been looked at yet**: the run that would show it takes twelve minutes of emulator and was cut short.
+These are approximations. The exact answer for mixed tiles is to draw twice (solid texels, then marked ones); it costs speed and waits until something visibly needs it. The corrected version still showed a square, for a different reason: see [chapter 9](09-drawing-natively.md).
 
 Lines are drawn as strips one pixel thick, two triangles each.
 
@@ -272,9 +272,9 @@ And the speed is not the demo's. Sixty video frames take about 14 seconds: two p
 |---|---|
 | Translated code, nearly all of it the game's hand-written drawing routines | 24 |
 | Turning drawing commands into the console's (`rdpq_triangle`, `command`, `tile_for`, `gpu_gp0`...) | 22 |
-| The interpreter, running level code that is not linked translated on the console yet | 14 |
+| The interpreter. Not level code, as first written here: the hand-written routines jump to addresses kept in registers, some into the middle of a translated block, and the interpreter bridges the gap | 14 |
 | The imitated 3D coprocessor | 11 |
-| Unpacking pages from the cartridge while playing (one page remembered is too few) | 6 |
+| Charged to unpacking pages by the profiler's coarse steps; it was the coprocessor's functions next door (nothing is read from the cartridge in these frames) | 6 |
 | Sound | 3 |
 | Everything else | 20 |
 

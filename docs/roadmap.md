@@ -1,6 +1,6 @@
 # Roadmap
 
-What is left, in the order it should be done, written so that someone (or an agent) who was not here can pick any step and know when it is finished. State on 19-12-2026. `AGENTS.md` has the measurements and the traps; `docs/decisions.md` has the reasons; this file has the plan.
+What is left, in the order it should be done, written so that someone (or an agent) who was not here can pick any step and know when it is finished. State on 20-12-2026. `AGENTS.md` has the measurements and the traps; `docs/decisions.md` has the reasons; this file has the plan.
 
 ## Where we are
 
@@ -24,13 +24,16 @@ This is the phase that matters; the rest waits for it. Target: level 1 of `build
 How to measure, always the same way: `make -C n64 IMAGE=../build/usa/disc.pack REC=../build/level1b.rec`, run in ares, read the `frame N: ... ms for 60 frames` lines from video frame 4,800 to 5,400. To look: `EXTRA="-DDUMP_PICTURE=5000"`.
 
 1. ~~Profile inside the level.~~ Done: chapter 6, "Inside a level, without hands". The drawing routines, the coprocessor they drive and the commands they emit are 57% together.
-   - First of all next time: look at frame 5,000 again (`EXTRA="-DDUMP_PICTURE=5000"`): the corrected shadow and solid tiles were built but not seen.
-   - Two cheap ones: remember several unpacked pages in `runtime/pack.c` (6%); link the translated level code, loaded per level (14%, step 6).
-2. **Libraries out.** 55% of executed instructions are the game's linked libraries (graphics, CD, sound, pad) driving hardware that we then imitate: double work. For each library entry point the game calls, a native function that does the job directly, registered so that translated code calling that address runs it instead (`recomp.py` already has per-function hooks: `RECOMP_SKIP`, the wait-loop hook). Start with whatever the profile puts first. Done when: the profile no longer shows the library, and the picture at frame 5,000 is unchanged.
+   - Frame 5,000 looked at: all right but the shadow, a square because its texture was never drawn. Corrected in `runtime/gpu.c` (chapter 9).
+   - Linking the translated level code (step 6) gains under 0.5% here: the interpreter's 14% was the hand-written routines' jumps through registers, which go away with step 3.
+   - Not worth doing: remembering several unpacked pages in `runtime/pack.c`. Over `level1b.rec` the pages built are 97 whether 1, 2, 4 or 8 are remembered, and no sector at all is read in the profiled frames. The 4% charged to it was the profiler's coarse steps (fixed, 20-12-2026).
+2. **Libraries out** (after step 3: without the wait loop, which is skipped already, they are 5.8% of the instructions inside level 1, against 83% for the drawing code). 55% of executed instructions are the game's linked libraries (graphics, CD, sound, pad) driving hardware that we then imitate: double work. For each library entry point the game calls, a native function that does the job directly, registered so that translated code calling that address runs it instead (`recomp.py` already has per-function hooks: `RECOMP_SKIP`, the wait-loop hook). Start with whatever the profile puts first. Done when: the profile no longer shows the library, and the picture at frame 5,000 is unchanged.
 3. **The drawing code understood and rewritten.** 39% of executed instructions are about 25 hand-written routines between `0x80038E28` and `0x80042ED4` that transform, sort and emit polygons. Understand them (document how in a chapter, in our own words), then write native versions that hand geometry to the console directly. This is where the next three items meet:
    - **The 3D coprocessor's work on the console's second processor (RSP)**, or at least in native floating point instead of imitated fixed-point registers.
    - **Depth kept**, so the graphics chip can correct perspective (the enhancement the author asked for) and use its depth buffer.
-   - **The draw order lists**: find out whether they hold order only, or visibility too. If order only, the depth buffer replaces them and 15.9 MB leave the cartridge. If visibility too, keep that part in a compact form.
+   - ~~The draw order lists~~: they hold order **and** visibility (chapter 9). They stay.
+   - **Scenery**: written, same commands word for word (`runtime/world.c`, chapter 9). Left: the effects of level files `0E`, `1C`, `24`, `25`, the other discs, and drawing it without going through the original's commands.
+   - **Objects**: not started. The biggest part of the instructions inside level 1.
    Done when: level 1 looks the same at frame 5,000 and the routines are gone from the profile.
 4. **Sound mixed by the RSP** instead of the main processor (8% in the demo profile). Done when: the samples it makes are the same as `spu.c`'s quick road for a recorded stretch, within rounding that is stated.
 5. **A better translator for what stays translated** (game logic, 6% of instructions): registers in C locals inside a function, direct calls between translated functions, fewer block checks. Checked like any translator change (rule 1). Only if the profile still shows translated code near the top after 2 and 3.
@@ -47,10 +50,10 @@ How to measure, always the same way: `make -C n64 IMAGE=../build/usa/disc.pack R
 
 ## Phase 3: the cartridge, all discs
 
-1. **Europe and Japan packed** (`tools/pack.py` has only been run on USA).
+1. ~~Europe and Japan packed~~: 88.1 and 88.4 MB, same states as from the image. Too big for 64 MB: speech alone is 30 and 26 MB.
 2. **One language**: an option of the packer keeps a single language of the European disc; the game starts in it as if it had no other, with no selector. To find: how speech is tied to a language, where the selector is.
-3. **Sound stored at no more than 22,050 Hz**, the rate the console plays: measure first at what rate the game plays each sample; never lower.
-4. Draw order lists removed (comes from 1.3).
+3. **Sound stored at no more than 22,050 Hz**, the rate the console plays; never lower. Measured (20-12-2026, chapter 8): of 6.9 MB of recordings heard in a sweep, 2.2 MB would be saved before compression. Left: find each recording's playing speed from the game's data instead of by listening, and resample in the packer.
+4. ~~Draw order lists removed~~: they say what is visible, not only the order. They stay.
 5. Optional: a build for 4 MB, without the Expansion Pak. Measure after phase 1; needs code loaded per level and textures converted instead of a copy of video memory.
 
 ## Phase 4: PC and elsewhere

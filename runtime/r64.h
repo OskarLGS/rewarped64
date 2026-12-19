@@ -245,6 +245,11 @@ int interp_touched(unsigned left);          /* translated level code, after a me
 void interp_wait_turns(uint64_t room);      /* at the head of that loop: takes the turns that fit before the next clock tick */
 void interp_find_wait(void);                /* after loading the executable: looks for the library's wait-for-frame loop */
 extern int interp_skip_wait;                /* 0 = run that loop turn by turn, as the console does (same result, slower) */
+/* Our own versions of game routines (world.c), called by the translated code in their place. */
+extern int native_on;                       /* 0 = the game's own code everywhere (the reference) */
+extern int native_check;                    /* run both and compare what they leave */
+int native_world(uint32_t start);           /* the scenery; 1 = done */
+void native_report(void);
 uint64_t state_hash(void);                  /* memory, processor and video memory in one number, the same on any host */
 uint32_t recomp_bad(uint32_t pc);           /* translated code entered where no block starts: stops the program */
 

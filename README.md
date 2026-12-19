@@ -48,6 +48,7 @@ The documentation is the main product of this project: it is written so that som
 6. [N64: first steps](docs/06-n64-first-steps.md): the tools, installing them, the smallest possible ROM, and how to check it from a script.
 7. [A map for porting](docs/07-porting-map.md): what is shared and what a new platform must supply, where the time goes, and how big the translated code is on the N64.
 8. [Fitting the cartridge](docs/08-fitting-the-cartridge.md): what the disc is made of, and how the whole game goes into a 64 MB ROM without changing what it reads.
+9. [Drawing with our own code](docs/09-drawing-natively.md): how the game turns a level into a picture, our replacement for the scenery routine, and how both are run side by side to prove it equal.
 
 Also: [the roadmap](docs/roadmap.md), what comes next step by step, and [decisions and their reasons](docs/decisions.md).
 

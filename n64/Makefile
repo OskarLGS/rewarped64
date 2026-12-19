@@ -12,7 +12,7 @@ include $(N64_INST)/include/n64.mk
 N64_CFLAGS += $(EXTRA)
 
 EXE := $(firstword $(wildcard ../extracted/$(REGION)/S[CL][UEP][SM]_*.* ../extracted/$(REGION)/PAPX_*.*))
-RUNTIME = interp bios hw cdrom pack gte gpu pad cardfs spu log
+RUNTIME = interp bios hw cdrom pack gte gpu pad cardfs spu world log
 OBJS = $(BUILD_DIR)/main.o $(BUILD_DIR)/draw.o $(RUNTIME:%=$(BUILD_DIR)/rt_%.o) $(BUILD_DIR)/recomp.o $(BUILD_DIR)/recomp_module.o
 PYTHON ?= $(firstword $(wildcard /c/Python3*/python.exe) python3)
 # The runtime is small and hot: -O2. The translated code is big, and memory is what the console lacks: -Os
@@ -66,8 +66,9 @@ $(BUILD_DIR)/rewarped64.dfs: $(EXE)
 # renaming that section to plain .text is enough, because the linker places .text first.
 # Which ones: from a profile (-DPROFILE, tools/n64prof.py). The game's own are per disc, by address.
 HOT_RUNTIME ?= mem_w32 mem_r32 cd_dma recomp_call block_slow interp_tick ramp envelope hw_tick load_block spu_tick step \
-	run_slow mem_r32_slow mem_w32_slow mem_r16_slow gte_command gte_write gte_read project lit hw_take_irq sio_tick op_lwr average_z
-HOT_GAME_usa ?= 8003AC44
+	run_slow mem_r32_slow mem_w32_slow mem_r16_slow gte_command gte_write gte_read project set_mac lit hw_take_irq sio_tick op_lwr average_z
+# (none of the game's own since the profiler counts finely: the one there was here never ran inside a level)
+HOT_GAME_usa ?=
 HOT = $(HOT_RUNTIME) $(HOT_GAME_$(REGION):%=f_%)
 LINKED = $(OBJS:$(BUILD_DIR)/%.o=$(BUILD_DIR)/placed_%.o)
 $(BUILD_DIR)/placed_%.o: $(BUILD_DIR)/%.o Makefile

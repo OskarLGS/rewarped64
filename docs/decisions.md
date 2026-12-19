@@ -43,3 +43,6 @@
 - **On the N64 the runtime is compiled at `-O2` and the translated code at `-Os`.** Why: measured; all at `-O2`, or memory accesses forced inline, do not fit in 8 MB.
 - **libdragon with its native Windows toolchain inside MSYS2, not Docker.** Why: the PC build already uses MSYS2 UCRT64 and libdragon supports it, so there is one shell and one style of Makefile; Docker would add a second environment and slower file access for no gain here.
 - **The N64 work starts before the PC verification is fully closed** (asked by the author on 19-12-2026). The toolchain and a hello ROM touch nothing of the runtime; changes to shared code wait for the running test batch.
+- **The scenery routine is replaced whole, keeping its output format.** Why: it is the largest single job inside a level, and producing the same commands in the same memory lets every call be compared with the original on the PC. Drawing without those commands comes after, from a version already proved right.
+- **Native routines answer "not mine" to effects they do not know.** Why: the translated routine is always there; effects can be added one at a time and nothing is drawn wrong meanwhile.
+- **The draw order lists stay.** Why: they carry visibility, worked out beforehand for each point of the camera's path; a depth buffer gives only order.

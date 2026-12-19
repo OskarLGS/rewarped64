@@ -19,7 +19,7 @@ endif
 # MSYS2 has no Python of its own unless you install one: point this at yours.
 PYTHON = $(firstword $(wildcard /c/Python3*/python.exe) python3)
 
-RUNTIME = runtime/interp.c runtime/bios.c runtime/hw.c runtime/cdrom.c runtime/pack.c runtime/gte.c runtime/gpu.c runtime/pad.c runtime/cardfs.c runtime/spu.c runtime/log.c
+RUNTIME = runtime/interp.c runtime/bios.c runtime/hw.c runtime/cdrom.c runtime/pack.c runtime/gte.c runtime/gpu.c runtime/pad.c runtime/cardfs.c runtime/spu.c runtime/world.c runtime/log.c
 GENERATED = $(OUT)/recomp.o $(OUT)/recomp_levels.o
 
 all: $(OUT)/trace.exe $(OUT)/rewarped.exe

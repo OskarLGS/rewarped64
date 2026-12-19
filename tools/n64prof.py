@@ -23,7 +23,7 @@ def main():
     for line in open(sys.argv[1], errors="replace"):
         if line.startswith("prof "):
             a, n = int(line.split()[1], 16), int(line.split()[2])
-            i = bisect.bisect_right(addrs, a + 64) - 1  # a bucket is 128 bytes: name it by its middle
+            i = bisect.bisect_right(addrs, a + 16) - 1  # a bucket is 32 bytes: name it by its middle
             per[syms[i][1] if i >= 0 else "?"] += n
             total += n
     if not total:
@@ -40,7 +40,7 @@ def main():
             p = line.split()
             if len(p) == 4 and p[2] in "tT":
                 size[p[3]] = max(size.get(p[3], 0), int(p[1], 16))
-        ranked = sorted(((n / max(size.get(k, 0), 128), k, n) for k, n in per.items() if size.get(k)), reverse=True)
+        ranked = sorted(((n / max(size.get(k, 0), 32), k, n) for k, n in per.items() if size.get(k)), reverse=True)
         used = 0
         print("by samples per byte (name, share, bytes, bytes so far):")
         for _, k, n in ranked[:60]:

@@ -1,5 +1,5 @@
 /* The game's core on the N64: the translated executable and the machine around it, with
- * picture drawn by the console's graphics hardware (see draw.c); no sound or controller yet.
+ * picture drawn by the console's graphics hardware (see draw.c), with sound and controller.
  * Text goes to the emulator's debug channel.
  *
  * The disc image and the executable are files inside the ROM (see the Makefile). */
@@ -41,11 +41,14 @@ static uint16_t read_pad(void)
 
 #ifdef PROFILE
 /* Where the console's time goes: a timer looks, 2,500 times a second, at which instruction was
- * running, and counts per 128 bytes of program. Printed once; tools/n64prof.py names the functions.
+ * running, and counts per 32 bytes of program (the compiler starts functions at multiples of 32:
+ * with coarser steps the start of one function was charged to the one before it, docs/06).
+ * Printed once; tools/n64prof.py names the functions.
  * Build with EXTRA="-DPROFILE=1200" to watch the 60 frames from frame 1200. */
-static uint16_t prof[0x8000];
+enum { PROF_N = 0x18000 }; /* 3 MB of program; the last one counts everything above */
+static uint16_t prof[PROF_N];
 static volatile int prof_on;
-static void prof_tick(int ovfl) { (void)ovfl; if (prof_on) { uint32_t i = ((uint32_t)C0_EPC() - 0x80000400u) >> 7; prof[i < 0x8000 ? i : 0x7FFF]++; } }
+static void prof_tick(int ovfl) { (void)ovfl; if (prof_on) { uint32_t i = ((uint32_t)C0_EPC() - 0x80000400u) >> 5; prof[i < PROF_N ? i : PROF_N - 1]++; } }
 #endif
 
 int main(void)
@@ -69,10 +72,7 @@ int main(void)
     display_init(RESOLUTION_512x240, DEPTH_16_BPP, 2, GAMMA_NONE, FILTERS_DISABLED);
     rdpq_init();
 
-#ifdef PROFILE
-    timer_init();
-    new_timer(TIMER_TICKS(397), TF_CONTINUOUS, prof_tick);
-#endif
+    native_on = 1; /* our own drawing routines instead of the game's, where there are any */
     gpu_draw = draw_command;
     gpu_written = draw_written;
     joypad_init();
@@ -135,8 +135,8 @@ int main(void)
                    (unsigned long)(t_run / 46875), (unsigned long)(draw_stat[0] / 46875), (unsigned long)(t_show / 46875),
                    (unsigned long)draw_stat[1], (unsigned long)draw_stat[2], (unsigned long)draw_stat[3], (unsigned long)draw_stat[4]);
 #ifdef PROFILE
-            if (hw_frames == PROFILE) prof_on = 1;
-            if (hw_frames == PROFILE + 60) { int i; prof_on = 0; for (i = 0; i < 0x8000; i++) if (prof[i]) debugf("prof %08lX %u\n", 0x80000400ul + (unsigned long)i * 128, prof[i]); }
+            if (hw_frames == PROFILE) { timer_init(); new_timer(TIMER_TICKS(397), TF_CONTINUOUS, prof_tick); prof_on = 1; } /* only now: the timer costs speed */
+            if (hw_frames == PROFILE + 60) { int i; prof_on = 0; for (i = 0; i < PROF_N; i++) if (prof[i]) debugf("prof %08lX %u\n", 0x80000400ul + (unsigned long)i * 32, prof[i]); }
 #endif
             /* sound, for a script that cannot hear: samples made, how many the output took, the loudest (of 32767) */
             debugf("  sound: %u samples made, %u taken, loudest %d\n", snd_made, snd_taken, snd_peak);

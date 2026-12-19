@@ -120,7 +120,7 @@ static int bias(const Vertex *a, const Vertex *b)
 static void triangle(Vertex a, Vertex b, Vertex c, int flags, int clut)
 {
     int64_t area = edge(&a, &b, c.x, c.y);
-    int x0, y0, x1, y1, x, y, b0, b1, b2;
+    int x0, y0, x1, y1, x, y, b0, b1, b2, flat;
 
     if (area == 0) return;
     if (area < 0) { Vertex t = b; b = c; c = t; area = -area; }
@@ -135,16 +135,21 @@ static void triangle(Vertex a, Vertex b, Vertex c, int flags, int clut)
     if (y1 > clip_y1) y1 = clip_y1;
     b0 = bias(&b, &c); b1 = bias(&c, &a); b2 = bias(&a, &b);
 
-    for (y = y0; y <= y1; y++)
-        for (x = x0; x <= x1; x++) {
-            int64_t w0 = edge(&b, &c, x, y), w1 = edge(&c, &a, x, y), w2 = edge(&a, &b, x, y);
+    flat = !(flags & TEXTURED) && a.r == b.r && a.r == c.r && a.g == b.g && a.g == c.g && a.b == b.b && a.b == c.b;
+
+    for (y = y0; y <= y1; y++) {
+        /* how far inside each side; along a row each changes by a fixed step */
+        int64_t w0 = edge(&b, &c, x0, y), w1 = edge(&c, &a, x0, y), w2 = edge(&a, &b, x0, y);
+        for (x = x0; x <= x1; x++, w0 -= c.y - b.y, w1 -= a.y - c.y, w2 -= b.y - a.y) {
             if (w0 + b0 < 0 || w1 + b1 < 0 || w2 + b2 < 0) continue;
+            if (flat) { shade(x, y, a.r, a.g, a.b, 0, 0, flags, 0); continue; } /* one colour: nothing to work out per pixel */
             shade(x, y,
                   (int)((w0 * a.r + w1 * b.r + w2 * c.r) / area), (int)((w0 * a.g + w1 * b.g + w2 * c.g) / area),
                   (int)((w0 * a.b + w1 * b.b + w2 * c.b) / area),
                   (int)((w0 * a.u + w1 * b.u + w2 * c.u) / area), (int)((w0 * a.v + w1 * b.v + w2 * c.v) / area),
                   flags, clut);
         }
+    }
 }
 
 static void line(Vertex a, Vertex b, int flags)
@@ -251,13 +256,32 @@ int gpu_nodraw;
 void (*gpu_draw)(const uint32_t *words, int n, int off_x, int off_y, int clip_x, int clip_y);
 void (*gpu_written)(int x, int y, int w, int h);
 
+/* Not everything is drawn to be seen. The game draws the hero's outline, from below, into a
+ * corner of video memory under the pictures, and then uses that corner as a texture: it is
+ * his shadow. Such drawing belongs in video memory even where the platform draws the
+ * pictures itself. Pictures are always at the top, so below the one on screen means texture. */
+static int told; /* the platform knows that the area being drawn to is changing */
+static int for_texture(int op)
+{
+    if (op == 0x02) {
+        int y = (int)((fifo[1] >> 16) & 0x1FF);
+        if (y < disp_y + disp_h) return 0;
+        if (gpu_written) gpu_written((int)(fifo[1] & 0x3F0), y, (int)(((fifo[2] & 0x3FF) + 15) & ~15u), (int)((fifo[2] >> 16) & 0x1FF));
+        return 1;
+    }
+    if (clip_y0 < disp_y + disp_h) return 0;
+    if (gpu_written && !told) gpu_written(clip_x0, clip_y0, clip_x1 - clip_x0 + 1, clip_y1 - clip_y0 + 1);
+    told = 1; /* once is enough: to use the texture the program has to move the area back to the picture first */
+    return 1;
+}
+
 static void execute(void)
 {
     uint32_t w = fifo[0];
     int op = (int)(w >> 24);
 
     if (op == 0x02 || (op >= 0x20 && op < 0x80)) {
-        if (gpu_draw) { gpu_draw(fifo, fifo_len, off_x, off_y, clip_x0, clip_y0); return; } /* the platform's own graphics hardware */
+        if (gpu_draw && !for_texture(op)) { gpu_draw(fifo, fifo_len, off_x, off_y, clip_x0, clip_y0); return; } /* the platform's own graphics hardware */
         if (gpu_nodraw) return;
     } /* tests of the game's code do not need the picture */
     if (gpu_draw && op == 0xE1) gpu_draw(fifo, fifo_len, off_x, off_y, clip_x0, clip_y0); /* it needs to know the texture page too */
@@ -287,8 +311,8 @@ static void execute(void)
         win_mask_x = (int)(w & 31) * 8; win_mask_y = (int)((w >> 5) & 31) * 8;
         win_off_x = ((int)((w >> 10) & 31) * 8) & win_mask_x; win_off_y = ((int)((w >> 15) & 31) * 8) & win_mask_y;
         break;
-    case 0xE3: clip_x0 = (int)(w & 0x3FF); clip_y0 = (int)((w >> 10) & 0x1FF); break;
-    case 0xE4: clip_x1 = (int)(w & 0x3FF); clip_y1 = (int)((w >> 10) & 0x1FF); break;
+    case 0xE3: told = 0; clip_x0 = (int)(w & 0x3FF); clip_y0 = (int)((w >> 10) & 0x1FF); break;
+    case 0xE4: told = 0; clip_x1 = (int)(w & 0x3FF); clip_y1 = (int)((w >> 10) & 0x1FF); break;
     case 0xE5: off_x = sx11(w); off_y = sx11(w >> 11); break;
     case 0xE6: set_mask = (w & 1) ? 0x8000 : 0; check_mask = (int)(w >> 1) & 1; break;
     default: log_once(0x69000000 | (uint32_t)op, "GPU command %02X not implemented", op);

@@ -67,10 +67,22 @@ Three checks, in growing order of trust:
 
 **The wait for the drive, measured before removing it.** Our drive hands over a sector every 15,000 instructions, like the original at double speed. A cartridge needs no such wait, so the delay became a number that can be lowered (`cd_sector_delay`; `R64_CDDELAY=<n>` in the trace). Over the first 4,300 frames of a scripted start, 2,706 sectors are read; with the delay fifteen times shorter the same point of the game arrives 14 frames earlier, a quarter of a second, and with a delay of 300 the game's driver cannot keep up and crashes. Loading is paced by the game's own work, not by the drive. The delay stays as it was: nothing worth the risk.
 
+## The other discs
+
+The same tool packs the European disc into 88.1 MB and the Japanese one into 88.4 MB. Both pass the same checks: every sector equal through the C reader (92,245 and 88,702 of them), and a recording played from the pack ends in the state it gives from the image, in both engines. Neither fits a 64 MB cartridge. Speech is the reason: 30.2 MB of the European pack and 26.2 MB of the Japanese one.
+
 ## What is left to squeeze
 
 Not needed any more for the USA disc, but the European one has 32 MB more speech:
 
-- Sound and speech at a lower rate. The console already plays at 22,050 Hz.
-- The draw order lists (15.9 MB before compression) exist because the original machine had no depth buffer. A version that used this console's depth buffer might not need them. Not looked at.
+- Sound and speech at a lower rate. The console plays at 22,050 Hz, so whatever the game plays faster than that carries detail nobody can hear. How much is there? A temporary probe in the sound chip noted, for every recording heard in a sweep of the 42 levels plus the reference session, its size and the fastest it was ever played (USA disc, automatic player, so not every sound of the game):
+
+  | Fastest it is played | Recordings | MB | Saved by storing at 22,050 Hz, MB |
+  |---|---|---|---|
+  | up to 22,050 Hz | 356 | 2.8 | 0 |
+  | 22,050 to 33,075 Hz | 60 | 0.8 | 0.2 |
+  | above 33,075 Hz | 168 | 3.4 | 2.0 |
+
+  So 2.2 MB of the 6.9 heard, before compression: worth having, not a solution by itself. Two thirds of the recordings are played at more than one speed (instruments, mostly), so each has to be judged by its fastest use. Nothing has been resampled yet.
+- Not the draw order lists (15.9 MB before compression). They also say which polygons can be seen from each point of the camera's path ([chapter 9](09-drawing-natively.md)), and nothing on the console replaces that.
 - Shipping one language.
