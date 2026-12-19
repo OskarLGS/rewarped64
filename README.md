@@ -49,7 +49,7 @@ The documentation is the main product of this project: it is written so that som
 7. [A map for porting](docs/07-porting-map.md): what is shared and what a new platform must supply, where the time goes, and how big the translated code is on the N64.
 8. [Fitting the cartridge](docs/08-fitting-the-cartridge.md): what the disc is made of, and how the whole game goes into a 64 MB ROM without changing what it reads.
 
-Also: [decisions and their reasons](docs/decisions.md).
+Also: [the roadmap](docs/roadmap.md), what comes next step by step, and [decisions and their reasons](docs/decisions.md).
 
 ## Status
 

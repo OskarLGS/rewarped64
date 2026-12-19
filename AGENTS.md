@@ -18,6 +18,7 @@ Common rules and knowledge: `~/cerebro/AGENTS.md` (do not repeat here what is al
 - **Siguiente:** the author tries saving and loading and a real gamepad; raise coverage (better automatic player, the never-entered list); then the N64 layer (libdragon, ares)
 
 ## Goals
+**The plan, in order, with what "done" means for each step, is `docs/roadmap.md`: keep it current.** The list below is the goals as asked, with dates.
 - **Main:** the recompiled game running on PC, then on N64 (ares, then real hardware with Expansion Pak).
 - **Optional:** the N64 ROM fits a 64 MB cartridge, the size of the largest games actually released for the console. Dropping the bundled demo of the other game, or shipping English only, is acceptable to get there.
 - **Optional:** a second N64 build that runs without the Expansion Pak, in 4 MB (asked 19-12-2026). The original machine had 3.5 MB in all (2 main, 1 video, 0.5 sound), but here the translated code must fit too. Build the 8 MB version first, measure, then decide; likely means: smaller generated code, loading code from the cartridge per level, textures converted instead of a full copy of video memory, sound streamed.
