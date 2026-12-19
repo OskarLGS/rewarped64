@@ -21,9 +21,11 @@ Also: [decisions and their reasons](docs/decisions.md).
 
 ## Status
 
-The original program boots and runs its main loop inside our interpreter, with our own replacements for the BIOS, the interrupt system, the CD drive, the 3D coprocessor and the graphics chip. It loads its start-up level from the disc image and uploads textures.
+**The game draws.** The original program runs inside our interpreter, on our own replacements for the BIOS, the interrupt system, the timers, the CD drive, the controller port, the 3D coprocessor and the graphics chip. It loads its files from the disc image and, with no controller input, starts its demo; a dump of our video memory shows a complete, correctly textured 3D scene.
 
-**The screen is still black**: the game clears it 30 times a second and draws nothing, waiting for something the runtime does not provide yet. There is no sound, no controller input, and the translation to C has not started.
+It is not playable: frames only exist as dumps from a trace. There is no window, no sound, no input and no real-time clock yet, and the translation to C has not started.
+
+No pictures of the game are included here: they are the game's artwork.
 
 ## Usage
 
@@ -46,7 +48,7 @@ python -I tools/vram2png.py build/pc/vram.bin build/pc/vram.png   # look at vide
 ## Plan
 
 1. Analysis of the disc and the executable. *(done)*
-2. Runtime: interpreter, BIOS, interrupts, CD drive, 3D coprocessor, graphics chip. *(boots to a black screen; sound and controller pending)*
+2. Runtime: interpreter, BIOS, interrupts, CD drive, 3D coprocessor, graphics chip. *(the game renders its demo into our video memory; window, sound and input pending)*
 3. Recompilation of the code to C, checked against the interpreter.
 4. Hardware layer for N64 with [libdragon](https://libdragon.dev), tested in [ares](https://ares-emu.net).
 5. Real console.

@@ -7,6 +7,7 @@
  * Only the commands this game uses are implemented; the rest are logged.
  * ponytail: overflow of the 44-bit accumulators is checked on the final sum
  * only, not after each addition as the hardware does. */
+#include <stdio.h>
 #include "r64.h"
 
 /* Data registers. */
@@ -17,6 +18,7 @@ enum { ROTATION = 0, TRANSLATION = 5, LIGHT = 8, BACKGROUND = 13, COLOR = 16, FA
        OFX = 24, OFY, H, DQA, DQB, ZSF3, ZSF4, FLAG };
 
 static uint32_t d[32], c[32], flag;
+static unsigned long n_commands[64];
 static int sf, lm; /* per command: result shift (0 or 12) and "limit IR to positive" */
 
 static int32_t clamp(int64_t v, int32_t lo, int32_t hi, uint32_t bit)
@@ -171,6 +173,7 @@ void gte_command(uint32_t op)
     int32_t ir1 = (int16_t)d[IR1], ir2 = (int16_t)d[IR2], ir3 = (int16_t)d[IR3], ir0 = (int16_t)d[IR0];
     int i;
 
+    n_commands[op & 63]++;
     flag = 0;
     sf = (op & (1 << 19)) ? 12 : 0;
     lm = (int)(op >> 10) & 1;
@@ -268,4 +271,13 @@ void gte_write(int reg, uint32_t v)
     case ORGB: case LZCR: break; /* read only */
     default: d[reg] = v;
     }
+}
+
+void gte_report(void)
+{
+    int i;
+    printf("GTE commands:");
+    for (i = 0; i < 64; i++)
+        if (n_commands[i]) printf(" %02X x%lu", i, n_commands[i]);
+    printf("\n");
 }

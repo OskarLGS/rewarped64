@@ -162,6 +162,28 @@ def note_io(exe, pc, reg, stats):
     stats["io"]["unresolved"] += 1
 
 
+def reads(w):
+    """Registers an instruction reads."""
+    op, rs, rt, fn = w >> 26, (w >> 21) & 31, (w >> 16) & 31, w & 63
+    if op == 0:
+        if fn in (0, 2, 3):
+            return {rt}
+        if fn in (8, 9, 0x11, 0x13):
+            return {rs}
+        if fn in (0x10, 0x12, 0xC, 0xD):
+            return set()
+        return {rs, rt}
+    if op in (1, 6, 7) or 8 <= op <= 0xE or op in (0x32, 0x3A):
+        return {rs}
+    if op in (4, 5) or 0x28 <= op <= 0x2E:
+        return {rs, rt}
+    if op in (0x10, 0x12):
+        return {rt} if rs in (4, 6) else set()
+    if 0x20 <= op <= 0x26:
+        return {rs, rt} if op in (0x22, 0x26) else {rs}
+    return set()
+
+
 def new_stats():
     stats = collections.Counter()
     stats["gte"], stats["bios"], stats["io"] = collections.Counter(), collections.Counter(), collections.Counter()
@@ -273,6 +295,26 @@ def main():
         ptrs = sum(exe.has(w) for w in ws) * 100 // len(ws)
         rets = sum(w == 0x03E00008 for w in ws)
         print(f"  {a:08X}-{b + 4:08X} {(b + 4 - a):6d} B  valid {ok:3d}%  ascii {text:3d}%  pointers {ptrs:3d}%  jr-ra {rets}")
+
+    # Load delay: on this CPU the instruction right after a load still sees the register's
+    # old value. Compilers never rely on it; hand-written code sometimes does. Every hit is
+    # a place where an interpreter or translator that ignores the delay may go wrong.
+    # Only straight-line code is checked, not a load sitting in a branch delay slot.
+    hits = collections.Counter()
+    for pc in sorted(owner):
+        w = exe.word(pc)
+        op, rs, rt = w >> 26, (w >> 21) & 31, (w >> 16) & 31
+        is_load = 0x20 <= op <= 0x26 or (op in (0x10, 0x12) and rs in (0, 2))
+        if not is_load or rt == 0 or pc + 4 not in owner:
+            continue
+        nxt = exe.word(pc + 4)
+        if op in (0x22, 0x26) and nxt >> 26 in (0x22, 0x26) and (nxt >> 16) & 31 == rt:
+            continue  # lwl/lwr pair: the standard unaligned load
+        if rt in reads(nxt):
+            hits[pc & ~0xFFF] += 1
+    print(f"instructions that read a register right after it is loaded: {sum(hits.values())}")
+    if hits:
+        print("  by region:", ", ".join(f"{a:08X} x{n}" for a, n in sorted(hits.items())))
 
     if len(sys.argv) > 2:
         sizes = collections.Counter(owner.values())

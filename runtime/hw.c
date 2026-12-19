@@ -16,6 +16,28 @@ static uint32_t i_stat, i_mask, dicr;
 static uint64_t now, next_vblank = FRAME;
 int hw_irq;
 
+/* Timer 2 counts the system clock (optionally divided by 8) and can interrupt every
+ * time it reaches a target. Our clock counts instructions, so real cycles are scaled
+ * by the ratio between a real frame (564480 cycles) and ours. */
+enum { REAL_FRAME = 564480 };
+static uint32_t t2_mode, t2_target;
+static uint64_t t2_start, t2_next;
+
+static uint64_t t2_period(void) /* in instructions; 0 = no interrupt wanted */
+{
+    uint64_t cycles = (uint64_t)(t2_target ? t2_target : 0x10000) * ((t2_mode & 0x200) ? 8 : 1);
+    uint64_t n = cycles * FRAME / REAL_FRAME;
+    return (t2_mode & 0x10) ? (n ? n : 1) : 0;
+}
+
+int hw_take_irq(int bit) /* the kernel handles this interrupt itself: acknowledge it */
+{
+    if (!(i_stat & i_mask & (1u << bit))) return 0;
+    i_stat &= ~(1u << bit);
+    hw_irq = (i_stat & i_mask) != 0;
+    return 1;
+}
+
 static uint32_t io32(uint32_t off) { uint32_t v; memcpy(&v, io + off, 4); return v; }
 
 void hw_raise(int bit)
@@ -32,11 +54,17 @@ void hw_tick(int cycles)
         kernel_vblank();
         hw_raise(0);
     }
+    while (t2_next && now >= t2_next) {
+        uint64_t period = t2_period();
+        hw_raise(6);
+        t2_next = (period && (t2_mode & 0x40)) ? t2_next + period : 0; /* repeat, or one shot */
+    }
     cd_tick(cycles);
 }
 
 /* How often each register is touched: shows what the program is polling while it waits. */
 static uint32_t n_reads[0x2000], n_writes[0x2000];
+static unsigned long dma_runs[7];
 
 void hw_profile_reset(void)
 {
@@ -66,6 +94,7 @@ void hw_report(void)
 {
     printf("hardware: interrupt status %04X, mask %04X, DMA interrupt register %08X, %llu frames\n",
            i_stat, i_mask, dicr, (unsigned long long)(now / FRAME));
+    printf("DMA transfers: graphics %lu, CD %lu, sound %lu, ordering table %lu\n", dma_runs[2], dma_runs[3], dma_runs[4], dma_runs[6]);
 }
 
 static void dma_run(int ch)
@@ -73,6 +102,7 @@ static void dma_run(int ch)
     uint32_t addr = io32(0x80 + ch * 0x10) & 0x1FFFFC, bcr = io32(0x84 + ch * 0x10), words = bcr & 0xFFFF;
     uint32_t chcr = io32(0x88 + ch * 0x10) & ~0x01000000u;
 
+    dma_runs[ch]++;
     if (!words) words = 0x10000;
     if (ch == 2 && ((chcr >> 9) & 3) == 2) {
         /* The frame's drawing list: a chain of packets, each with a word count and the address of the next. */
@@ -116,7 +146,13 @@ uint32_t hw_read(uint32_t addr, int size)
     case 0x1F8010F4: return dicr;
     case 0x1F801810: return gpu_read();
     case 0x1F801814: return gpu_status();
-    case 0x1F801100: case 0x1F801120: return (uint32_t)now & 0xFFFF;
+    case 0x1F801100: return (uint32_t)now & 0xFFFF;
+    case 0x1F801120: {
+        uint64_t count = (now - t2_start) * REAL_FRAME / FRAME / ((t2_mode & 0x200) ? 8 : 1);
+        return (uint32_t)((t2_mode & 0x08) && t2_target ? count % (t2_target + 1) : count & 0xFFFF);
+    }
+    case 0x1F801124: return t2_mode;
+    case 0x1F801128: return t2_target;
     case 0x1F801110: return (uint32_t)(now / (FRAME / 263)) & 0xFFFF; /* timer 1 counts scanlines */
     case 0x1F801DAE: return io32(0xDAA) & 0x3F;                       /* sound status mirrors control */
     }
@@ -143,6 +179,10 @@ void hw_write(uint32_t addr, uint32_t v, int size)
     case 0x1F8010F4: /* writing 1 to a flag bit acknowledges that channel */
         dicr = (v & 0x00FF803F) | (dicr & 0x7F000000 & ~v);
         if (dicr & 0x7F000000) dicr |= 0x80000000u;
+        return;
+    case 0x1F801124: case 0x1F801128: /* writing the mode restarts the count */
+        if (p == 0x1F801124) { t2_mode = v & 0xFFFF; t2_start = now; } else t2_target = v & 0xFFFF;
+        t2_next = t2_period() ? now + t2_period() : 0;
         return;
     case 0x1F801810: gpu_gp0(v); return;
     case 0x1F801814: gpu_gp1(v); return;

@@ -31,7 +31,8 @@ void fatal(const char *fmt, ...)
     printf("FATAL: ");
     vprintf(fmt, ap);
     va_end(ap);
-    putchar('\n');
+    printf("\n(ra %08X, sp %08X)\n", cpu.r[RA], cpu.r[SP]);
+    kernel_report();
     exit(1);
 }
 
@@ -70,6 +71,7 @@ int main(int argc, char **argv)
     hw_report();
     cd_report();
     gpu_report();
+    gte_report();
     gpu_dump("build/pc/vram.bin");
     if (interp_pc != RETURN_TO_HOST) {
         /* Where is it spinning? Sample the range of addresses of a further stretch. */

@@ -1,6 +1,6 @@
 # 3. Running it
 
-This chapter describes the runtime in `runtime/`: the part that stands in for the PSX so the original program can run somewhere else. At this stage the whole program runs in an interpreter; the screen is still black and there is no sound. The point is to learn what the game asks of the machine, and to answer it.
+This chapter describes the runtime in `runtime/`: the part that stands in for the PSX so the original program can run somewhere else. At this stage the whole program runs in an interpreter and draws its frames into our own video memory. There is no window, no sound and no controller input yet. The point is to learn what the game asks of the machine, and to answer it.
 
 ## The design: recompiled code plus an interpreter
 
@@ -35,14 +35,22 @@ The replacement does the same three steps:
 2. Jump to the recorded place, as `longjmp` would.
 3. On `ReturnFromException`, restore the saved registers and continue where the program was interrupted.
 
-**Events** are the kernel's way of saying "this finished". A driver opens an event, the game polls it or attaches a function to it, and something delivers it. They are a small table in `bios.c`.
+**Events** are the kernel's way of saying "this finished" or "this happened". A driver opens an event, the game polls it or attaches a function to it, and something delivers it. They are a small table in `bios.c`. Timer interrupts are delivered this way: the kernel acknowledges the interrupt itself and calls the function the program attached.
+
+**Handler chains.** A program can also queue its own handlers with the kernel (`SysEnqIntRP`). Each has a "is this interrupt mine?" function and a "handle it" function. The kernel offers every interrupt to them before it jumps to the hooked place. This game queues one for the controller port.
+
+**The kernel has its own stack.** Everything the kernel calls runs on a stack that belongs to the kernel, never on the interrupted program's. This matters more than it seems; see the bugs below.
 
 ## Hardware registers (`hw.c`)
 
 - **Interrupt controller.** A status word with one bit per device and a mask. `hw_raise(bit)` sets a status bit; if the mask allows it, the interpreter delivers an interrupt.
-- **Time.** There is no real clock yet: a "frame" is a fixed number of instructions, after which the vertical-blank interrupt is raised.
+- **Time.** There is no real clock yet: a "frame" is a fixed number of instructions, after which the vertical-blank interrupt is raised. Timer 2, which the game uses as its own clock, is scaled the same way.
 - **DMA.** Block transfers between memory and a device. Two are implemented: reading from the CD, and building an empty *ordering table*, the linked list the graphics chip walks to draw a frame. A finished transfer raises its own interrupt.
-- **Sound chip.** A placeholder that remembers what is written and answers "ready".
+- **Sound chip.** A placeholder that remembers what is written and answers "ready". Uploads of sound data are accepted and thrown away.
+
+## The controller port (`pad.c`)
+
+Controllers and memory cards share a serial line. The program selects a slot and exchanges bytes one at a time; after each byte the device pulses an "acknowledge" line that the program sees as an interrupt. `pad.c` answers as a standard digital controller with nothing pressed, and as empty memory card slots. With no buttons ever pressed, the game falls back to its self-playing demo.
 
 ## The 3D coprocessor (`gte.c`)
 
@@ -84,18 +92,38 @@ make
 build/pc/trace.exe extracted/usa/<executable> "<image>.bin" 600
 ```
 
-The trace also prints, for a stretch of the run after the budget ends, which code is busiest and which hardware registers are read and written most. That shows what a waiting program is waiting *for*.
+The trace also prints, for a stretch of the run after the budget ends, which code is busiest and which hardware registers are read and written most, plus counters for everything the runtime knows about: BIOS calls, events, DMA transfers, coprocessor commands, shapes drawn. That shows what a waiting program is waiting *for*.
 
-Where the USA version gets today: it initialises the libraries, talks to the CD drive, sets the display to 512 x 240, reads the index of its start-up level and 16 of that level's pages, uploads two blocks of textures (a font and a sheet of icons are recognisable in video memory) and then runs a steady loop at 30 frames per second, clearing the screen each time.
+Where the USA version gets today, in 600 million instructions: it initialises the libraries, reads its start-up level from the disc image, uploads textures and sound data, and then **draws**. With nobody pressing a button it starts its demo, and the dump of video memory shows a complete, correctly textured 3D scene in both display buffers: about 1.6 million polygons and 390,000 rectangles in the run.
 
-**The screen stays black.** After the first few frames the program sends no shapes at all, only the clear. It is waiting for something the runtime does not provide yet. The register counts rule out a simple polling loop on the hardware: the only registers touched are the sound chip's, by the music driver's regular tick. What is still missing and could be the cause: sound data upload, the memory card driver (two of its BIOS calls are not implemented), the controller port, and a BIOS call that adds a handler to the interrupt chain. Finding out which is the next step.
+What this is not, yet: it is a still picture taken from a trace, not a game on screen. There is no window, no sound and no input; timing is counted in instructions, not real time; and everything runs in the interpreter. Pictures of the game are the game's own artwork, so none are included in this repository.
 
-## Three bugs worth remembering
+## The black screen, and how it was found
 
-Each one stopped the boot completely and each one was a single line.
+For a long while the program booted, ran at a steady 30 frames per second, cleared the screen and drew nothing. Finding out why took four measurements, each one ruling something out:
+
+1. **Which registers does it poll?** None, except the music driver's regular tick. So it was not stuck waiting on the hardware.
+2. **What did it last read from the disc?** Sound pages. So perhaps it waited for a sound upload: but the counters showed 8 uploads started, 8 completions signalled, 8 collected.
+3. **Is it trying to draw and failing?** The coprocessor counters showed a few matrix products per frame and not a single vertex projected. So nothing was being culled by mistake: the game was not even trying.
+4. **What is it expecting that never comes?** The event table showed one event enabled and never delivered: timer 2, with a function attached. The game keeps its own clock with that timer, and without the clock nothing in the game advances.
+
+The fix was a timer and four lines in the kernel. The method is the point: when a program waits, do not guess. Count everything it asks for and look for the request that is never answered.
+
+## Bugs worth remembering
+
+Each one stopped everything and each one was a line or two.
 
 1. **The CD interrupt was never enabled.** The library does not switch on the drive's interrupt before its first command: it relies on the BIOS having done so at power-on. With the BIOS replaced, that default has to be set by hand.
 2. **The sector rewound in the middle.** The library fetches a sector in two transfers (12 bytes of header, then the data) and asks the drive for the data before each one. Treating the second request as "start again" delivered the header twice, shifting everything by 12 bytes. The game then read nonsense from the disc's directory and looked for a file at sector 0 with size 0.
 3. **"VSync: timeout" on every frame.** The library waits for the next frame in a loop with a fixed number of turns. On the console each turn takes many clock cycles; in an interpreter that counts instructions, the loop ran out before the frame arrived. The frame length had to be shortened to match.
 
-The lesson in all three: the program depends on behaviour that is written down nowhere in the program itself. A trace that prints what was asked and what was answered is how you find it.
+4. **A handler that never came back.** A handler queued with the kernel may finish by calling `ReturnFromException` instead of returning. Run as a plain nested call, it resumed the *whole program* inside that call and the trace never ended. The kernel replacement now treats that call as the end of the handler.
+5. **The stack pointer that was not a stack pointer.** After 1,710 good timer interrupts the program jumped to address 0. The interrupt had arrived in the middle of the game's hand-written drawing code, which uses the stack pointer register as ordinary storage for speed, and the kernel replacement was calling the timer function on "the program's stack". The real kernel never does that: it has its own stack. Now so does ours.
+
+The lesson in all of them: the program depends on behaviour that is written down nowhere in the program itself. A trace that prints what was asked and what was answered is how you find it.
+
+## Known gaps
+
+- **Load delay.** On this CPU the instruction right after a load still sees the register's old value. The interpreter ignores that. `tools/analyze.py` finds 8 places in the hand-written code that read a register right after loading it; whether any of them depends on the old value has not been checked. The picture is right in the one scene inspected, which is not proof.
+- **Coprocessor commands.** Only the ones seen so far are implemented; others are logged when they appear.
+- **Memory cards.** Two BIOS calls of the card driver are missing; the game carries on without them.

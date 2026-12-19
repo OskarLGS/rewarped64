@@ -14,8 +14,8 @@ Common rules and knowledge: `~/cerebro/AGENTS.md` (do not repeat here what is al
 <!-- Field names stay in Spanish: ~/cerebro/herramientas/estado.py parses them. -->
 - **Familia:** personal
 - **Publicado:** not released
-- **En curso:** PC runtime: the game boots to a black screen in the interpreter (GTE and software GPU in place), since 19-12-2026
-- **Siguiente:** find what the game waits for before it draws (suspects: sound upload, memory card BIOS calls, controller port, `SysEnqIntRP`); then a window on PC, then the MIPS-to-C translator
+- **En curso:** PC runtime: the game renders its demo into our video memory, in the interpreter, since 19-12-2026
+- **Siguiente:** a window on PC (SDL) with real-time frames and controller input; then sound; then the MIPS-to-C translator, checked against the interpreter
 
 ## Goals
 - **Main:** the recompiled game running on PC, then on N64 (ares, then real hardware with Expansion Pak).
@@ -37,7 +37,7 @@ python -I tools/dis.py extracted/usa/SCUS_942.44 800489F8 40                   #
 
 ## Layout
 - `tools/` — analysis and extraction scripts for the disc images.
-- `runtime/` — C code that runs the game: `interp.c` (MIPS I interpreter and guest memory), `bios.c` (BIOS replacement: calls, interrupt delivery, events), `hw.c` (interrupt controller, DMA, timers, sound placeholder, register access profile), `cdrom.c` (CD drive fed from the disc image), `gte.c` (3D coprocessor) with `test_gte.c` (`make test`), `gpu.c` (software graphics chip), `main_trace.c` (boot trace program).
+- `runtime/` — C code that runs the game: `interp.c` (MIPS I interpreter and guest memory), `bios.c` (BIOS replacement: calls, interrupt delivery on a kernel stack, events, handler chains), `hw.c` (interrupt controller, DMA, timers, sound placeholder, register access profile), `cdrom.c` (CD drive fed from the disc image), `pad.c` (controller port with one digital pad), `gte.c` (3D coprocessor) with `test_gte.c` (`make test`), `gpu.c` (software graphics chip), `main_trace.c` (boot trace program).
 - `docs/` — the educational chapters (`01-the-disc.md`, `02-the-executable.md`, `03-running-it.md`) and `decisions.md`.
 - Planned split, as folders of this repo: the recompiler (`tools/`, platform independent), the shared runtime (`runtime/`) and one hardware layer per platform (PC, N64). Separate repos only if the recompiler becomes useful for other games.
 - `extracted/` — files taken from the discs (ignored by git).
@@ -60,13 +60,14 @@ python -I tools/dis.py extracted/usa/SCUS_942.44 800489F8 40                   #
 - The European version has the same structure with shifted addresses (checked only with the first pass of the analysis).
 
 ## Boot trace (19-12-2026)
-- USA, 600 million instructions, no fatal errors: libraries initialised, CD conversation working, display set to 512x240, 527 sectors read (file system, the memory card module, the index and 16 pages of the start-up level `S3/S000003C`), 2 texture uploads, then a steady 30 fps loop.
-- **Black screen:** 8 polygons in total at the start, then only one screen clear per frame. Cause not found yet.
-- Ruled out: a hardware polling loop (the register profile shows only the music driver's tick on the sound chip).
-- Not implemented and possibly the cause: sound DMA (channel 4, completion is signalled but no data moves), memory card `B0(4A)`, `B0(4B)`, interrupt chain `C0(02)`, `C0(03)`, controller port (the game does not use the BIOS pad driver, so it will need the serial port or a library-level replacement).
-- Sectors asked for, in order: 16, 18, 187-190, 1505, 191, 193, 225, 257, 1409, 1249.
+- USA, 600 million instructions, no fatal errors: boots, loads the start-up level, uploads textures (15 loads) and sound (20 uploads, discarded), then renders the self-playing demo: about 1.65 million polygons and 387,000 rectangles. Both display buffers (512x240 at x=0 and x=512) show a complete textured scene.
+- The black screen was timer 2: the game attaches a function to the kernel's timer-2 event and uses it as its clock. Fixed with a scaled timer in `hw.c` and event delivery in `exception_enter`.
+- Checked by eye on one dumped frame only. No automatic check of the picture exists.
+- Not implemented: memory card `B0(4A)`, `B0(4B)`; sound (uploads and voices); load delay in the interpreter (8 suspicious spots in the hand-written code, see `analyze.py`).
+- The interpreter runs about 600 million instructions in well under a minute on the Windows PC; real-time speed has not been measured.
 - The European version has not been run yet.
-- `build/pc/vram.png` shows the game's textures: it is game material, never commit or publish it.
+- `build/pc/vram.png` and `build/pc/frame.png` show the game's artwork: never commit or publish them.
+- Run the trace with `timeout`: a kernel-side bug can make it run forever.
 
 ## Toolchain
 - GCC and Make, on Windows through MSYS2 (UCRT64), installed in `C:\msys64` (GCC 16.2, Make 4.4.1). Same compiler family and build style as libdragon, the N64 SDK.

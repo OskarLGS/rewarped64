@@ -19,3 +19,5 @@
 - **The CD drive is replaced at register level for now.** Why: the original CD library then runs unmodified, with no guessing about which library functions the game uses. The N64 port will want to replace the library calls instead, to read straight from the cartridge.
 - **No console BIOS is used.** Why: the calls and the interrupt handling are replaced by our own code, so nothing from the console maker is needed to run or to distribute the tools.
 - **Documentation is the main product.** Why: asked by the author; the project is educational. Every step gets a chapter in `docs/`.
+- **No pictures of the game in the repo or the docs.** Why: screenshots and video memory dumps are the game's artwork. The docs describe what is seen instead.
+- **The kernel replacement runs handlers on its own stack.** Why: the game's hand-written code uses the stack pointer as plain storage, so the interrupted stack pointer cannot be used.

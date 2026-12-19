@@ -34,6 +34,7 @@ void hw_write(uint32_t addr, uint32_t v, int size);
 void hw_tick(int cycles);  /* advances time: video frames, CD drive */
 void hw_raise(int bit);    /* requests an interrupt (bit of the interrupt status register) */
 extern int hw_irq;         /* non-zero while an enabled interrupt is waiting */
+int hw_take_irq(int bit);  /* if that interrupt is waiting and enabled, acknowledge it and return 1 */
 
 /* CD-ROM drive, fed from a raw disc image. */
 void cd_open(const char *path);
@@ -67,6 +68,7 @@ void sys_call(void);
 uint32_t gte_read(int reg); /* 0-31 data registers, 32-63 control registers */
 void gte_write(int reg, uint32_t v);
 void gte_command(uint32_t opcode);
+void gte_report(void);
 
 /* Prints the message only the first time it is seen with this key. */
 void log_once(uint32_t key, const char *fmt, ...);

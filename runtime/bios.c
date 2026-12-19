@@ -5,7 +5,7 @@
 #include <string.h>
 #include "r64.h"
 
-enum { DUMMY_TABLE = 0x674, DUMMY_CODE = 0x2000 }; /* low memory, below the executable */
+enum { DUMMY_TABLE = 0x674, DUMMY_CODE = 0x2000, KERNEL_STACK = 0x80008000 }; /* low memory, below the executable */
 
 static uint32_t exit_hook;        /* jmp_buf the kernel jumps to after an exception (HookEntryInt) */
 static Cpu saved;                 /* interrupted state, restored by ReturnFromException */
@@ -14,6 +14,7 @@ static uint32_t pad_buf[2];
 static int pads_started;
 static unsigned long exceptions, unhandled, calls[3][256];
 static uint32_t chain[4];         /* interrupt handlers queued by the program, by priority (SysEnqIntRP) */
+static void events_report(void);
 
 void kernel_report(void)
 {
@@ -27,13 +28,14 @@ void kernel_report(void)
                 if (calls[t][f]) printf(" %X(%02X)x%lu", 0xA0 + t * 16, f, calls[t][f]);
         printf("\n");
     }
+    events_report();
 }
 
 /* Kernel events: how drivers tell the game that something finished. An event is opened
  * for a (class, spec) pair; when it is delivered it either gets marked as fired, for the
  * game to poll, or calls a function straight away. */
 enum { EVENT_HANDLE = 0xF1000000, EV_CALLBACK = 0x1000 };
-static struct { uint32_t cls, spec, mode, func; int open, enabled, fired; } events[32];
+static struct { uint32_t cls, spec, mode, func; int open, enabled, fired; unsigned long delivered, tested; } events[32];
 
 /* Runs a function of the program from inside the kernel and comes back when it returns.
  * A handler may instead finish with ReturnFromException: that ends the call too, and
@@ -58,6 +60,7 @@ static uint32_t event_open(uint32_t cls, uint32_t spec, uint32_t mode, uint32_t 
         if (!events[i].open) {
             events[i].cls = cls; events[i].spec = spec; events[i].mode = mode; events[i].func = func;
             events[i].open = 1; events[i].enabled = 0; events[i].fired = 0;
+            events[i].delivered = events[i].tested = 0;
             return EVENT_HANDLE | (uint32_t)i;
         }
     fatal("out of kernel events");
@@ -69,9 +72,27 @@ static void event_deliver(uint32_t cls, uint32_t spec)
     int i;
     for (i = 0; i < 32; i++)
         if (events[i].open && events[i].enabled && events[i].cls == cls && events[i].spec == spec) {
+            events[i].delivered++;
             if (events[i].mode == EV_CALLBACK) guest_call(events[i].func);
             else events[i].fired = 1;
         }
+}
+
+static int event_wanted(uint32_t cls, uint32_t spec)
+{
+    int i;
+    for (i = 0; i < 32; i++)
+        if (events[i].open && events[i].enabled && events[i].cls == cls && events[i].spec == spec) return 1;
+    return 0;
+}
+
+static void events_report(void)
+{
+    int i;
+    for (i = 0; i < 32; i++)
+        if (events[i].open)
+            printf("event %2d: class %08X spec %04X mode %04X function %08X %s, delivered %lu, tested %lu\n", i, events[i].cls,
+                   events[i].spec, events[i].mode, events[i].func, events[i].enabled ? "enabled" : "disabled", events[i].delivered, events[i].tested);
 }
 
 void kernel_init(void)
@@ -130,10 +151,19 @@ uint32_t exception_enter(uint32_t pc)
     cpu.cop0[12] = (cpu.cop0[12] & ~0x3Fu) | ((cpu.cop0[12] << 2) & 0x3F); /* interrupts off */
     cpu.cop0[13] = 0x400;
     cpu.cop0[14] = pc;
+    /* The kernel runs on its own stack. The interrupted program's stack pointer cannot be
+     * trusted: this game's hand-written routines use that register as ordinary storage. */
+    cpu.r[SP] = KERNEL_STACK;
+    /* Timer interrupts belong to the kernel when the program opened an event for them:
+     * it acknowledges the interrupt and delivers the event (often a function to call). */
+    for (prio = 0; prio < 3; prio++)
+        if (event_wanted(0xF2000000u + (uint32_t)prio, 2) && hw_take_irq(4 + prio)) {
+            event_deliver(0xF2000000u + (uint32_t)prio, 2);
+            if (returned_from_exception) { returned_from_exception = 0; return exception_leave(); }
+        }
     /* The kernel first offers the interrupt to every queued handler: each element has a
      * "is it mine?" function and a "handle it" function that gets the first one's answer.
      * Only then does it jump to the place registered with HookEntryInt. */
-    cpu.r[SP] -= 0x100;
     for (prio = 0; prio < 4; prio++) {
         uint32_t e = chain[prio];
         for (guard = 0; e && guard < 16; guard++, e = mem_r32(e)) {
@@ -207,6 +237,7 @@ uint32_t bios_call(uint32_t table)
     case 0xB009: events[ev].open = 0; *v0 = 1; break;                      /* CloseEvent */
     case 0xB00A: case 0xB00B:                                              /* WaitEvent, TestEvent */
         /* ponytail: WaitEvent should block; it reports like TestEvent and the caller's loop does the waiting. */
+        events[ev].tested++;
         *v0 = (uint32_t)events[ev].fired; events[ev].fired = 0; break;
     case 0xB00C: events[ev].enabled = 1; *v0 = 1; break;                   /* EnableEvent */
     case 0xB00D: events[ev].enabled = 0; *v0 = 1; break;                   /* DisableEvent */
