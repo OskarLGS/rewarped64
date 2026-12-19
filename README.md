@@ -1,35 +1,35 @@
 # Rewarped 64
 
-Herramientas para recompilar de forma estática un juego de plataformas de PSX a partir de **tu propia copia del disco**, con el objetivo de ejecutarlo en PC y en N64 (emulador y consola real con Expansion Pak).
+Tools to statically recompile a PSX platform game from **your own copy of the disc**, with the goal of running it on PC and on N64 (emulator and real hardware with the Expansion Pak).
 
-Proyecto personal, sin ánimo de lucro y sin relación con los titulares de los derechos del juego ni con los fabricantes de las consolas.
+This is a personal, non-profit project. It is not affiliated with the rights holders of the game or with the console manufacturers.
 
-## Qué hay aquí y qué no
+## What is and is not here
 
-- **Hay**: scripts de análisis, extracción y (en curso) recompilación.
-- **No hay**: imágenes de disco, ficheros del juego, código del juego ni ROM generadas. Nada de eso entra en el repositorio ni se distribuye. Hace falta un volcado propio del disco original.
+- **Included**: analysis, extraction and (in progress) recompilation scripts.
+- **Not included**: disc images, game files, game code or generated ROMs. None of that is stored in this repository or distributed. You need your own dump of the original disc.
 
-## Estado
+## Status
 
-En fase de análisis: lectura del disco, medida de los datos y búsqueda de las funciones del ejecutable. Todavía no hay nada jugable.
+Analysis stage: reading the disc, measuring the data and finding the functions of the executable. Nothing is playable yet.
 
-## Uso
+## Usage
 
-Requiere Python 3. La imagen del disco va en la raíz del repositorio (git la ignora).
+Requires Python 3. Put the disc image in the repository root (git ignores it).
 
 ```sh
-python -I tools/unecm.py "<imagen>.bin.ecm" "<imagen>.bin"    # solo si viene en .ecm
-python -I tools/isols.py "<imagen>.bin" extracted/usa          # lista y extrae los ficheros
-python -I tools/nsfstat.py extracted/usa                       # tamaño de los niveles por tipo de página
-python -I tools/entrystat.py extracted/usa                     # tamaño por tipo de entrada
-python -I tools/analyze.py extracted/usa/<ejecutable>          # funciones y uso del hardware
+python -I tools/unecm.py "<image>.bin.ecm" "<image>.bin"     # only if it comes as .ecm
+python -I tools/isols.py "<image>.bin" extracted/usa          # list and extract the files
+python -I tools/nsfstat.py extracted/usa                      # level size by page type
+python -I tools/entrystat.py extracted/usa                    # size by entry type
+python -I tools/analyze.py extracted/usa/<executable>         # functions and hardware usage
 ```
 
 ## Plan
 
-1. Análisis del disco y del ejecutable.
-2. Recompilación del código a C con una capa de hardware para PC.
-3. Capa de hardware para N64 con [libdragon](https://libdragon.dev), probada en [ares](https://ares-emu.net).
-4. Consola real.
+1. Analysis of the disc and the executable.
+2. Recompilation of the code to C, with a hardware layer for PC.
+3. Hardware layer for N64 with [libdragon](https://libdragon.dev), tested in [ares](https://ares-emu.net).
+4. Real console.
 
-Las decisiones y su porqué están en [`docs/decisiones.md`](docs/decisiones.md).
+Decisions and their reasons are in [`docs/decisions.md`](docs/decisions.md).
