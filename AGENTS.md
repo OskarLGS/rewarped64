@@ -10,7 +10,7 @@ Normas comunes y conocimiento: `~/cerebro/AGENTS.md` (no repetir aquí lo que ya
 - **Familia:** personal
 - **Publicado:** no se publica
 - **En curso:** desensamblado del ejecutable USA, desde 19-12-2026
-- **Siguiente:** alcanzar todo el código (funciones en ensamblador sin prólogo, 19 saltos indirectos sin resolver) y montar el recompilador a C con una capa de hardware para PC
+- **Siguiente:** resolver los 45 saltos indirectos del ensamblador a mano y montar el recompilador a C con una capa de hardware para PC
 
 ## Cómo se ejecuta
 ```sh
@@ -36,11 +36,12 @@ python -I tools/analyze.py extracted/usa/SCUS_942.44 build/usa/functions.txt   #
 - 54 de las 118 entradas de código de objetos (GOOL) de USA contienen lo que parece MIPS nativo (`jr ra` alineado). El recompilador tiene que tratar también ese código, no solo el ejecutable.
 
 ## Lo medido en el ejecutable USA (19-12-2026)
-- 822 funciones encontradas y 64.330 instrucciones alcanzadas; quedan 53,7 KB sin alcanzar, casi todo código válido sin prólogo (ensamblador a mano, probablemente el renderizador).
-- 26 tablas de saltos resueltas y 19 saltos indirectos sin resolver.
+- 1.268 funciones encontradas y 76.631 instrucciones alcanzadas. De ellas, 724 funciones salen de suposiciones (prólogo sin referencia, dirección construida en código, o lo que empieza justo tras el final de otra función): se descartan las que tropiezan con una instrucción inválida, pero no están verificadas una a una.
+- Quedan 9,1 KB sin alcanzar antes de `0x8005DDC4`: la mitad son datos (textos y tablas de punteros al principio y entre las librerías) y hay al menos un bloque de 1,5 KB de código válido en `0x80042648` al que no se llega.
+- 30 tablas de saltos resueltas y 45 saltos indirectos sin resolver, casi todos entre `0x80038E28` y `0x80042ED4` (el ensamblador a mano). Hay que mirarlos uno a uno: probablemente usan otros registros como dirección de retorno, no son tablas.
 - Apenas toca el hardware directamente: 39 llamadas distintas a la BIOS, 3 accesos a temporizadores y 2 al chip de sonido; gráficos, CD y mando pasan por las librerías enlazadas en el ejecutable. Usa mucho la memoria rápida (scratchpad).
-- Coprocesador 3D: solo 7 órdenes distintas (MVMVA, AVSZ4, RTPS, DPCS, RTPT, GPL, AVSZ3) en lo alcanzado hasta ahora.
-- La versión europea tiene la misma estructura (823 funciones), con las direcciones desplazadas.
+- Coprocesador 3D: 9 órdenes distintas (MVMVA, RTPT, RTPS, DPCS, AVSZ4, NCLIP, AVSZ3, DPCT, GPL).
+- La versión europea tiene la misma estructura, con las direcciones desplazadas (comprobado solo con el primer pase del análisis).
 
 ## Decisiones
 En `docs/decisiones.md`, con su porqué.

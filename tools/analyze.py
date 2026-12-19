@@ -156,11 +156,31 @@ def note_io(exe, pc, reg, stats):
     stats["io"]["unresolved"] += 1
 
 
-def main():
-    exe = Exe(sys.argv[1])
+def new_stats():
     stats = collections.Counter()
     stats["gte"], stats["bios"], stats["io"] = collections.Counter(), collections.Counter(), collections.Counter()
     stats["tables"], stats["unresolved"] = {}, {}
+    return stats
+
+
+def explore_guessed(exe, seeds, owner, stats, limit):
+    """Like explore, for guessed starts: a guess is dropped whole if following it
+    hits an invalid instruction or runs past `limit` (it was data, not code)."""
+    found = []
+    for seed in sorted(seeds):
+        if seed in owner:
+            continue
+        trial, trial_stats = dict(owner), new_stats()
+        explore(exe, [seed], trial, trial_stats)
+        if trial_stats["invalid instruction reached"] or any(a >= limit for a in trial if a not in owner):
+            continue
+        found += explore(exe, [seed], owner, stats)
+    return found
+
+
+def main():
+    exe = Exe(sys.argv[1])
+    stats = new_stats()
     owner = {}
 
     by_calls = explore(exe, [exe.entry], owner, stats)
@@ -180,6 +200,34 @@ def main():
     code_end = max(owner) + 4
     gap_seeds = [a for a in range(exe.base, code_end, 4) if a not in owner and prologue(a)]
     by_gap = explore(exe, gap_seeds, owner, stats)
+
+    # Hand-written routines have no prologue. They are found as addresses built in code
+    # (lui + addiu) or simply as whatever starts right after another function ends.
+    def after_end(addr):
+        if not exe.has(addr - 8) or not valid(exe.word(addr)) or exe.word(addr) == 0:
+            return False
+        w = exe.word(addr - 8)
+        return (w >> 26 == 0 and w & 63 == 8) or w >> 26 == 2 or w >> 16 == 0x1000
+
+    code_end = max(owner) + 4
+    built = set()
+    for a in range(exe.base, code_end, 4):
+        w = exe.word(a)
+        if w >> 26 == 0x0F:
+            for i in range(1, 5):
+                n = exe.word(a + i * 4) if exe.has(a + i * 4) else 0
+                if n >> 26 == 9 and (n >> 21) & 31 == (w >> 16) & 31:
+                    built.add(((w & 0xFFFF) << 16) + simm(n))
+                    break
+    by_built = explore_guessed(exe, [a for a in built if exe.has(a) and a < code_end and after_end(a)], owner, stats, code_end)
+    by_sweep = []
+    while True:
+        more = explore_guessed(exe, [a for a in range(exe.base, code_end, 4) if a not in owner and after_end(a)], owner, stats, code_end)
+        if not more:
+            break
+        by_sweep += more
+    by_gap += by_built + by_sweep
+    print(f"functions without prologue: {len(by_built)} from addresses built in code, {len(by_sweep)} from sweeping after function ends")
 
     code_end = max(owner) + 4
     unreached = [a for a in range(exe.base, code_end, 4) if a not in owner and exe.word(a) != 0]
