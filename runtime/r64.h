@@ -156,7 +156,13 @@ extern uint8_t *interp_cover;
 extern uint32_t *interp_profile;            /* set to 2 x 0x80000 zeroed words to collect what the interpreter runs */
 extern int interp_check_delay;              /* interpreter only: note instructions that depend on the load delay */
 void interp_delay_report(void);
-extern uint64_t interp_count;               /* instructions charged so far */
+/* Instructions charged so far. Not a counter of its own: translated code would have to
+ * update two numbers at every block. It is told from the countdown to the next clock tick. */
+extern uint64_t interp_count_base;
+#define interp_count (interp_count_base - (uint64_t)(int64_t)interp_until_tick)
+void interp_tick(void);                     /* the countdown ran out: the clock advances 256 instructions */
+int interp_touched(unsigned left);          /* translated level code, after a memory access that left an interrupt waiting */
+uint32_t recomp_bad(uint32_t pc);           /* translated code entered where no block starts: stops the program */
 
 static inline unsigned recomp_code(uint32_t pc)
 {

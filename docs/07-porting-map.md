@@ -83,11 +83,11 @@ The console has 8 MB with its memory expansion, and the game's own memory needs 
 
 Both were done the same day, and nothing else changed:
 
-| Translated code, compiled for N64 (size) | As first generated | One short test per block | Runs in level-file code |
-|---|---|---|---|
-| The executable | 4.1 MB | 2.5 MB | 2.5 MB |
-| Level-file code and the extra code file | 8.4 MB | 3.9 MB | 2.2 MB |
-| Together | 12.5 MB | 6.4 MB | 4.7 MB |
+| Translated code, compiled for N64 (size) | As first generated | One short test per block | Runs in level-file code | One counter |
+|---|---|---|---|---|
+| The executable | 4.1 MB | 2.5 MB | 2.5 MB | 2.3 MB |
+| Level-file code and the extra code file | 8.4 MB | 3.9 MB | 2.2 MB | 1.7 MB |
+| Together | 12.5 MB | 6.4 MB | 4.7 MB | 4.0 MB |
 
 **One short test per block.** The three rare reasons to leave a block (the host wants control, an interrupt waits, a loaded value is still on its way) now sit side by side in one word of memory. A block asks one question, "is that word non-zero, or is the clock due?", and in the usual case just adds its instructions to the count. Otherwise it calls one shared function that applies the full rule, the same as before.
 
@@ -97,4 +97,13 @@ That last path taught a lesson about tests. Broken on purpose, it changed nothin
 
 The same new situations then found a real mistake in the first change. The shared function answered "carry on" with the number 0 and "leave" with the address to leave at; but 0 is an address too, and an interrupt handler set up from nonsense can send the program there. One block out of 14,745 showed it. No played session ever would have. The answer and the address are now two separate things.
 
-4.7 MB of code plus the game's 2 MB now fits in 8, with little to spare for picture and sound. The executable's 2.5 MB is next: most of it is the checks around every memory access and the registers kept in memory.
+**One counter.** Reading what the compiler produced for the console showed that almost half of it was still the start of each block, about 16 instructions. Every block kept two numbers up to date: the total of instructions run (64 bits) and the countdown to the next clock tick. The total is now worked out from the countdown, so a block updates one. Two guesses turned out worthless when measured, because the compiler was already doing them: moving memory accesses out of line, and keeping a pointer to the registers at hand. Measure before optimising.
+
+4.0 MB of code plus the game's 2 MB fits in 8, with little to spare. Two things remain, and neither is squeezing harder:
+
+- Level-file code is 58 separate pieces and a level uses a few of them. On a cartridge, which unlike a CD answers at once, the pieces a level needs can be loaded when it starts.
+- A translator that writes the console's own machine language instead of C. Both processors belong to the same family, so most instructions could be copied nearly as they are.
+
+## The cartridge is not a CD
+
+In a recorded session of the first level (almost six minutes) the game reads 6,571 sectors, about 15 MB. A double-speed drive delivers 150 sectors a second, so that is some 44 seconds of reading on the original machine, seeks not counted. The drive in this project answers ten times faster (4 seconds), and a cartridge has no delay to speak of. A port to a cartridge can make loading screens nearly disappear, and can afford to fetch things when they are needed instead of keeping them in memory.

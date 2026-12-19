@@ -176,7 +176,7 @@ class Unit:
         out.append(f"static uint32_t {name}(uint32_t pc, uint32_t base)\n{{")
         out.append("    switch ((pc - base) >> 2) {")
         out.append("    " + " ".join(f"case {i}: goto L_{i};" for i in sorted(heads)))
-        out.append(f'    default: fatal("{name} entered at %08X", pc);\n    }}')
+        out.append(f'    default: return recomp_bad(pc);\n    }}')
         falls = None  # the instruction the previous run runs into, if any
         for h in sorted(heads):
             if falls is not None and falls != h:
@@ -209,16 +209,16 @@ EXTRA = """
  * only way one can). Otherwise the interpreter takes the run, one instruction at a time. */
 #define RUN(addr, k, reads) do { \\
     if (interp_event.any | (uint32_t)(interp_until_tick <= (int)(k))) { if (run_slow(k, reads)) return addr; } \\
-    else { interp_count += k; interp_until_tick -= k; } \\
+    else interp_until_tick -= k; \\
 } while (0)
 /* After a memory access inside a run: if it made an interrupt due, give back the time of the
  * instructions not yet run and leave, so that it is taken exactly here. */
 #define TOUCHED(left, next) do { \\
-    if (hw_irq && (cpu.cop0[12] & 0x401) == 0x401) { interp_count -= left; interp_until_tick += left; return next; } \\
+    if (hw_irq && interp_touched(left)) return next; \\
 } while (0)
 
 /* A delay slot: it costs time like any instruction, but nothing can stop the program here. */
-#define SLOT() do { interp_count++; if (--interp_until_tick <= 0) { interp_until_tick += 256; hw_tick(256); } } while (0)
+#define SLOT() do { if (--interp_until_tick <= 0) interp_tick(); } while (0)
 """
 
 

@@ -92,7 +92,29 @@ void interp_flush_load(void) /* for the kernel replacement, which reads register
 }
 
 int interp_depth, interp_compiled = 1, interp_until_tick;
-uint64_t interp_count;
+uint64_t interp_count_base;
+
+void interp_tick(void)
+{
+    interp_until_tick += 256;
+    interp_count_base += 256;
+    hw_tick(256);
+}
+
+/* A memory access inside a run of level code has left an interrupt waiting. If it is let
+ * through, the run gives back the time of the instructions it has not executed and ends. */
+int interp_touched(unsigned left)
+{
+    if ((cpu.cop0[12] & 0x401) != 0x401) return 0;
+    interp_until_tick += (int)left;
+    return 1;
+}
+
+uint32_t recomp_bad(uint32_t pc)
+{
+    fatal("translated code entered at %08X, where no block starts", pc);
+    return 0;
+}
 
 /* The start of a run of translated level-file code when something may need doing. Such code
  * has no blocks in the interpreter's eyes: it is charged, and can be stopped, at every
@@ -109,7 +131,6 @@ int run_slow(unsigned k, uint32_t reads)
         interp_load_reg = 0;
     }
     if (interp_until_tick <= (int)k || (hw_irq && (cpu.cop0[12] & 0x401) == 0x401)) { interp_force = 1; return 1; }
-    interp_count += k;
     interp_until_tick -= (int)k;
     return 0;
 }
@@ -129,8 +150,7 @@ int block_slow(uint32_t addr, unsigned n, uint32_t reads)
         cpu.r[interp_load_reg] = interp_load_val;
         interp_load_reg = 0;
     }
-    interp_count += n;
-    if ((interp_until_tick -= (int)n) <= 0) { interp_until_tick += 256; hw_tick(256); }
+    if ((interp_until_tick -= (int)n) <= 0) interp_tick();
     if (hw_irq && (cpu.cop0[12] & 0x401) == 0x401) { interp_leave = exception_enter(addr); return 1; }
     return 0;
 }
@@ -200,7 +220,7 @@ uint64_t interp_run(uint32_t pc, uint64_t budget)
         }
         code = recomp_code(pc);
         if (in_slot) { /* never stop or interrupt here; in translated code the block has paid for it */
-            if (!code) { interp_count++; if (--interp_until_tick <= 0) { interp_until_tick += 256; hw_tick(256); } }
+            if (!code && --interp_until_tick <= 0) interp_tick();
         } else if (code != 255) {
             unsigned n = code ? code : 1;
             if ((interp_stop && interp_depth == 1) || interp_count - start >= budget)
@@ -220,10 +240,10 @@ uint64_t interp_run(uint32_t pc, uint64_t budget)
                 }
             }
             interp_force = 0;
-            interp_count += n;
+            /* charged below, with the countdown */
             if (!code) interp_slow[pc < recomp_base ? 0 : (pc - recomp_base) >> 2 < recomp_words ? 1 : 2]++;
             if (interp_profile && (!code || !interp_compiled)) { uint32_t i = (pc & 0x1FFFFF) >> 2; interp_profile[i] += n; /* interpreting everything: a whole block, counted at its start */ interp_profile[0x80000 + i] = mem_r32(pc); }
-            if ((interp_until_tick -= (int)n) <= 0) { interp_until_tick += 256; hw_tick(256); }
+            if ((interp_until_tick -= (int)n) <= 0) interp_tick();
             if (hw_irq && (cpu.cop0[12] & 0x401) == 0x401) {
                 pc = exception_enter(pc);
                 npc = pc + 4;
