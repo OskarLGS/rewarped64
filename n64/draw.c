@@ -7,11 +7,11 @@
  * use any corner of a page. This hardware holds 4 KB of texture at a time. So each
  * primitive's patch of its page is converted into a small tile (2 KB), kept in a cache,
  * and loaded into the hardware when the tile changes. A patch too big for a tile is
- * shrunk: every 2nd or 4th texel is taken.
+ * shrunk (every 2nd or 4th texel); with TEX_CUTS, a triangle in a close-up is cut into
+ * smaller triangles instead.
  *
  * ponytail: no transparency between primitives (only "this texel is see-through"), no
- * lines, no texture window, colours brighter than "as it is" are clamped. A cache slot is
- * chosen by a hash of what it holds and simply replaced: no search for the least used. */
+ * lines, no texture window, colours brighter than "as it is" are clamped. */
 #include <libdragon.h>
 #include "r64.h"
 
@@ -20,11 +20,13 @@ typedef struct {
     uint32_t page, patch;           /* texture page and palette; corner of the patch and how much it is shrunk */
     uint16_t x0, y0, x1, y1;        /* where it came from in video memory, to know when it goes stale */
     uint16_t px0, px1, py;          /* and its palette */
+    uint16_t used;                  /* the last picture that needed it */
     uint8_t depth, live;
 } Tile;
 static Tile tiles[TILES];
 static uint8_t *pool;               /* texels and palettes, where the graphics hardware reads them: never through the cache */
 static const Tile *loaded;          /* the tile the hardware holds now */
+static uint16_t picture;            /* counts pictures, to tell old tiles from fresh ones */
 static int mode = -1;               /* how the hardware is set up: see set_mode */
 static uint32_t texpage;            /* the current texture page, as the game last set it */
 uint32_t draw_stat[6]; /* for the speed report: processor ticks spent here, primitives, tiles converted, tiles loaded, mode changes */
@@ -34,6 +36,7 @@ void draw_begin(surface_t *fb)
 {
     if (!pool) pool = malloc_uncached(TILES * (TILE_BYTES + PAL_BYTES));
     rdpq_attach(fb, NULL);
+    picture++;
     mode = -1;
     loaded = 0;
 }
@@ -83,9 +86,17 @@ static const Tile *tile_for(uint32_t page, uint32_t clut, int u0, int v0, int u1
     *shrink = s;
     key = (page & 0x19F) | (depth < 2 ? clut << 9 : 0);
     patch = (uint32_t)*cu | (uint32_t)*cv << 8 | (uint32_t)s << 16;
+    /* Four places where it may be, in a row from a hash of what it holds. If it is in none,
+     * it takes an empty one, or the one unused for longest: two tiles needed in the same
+     * picture must not keep throwing each other out. */
     slot = (int)(((key * 2654435761u) ^ (patch * 40503u)) >> 7) % TILES;
-    t = &tiles[slot];
-    if (t->live && t->page == key && t->patch == patch) return t;
+    for (i = 0, j = slot; i < 4; i++) {
+        t = &tiles[(slot + i) % TILES];
+        if (t->live && t->page == key && t->patch == patch) { t->used = picture; return t; }
+        if (!t->live || (tiles[j].live && (uint16_t)(picture - t->used) > (uint16_t)(picture - tiles[j].used))) j = (slot + i) % TILES;
+    }
+    t = &tiles[slot = j];
+    t->used = picture;
 
     draw_stat[2]++;
     tex = pool + slot * (TILE_BYTES + PAL_BYTES);
@@ -171,6 +182,62 @@ static uint32_t lit(uint32_t c, int op)
 
 static void command(const uint32_t *f, int off_x, int off_y, int clip_x, int clip_y);
 
+/* One textured triangle. Each corner: x, y, red, green, blue, alpha, then its place in the
+ * texture page (in texels) and a 1. A triangle whose patch of texture is too big for a tile
+ * is shrunk when it is small on the screen (nothing is lost: the screen has fewer pixels than
+ * the patch has texels). In a close-up it is cut in two across its longest side (longest in
+ * texels), and the halves again, up to TEX_CUTS times; a neighbour sharing that side cuts
+ * it at the same point. Every cut costs: more triangles, and more tiles going in and out of
+ * the hardware. Six cuts keep every texel of any patch and halve the speed of a close-up. */
+#ifndef TEX_CUTS
+#define TEX_CUTS 0 /* off: measured, two cuts take a third of the speed of a close-up */
+#endif
+static void tex_triangle(uint32_t page, uint32_t clut, const float *a, const float *b, const float *c, int cuts)
+{
+    const float *q[3] = { a, b, c };
+    int depth = (int)((page >> 7) & 3) > 2 ? 2 : (int)((page >> 7) & 3), tw = tile_w[depth], th = tile_h[depth];
+    int u0 = 255, v0 = 255, u1 = 0, v1 = 0, cu = 0, cv = 0, shrink = 0, k, i;
+    float p[3][9], size = 0.0f;
+    const Tile *t;
+
+    for (k = 0; k < 3; k++) {
+        int u = (int)q[k][6], v = (int)q[k][7];
+        if (u < u0) u0 = u;
+        if (u > u1) u1 = u;
+        if (v < v0) v0 = v;
+        if (v > v1) v1 = v;
+    }
+    for (k = 0; k < 3; k++) /* how much the patch would have to shrink to fit a tile */
+        if (u1 < (u0 & ~((tw << k) / 2 - 1)) + (tw << k) && v1 < (v0 & ~((th << k) / 2 - 1)) + (th << k)) break;
+    for (i = 0; i < 2; i++) { /* the triangle's size on the screen, in pixels */
+        float lo = a[i] < b[i] ? (a[i] < c[i] ? a[i] : c[i]) : (b[i] < c[i] ? b[i] : c[i]);
+        float hi = a[i] > b[i] ? (a[i] > c[i] ? a[i] : c[i]) : (b[i] > c[i] ? b[i] : c[i]);
+        if (hi - lo > size) size = hi - lo;
+    }
+    /* shrinking only shows when the screen has more pixels than the shrunk patch has texels */
+    if (k && cuts < TEX_CUTS && size > (float)(((u1 - u0 > v1 - v0 ? u1 - u0 : v1 - v0) + 1) >> k)) {
+        float m[9], best = -1.0f;
+        int from = 0;
+        for (k = 0; k < 3; k++) {
+            float du = q[k][6] - q[(k + 1) % 3][6], dv = q[k][7] - q[(k + 1) % 3][7];
+            if (du * du + dv * dv > best) { best = du * du + dv * dv; from = k; }
+        }
+        for (i = 0; i < 9; i++) m[i] = (q[from][i] + q[(from + 1) % 3][i]) * 0.5f;
+        tex_triangle(page, clut, q[from], m, q[(from + 2) % 3], cuts + 1);
+        tex_triangle(page, clut, m, q[(from + 1) % 3], q[(from + 2) % 3], cuts + 1);
+        return;
+    }
+    t = tile_for(page, clut, u0, v0, u1, v1, &cu, &cv, &shrink);
+    for (k = 0; k < 3; k++) {
+        memcpy(p[k], q[k], sizeof p[k]);
+        p[k][6] = (q[k][6] - (float)cu) / (float)(1 << shrink);
+        p[k][7] = (q[k][7] - (float)cv) / (float)(1 << shrink);
+    }
+    set_mode(t->depth == 2 ? 6 : 2);
+    use(t);
+    rdpq_triangle(&TRIFMT_SHADE_TEX, p[0], p[1], p[2]);
+}
+
 void draw_command(const uint32_t *f, int n, int off_x, int off_y, int clip_x, int clip_y)
 {
     uint32_t t = C0_COUNT();
@@ -189,7 +256,7 @@ static void command(const uint32_t *f, int off_x, int off_y, int clip_x, int cli
         box((int)(f[1] & 0x3F0) - clip_x, (int)((f[1] >> 16) & 0x1FF) - clip_y,
             (int)(((f[2] & 0x3FF) + 15) & ~15u), (int)((f[2] >> 16) & 0x1FF), f[0]);
     } else if (op >= 0x20 && op < 0x40) { /* polygon: 3 or 4 corners, each perhaps with a colour and a texture coordinate */
-        int corners = (op & 8) ? 4 : 3, i = 0, k, u[4], v[4], u0 = 255, v0 = 255, u1 = 0, v1 = 0, cu = 0, cv = 0, shrink = 0;
+        int corners = (op & 8) ? 4 : 3, i = 0, k, u[4], v[4], u0 = 255, v0 = 255, u1 = 0, v1 = 0;
         uint32_t color = f[0], clut = 0;
         float p[4][9];
         for (k = 0; k < corners; k++) {
@@ -218,16 +285,25 @@ static void command(const uint32_t *f, int off_x, int off_y, int clip_x, int cli
             return;
         }
         {
-            const Tile *t = tile_for(texpage, clut, u0, v0, u1, v1, &cu, &cv, &shrink);
-            for (k = 0; k < corners; k++) {
-                p[k][6] = (float)(u[k] - cu) / (float)(1 << shrink);
-                p[k][7] = (float)(v[k] - cv) / (float)(1 << shrink);
-                p[k][8] = 1.0f;
+            int depth = (int)((texpage >> 7) & 3) > 2 ? 2 : (int)((texpage >> 7) & 3), tw = tile_w[depth], th = tile_h[depth];
+            int cu = 0, cv = 0, shrink = 0;
+            if (TEX_CUTS == 0 || (u1 < (u0 & ~(tw / 2 - 1)) + tw && v1 < (v0 & ~(th / 2 - 1)) + th)) {
+                /* nearly always: the whole primitive's patch fits one tile */
+                const Tile *t = tile_for(texpage, clut, u0, v0, u1, v1, &cu, &cv, &shrink);
+                for (k = 0; k < corners; k++) {
+                    p[k][6] = (float)(u[k] - cu) / (float)(1 << shrink);
+                    p[k][7] = (float)(v[k] - cv) / (float)(1 << shrink);
+                    p[k][8] = 1.0f;
+                }
+                set_mode(t->depth == 2 ? 6 : 2);
+                use(t);
+                rdpq_triangle(&TRIFMT_SHADE_TEX, p[0], p[1], p[2]);
+                if (corners == 4) rdpq_triangle(&TRIFMT_SHADE_TEX, p[1], p[2], p[3]);
+                return;
             }
-            set_mode(t->depth == 2 ? 6 : 2);
-            use(t);
-            rdpq_triangle(&TRIFMT_SHADE_TEX, p[0], p[1], p[2]);
-            if (corners == 4) rdpq_triangle(&TRIFMT_SHADE_TEX, p[1], p[2], p[3]);
+            for (k = 0; k < corners; k++) { p[k][6] = (float)u[k]; p[k][7] = (float)v[k]; p[k][8] = 1.0f; }
+            tex_triangle(texpage, clut, p[0], p[1], p[2], 0);
+            if (corners == 4) tex_triangle(texpage, clut, p[1], p[2], p[3], 0);
         }
     } else if (op >= 0x60 && op < 0x80) { /* rectangle: upright, one texel per pixel */
         static const int sizes[4] = { 0, 1, 8, 16 };

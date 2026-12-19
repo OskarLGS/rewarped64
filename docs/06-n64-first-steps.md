@@ -139,8 +139,8 @@ The original keeps its textures in video memory: 256x256 "pages" in three depths
 `n64/draw.c` bridges the two with a cache of small tiles (2 KB each: 64x64 at 4 bits, 64x32 at 8, 32x32 at 15):
 
 - For a primitive, take the rectangle its texture coordinates cover. Snap its corner to half a tile, so that neighbouring primitives land on the same tile.
-- If the rectangle does not fit a tile, shrink: take every 2nd texel, or every 4th. Big patches are rare and far away.
-- Convert that piece of video memory (texels and palette) into the console's layout, once, and keep it. A slot of the cache is picked by a hash of what it holds.
+- If the rectangle does not fit a tile, shrink: take every 2nd texel, or every 4th. (The exact alternative is written and switched off, `TEX_CUTS`: cut the triangle in two until each piece fits. Two cuts cost a third of the speed of a close-up.)
+- Convert that piece of video memory (texels and palette) into the console's layout, once, and keep it. A tile may sit in any of four slots in a row, starting at a hash of what it holds; when all four are taken, the one unused for longest goes. (The first version had one slot per hash: two tiles of the same picture could keep throwing each other out, 70 conversions a picture.)
 - When the game writes to video memory (`gpu_written`), tiles made from that area, or using a palette there, are forgotten.
 - The hardware is told to load a tile only when it differs from the one it holds.
 
@@ -192,4 +192,10 @@ A change like this cannot be tested on the PC, where the layout does not apply..
 | Needed for full speed | 1,000 | 1,000 | 1,000 |
 
 The opening now shows 28 to 29 pictures a second; the game itself makes 30. The demo scenes are at 10 to 15.
+
+## Where the code sits matters
+
+One more thing the measurements showed, by accident: a build with one extra debugging option, which never ran during the measured frames, was 15% slower. The cause is the console's instruction cache: 16 KB, and each address has exactly one place in it. Two pieces of code that are busy at the same time and happen to land on the same places keep evicting each other. Moving the drawing code by 2 KB, with nothing else changed, made drawing 30% slower; moving it by 8 KB gave the original speed back.
+
+Two lessons. Compare speeds only between builds that differ in what is being measured, and distrust differences under a tenth. And the translated code, seven times the size of the original, is spread over far more cache than the game's authors ever had to think about: placing the busiest functions next to each other is a lever not pulled yet.
 
