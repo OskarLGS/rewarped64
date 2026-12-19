@@ -46,6 +46,21 @@ The first version refused 77 functions. Most turned out to be data mistaken for 
 
 After that, 1,207 of 1,266 "functions" are translated: 76,275 instructions. The 59 left over, 348 instructions, are almost all jump tables and other data that the function finder took for code; they are never executed.
 
+## The load delay
+
+The CPU has a second quirk besides the delay slot. A value read from memory arrives in its register one instruction late: the instruction right after a load still sees the old contents. Compilers know and never rely on it, but hand-written code may, by accident or on purpose.
+
+The interpreter imitates it directly: a load puts its value in a waiting place, and the value moves into the register while the *next* instruction runs, after that instruction has read its inputs.
+
+Translated code should not pay for this on every load, and almost never has to. For each load the translator looks at what can run next:
+
+- If the next instruction does not read the loaded register, writing the register at once gives the same result. This is nearly every load, and it is translated as a plain assignment.
+- If the next instruction does read it, or cannot be known (the load sits in the delay slot of a jump through a register, such as a function return), the translated code puts the value in the same waiting place the interpreter uses.
+
+A value left waiting is dealt with at the next block start, the one place translated code already stops to think. Each block knows which registers its first instruction reads. If the waiting register is not among them, the value simply lands. If it is, the block hands that one block over to the interpreter, which does it exactly.
+
+In the American executable 42 loads are translated the careful way, all of them in delay slots; not a single load is followed, in a straight line, by an instruction that reads its register.
+
 ## Keeping the same time
 
 The interpreter is not thrown away: it is the **reference** the translated code is checked against. For that, both must behave identically, including *when* things happen, because in this machine time is the instruction count (chapter 3).
@@ -80,5 +95,4 @@ On the development PC, unthrottled, the game ran about 175 video frames per seco
 
 - Code inside level files (chapter 1 found native code in 54 object files) still runs in the interpreter, and will stay there: the trace counts what the interpreter has to run itself, and over a recorded session it is 0.08% of all instructions.
 - Memory accesses are function calls with a range check. A fast path for plain memory is the obvious next gain.
-- The load delay is ignored by both engines alike; chapter 3 shows that no executed instruction depends on it.
 - The European executable is translated the same way (`make REGION=eur`): same code, shifted addresses, 1,209 functions. Its scripted run also matches the interpreter exactly, which says the translator is not secretly fitted to one executable. A program checks at start that it is given the executable it was translated from.

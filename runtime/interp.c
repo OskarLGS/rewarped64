@@ -4,8 +4,7 @@
  * that cannot be resolved ahead of time, and code loaded from level files.
  * It is also the reference the recompiled code is checked against.
  *
- * ponytail: no load delay slots and no overflow traps; compiled code does not
- * depend on them. Add them if hand-written routines turn out to.
+ * ponytail: no overflow traps; compiled code does not depend on them.
  * ponytail: memory access assumes a little-endian host. The N64 is big-endian:
  * swap here (or store RAM byte-swapped) when that port starts. */
 #include <stdio.h>
@@ -72,6 +71,18 @@ void interp_delay_report(void)
  * loaded from level files). */
 uint64_t interp_slow[3];
 
+/* Load delay. A value read from memory (or from a coprocessor) reaches its register one
+ * instruction late: the instruction right after the load still sees the old value. The load
+ * therefore goes to this waiting place first. If the next instruction writes the same
+ * register itself, its result wins. */
+uint32_t interp_load_reg, interp_load_val; /* register 0 = nothing waiting */
+int interp_force;                          /* translated code asks for one block to be interpreted */
+
+void interp_flush_load(void) /* for the kernel replacement, which reads registers directly */
+{
+    if (interp_load_reg) { cpu.r[interp_load_reg] = interp_load_val; interp_load_reg = 0; }
+}
+
 int interp_stop, interp_depth, interp_compiled = 1, interp_until_tick;
 uint64_t interp_count;
 
@@ -83,6 +94,8 @@ uint64_t interp_count;
  * whole block; elsewhere, once per instruction. Interrupts are taken, and runs are paused,
  * only at those places. With interp_compiled set, a block start is also where the
  * interpreter hands over to the compiled version of the function. */
+#define LOAD(value) do { interp_load_val = (value); interp_load_reg = rt; } while (0)
+
 uint64_t interp_run(uint32_t pc, uint64_t budget)
 {
     uint32_t *r = cpu.r, npc = pc + 4;
@@ -112,11 +125,12 @@ uint64_t interp_run(uint32_t pc, uint64_t budget)
             unsigned n = code ? code : 1;
             if ((interp_stop && interp_depth == 1) || interp_count - start >= budget)
                 break;
-            if (code && interp_compiled) {
+            if (code && interp_compiled && !interp_force) {
                 pc = recomp_fns[recomp_index[(pc - recomp_base) >> 2]](pc);
                 npc = pc + 4;
                 continue;
             }
+            interp_force = 0;
             interp_count += n;
             if (!code) interp_slow[pc < recomp_base ? 0 : (pc - recomp_base) >> 2 < recomp_words ? 1 : 2]++;
             if ((interp_until_tick -= (int)n) <= 0) { interp_until_tick += 256; hw_tick(256); }
@@ -148,6 +162,11 @@ uint64_t interp_run(uint32_t pc, uint64_t budget)
         imm = w & 0xFFFF;
         simm = (uint32_t)(int16_t)imm;
         ea = s + simm;
+        if (interp_load_reg) { /* the previous instruction's load arrives now: after our reads, before our write */
+            if (((w >> 26) == 0x22 || (w >> 26) == 0x26) && rt == interp_load_reg) t = interp_load_val; /* these two merge with it */
+            r[interp_load_reg] = interp_load_val;
+            interp_load_reg = 0;
+        }
 
         switch (w >> 26) {
         case 0x00:
@@ -207,26 +226,26 @@ uint64_t interp_run(uint32_t pc, uint64_t budget)
         case 0x0E: r[rt] = s ^ imm; break;
         case 0x0F: r[rt] = imm << 16; break;
         case 0x10:
-            if (rs == 0) r[rt] = cpu.cop0[rd];
+            if (rs == 0) LOAD(cpu.cop0[rd]);
             else if (rs == 4) cpu.cop0[rd] = t;
             else if (rs == 0x10) cpu.cop0[12] = (cpu.cop0[12] & ~0xFu) | ((cpu.cop0[12] >> 2) & 0xF); /* rfe */
             else fatal("unknown COP0 instruction %08X at %08X", w, cur);
             break;
         case 0x12:
             if (w & (1 << 25)) gte_command(w);
-            else if (rs == 0) r[rt] = gte_read(rd);
-            else if (rs == 2) r[rt] = gte_read(rd + 32);
+            else if (rs == 0) LOAD(gte_read(rd));
+            else if (rs == 2) LOAD(gte_read(rd + 32));
             else if (rs == 4) gte_write(rd, t);
             else if (rs == 6) gte_write(rd + 32, t);
             else fatal("unknown GTE instruction %08X at %08X", w, cur);
             break;
-        case 0x20: r[rt] = (uint32_t)(int8_t)mem_r8(ea); break;
-        case 0x21: r[rt] = (uint32_t)(int16_t)mem_r16(ea); break;
-        case 0x22: sh = (ea & 3) * 8; m = mem_r32(ea & ~3u); r[rt] = (t & (0x00FFFFFFu >> sh)) | (m << (24 - sh)); break;
-        case 0x23: r[rt] = mem_r32(ea); break;
-        case 0x24: r[rt] = mem_r8(ea); break;
-        case 0x25: r[rt] = mem_r16(ea); break;
-        case 0x26: sh = (ea & 3) * 8; m = mem_r32(ea & ~3u); r[rt] = sh ? (t & (0xFFFFFF00u << (24 - sh))) | (m >> sh) : m; break;
+        case 0x20: LOAD((uint32_t)(int8_t)mem_r8(ea)); break;
+        case 0x21: LOAD((uint32_t)(int16_t)mem_r16(ea)); break;
+        case 0x22: sh = (ea & 3) * 8; m = mem_r32(ea & ~3u); LOAD((t & (0x00FFFFFFu >> sh)) | (m << (24 - sh))); break;
+        case 0x23: LOAD(mem_r32(ea)); break;
+        case 0x24: LOAD(mem_r8(ea)); break;
+        case 0x25: LOAD(mem_r16(ea)); break;
+        case 0x26: sh = (ea & 3) * 8; m = mem_r32(ea & ~3u); LOAD(sh ? (t & (0xFFFFFF00u << (24 - sh))) | (m >> sh) : m); break;
         case 0x28: mem_w8(ea, t); break;
         case 0x29: mem_w16(ea, t); break;
         case 0x2A: sh = (ea & 3) * 8; m = mem_r32(ea & ~3u); mem_w32(ea & ~3u, sh == 24 ? t : (m & (0xFFFFFF00u << sh)) | (t >> (24 - sh))); break;

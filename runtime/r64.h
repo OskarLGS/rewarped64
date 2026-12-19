@@ -111,6 +111,9 @@ extern int interp_stop;                     /* set at every vertical blank: the 
 extern int interp_depth;                    /* 1 in the main run, more inside calls made by the kernel */
 extern int interp_compiled;                 /* 0 = interpret everything (the reference) */
 extern int interp_until_tick;
+extern uint32_t interp_load_reg, interp_load_val; /* a load on its way to a register (the CPU's load delay) */
+extern int interp_force;
+void interp_flush_load(void);
 extern uint64_t interp_slow[3];             /* interpreted instructions: kernel area, executable, level files */
 extern int interp_check_delay;              /* interpreter only: note instructions that depend on the load delay */
 void interp_delay_report(void);

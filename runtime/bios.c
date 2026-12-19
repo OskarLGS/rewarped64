@@ -144,6 +144,7 @@ static uint32_t exception_leave(void)
 
 uint32_t exception_enter(uint32_t pc)
 {
+    interp_flush_load();
     int prio, guard;
 
     if (!exit_hook && !chain[0] && !chain[1] && !chain[2] && !chain[3]) { unhandled++; return pc; } /* nobody to handle it yet */
@@ -205,6 +206,7 @@ static void guest_printf(void)
 
 void sys_call(void)
 {
+    interp_flush_load();
     /* 1 = EnterCriticalSection, 2 = ExitCriticalSection: interrupt enable bits of SR. */
     if (cpu.r[A0] == 1) { cpu.r[V0] = (cpu.cop0[12] & 0x401) == 0x401; cpu.cop0[12] &= ~0x401u; }
     else if (cpu.r[A0] == 2) cpu.cop0[12] |= 0x401;
@@ -213,11 +215,13 @@ void sys_call(void)
 
 uint32_t bios_call(uint32_t table)
 {
+    uint32_t dummy = (interp_flush_load(), 0); /* the kernel reads the registers as they will be */
     uint32_t fn = cpu.r[T1], a0 = cpu.r[A0], a1 = cpu.r[A1], a2 = cpu.r[A2];
     uint32_t key = (table << 8) | fn, *v0 = &cpu.r[V0];
     uint8_t *p0 = mem_ptr(a0), *p1 = mem_ptr(a1);
     int ev = (int)(a0 & 31); /* for the calls that take an event handle */
 
+    (void)dummy;
     calls[(table - 0xA0) >> 4][fn & 255]++;
     *v0 = 0;
     switch (key) {
