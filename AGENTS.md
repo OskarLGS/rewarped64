@@ -1,51 +1,54 @@
 # Rewarped 64
 
-Recompilación estática de un juego de PSX, a partir de la copia propia del disco, para ejecutarlo en PC y en N64 (emulador ares y consola real con Expansion Pak y flashcart). Proyecto personal: se trabaja sobre imágenes de disco propias y nada que salga de ellas entra en el repo.
+Static recompilation of a PSX game, from the user's own copy of the disc, to run it on PC and on N64 (ares emulator and real console with Expansion Pak and flashcart). Personal project: all work is done on the user's own disc images and nothing that comes out of them enters the repo.
 
-**El repo es público** (GitHub `OskarLGS/rewarped64`, excepción a la norma de Forgejo): antes de cada commit, comprobar que no entra ningún fichero del juego, desensamblado, código recompilado ni dato personal. La carpeta local se sigue llamando `crash64warped`.
+**The repo is public** (GitHub `OskarLGS/rewarped64`, an exception to the Forgejo rule). Before every commit, check that no disc image (`.bin`, `.cue`, `.iso`, `.ecm`…), game file, disassembly, recompiled code or personal data is staged.
 
-Normas comunes y conocimiento: `~/cerebro/AGENTS.md` (no repetir aquí lo que ya está allí).
+**Everything in this repo is in English**: README, docs, comments and commit messages. Replies to the author in chat stay in Spanish. The local folder is still called `crash64warped`.
+
+Common rules and knowledge: `~/cerebro/AGENTS.md` (do not repeat here what is already there).
 
 ## Estado
+<!-- Field names stay in Spanish: ~/cerebro/herramientas/estado.py parses them. -->
 - **Familia:** personal
-- **Publicado:** no se publica
-- **En curso:** desensamblado del ejecutable USA, desde 19-12-2026
-- **Siguiente:** resolver los 45 saltos indirectos del ensamblador a mano y montar el recompilador a C con una capa de hardware para PC
+- **Publicado:** not released
+- **En curso:** disassembly of the USA executable, since 19-12-2026
+- **Siguiente:** resolve the 45 indirect jumps in the hand-written assembly, then build the C recompiler with a hardware layer for PC
 
-## Cómo se ejecuta
+## How to run
 ```sh
-# Las imágenes de disco van en la raíz del repo (ignoradas por git)
-python -I tools/unecm.py "<imagen>.bin.ecm" "<imagen>.bin"   # solo si viene en .ecm
-python -I tools/isols.py "<imagen>.bin" extracted/usa         # lista y extrae los ficheros
-python -I tools/nsfstat.py extracted/usa                      # tamaño por tipo de página
-python -I tools/entrystat.py extracted/usa                    # tamaño por tipo de entrada y código nativo
-python -I tools/analyze.py extracted/usa/SCUS_942.44 build/usa/functions.txt   # funciones y uso del hardware
+# Disc images go in the repo root (ignored by git)
+python -I tools/unecm.py "<image>.bin.ecm" "<image>.bin"    # only if it comes as .ecm
+python -I tools/isols.py "<image>.bin" extracted/usa         # list and extract the files
+python -I tools/nsfstat.py extracted/usa                     # size by page type
+python -I tools/entrystat.py extracted/usa                   # size by entry type, native code check
+python -I tools/analyze.py extracted/usa/SCUS_942.44 build/usa/functions.txt   # functions and hardware usage
 ```
 
-## Arquitectura
-- `tools/` — scripts de análisis y extracción de las imágenes de disco.
-- `extracted/` — ficheros sacados de los discos (ignorado por git).
-- `build/` — todo lo generado: listas de funciones, y más adelante el C recompilado (ignorado por git).
+## Layout
+- `tools/` — analysis and extraction scripts for the disc images.
+- `extracted/` — files taken from the discs (ignored by git).
+- `build/` — everything generated: function lists, later the recompiled C (ignored by git).
 
-## Lo medido en los discos (19-12-2026)
-- Ejecutable: 334 KB, carga en `0x80010000`, entrada en `0x800489F8` (USA `SCUS_942.44`, Europa `SCES_014.20`).
-- Niveles: ficheros `.NSF` hechos de páginas de 64 KB, con su índice `.NSD`. USA 42 ficheros y 149,6 MB; Europa 46 y 201,7 MB.
-- El resto del disco no es del juego: una demo de otro juego (55 MB) y relleno (42 MB).
-- USA sin páginas repetidas: 134 MB; con zlib por página: 79 MB. Las entradas sin repetir suman solo 68 MB (las páginas llevan mucho hueco), así que reempaquetando por entradas debería caber en un cartucho de 64 MB. Sin comprobar todavía.
-- Europa pesa más por las voces: 40,9 MB frente a 8,7 MB (cinco idiomas).
-- 54 de las 118 entradas de código de objetos (GOOL) de USA contienen lo que parece MIPS nativo (`jr ra` alineado). El recompilador tiene que tratar también ese código, no solo el ejecutable.
+## Measured on the discs (19-12-2026)
+- Executable: 334 KB, loads at `0x80010000`, entry at `0x800489F8` (USA `SCUS_942.44`, Europe `SCES_014.20`).
+- Levels: `.NSF` files made of 64 KB pages, each with an `.NSD` index. USA 42 files and 149.6 MB; Europe 46 and 201.7 MB.
+- The rest of the disc is not the game: a demo of another game (55 MB) and padding (42 MB).
+- USA without duplicate pages: 134 MB; with per-page zlib: 79 MB. Unique entries add up to only 68 MB (pages have a lot of slack), so repacking by entry should fit a 64 MB cartridge. Not verified yet.
+- Europe is bigger because of speech: 40.9 MB against 8.7 MB (five languages).
+- 54 of the 118 object code entries (GOOL) in USA contain what looks like native MIPS (an aligned `jr ra`). The recompiler has to handle that code too, not only the executable.
 
-## Lo medido en el ejecutable USA (19-12-2026)
-- 1.268 funciones encontradas y 76.631 instrucciones alcanzadas. De ellas, 724 funciones salen de suposiciones (prólogo sin referencia, dirección construida en código, o lo que empieza justo tras el final de otra función): se descartan las que tropiezan con una instrucción inválida, pero no están verificadas una a una.
-- Quedan 9,1 KB sin alcanzar antes de `0x8005DDC4`: la mitad son datos (textos y tablas de punteros al principio y entre las librerías) y hay al menos un bloque de 1,5 KB de código válido en `0x80042648` al que no se llega.
-- 30 tablas de saltos resueltas y 45 saltos indirectos sin resolver, casi todos entre `0x80038E28` y `0x80042ED4` (el ensamblador a mano). Hay que mirarlos uno a uno: probablemente usan otros registros como dirección de retorno, no son tablas.
-- Apenas toca el hardware directamente: 39 llamadas distintas a la BIOS, 3 accesos a temporizadores y 2 al chip de sonido; gráficos, CD y mando pasan por las librerías enlazadas en el ejecutable. Usa mucho la memoria rápida (scratchpad).
-- Coprocesador 3D: 9 órdenes distintas (MVMVA, RTPT, RTPS, DPCS, AVSZ4, NCLIP, AVSZ3, DPCT, GPL).
-- La versión europea tiene la misma estructura, con las direcciones desplazadas (comprobado solo con el primer pase del análisis).
+## Measured on the USA executable (19-12-2026)
+- 1,268 functions found and 76,631 instructions reached. 724 of those functions come from guesses (unreferenced prologue, address built in code, or whatever starts right after another function ends): guesses that run into an invalid instruction are dropped, but they are not verified one by one.
+- 9.1 KB remain unreached before `0x8005DDC4`: half is data (strings and pointer tables at the start and between the libraries) and there is at least one 1.5 KB block of valid code at `0x80042648` that is never reached.
+- 30 jump tables resolved and 45 indirect jumps unresolved, almost all between `0x80038E28` and `0x80042ED4` (the hand-written assembly). They need to be looked at one by one: they probably use other registers as the return address rather than being tables.
+- It barely touches the hardware directly: 39 distinct BIOS calls, 3 timer accesses and 2 to the sound chip; graphics, CD and pad go through the libraries linked into the executable. Heavy use of the scratchpad.
+- 3D coprocessor: 9 distinct commands (MVMVA, RTPT, RTPS, DPCS, AVSZ4, NCLIP, AVSZ3, DPCT, GPL).
+- The European version has the same structure with shifted addresses (checked only with the first pass of the analysis).
 
-## Decisiones
-En `docs/decisiones.md`, con su porqué.
+## Decisions
+In `docs/decisions.md`, with their reasons.
 
-## Trampas propias
-- `tools/unecm.py` deja a cero los bytes de corrección de errores: la imagen que genera sirve para leer datos, no es idéntica bit a bit al disco.
-- Ejecutar los scripts con `python -I` y desde fuera de `extracted/`.
+## Gotchas
+- `tools/unecm.py` leaves the error-correction bytes as zeros: the image it writes is good for reading data, it is not bit-identical to the disc.
+- Run the scripts with `python -I` and from outside `extracted/`.
