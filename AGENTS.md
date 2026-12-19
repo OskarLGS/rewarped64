@@ -105,6 +105,13 @@ python -I tools/dis.py extracted/usa/SCUS_942.44 800489F8 40                   #
 - Run the game: `build/pc/rewarped.exe extracted/usa/SCUS_942.44 "<image>.bin"`; a third argument N runs N video frames unthrottled, prints the speed and quits.
 - Run the trace: `build/pc/trace.exe extracted/usa/SCUS_942.44 "<image>.bin" 600` (millions of instructions).
 
+## N64 (started 19-12-2026)
+- Toolchain in `C:\n64` (outside the repo): `toolchain/` (libdragon's prebuilt `gcc-toolchain-mips64-win64.zip`, GCC 16.2, with libdragon trunk built and installed into it; this is `N64_INST`), `libdragon/` (source, two local patches to build its host tools with GCC 16: `-Werror` removed from `tools/Makefile`, one cast in `tools/common/polyfill.h` line 236), `ares/ares-v148/ares.exe`. Project64 3.0 is in `C:\Program Files (x86)`.
+- Build: `MSYSTEM=UCRT64 /c/msys64/usr/bin/bash.exe -lc "export N64_INST=/c/n64/toolchain; cd <repo> && make -C n64"` writes `n64/rewarped64.z64` (git-ignored; a ROM with the game inside must never be committed or published).
+- Check without looking: `timeout 15 /c/n64/ares/ares-v148/ares.exe <rom>` prints what the ROM writes with `debugf` (needs `debug_init_isviewer()`); it opens a window meanwhile.
+- State: a hello ROM that reports 8 MB runs in ares. Not tried in Project64 or on hardware. `docs/06-n64-first-steps.md` has the plan: core without picture or sound first, compared by state hash with the PC build.
+- `n64/` holds the console program and its Makefile.
+
 ## Decisions
 In `docs/decisions.md`, with their reasons.
 

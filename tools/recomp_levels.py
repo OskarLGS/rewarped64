@@ -93,6 +93,7 @@ class Unit:
         if self.code:
             self.lo, self.hi = min(self.code), max(self.code | self.slots) + 1
             self.words = words[self.lo:self.hi]
+            self.home = address + 4 * self.lo if address else 0  # where the kept words sit, if that is fixed
             self.code = {i - self.lo for i in self.code}
             self.slots = {i - self.lo for i in self.slots}
 
@@ -211,6 +212,8 @@ def main():
     out.append("const struct level_unit level_units[] = {" + ",".join(f"{{w_{n},{len(u.words)},g_{n}}}" for n, u in enumerate(units)) + "};")
     out.append("const struct level_key level_keys[] = {" + ",".join(f"{{0x{w:X},{n},{i}}}" for w, n, i in keys) + "};")
     out.append(f"const uint32_t level_nkeys = {len(keys)};")
+    # For tools/fuzz.py: where each piece must sit to be itself (0 = anywhere).
+    out.append("/* homes: " + ",".join(f"{u.home:X}" for u in units) + " */")
     with open(sys.argv[2], "w", newline="\n") as f:
         f.write("\n".join(out) + "\n")
     print(f"{len(units)} pieces of machine code from the level files translated: "

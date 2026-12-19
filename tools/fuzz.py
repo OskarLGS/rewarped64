@@ -1,6 +1,6 @@
 """Call every function of the executable in made-up situations, in both engines, and compare.
 
-Usage: python -I tools/fuzz.py <trace> <exe> <disc image> [seeds=4] [first=1] [cover=<file>] [blocks=<recomp.c>] [function ...]
+Usage: python -I tools/fuzz.py <trace> <exe> <disc image> [seeds=4] [first=1] [cover=<file>] [blocks=<recomp.c>] [levels=<recomp_levels.c>] [function ...]
 
 Playing only tests the code the player reaches. This reaches the rest: each function is called
 with registers and memory full of plausible nonsense (small numbers, pointers into memory), and
@@ -22,7 +22,7 @@ from analyze import Exe, discover
 
 
 def run(trace, exe, image, function, seed, interpret, cover):
-    env = dict(os.environ, R64_FUZZ=f"{function:X},{seed:X}")
+    env = dict(os.environ, R64_FUZZ=function if isinstance(function, str) else f"{function:X},{seed:X}")
     env.pop("R64_INTERPRET", None)
     if interpret:
         env["R64_INTERPRET"] = "1"
@@ -40,10 +40,41 @@ def run(trace, exe, image, function, seed, interpret, cover):
             with open(env["R64_COVER"], "rb") as f:
                 ran = int.from_bytes(f.read(), "little")
     # Everything that must agree: how far it got, where it stopped, the machine state, any error.
-    keep = [l.strip() for l in out.splitlines() if re.match(r"ran \d+ instructions|state after|FATAL", l.strip())]
+    # (searched for anywhere in a line: the function may have "printed" garbage in front of it)
+    keep = re.findall(r"ran \d+ instructions.*|state after.*|FATAL.*", out)
     if not re.search(r"overwritten by the program: 0\b", out):
         code = "overwrote"  # the nonsense made it write over its own instructions (or crash the runtime): see main
     return code, [re.sub(r"\((translated code|interpreter only)\)", "", l) for l in keep], ran
+
+
+def levels(trace, exe, image, options, seeds, first):
+    """The same for the code that comes from level files: every instruction that can be entered."""
+    with open(options["levels"]) as f:
+        text = f.read()
+    counts = [int(c) for c in re.findall(r"\{w_\d+,(\d+),g_\d+\}", text)]
+    homes = [int(h, 16) or 0x80100000 for h in re.search(r"/\* homes: ([\w,]+) \*/", text).group(1).split(",")]
+    keys = [(int(u), int(o)) for u, o in re.findall(r"\{0x\w+,(\d+),(\d+)\}", re.search(r"level_keys\[\] = \{(.*?)\};", text).group(1))]
+    ran, bad, errors, skipped = [0] * len(counts), 0, 0, 0
+    with concurrent.futures.ThreadPoolExecutor(max(1, (os.cpu_count() or 2) - 2)) as pool:
+        jobs = {(k, s, i): pool.submit(run, trace, exe, image, f"{homes[k[0]] + 4 * k[1]:X},{s:X},{k[0]:X},{homes[k[0]]:X}", s, i, True)
+                for k in keys for s in range(first, first + seeds) for i in (0, 1)}
+        for k in keys:
+            for s in range(first, first + seeds):
+                fast, ref = jobs.pop((k, s, 0)).result(), jobs.pop((k, s, 1)).result()
+                if "overwrote" in (fast[0], ref[0]):
+                    skipped += 1
+                    continue
+                at = (homes[k[0]] & 0x1FFFFF) >> 2
+                ran[k[0]] |= ref[2] >> (at * 8) & ((1 << counts[k[0]] * 8) - 1)
+                errors += ref[0] != 0
+                if fast[:2] != ref[:2] or not ref[1]:
+                    bad += 1
+                    print(f"piece {k[0]} instruction {k[1]} seed {s}: DIFFERENT\n    translated:  {fast[0]} {fast[1]}\n    interpreter: {ref[0]} {ref[1]}", flush=True)
+    hit = sum(v >> (8 * o) & 1 for u, o in keys for v in [ran[u]])
+    print(f"{len(keys)} entry points in {len(counts)} pieces of level-file code, {seeds} situations each: {bad} differences "
+          f"({errors} runs ended in an error, the same in both engines; {skipped} not comparable)")
+    print(f"coverage: {hit} of {len(keys)} entry points ran in a run that could be compared ({100 * hit / len(keys):.1f}%)")
+    sys.exit(1 if bad else 0)
 
 
 def main():
@@ -58,13 +89,15 @@ def main():
         base = int(re.search(r"recomp_base = 0x(\w+)u", text).group(1), 16)
         codes = re.search(r"recomp_map\[\] = \{([\d,]+)\}", text).group(1).split(",")
         functions = [base + 4 * i for i, c in enumerate(codes) if c not in ("0", "255")]
+    if "levels" in options:
+        return levels(trace, exe, image, options, seeds, first)
     ran = bad = errors = skipped = 0
     with concurrent.futures.ThreadPoolExecutor(max(1, (os.cpu_count() or 2) - 2)) as pool:
         jobs = {(f, s, i): pool.submit(run, trace, exe, image, f, s, i, "cover" in options)
                 for f in functions for s in range(first, first + seeds) for i in (0, 1)}
         for f in functions:
             for s in range(first, first + seeds):
-                fast, ref = jobs[f, s, 0].result(), jobs[f, s, 1].result()
+                fast, ref = jobs.pop((f, s, 0)).result(), jobs.pop((f, s, 1)).result()  # popped: a result carries half a megabyte
                 if "overwrote" in (fast[0], ref[0]):
                     # Translated code is fixed, so a function that writes over instructions cannot be compared.
                     # It also covers a kernel call given a wild pointer that takes the runtime down.

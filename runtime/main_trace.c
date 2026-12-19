@@ -11,6 +11,7 @@
 #include <string.h>
 #include "r64.h"
 
+static uint32_t fuzz_unit = ~0u, fuzz_home; /* the piece of level-file code under test, and where it was put */
 static uint8_t original[RAM_SIZE]; /* memory as the executable was loaded, to see at the end whether it changed its own code */
 
 /* Translated code is fixed: a program that rewrites its own instructions would go unnoticed by it.
@@ -20,7 +21,13 @@ static void overwritten(void)
     uint32_t i, changed = 0;
     for (i = 0; i < recomp_words; i++)
         changed += recomp_map[i] && memcmp(MEM_AT(recomp_base + 4 * i), original + ((recomp_base + 4 * i) & (RAM_SIZE - 1)), 4);
+    if (fuzz_unit != ~0u) /* a piece of level code is checked when entered, not while it runs */
+        changed += memcmp(MEM_AT(fuzz_home), level_units[fuzz_unit].words, level_units[fuzz_unit].count * 4) != 0;
     printf("translated instructions overwritten by the program: %u\n", changed);
+    if (interp_cover) { /* which instructions ran: also worth having from a run that ended in an error */
+        FILE *f = fopen(getenv("R64_COVER"), "wb");
+        if (f) { fwrite(interp_cover, 1, RAM_SIZE / 4, f); fclose(f); }
+    }
 }
 
 int main(int argc, char **argv)
@@ -54,9 +61,9 @@ int main(int argc, char **argv)
     if (getenv("R64_FUZZ")) { /* R64_FUZZ=function,seed (hex): call one function of the executable in a made-up situation.
         * Nothing sensible happens, and that is the point: whatever happens must happen the same in both engines.
         * It reaches code that no played session gets to. tools/fuzz.py runs it for every function. */
-        uint32_t seed = 1, size, a, x, i;
+        uint32_t seed = 1, size, a, x, i, unit = ~0u, home = 0;
         FILE *f = fopen(argv[1], "rb");
-        sscanf(getenv("R64_FUZZ"), "%x,%x", &interp_pc, &seed);
+        sscanf(getenv("R64_FUZZ"), "%x,%x,%x,%x", &interp_pc, &seed, &unit, &home);
         fseek(f, 0x1C, SEEK_SET);
         if (fread(&size, 4, 1, f) != 1) fatal("cannot read %s", argv[1]);
         fclose(f);
@@ -67,6 +74,8 @@ int main(int argc, char **argv)
         /* Odd seeds also fill the program's own variables (which start as zeros); the code and its tables stay. */
         for (a = seed & 1 ? 0x80010000u + size : 0x80080000u; a < 0x801F0000u; a += 4) mem_w32(a, VALUE);
         for (i = 1; i < 32; i++) cpu.r[i] = VALUE;
+        if (unit != ~0u) /* R64_FUZZ=address,seed,piece,where: first put that piece of level-file code in memory */
+            memcpy(MEM_AT(fuzz_home = home), level_units[fuzz_unit = unit].words, level_units[unit].count * 4);
         cpu.r[SP] = 0x801FF000u;
         cpu.r[RA] = RETURN_TO_HOST;
         budget = 1; /* one video frame at most */
@@ -102,6 +111,7 @@ int main(int argc, char **argv)
         spu_out_n = 0;
         if (hw_frames % 600 == 0) printf("frame %lu: the game has swapped buffers %lu times\n", hw_frames, gpu_flips);
     }
+    interp_flush_load(); /* a value still on its way into a register belongs to the state */
     printf("\nran %llu instructions; stopped at %08X (ra %08X, sp %08X)\n",
            (unsigned long long)n, interp_pc, cpu.r[RA], cpu.r[SP]);
     kernel_report();
@@ -119,16 +129,11 @@ int main(int argc, char **argv)
         FILE *f = fopen(getenv("R64_PROFILE"), "wb");
         if (f) { fwrite(interp_profile, sizeof *interp_profile, 2 * 0x80000, f); fclose(f); }
     }
-    if (interp_cover) {
-        FILE *f = fopen(getenv("R64_COVER"), "wb");
-        if (f) { fwrite(interp_cover, 1, RAM_SIZE / 4, f); fclose(f); }
-    }
     if (getenv("R64_RAM")) { /* the whole memory, to look for a variable by comparing moments */
         FILE *f = fopen(getenv("R64_RAM"), "wb");
         if (f) { fwrite(ram, 1, RAM_SIZE, f); fwrite(scratch, 1, sizeof scratch, f); fwrite(&cpu, 1, sizeof cpu, f); fclose(f); } /* then scratchpad and processor */
     }
-    gpu_dump("build/pc/vram.bin");
-    interp_flush_load(); /* a value still on its way into a register belongs to the state */
+    if (!getenv("R64_FUZZ")) gpu_dump("build/pc/vram.bin");
     {   /* One number for the whole machine state: two runs that agree here agree everywhere that matters. */
         uint64_t h = 1469598103934665603ull;
         const uint8_t *parts[] = { ram, scratch, (const uint8_t *)&cpu, (const uint8_t *)gpu_vram() };
