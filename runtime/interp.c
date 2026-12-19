@@ -180,7 +180,7 @@ uint64_t interp_run(uint32_t pc, uint64_t budget)
             interp_force = 0;
             interp_count += n;
             if (!code) interp_slow[pc < recomp_base ? 0 : (pc - recomp_base) >> 2 < recomp_words ? 1 : 2]++;
-            if (!code && interp_profile) { uint32_t i = (pc & 0x1FFFFF) >> 2; interp_profile[i]++; interp_profile[0x80000 + i] = mem_r32(pc); }
+            if (interp_profile && (!code || !interp_compiled)) { uint32_t i = (pc & 0x1FFFFF) >> 2; interp_profile[i] += n; /* interpreting everything: a whole block, counted at its start */ interp_profile[0x80000 + i] = mem_r32(pc); }
             if ((interp_until_tick -= (int)n) <= 0) { interp_until_tick += 256; hw_tick(256); }
             if (hw_irq && (cpu.cop0[12] & 0x401) == 0x401) {
                 pc = exception_enter(pc);
