@@ -110,4 +110,19 @@ Nothing can happen between two ticks of this project's clock (every 256 instruct
 
 On the PC it makes no difference to the translated code (the loop was cheap there) and makes interpreting everything a third faster. During the console's first 53 frames it removes 900,000 turns.
 
-What is left of the 5.7 seconds has not been taken apart yet. The sound chip is about 2 of them: it mixes all 24 voices for every sample, silent or not.
+## Sound nobody hears
+
+The sound chip mixed 24 voices, an echo and a hiss for each of 44,100 samples a second, on a console that plays none of it yet. The program can notice only two things about the chip: the level of each voice's envelope and whether a voice has reached its end. With `spu_mute` set (`R64_MUTE=1` in the trace) those still happen and nothing is mixed. A recorded session ends in the same state with it, and the console's 53 frames take 4.2 seconds instead of 5.7: 12 frames a second.
+
+## Only the game on the cartridge
+
+The discs carry a demo of another game and a padding file, about 98 MB that the game never reads. `tools/trimdisc.py` writes a copy of the image cut where the game's own files end:
+
+| Disc | Whole image | Only the game |
+|---|---|---|
+| SCUS-94244 | 285 MB | 172.5 MB |
+| SCES-01420 | 345 MB | 232.4 MB |
+| SCPS-10073 | 467 MB | 230.6 MB |
+
+Sector numbers stay as they were, so nothing else changes: a recorded session ends in the same state on the cut image. The Japanese disc has other files among the game's own, which stay. Left for later: taking away the hidden way into the demo from the title screen, and repacking by file to get under 64 MB.
+

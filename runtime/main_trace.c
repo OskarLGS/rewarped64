@@ -59,6 +59,7 @@ int main(int argc, char **argv)
     if (argc > 4 && !(rec = fopen(argv[4], "rb"))) fatal("cannot open %s", argv[4]);
     interp_pc = pc;
     gpu_nodraw = getenv("R64_NODRAW") != NULL;
+    spu_mute = getenv("R64_MUTE") != NULL;
     interp_skip_wait = !getenv("R64_NOSKIP"); /* R64_NOSKIP: run the wait-for-frame loop turn by turn */
     if (getenv("R64_FUZZ")) { /* R64_FUZZ=function,seed (hex): call one function of the executable in a made-up situation.
         * Nothing sensible happens, and that is the point: whatever happens must happen the same in both engines.

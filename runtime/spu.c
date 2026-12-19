@@ -196,21 +196,29 @@ void spu_reverb(int in_l, int in_r, int *out_l, int *out_r)
     rv_pos = (rv_pos + 2) % size;
 }
 
+/* Nobody listening (a test, or a platform with no sound yet): everything the program can
+ * notice still happens (envelopes, voices running to their end), but nothing is mixed. */
+int spu_mute;
+
 void spu_tick(int samples) /* 44100 samples make a second */
 {
     for (; samples > 0; samples--) {
         static int echo_l, echo_r, half;
         uint32_t echo_on = reg[0x198 / 2] | (uint32_t)reg[0x19A / 2] << 16; /* which voices are heard in the room */
         uint32_t bent = reg[0x190 / 2] | (uint32_t)reg[0x192 / 2] << 16, hiss_on = reg[0x194 / 2] | (uint32_t)reg[0x196 / 2] << 16;
-        int left = 0, right = 0, room_l = 0, room_r = 0, i, hiss = noise();
+        int mute = spu_mute && !bent; /* a bent voice needs its neighbour's output */
+        int left = 0, right = 0, room_l = 0, room_r = 0, i, hiss = mute ? 0 : noise();
         for (i = 0; i < 24; i++) {
             uint32_t pitch = reg[i * 8 + 2]; /* 0x1000 = recorded speed */
-            int k, a, b, s, vl, vr;
+            int k, a, b, s, vl = 0, vr = 0;
             if (i && (bent & (1u << i))) pitch = (uint32_t)(((int)(int16_t)pitch * (voice[i - 1].out + 0x8000)) >> 15) & 0xFFFF;
             if (pitch > 0x4000) pitch = 0x4000;
-            vl = swept(reg[i * 8], &voice[i].vol[0], &voice[i].vol_wait[0]);
-            vr = swept(reg[i * 8 + 1], &voice[i].vol[1], &voice[i].vol_wait[1]);
+            if (!mute) {
+                vl = swept(reg[i * 8], &voice[i].vol[0], &voice[i].vol_wait[0]);
+                vr = swept(reg[i * 8 + 1], &voice[i].vol[1], &voice[i].vol_wait[1]);
+            }
             if (voice[i].phase == OFF) { voice[i].out = 0; continue; }
+            if (mute) goto advance;
             k = (int)(voice[i].pos >> 12);
             a = k ? voice[i].pcm[k - 1] : voice[i].last;
             b = voice[i].pcm[k];
@@ -220,6 +228,7 @@ void spu_tick(int samples) /* 44100 samples make a second */
             left += (s * vl) >> 15;
             right += (s * vr) >> 15;
             if (echo_on & (1u << i)) { room_l += (s * vl) >> 15; room_r += (s * vr) >> 15; }
+        advance:
             if (--voice[i].wait <= 0) envelope(i);
 
             voice[i].pos += pitch;
@@ -236,6 +245,7 @@ void spu_tick(int samples) /* 44100 samples make a second */
                 load_block(i);
             }
         }
+        if (mute) continue;
         if ((half ^= 1)) spu_reverb(clamp16(room_l), clamp16(room_r), &echo_l, &echo_r); /* ponytail: each echo sample is held for two */
         left = clamp16(((left + echo_l) * swept(reg[0x180 / 2], &main_vol[0], &main_wait[0])) >> 15);
         right = clamp16(((right + echo_r) * swept(reg[0x182 / 2], &main_vol[1], &main_wait[1])) >> 15);

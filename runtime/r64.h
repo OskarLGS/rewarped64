@@ -123,6 +123,7 @@ void spu_write(uint32_t off, uint32_t v);
 void spu_dma(uint32_t addr, uint32_t bytes, int to_chip);
 void spu_tick(int samples);
 void spu_report(void);
+extern int spu_mute;       /* nothing is mixed; what the program can notice of the chip still happens */
 void spu_init(void);
 extern int16_t spu_out[];   /* sound produced since the platform last took it: left, right, left... */
 extern int spu_out_n;       /* how many values; the platform sets it back to 0 */

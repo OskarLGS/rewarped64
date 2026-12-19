@@ -1,5 +1,5 @@
 # N64 build. Needs libdragon and its toolchain; N64_INST says where (see docs/06).
-# From the MSYS2 UCRT64 shell:  make -C n64 IMAGE="<disc image>.bin"
+# From the MSYS2 UCRT64 shell:  make -C n64 IMAGE="<disc image>.bin"   (cut with tools/trimdisc.py: see docs/06)
 # The ROM contains the game: it is for your own use and must never be published.
 REGION ?= usa
 # How much of the disc goes in. Over about 60 MB of ROM the emulator's debug channel (IS-Viewer) stops working.

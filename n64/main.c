@@ -23,6 +23,7 @@ int main(void)
     if (dfs_init(DFS_DEFAULT_LOCATION) != DFS_ESUCCESS) { debugf("no files in the ROM\n"); for (;;) {} }
 
     gpu_nodraw = NODRAW;
+    spu_mute = 1; /* no sound output yet */
     cd_open("rom:/disc.bin");
     card_open(0);
     kernel_init();
