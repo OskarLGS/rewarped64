@@ -339,6 +339,10 @@ def main():
     for f in funcs:  # debugging aid: RECOMP_SKIP=addr,addr leaves those functions to the interpreter
         if f"{f.start:08X}" in os.environ.get("RECOMP_SKIP", "").upper().split(","):
             f.ok = False
+        # A word this translator has no C for means the "function" is data that happens to decode.
+        # Leave it whole to the interpreter, so that there is one opinion on what such a word does.
+        if any("unknown instruction" in plain(exe.word(a), a) for a in f.addrs if not is_control(exe.word(a))):
+            f.ok = False
     by_start = {f.start: f for f in funcs}
     while True:  # a borrowed delay slot must itself be in translated code, or time would be counted differently
         bad = [f for f in funcs if f.ok and any(not by_start[o].ok for o in f.foreign)]

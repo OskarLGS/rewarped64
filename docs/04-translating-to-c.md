@@ -44,7 +44,7 @@ The first version refused 77 functions. Most turned out to be data mistaken for 
 - **Jumping into a delay slot.** A branch elsewhere targets the slot of another branch, using that one instruction both as "the thing after the branch" and as an ordinary instruction. The translator emits such an instruction twice: once with its branch, once as a tiny block of its own.
 - **A slot that belongs to the next function.** The last jump of a routine uses the first instruction of the following routine as its delay slot. The translator copies that instruction into the place where it is needed.
 
-After that, 1,235 of 1,296 "functions" are translated: 76,831 instructions. The 61 left over, 376 instructions, are almost all jump tables and other data that the function finder took for code; they are never executed.
+After that, 1,228 of 1,296 "functions" are translated: 76,817 instructions. The 68 left over, 390 instructions, are almost all jump tables and other data that the function finder took for code; they are never executed.
 
 ## The load delay
 
@@ -128,4 +128,4 @@ So the recompiled code is already the small part. An obvious improvement was tri
 
 ## What is still missing
 
-- The European executable is translated the same way (`make REGION=eur`): same code, shifted addresses, 1,237 functions. Its scripted run also matches the interpreter exactly, which says the translator is not secretly fitted to one executable. A program checks at start that it is given the executable it was translated from.
+- The European executable is translated the same way (`make REGION=eur`): same code, shifted addresses, 1,230 functions. Its scripted run also matches the interpreter exactly, which says the translator is not secretly fitted to one executable. A program checks at start that it is given the executable it was translated from.

@@ -11,6 +11,18 @@
 #include <string.h>
 #include "r64.h"
 
+static uint8_t original[RAM_SIZE]; /* memory as the executable was loaded, to see at the end whether it changed its own code */
+
+/* Translated code is fixed: a program that rewrites its own instructions would go unnoticed by it.
+ * Reported on the way out, also when the run ends in an error. */
+static void overwritten(void)
+{
+    uint32_t i, changed = 0;
+    for (i = 0; i < recomp_words; i++)
+        changed += recomp_map[i] && memcmp(MEM_AT(recomp_base + 4 * i), original + ((recomp_base + 4 * i) & (RAM_SIZE - 1)), 4);
+    printf("translated instructions overwritten by the program: %u\n", changed);
+}
+
 int main(int argc, char **argv)
 {
     uint64_t budget, n = 0;
@@ -26,6 +38,8 @@ int main(int argc, char **argv)
     kernel_init();
     spu_init();
     pc = load_exe(argv[1]);
+    memcpy(original, ram, RAM_SIZE);
+    atexit(overwritten);
     budget = (argc > 3 ? strtoull(argv[3], 0, 10) : 50) * 1000000;
 
     interp_compiled = !getenv("R64_INTERPRET");
@@ -37,6 +51,26 @@ int main(int argc, char **argv)
     if (getenv("R64_PROFILE")) interp_profile = calloc(2 * 0x80000, sizeof *interp_profile); /* what the interpreter ran: counts, then words */
     if (argc > 4 && !(rec = fopen(argv[4], "rb"))) fatal("cannot open %s", argv[4]);
     interp_pc = pc;
+    if (getenv("R64_FUZZ")) { /* R64_FUZZ=function,seed (hex): call one function of the executable in a made-up situation.
+        * Nothing sensible happens, and that is the point: whatever happens must happen the same in both engines.
+        * It reaches code that no played session gets to. tools/fuzz.py runs it for every function. */
+        uint32_t seed = 1, size, a, x, i;
+        FILE *f = fopen(argv[1], "rb");
+        sscanf(getenv("R64_FUZZ"), "%x,%x", &interp_pc, &seed);
+        fseek(f, 0x1C, SEEK_SET);
+        if (fread(&size, 4, 1, f) != 1) fatal("cannot read %s", argv[1]);
+        fclose(f);
+        x = seed * 2654435761u + 1;
+#define NEXT (x ^= x << 13, x ^= x >> 17, x ^= x << 5)
+        /* Values a program would plausibly hold: small numbers, pointers to memory, now and then anything. */
+#define VALUE (NEXT % 8 < 4 ? NEXT % 256 : x % 8 < 7 ? 0x80080000u + (NEXT % 0x160000 & ~3u) : NEXT)
+        /* Odd seeds also fill the program's own variables (which start as zeros); the code and its tables stay. */
+        for (a = seed & 1 ? 0x80010000u + size : 0x80080000u; a < 0x801F0000u; a += 4) mem_w32(a, VALUE);
+        for (i = 1; i < 32; i++) cpu.r[i] = VALUE;
+        cpu.r[SP] = 0x801FF000u;
+        cpu.r[RA] = RETURN_TO_HOST;
+        budget = 1; /* one video frame at most */
+    }
     while (n < budget && interp_pc != RETURN_TO_HOST) { /* same stepping as the window, frame by frame */
         unsigned long frame = hw_frames;
         uint8_t b[2];
@@ -91,9 +125,10 @@ int main(int argc, char **argv)
     }
     if (getenv("R64_RAM")) { /* the whole memory, to look for a variable by comparing moments */
         FILE *f = fopen(getenv("R64_RAM"), "wb");
-        if (f) { fwrite(ram, 1, RAM_SIZE, f); fclose(f); }
+        if (f) { fwrite(ram, 1, RAM_SIZE, f); fwrite(scratch, 1, sizeof scratch, f); fwrite(&cpu, 1, sizeof cpu, f); fclose(f); } /* then scratchpad and processor */
     }
     gpu_dump("build/pc/vram.bin");
+    interp_flush_load(); /* a value still on its way into a register belongs to the state */
     {   /* One number for the whole machine state: two runs that agree here agree everywhere that matters. */
         uint64_t h = 1469598103934665603ull;
         const uint8_t *parts[] = { ram, scratch, (const uint8_t *)&cpu, (const uint8_t *)gpu_vram() };
@@ -102,7 +137,7 @@ int main(int argc, char **argv)
             for (i = 0; i < sizes[k]; i++) h = (h ^ parts[k][i]) * 1099511628211ull;
         printf("state after %lu frames (%s): %016llX\n", hw_frames, interp_compiled ? "translated code" : "interpreter only", (unsigned long long)h);
     }
-    if (interp_pc != RETURN_TO_HOST) {
+    if (interp_pc != RETURN_TO_HOST && !getenv("R64_FUZZ")) {
         /* Where is it spinning, and what is it asking for? Sample a further stretch. */
         static uint32_t hits[RAM_SIZE / 64]; /* instructions per 64-byte stretch of code */
         uint32_t lo = 0xFFFFFFFF, hi = 0;

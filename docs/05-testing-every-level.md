@@ -118,7 +118,34 @@ On the American disc, one sweep (42 files, 12,000 frames each): **74.7% of the e
 
 The libraries are the expected case: a program uses a fraction of what its libraries offer, and the rest is linked in anyway. The game's own unvisited code is what a blind player cannot reach: saving, endings, bonus stages, whatever lies deep in a level. Adding a session played by hand and a second sweep with another seed and longer runs raised the total to 76.8% and 889 functions; it grows slowly, as it should, since each new run mostly repeats the others.
 
-The number to remember is the other side: about a quarter of the translated instructions have never been executed by anything. They are translated by the same rules as the rest, and the rules have held everywhere they were tried, but "not yet contradicted" is the honest description. The list of never-entered functions (`build/<disc>/never-entered.txt`) is the to-do list for whoever plays next.
+The number to remember is the other side: about a quarter of the translated instructions are never reached by playing this way. The next section goes after them by other means. The list of never-entered functions (`build/<disc>/never-entered.txt`) is the to-do list for whoever plays next.
+
+## Testing the code nobody reaches
+
+The last quarter will not be reached by playing blind, and some of it (the ending, say) is hours of skilled play away. But the question being asked of the translator does not need a game in progress. It is: *given the same starting state, do these instructions do the same thing in both engines?* Any starting state will do. Even a meaningless one.
+
+So `tools/fuzz.py` makes states up. It loads the executable, fills the registers and the free memory with plausible nonsense (small numbers, addresses that point into memory, the odd wild value), sets the program counter to the start of a function, and lets it run for at most one video frame, once in each engine. What the function computes means nothing. The two final states must still be identical, or both must stop with the same error. Then the next function, and the same again with different nonsense.
+
+This is cheap (a minute for every function of the executable, four situations each) and it found things on its first run that hours of recorded play had not:
+
+- **Data dressed as code.** A few "functions" were really tables whose bytes happen to decode as instructions, including some words the translator had no C for. The translator wrote "stop with an error" there, while the interpreter, more lenient about one family of branches, carried on. Nothing ever runs those tables, so the game never showed it; but two engines with two opinions is exactly what should not exist. Now a function containing such a word is left whole to the interpreter. That moved seven "functions" out of the translation: 1,228 of 1,296 remain, and the 68 left over are data.
+- **A hole in the comparison itself.** When a run stopped just after a load from memory, the value still on its way into the register (the load delay of chapter 4) was kept in a different place by each engine, outside the state being compared. In real play a run never stops there without an interrupt putting the value in place first. The test did, and the comparison now includes it.
+- **The limit of translating ahead of time.** In some made-up situations a function with a wild pointer writes over the program's own instructions. The interpreter then executes the new words; the translated code, fixed when it was built, executes the old ones. No translator of this kind can follow that, so those runs are set aside as not comparable. What matters is whether the *game* ever does it, and that can be measured: the trace now counts the translated instructions that were overwritten by the end of a run. Over a complete played level: none.
+
+Starting only where functions begin still leaves the insides of many functions untouched, because a function fed nonsense tends to notice and give up early. The translated code can be entered at the start of any block (chapter 4), so the test can start there too: 14,745 starting points instead of 1,296.
+
+| Test (American disc) | Differences | Instructions of the executable that ran |
+|---|---|---|
+| Level sweeps and one played session | 0 | 76.9% |
+| Every function, 16 situations each | 0 | 65.4% |
+| Every block, 2 situations each | 0 | 95.4% |
+| All together | 0 | 98.3% |
+
+The other three discs pass the function test as well, with no differences.
+
+To see that the test can fail, one line of the translator was broken on purpose (exclusive-or turned into or) and everything rebuilt: differences appeared at once. A test that has never been seen failing has not been shown to test anything.
+
+What is left outside that 98.3% is half the data mentioned above and half instructions that every attempt so far reached only in runs that had to be set aside. Two kinds of evidence now cover the translation: real situations for three quarters of it, and made-up ones for almost all of it. They are not the same kind. Made-up states prove that each piece of translated code computes what the interpreter computes; only real play shows that the pieces are entered the way the game really enters them.
 
 ## What this does not show
 
@@ -132,4 +159,6 @@ It does show that entering any level from a cold start works, that every kind of
 python -I tools/sweep.py build/pc/trace.exe extracted/usa/<executable> "<image>.bin" <load function>
 python -I tools/sweep.py ... seed=2 frames=20000 cover=build/usa/never-entered.txt   # another player, and count what ran
 make check IMAGE="<image>.bin" REC=<recording>     # the same comparison for one recorded session
+python -I tools/fuzz.py build/pc/trace.exe extracted/usa/<executable> "<image>.bin"                              # every function, made-up states
+python -I tools/fuzz.py build/pc/trace.exe extracted/usa/<executable> "<image>.bin" blocks=build/usa/recomp.c  # every block
 ```
