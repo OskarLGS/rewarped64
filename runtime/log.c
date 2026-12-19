@@ -50,6 +50,11 @@ uint32_t load_exe(const char *path)
 #undef WORD
     if (size > got - 0x800 || !mem_ptr(load) || (load & (RAM_SIZE - 1)) + size > RAM_SIZE) fatal("bad EXE header in %s", path);
     for (i = 0; i < size; i++) mem_ptr(load)[i] = file[0x800 + i];
+    {   /* The translated code is this executable in another form: with any other one it would be nonsense. */
+        uint32_t sum = 0;
+        for (i = 0; i + 3 < size; i += 4) sum += mem_r32(load + i);
+        if (recomp_words && sum != recomp_sum) fatal("%s is not the executable this program was translated from (build with REGION=...)", path);
+    }
 
     cpu.r[GP] = gp;
     cpu.r[SP] = cpu.r[FP] = sp;

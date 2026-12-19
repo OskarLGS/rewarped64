@@ -311,6 +311,7 @@ def main():
             index[(a - exe.base) // 4] = n
     assert all(0 < codes[(a - exe.base) // 4] < 255 for a in compiled)
     out.append(f"const uint32_t recomp_base = 0x{exe.base:08X}u, recomp_words = {words};")
+    out.append(f"const uint32_t recomp_sum = 0x{sum(exe.words) & 0xFFFFFFFF:08X}u; /* of the executable this was made from */")
     out.append("const uint8_t recomp_map[] = {" + ",".join(map(str, codes)) + "};")
     out.append("const uint16_t recomp_index[] = {" + ",".join(map(str, index)) + "};")
     out.append("const RecompFn recomp_fns[] = {" + ",".join(f"f_{f.start:08X}" for f in good) + "};")

@@ -23,11 +23,11 @@ Also: [decisions and their reasons](docs/decisions.md).
 
 ## Status
 
-**The game is playable on PC, with sound, running as translated C code.** The executable is translated to C ahead of time (1,207 functions, 76,275 instructions); what cannot be translated falls back to our interpreter. Around it sit our own replacements for the BIOS, the interrupt system, the timers, the CD drive, the controller port and memory card, the sound chip, the 3D coprocessor and the graphics chip. Two levels have been played from start to finish.
+**The game is playable on PC, with sound, running as translated C code.** The executable is translated to C ahead of time (1,207 functions, 76,275 instructions); what cannot be translated falls back to our interpreter. Around it sit our own replacements for the BIOS, the interrupt system, the timers, the CD drive, the controller port and memory card, the sound chip, the 3D coprocessor and the graphics chip. Two levels have been played from start to finish. The European disc builds and runs too (`make REGION=eur`), though nobody has played it yet.
 
 The translated code is checked against the interpreter: after minutes of recorded play, the whole machine state is identical in both.
 
-Still missing: reverb, the European version, and the N64 port.
+Still missing: reverb, and the N64 port.
 
 No pictures of the game are included here: they are the game's artwork.
 
@@ -47,7 +47,7 @@ python -I tools/entrystat.py extracted/usa                    # size by entry ty
 python -I tools/analyze.py extracted/usa/<executable>         # functions and hardware usage
 python -I tools/dis.py extracted/usa/<executable> <address>   # disassemble
 
-make                                                          # build everything
+make                                                          # build everything (make REGION=eur for the European disc)
 make test                                                     # check the 3D coprocessor
 build/pc/rewarped.exe extracted/usa/<executable> "<image>.bin"    # the game in a window
 build/pc/trace.exe extracted/usa/<executable> "<image>.bin" 600   # boot trace, no window

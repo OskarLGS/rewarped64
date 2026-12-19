@@ -130,6 +130,10 @@ Keys: arrows for the d-pad, `Z` cross, `X` circle, `A` square, `S` triangle, `Q`
 
 Measured on the development PC with the frame limiter off: about 240 video frames per second, four times what the console needs, with everything interpreted and every pixel drawn in software. Speed is not a problem on PC. It will be the whole problem on the N64.
 
+## Two video standards
+
+American and Japanese consoles show 60 frames per second, European ones 50, with more lines in each. The program tells the graphics chip which standard to use, and the European disc picks the 50 Hz one. A frame then lasts longer, so everything counted "per frame" changes with it: clock cycles (the game's timer, and with it the tempo of the music), sound samples (882 instead of 735), scanlines (314 instead of 263), and the pace of the window. The picture's height comes from the range of scanlines the program asks for: 240 lines on the American disc, 256 on the European one.
+
 ## Replaying a session
 
 Nothing in the runtime depends on real time: the clock is the instruction count. So a played session can be repeated exactly. The window writes the controller state of every frame to `build/pc/input.rec`, and the trace takes such a file as its fourth argument. A bug seen while playing can then be reproduced, as many times as needed, with all the counters of the trace. This is how the frozen opening scene was found.

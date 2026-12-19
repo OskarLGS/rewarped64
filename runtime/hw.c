@@ -21,7 +21,12 @@ unsigned long hw_frames;
 /* Timer 2 counts the system clock (optionally divided by 8) and can interrupt every
  * time it reaches a target. Our clock counts instructions, so real cycles are scaled
  * by the ratio between a real frame (564480 cycles) and ours. */
-enum { REAL_FRAME = 564480 };
+/* European consoles show 50 frames a second instead of 60, so each frame is longer: more
+ * clock cycles, more sound samples, more scanlines. The program picks the video standard. */
+int hw_pal;
+#define REAL_FRAME (hw_pal ? 677376u : 564480u)
+#define FRAME_SAMPLES (hw_pal ? 882u : 735u)
+#define SCANLINES (hw_pal ? 314u : 263u)
 static uint32_t t2_mode, t2_target;
 static uint64_t t2_start, t2_next;
 
@@ -67,7 +72,7 @@ void hw_tick(int cycles)
     }
     cd_tick(cycles);
     sio_tick(cycles);
-    spu_clock += (uint64_t)cycles * 735; /* 44100 samples a second is 735 a frame */
+    spu_clock += (uint64_t)cycles * FRAME_SAMPLES; /* 44100 samples a second */
     if (spu_clock >= FRAME) { spu_tick((int)(spu_clock / FRAME)); spu_clock %= FRAME; }
 }
 
@@ -163,7 +168,7 @@ uint32_t hw_read(uint32_t addr, int size)
     }
     case 0x1F801124: return t2_mode;
     case 0x1F801128: return t2_target;
-    case 0x1F801110: return (uint32_t)(now / (FRAME / 263)) & 0xFFFF; /* timer 1 counts scanlines */
+    case 0x1F801110: return (uint32_t)(now / (FRAME / SCANLINES)) & 0xFFFF; /* timer 1 counts scanlines */
     }
     if (p >= 0x1F801800 && p < 0x1F801804) return cd_read((int)(p & 3));
     if (p >= 0x1F801040 && p < 0x1F801050) return sio_read(p & 0xF);

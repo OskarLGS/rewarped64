@@ -94,7 +94,7 @@ int main(int argc, char *argv[])
             if (held[keys[i].key]) buttons &= (uint16_t)~(1u << keys[i].bit);
         pad_buttons = buttons;
 
-        /* The console shows 60 frames per second and the game must advance at that pace whatever
+        /* The console shows 60 frames per second (50 in Europe) and the game must advance at that pace whatever
          * the window does. Showing a picture can take long (a window that is not in front is held
          * to 30 pictures per second by the system), so run every frame that is due, then show one. */
         do {
@@ -104,7 +104,7 @@ int main(int argc, char *argv[])
             while (hw_frames == frame && interp_pc != RETURN_TO_HOST)
                 interp_run(interp_pc, ~0ull);
             shown++; ran++;
-            due += 1000.0 / 60;
+            due += 1000.0 / (hw_pal ? 50 : 60);
         } while (!limit && ran < 4 && due <= SDL_GetTicks() && interp_pc != RETURN_TO_HOST);
         if (rec) fflush(rec);
         /* Hand the sound of these frames to the sound card. Its clock and ours drift apart, so keep

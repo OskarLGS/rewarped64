@@ -3,42 +3,45 @@
 CC = gcc
 CFLAGS = -O2 -std=c99 -Wall -Wextra
 
-# The game's executable, taken from the disc with tools/isols.py. Its translation to C is generated.
-EXE = extracted/usa/SCUS_942.44
-RECOMP = build/usa/recomp.c
+# Which disc: usa or eur (make REGION=eur). The executable is taken from the disc with
+# tools/isols.py; its translation to C is generated, and each region gets its own programs.
+REGION = usa
+EXE = extracted/$(REGION)/$(if $(filter eur,$(REGION)),SCES_014.20,SCUS_942.44)
+RECOMP = build/$(REGION)/recomp.c
+OUT = build/pc$(if $(filter usa,$(REGION)),,-$(REGION))
 # MSYS2 has no Python of its own unless you install one: point this at yours.
 PYTHON = $(firstword $(wildcard /c/Python3*/python.exe) python3)
 
 RUNTIME = runtime/interp.c runtime/bios.c runtime/hw.c runtime/cdrom.c runtime/gte.c runtime/gpu.c runtime/pad.c runtime/cardfs.c runtime/spu.c runtime/log.c
 
-all: build/pc/trace.exe build/pc/rewarped.exe
+all: $(OUT)/trace.exe $(OUT)/rewarped.exe
 
 # The game in a window.
-build/pc/rewarped.exe: $(RUNTIME) build/pc/recomp.o runtime/main_pc.c runtime/r64.h
-	mkdir -p build/pc
-	$(CC) $(CFLAGS) -o $@ $(RUNTIME) build/pc/recomp.o runtime/main_pc.c $(shell pkg-config --cflags --libs sdl2) -mconsole
-	-cp /ucrt64/bin/SDL2.dll build/pc/ 2>/dev/null   # so the program also starts outside the MSYS2 shell
+$(OUT)/rewarped.exe: $(RUNTIME) $(OUT)/recomp.o runtime/main_pc.c runtime/r64.h
+	mkdir -p $(OUT)
+	$(CC) $(CFLAGS) -o $@ $(RUNTIME) $(OUT)/recomp.o runtime/main_pc.c $(shell pkg-config --cflags --libs sdl2) -mconsole
+	-cp /ucrt64/bin/SDL2.dll $(OUT)/ 2>/dev/null   # so the program also starts outside the MSYS2 shell
 
 # The boot trace: no window, runs a fixed number of instructions and reports.
-build/pc/trace.exe: $(RUNTIME) build/pc/recomp.o runtime/main_trace.c runtime/r64.h
-	mkdir -p build/pc
-	$(CC) $(CFLAGS) -o $@ $(RUNTIME) build/pc/recomp.o runtime/main_trace.c
+$(OUT)/trace.exe: $(RUNTIME) $(OUT)/recomp.o runtime/main_trace.c runtime/r64.h
+	mkdir -p $(OUT)
+	$(CC) $(CFLAGS) -o $@ $(RUNTIME) $(OUT)/recomp.o runtime/main_trace.c
 
 # MIPS to C, then C to the PC's own code. The big file is compiled once and kept.
 $(RECOMP): tools/recomp.py tools/analyze.py $(EXE)
-	mkdir -p build/usa
+	mkdir -p build/$(REGION)
 	$(PYTHON) -I tools/recomp.py $(EXE) $@
 
-build/pc/recomp.o: $(RECOMP) runtime/r64.h
-	mkdir -p build/pc
+$(OUT)/recomp.o: $(RECOMP) runtime/r64.h
+	mkdir -p $(OUT)
 	$(CC) $(CFLAGS) -Wno-unused-label -Iruntime -c -o $@ $(RECOMP)
 
 test: runtime/gte.c runtime/test_gte.c runtime/r64.h
-	mkdir -p build/pc
-	$(CC) $(CFLAGS) -o build/pc/test_gte.exe runtime/gte.c runtime/test_gte.c
-	build/pc/test_gte.exe
+	mkdir -p $(OUT)
+	$(CC) $(CFLAGS) -o $(OUT)/test_gte.exe runtime/gte.c runtime/test_gte.c
+	$(OUT)/test_gte.exe
 
 clean:
-	rm -rf build/pc
+	rm -rf build/pc build/pc-eur
 
 .PHONY: all clean test

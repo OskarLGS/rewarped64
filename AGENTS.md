@@ -15,7 +15,7 @@ Common rules and knowledge: `~/cerebro/AGENTS.md` (do not repeat here what is al
 - **Familia:** personal
 - **Publicado:** not released
 - **En curso:** PC: playable with sound, running as translated C (1,207 functions) with the interpreter as fallback and reference, since 19-12-2026
-- **Siguiente:** finish the PC version before the N64: the author tries saving and loading; European version; gamepad; native code in level files; reverb; load delay check
+- **Siguiente:** finish the PC version before the N64: the author tries saving and loading; gamepad; native code in level files; reverb; load delay check
 
 ## Goals
 - **Main:** the recompiled game running on PC, then on N64 (ares, then real hardware with Expansion Pak).
@@ -76,7 +76,8 @@ python -I tools/dis.py extracted/usa/SCUS_942.44 800489F8 40                   #
 - Reproducing a bug: the window records the pad of every frame in `build/pc/input.rec`; `trace.exe <exe> <image> <millions> <recording>` replays it exactly. `build/mash.rec`-style scripted recordings work too (2 bytes per frame, little-endian, bit clear = pressed).
 - `build/level1.rec` is the author's recorded session through the first level (kept locally, not in git): the reference replay for checking the translator.
 - The window runs console frames by the clock and shows one picture per loop: with the window in the background, showing a picture takes 30 ms (system limit), and the game still advances 60.1 frames per second (measured). `build/level3.rec` is a second recorded session.
-- The European version has not been run yet.
+- European version (19-12-2026): `make REGION=eur` builds `build/pc-eur/` from `extracted/eur/SCES_014.20` (1,209 functions translated). A scripted run of 6,579 frames reaches the opening scene; translated code and interpreter end in the same state. It selects the 50 Hz video standard (`hw_pal`): 50 frames per second, 882 sound samples and 314 scanlines per frame, picture 512x256. Not played by a person; the language menu and the other four languages have not been looked at.
+- A program refuses to start with an executable other than the one it was translated from (checksum in the generated code).
 - `build/pc/vram.png` and `build/pc/frame.png` show the game's artwork: never commit or publish them.
 - Translated code against interpreter: `trace.exe <exe> <image> <millions> [recording]` prints a state hash; with `R64_INTERPRET=1` in the environment it interprets everything. Both must match. Checked 19-12-2026 on a scripted start (2,632 frames) and both recorded sessions (15,825 and 23,881 frames): identical. With a recording the trace stops when the recording ends.
 - Time is charged per block at block starts (`BLOCK` in the generated code, the same table in `interp.c`); interrupts and pauses happen only there. Any change to this rule must be made on both sides.
@@ -87,7 +88,7 @@ python -I tools/dis.py extracted/usa/SCUS_942.44 800489F8 40                   #
 
 ## Toolchain
 - GCC and Make, on Windows through MSYS2 (UCRT64), installed in `C:\msys64` (GCC 16.2, Make 4.4.1). Same compiler family and build style as libdragon, the N64 SDK.
-- Build from the MSYS2 UCRT64 shell: `make`. From another shell (Git Bash, an agent): `MSYSTEM=UCRT64 /c/msys64/usr/bin/bash.exe -lc "cd /c/Users/<user>/Documents/crash64warped && make"`.
+- Build from the MSYS2 UCRT64 shell: `make` (USA) or `make REGION=eur`. From another shell (Git Bash, an agent): `MSYSTEM=UCRT64 /c/msys64/usr/bin/bash.exe -lc "cd /c/Users/<user>/Documents/crash64warped && make"`.
 - SDL2 for the window: `pacman -S mingw-w64-ucrt-x86_64-SDL2 mingw-w64-ucrt-x86_64-pkgconf` (2.32.10 installed). The Makefile copies `SDL2.dll` next to the program.
 - Run the game: `build/pc/rewarped.exe extracted/usa/SCUS_942.44 "<image>.bin"`; a third argument N runs N video frames unthrottled, prints the speed and quits.
 - Run the trace: `build/pc/trace.exe extracted/usa/SCUS_942.44 "<image>.bin" 600` (millions of instructions).

@@ -29,6 +29,7 @@ static int check_mask, dma_dir, display_off;
 static int disp_x, disp_y, disp_w = 320, disp_h = 240;
 static unsigned long n_polygons, n_lines, n_rects, n_loads, n_fills;
 unsigned long gpu_flips;
+static int lines = 240, tall;
 
 const uint16_t *gpu_vram(void) { return vram; }
 
@@ -317,10 +318,17 @@ void gpu_gp1(uint32_t w)
         if (disp_x != (int)(w & 0x3FF) || disp_y != (int)((w >> 10) & 0x1FF)) gpu_flips++;
         disp_x = (int)(w & 0x3FF); disp_y = (int)((w >> 10) & 0x1FF);
         break;
-    case 0x06: case 0x07: break; /* position of the picture on the TV */
+    case 0x06: break; /* horizontal position of the picture on the TV */
+    case 0x07: /* first and last scanline of the picture: this is where its height comes from */
+        lines = (int)((w >> 10) & 0x3FF) - (int)(w & 0x3FF);
+        if (lines < 200 || lines > 288) lines = 240;
+        disp_h = lines * (tall ? 2 : 1);
+        break;
     case 0x08:
+        hw_pal = (w >> 3) & 1;
+        tall = (w & 0x24) == 0x24; /* interlaced: twice the lines */
         disp_w = (w & 0x40) ? 368 : widths[w & 3];
-        disp_h = ((w & 0x24) == 0x24) ? 480 : 240;
+        disp_h = lines * (tall ? 2 : 1);
         break;
     case 0x10: read_latch = (w & 15) == 7 ? 2 : 0; break; /* chip version */
     default: log_once(0x69100000 | (w >> 24), "GPU control %02X not implemented", w >> 24);

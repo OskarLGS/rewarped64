@@ -79,4 +79,4 @@ On the development PC, unthrottled, the game ran about 175 video frames per seco
 - Code inside level files (chapter 1 found native code in 54 object files) still runs in the interpreter.
 - Memory accesses are function calls with a range check. A fast path for plain memory is the obvious next gain.
 - The load delay (chapter 3, known gaps) is ignored by both engines alike.
-- Only the USA executable has been translated.
+- The European executable is translated the same way (`make REGION=eur`): same code, shifted addresses, 1,209 functions. Its scripted run also matches the interpreter exactly, which says the translator is not secretly fitted to one executable. A program checks at start that it is given the executable it was translated from.
