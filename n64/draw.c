@@ -22,6 +22,7 @@ typedef struct {
     uint16_t px0, px1, py;          /* and its palette */
     uint16_t used;                  /* the last picture that needed it */
     uint8_t depth, live;
+    uint8_t solid;                  /* most of its colours carry no see-through mark: drawn solid even by a see-through primitive */
 } Tile;
 static Tile tiles[TILES];
 static uint8_t *pool;               /* texels and palettes, where the graphics hardware reads them: never through the cache */
@@ -60,10 +61,16 @@ static int sx11(uint32_t v) { return ((int)(v & 0x7FF) ^ 0x400) - 0x400; }
 
 /* A pixel of the original (5 bits each of red, green, blue from the low end) as this hardware wants it. All zeros is see-through. */
 static int bl; /* 8 while the primitive being drawn is see-through (a bit of set_mode's number) */
-/* dark: for a primitive that adds to or takes from the picture, a black texel changes nothing: leave it out */
+/* dark 1: for a primitive that adds to the picture, a black texel changes nothing: leave it out.
+ * dark 2: for one that takes from the picture, what matters is how much: the texel becomes
+ * black with that much alpha (the palette is then read as intensity and alpha, 8 bits each). */
 static uint16_t pixel(uint16_t p, int dark)
 {
     if (!p || (dark && !(p & 0x7FFF))) return 0;
+    if (dark == 2) {
+        int r = p & 31, g = (p >> 5) & 31, b = (p >> 10) & 31, m = r > g ? (r > b ? r : b) : (g > b ? g : b);
+        return (uint16_t)(m << 3 | m >> 2);
+    }
     return (uint16_t)((p & 31) << 11 | ((p >> 5) & 31) << 6 | ((p >> 10) & 31) << 1 | 1);
 }
 
@@ -71,7 +78,7 @@ static uint16_t pixel(uint16_t p, int dark)
  * Gives back the patch's corner and shrink, to turn the game's texture coordinates into the tile's. */
 static const Tile *tile_for(uint32_t page, uint32_t clut, int u0, int v0, int u1, int v1, int *cu, int *cv, int *shrink)
 {
-    int depth = (int)((page >> 7) & 3), tw, th, s, i, j, slot, dark = bl && (page & 0x60);
+    int depth = (int)((page >> 7) & 3), tw, th, s, i, j, slot, dark = !bl ? 0 : ((page >> 5) & 3) == 2 && depth < 2 ? 2 : (page & 0x60) ? 1 : 0, plain = 0, marked = 0;
     int tx = (int)(page & 15) * 64, ty = (int)((page >> 4) & 1) * 256, cx = (int)(clut & 0x3F) * 16, cy = (int)((clut >> 6) & 0x1FF);
     const uint16_t *vram = gpu_vram();
     uint32_t key, patch;
@@ -86,7 +93,7 @@ static const Tile *tile_for(uint32_t page, uint32_t clut, int u0, int v0, int u1
         if (u1 < *cu + (tw << s) && v1 < *cv + (th << s)) break;
     }
     *shrink = s;
-    key = (page & 0x19F) | (depth < 2 ? clut << 9 : 0) | (uint32_t)dark << 31;
+    key = (page & 0x19F) | (depth < 2 ? clut << 9 : 0) | (uint32_t)dark << 30;
     patch = (uint32_t)*cu | (uint32_t)*cv << 8 | (uint32_t)s << 16;
     /* Four places where it may be, in a row from a hash of what it holds. If it is in none,
      * it takes an empty one, or the one unused for longest: two tiles needed in the same
@@ -127,7 +134,12 @@ static const Tile *tile_for(uint32_t page, uint32_t clut, int u0, int v0, int u1
         }
     }
     if (depth < 2)
-        for (i = 0; i < (depth ? 256 : 16); i++) pal[i] = pixel(vram[cy * VW + ((cx + i) & (VW - 1))], dark);
+        for (i = 0; i < (depth ? 256 : 16); i++) {
+            uint16_t c = vram[cy * VW + ((cx + i) & (VW - 1))];
+            pal[i] = pixel(c, dark);
+            if (c & 0x8000) marked++; else if (c) plain++;
+        }
+    t->solid = (uint8_t)(plain > marked);
     if (loaded == t) loaded = 0;
     t->page = key; t->patch = patch; t->depth = (uint8_t)depth; t->live = 1;
     t->x0 = (uint16_t)(tx + (*cu >> (2 - depth))); t->x1 = (uint16_t)(tx + ((*cu + (tw << s)) >> (2 - depth)) + 1);
@@ -148,7 +160,7 @@ static void set_mode(int m)
     if ((m & 7) == 0) { rdpq_mode_combiner(RDPQ_COMBINER_SHADE); return; }
     rdpq_mode_combiner((m & 3) == 2 ? RDPQ_COMBINER_TEX_SHADE : RDPQ_COMBINER_TEX_FLAT);
     rdpq_mode_alphacompare(1); /* see-through texels are not drawn */
-    rdpq_mode_tlut((m & 4) ? TLUT_NONE : TLUT_RGBA16);
+    rdpq_mode_tlut((m & 4) ? TLUT_NONE : (m & 16) ? TLUT_IA16 : TLUT_RGBA16);
 }
 
 static void use(const Tile *t)
@@ -166,17 +178,32 @@ static void use(const Tile *t)
 /* See-through primitives. The original chip has four ways of mixing a primitive with the
  * picture behind it; this console's blender has one that works: front * a + back * (1 - a).
  *   half of each           -> a = 1/2: exact
- *   back + front           -> a = 1/2: too dark (adding for real wraps around when it overflows)
- *   back - front           -> black at a = 1/2: a shadow, whatever the front's colour
- *   back + front / 4       -> a = 1/4: the back comes out darker than it should
- * In a texture the original mixes only the texels that carry a mark; here all of them are.
- * ponytail: approximations, never compared with the exact picture; two-pass drawing if they show. */
+ *   back + front           -> a = the front's brightness, at most 0.6: dim things add little, bright ones cover
+ *   back - front           -> black, a = how much is taken (the vertex colour, times the texel's brightness)
+ *   back + front / 4       -> as adding, a quarter of it
+ * (Adding for real wraps around when it overflows.) A shadow is a mesh that takes more in the
+ * middle and nothing at its rim, so the amount has to follow the colours, not be a constant.
+ * ponytail: approximations, compared by eye with the exact picture in one place of one level;
+ * two-pass drawing (solid texels, then marked ones) if they show. */
+static int tx; /* the primitive being drawn has a texture */
 static float see(uint32_t *c)
 {
-    int how = (int)(texpage >> 5) & 3;
+    int how = (int)(texpage >> 5) & 3, r = (int)(*c & 255), g = (int)((*c >> 8) & 255), b = (int)((*c >> 16) & 255);
+    float m = (float)(r > g ? (r > b ? r : b) : (g > b ? g : b)) / 255.0f; /* how much of itself the primitive adds or takes */
     if (!bl) return 1.0f;
-    if (how == 2) *c = 0;
-    return how == 3 ? 0.25f : 0.5f;
+    if (how == 0) return 0.5f;
+    if (how == 2) { *c = 0; return tx ? (m > 0.5f ? 1.0f : m * 2.0f) : m; } /* with a texture, its texels carry the rest of the amount */
+    if (m > 0.6f) m = 0.6f; /* a glow must not hide what is behind it */
+    return how == 3 ? m * 0.25f : m;
+}
+/* How to set the hardware up for a textured primitive, and whether it is see-through after all:
+ * the original mixes only the texels that carry a mark. A tile most of whose colours carry
+ * none (a character's skin, drawn "see-through" for the sake of a few texels) is drawn solid. */
+static int tex_mode(const Tile *t, int base, float p[][9], int corners)
+{
+    int k, see_through = bl && !t->solid;
+    if (bl && t->solid) for (k = 0; k < corners; k++) p[k][5] = 1.0f;
+    return base | (t->depth == 2 ? 4 : 0) | (see_through ? 8 : 0) | (see_through && t->depth < 2 && ((texpage >> 5) & 3) == 2 ? 16 : 0);
 }
 static void flat_quad(float p[4][9])
 {
@@ -263,7 +290,7 @@ static void tex_triangle(uint32_t page, uint32_t clut, const float *a, const flo
         p[k][6] = (q[k][6] - (float)cu) / (float)(1 << shrink);
         p[k][7] = (q[k][7] - (float)cv) / (float)(1 << shrink);
     }
-    set_mode((t->depth == 2 ? 6 : 2) | bl);
+    set_mode(tex_mode(t, 2, p, 3));
     use(t);
     rdpq_triangle(&TRIFMT_SHADE_TEX, p[0], p[1], p[2]);
 }
@@ -281,6 +308,7 @@ static void command(const uint32_t *f, int n, int off_x, int off_y, int clip_x, 
     int op = (int)(f[0] >> 24), textured = op & 4;
 
     bl = (op >= 0x20 && op < 0x80 && (op & 2)) ? 8 : 0;
+    tx = textured && op >= 0x20 && op < 0x80;
 
     if (op == 0xE1) texpage = f[0] & 0x1FF;
     else if (op == 0x02) { /* fill: its coordinates are places in video memory, not on the screen */
@@ -324,7 +352,7 @@ static void command(const uint32_t *f, int n, int off_x, int off_y, int clip_x, 
                     p[k][7] = (float)(v[k] - cv) / (float)(1 << shrink);
                     p[k][8] = 1.0f;
                 }
-                set_mode((t->depth == 2 ? 6 : 2) | bl);
+                set_mode(tex_mode(t, 2, p, corners));
                 use(t);
                 rdpq_triangle(&TRIFMT_SHADE_TEX, p[0], p[1], p[2]);
                 if (corners == 4) rdpq_triangle(&TRIFMT_SHADE_TEX, p[1], p[2], p[3]);
@@ -352,7 +380,8 @@ static void command(const uint32_t *f, int n, int off_x, int off_y, int clip_x, 
             int tu = (int)(f[2] & 255), tv = (int)((f[2] >> 8) & 255), cu = 0, cv = 0, shrink = 0;
             const Tile *t = tile_for(texpage, f[2] >> 16, tu, tv, tu + w - 1 > 255 ? 255 : tu + w - 1, tv + h - 1 > 255 ? 255 : tv + h - 1, &cu, &cv, &shrink);
             float k = 1.0f / (float)(1 << shrink);
-            set_mode((t->depth == 2 ? 7 : 3) | bl);
+            if (bl && t->solid) a = 1.0f;
+            set_mode(tex_mode(t, 3, 0, 0));
             use(t);
             rdpq_set_prim_color(RGBA32(c & 255, (c >> 8) & 255, (c >> 16) & 255, (int)(a * 255.0f)));
             rdpq_texture_rectangle_scaled(TILE0, x, y, x + w, y + h, (float)(tu - cu) * k, (float)(tv - cv) * k, (float)(tu + w - cu) * k, (float)(tv + h - cv) * k);
