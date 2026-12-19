@@ -14,8 +14,8 @@ Common rules and knowledge: `~/cerebro/AGENTS.md` (do not repeat here what is al
 <!-- Field names stay in Spanish: ~/cerebro/herramientas/estado.py parses them. -->
 - **Familia:** personal
 - **Publicado:** not released
-- **En curso:** PC runtime: the game runs in an SDL window in real time, in the interpreter, since 19-12-2026
-- **Siguiente:** the author tries the keyboard controls; then the MIPS-to-C translator, checked against the interpreter; sound after that
+- **En curso:** PC runtime: playable in an SDL window, in the interpreter, without sound; the author finished the first level with every crate on 19-12-2026
+- **Siguiente:** the MIPS-to-C translator, checked against the interpreter by replaying recorded sessions; audible sound after that
 
 ## Goals
 - **Main:** the recompiled game running on PC, then on N64 (ares, then real hardware with Expansion Pak).
@@ -65,11 +65,12 @@ python -I tools/dis.py extracted/usa/SCUS_942.44 800489F8 40                   #
 - The black screen was timer 2: the game attaches a function to the kernel's timer-2 event and uses it as its clock. Fixed with a scaled timer in `hw.c` and event delivery in `exception_enter`.
 - Checked by eye on one dumped frame only. No automatic check of the picture exists.
 - Not implemented: memory card `B0(4A)`, `B0(4B)`; audible sound; load delay in the interpreter (8 suspicious spots in the hand-written code, see `analyze.py`).
-- Speed, measured with `rewarped.exe ... 3000`: 3000 video frames in 12.4 s, about 243 per second unthrottled (60 needed). The game swapped buffers 1204 times in those frames. Keyboard input has not been tried by a person.
+- Speed, measured with `rewarped.exe ... 3000`: 3000 video frames in 12.4 s, about 243 per second unthrottled (60 needed). The game swapped buffers 1204 times in those frames. Keyboard input works (tried by the author).
 - A frame is 380,000 instructions (`FRAME` in `hw.c`): fewer makes the game drop frames, more than about 426,000 makes the library print "VSync: timeout". The speed figure above was measured with 150,000.
 - The pad acknowledge is delayed 300 instructions (`pad.c`); an instant one is cleared by the game's driver before it looks. In a 1,000 million instruction trace the pad is read completely 2,725 times in 2,756 frames.
 - Sound chip (`spu.c`): no audio, but voices advance through their samples and end; the game waits on them (the opening scene froze without it).
 - Reproducing a bug: the window records the pad of every frame in `build/pc/input.rec`; `trace.exe <exe> <image> <millions> <recording>` replays it exactly. `build/mash.rec`-style scripted recordings work too (2 bytes per frame, little-endian, bit clear = pressed).
+- `build/level1.rec` is the author's recorded session through the first level (kept locally, not in git): the reference replay for checking the translator.
 - The European version has not been run yet.
 - `build/pc/vram.png` and `build/pc/frame.png` show the game's artwork: never commit or publish them.
 - Run the trace with `timeout`: a kernel-side bug can make it run forever.

@@ -21,9 +21,9 @@ Also: [decisions and their reasons](docs/decisions.md).
 
 ## Status
 
-**The game runs in a window on PC.** The original program runs inside our interpreter, on our own replacements for the BIOS, the interrupt system, the timers, the CD drive, the controller port, the 3D coprocessor and the graphics chip. It loads its files from the disc image and renders in real time, about four times faster than needed.
+**The game is playable on PC, without sound.** The original program runs inside our interpreter, on our own replacements for the BIOS, the interrupt system, the timers, the CD drive, the controller port, the sound chip's timing, the 3D coprocessor and the graphics chip. The first level has been played from start to finish, every crate collected.
 
-Still missing: sound, memory cards, and the two things the project is really about, the translation to C and the N64 port. Keyboard input is wired but has not been tried by a person yet.
+Still missing: audible sound, memory cards, and the two things the project is really about, the translation to C and the N64 port.
 
 No pictures of the game are included here: they are the game's artwork.
 
@@ -53,7 +53,7 @@ python -I tools/vram2png.py build/pc/vram.bin build/pc/vram.png   # look at vide
 ## Plan
 
 1. Analysis of the disc and the executable. *(done)*
-2. Runtime: interpreter, BIOS, interrupts, CD drive, 3D coprocessor, graphics chip. *(the game runs in a window on PC; sound pending)*
+2. Runtime: interpreter, BIOS, interrupts, CD drive, 3D coprocessor, graphics chip. *(playable on PC in the interpreter; sound pending)*
 3. Recompilation of the code to C, checked against the interpreter.
 4. Hardware layer for N64 with [libdragon](https://libdragon.dev), tested in [ares](https://ares-emu.net).
 5. Real console.
