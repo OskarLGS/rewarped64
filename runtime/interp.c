@@ -94,6 +94,26 @@ void interp_flush_load(void) /* for the kernel replacement, which reads register
 int interp_depth, interp_compiled = 1, interp_until_tick;
 uint64_t interp_count;
 
+/* The start of a run of translated level-file code when something may need doing. Such code
+ * has no blocks in the interpreter's eyes: it is charged, and can be stopped, at every
+ * instruction. A run may only be taken in one go if nothing would have stopped it inside;
+ * if a clock tick falls in it or an interrupt is due, the interpreter takes one instruction
+ * (interp_force) and goes on by itself until the next place a run starts. Returns 1 to leave
+ * the translated code, 0 with the run charged. */
+int run_slow(unsigned k, uint32_t reads)
+{
+    if (interp_stop && interp_depth == 1) return 1;
+    if (interp_load_reg) {
+        if ((reads >> interp_load_reg) & 1) { interp_force = 1; return 1; }
+        cpu.r[interp_load_reg] = interp_load_val;
+        interp_load_reg = 0;
+    }
+    if (interp_until_tick <= (int)k || (hw_irq && (cpu.cop0[12] & 0x401) == 0x401)) { interp_force = 1; return 1; }
+    interp_count += k;
+    interp_until_tick -= (int)k;
+    return 0;
+}
+
 /* The start of a translated block when something may need doing: the host wants control,
  * a loaded value has to land, the clock is due, or an interrupt waits. This is the full
  * rule; the translated code only decides, in one test, whether to come here. Returns the

@@ -247,11 +247,14 @@ static int command_length(uint32_t w)
     return 1;
 }
 
+int gpu_nodraw;
+
 static void execute(void)
 {
     uint32_t w = fifo[0];
     int op = (int)(w >> 24);
 
+    if (gpu_nodraw && (op == 0x02 || (op >= 0x20 && op < 0x80))) return; /* tests of the game's code do not need the picture */
     if (op == 0x02) fill();
     else if (op >= 0x20 && op < 0x40) polygon();
     else if (op >= 0x40 && op < 0x60) {

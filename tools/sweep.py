@@ -1,6 +1,6 @@
 """Enter every level of the disc and run it for a while in both engines.
 
-Usage: python -I tools/sweep.py <trace program> <executable> <disc image> <load function> [frames=12000] [seed=1] [cover=<file>] [level ...]
+Usage: python -I tools/sweep.py <trace program> <executable> <disc image> <load function> [frames=12000] [seed=1] [fast=1] [cover=<file>] [level ...]
 
 Nobody has to play. An input recording made by tools/autoplay.py starts a new game; the game
 then loads its opening scene, and at that moment the level number is swapped for another
@@ -73,11 +73,13 @@ def main():
     poke = sys.argv[4]
     options = dict(a.split("=") for a in sys.argv[5:] if "=" in a)
     frames, seed = int(options.get("frames", 12000)), int(options.get("seed", 1))
+    if options.get("fast"):  # no picture: the game runs the same, the test is quicker; run without it before trusting a change
+        os.environ["R64_NODRAW"] = "1"
     levels = [a for a in sys.argv[5:] if "=" not in a] or sorted({os.path.basename(p)[6:8] for p in glob.glob(os.path.join(os.path.dirname(exe), "S*", "S00000??.NSF"))})
     rec = os.path.join(tempfile.mkdtemp(), "auto.rec")
     with open(rec, "wb") as f:
         f.write(autoplay.recording(frames, seed))
-    with concurrent.futures.ThreadPoolExecutor(max(1, (os.cpu_count() or 2) // 2)) as pool:
+    with concurrent.futures.ThreadPoolExecutor(max(1, (os.cpu_count() or 2) - 2)) as pool:
         covers = {l: os.path.join(os.path.dirname(rec), l + ".cov") for l in levels} if "cover" in options else {}
         jobs = {(l, i): pool.submit(run, trace, exe, image, rec, poke, l, i, covers.get(l)) for l in levels for i in (0, 1)}
         bad = 0

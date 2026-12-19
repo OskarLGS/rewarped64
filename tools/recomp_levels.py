@@ -58,6 +58,7 @@ class Unit:
         the words are loaded, if that is fixed (then calls inside them can be followed)."""
         self.code = set()    # instructions that start with a check: places the function can be entered
         self.slots = set()   # delay slots, run together with their branch
+        heads = set(seeds)   # instructions reached from somewhere other than the one before them
         todo = list(seeds)
         while todo:
             i = todo.pop()
@@ -81,30 +82,58 @@ class Unit:
             if op == 0 and fn == 9:      # jalr: a call, except the one that goes back to the bytecode
                 if rs != BACK or address is not None:
                     todo.append(i + 2)
+                    heads.add(i + 2)
                 continue
             if op in (2, 3) and address is not None:
                 todo.append(((0x80000000 | (w & 0x3FFFFFF) << 2) - address) // 4)
+                heads.add(todo[-1])
             if op == 2:                  # j
                 continue
             if op != 3:                  # a branch
                 todo.append(i + 1 + simm(w))
+                heads.add(todo[-1])
             if w >> 16 != 0x1000:        # anything but "always taken"
                 todo.append(i + 2)
+                heads.add(i + 2)
         if self.code:
             self.lo, self.hi = min(self.code), max(self.code | self.slots) + 1
             self.words = words[self.lo:self.hi]
             self.home = address + 4 * self.lo if address else 0  # where the kept words sit, if that is fixed
+            self.heads = self.find_heads(words, heads)
             self.code = {i - self.lo for i in self.code}
+            self.heads = {i - self.lo for i in self.heads}
             self.slots = {i - self.lo for i in self.slots}
 
+    def find_heads(self, words, heads):
+        """Where runs start. A run is a stretch of instructions entered only at its first one,
+        so time can be charged once for all of it. Besides the places execution arrives at from
+        elsewhere, a run must end wherever the rule "one instruction at a time" could tell the
+        difference: after an instruction that changes what interrupts are let through, and
+        around a load whose value the next instruction must not see yet."""
+        code = self.code
+        heads = {i for i in heads if i in code}
+        for i in code:
+            w = words[i]
+            if i - 1 not in code or is_control(words[i - 1]) or (i - 2 in code and is_control(words[i - 2])):
+                heads.add(i)
+            if is_control(w):
+                continue
+            op, fn = w >> 26, w & 63
+            r = load_target(w)
+            if op == 0x10 or (op == 0 and fn in (0x0C, 0x0D)):
+                heads.add(i + 1)
+            if r and (i + 1 >= len(words) or sees_old(words[i + 1], r)):
+                heads.update((i + 1, i + 2))
+        return heads & code
+
     def emit(self, out, name):
-        words, code = self.words, self.code
+        words, code, heads = self.words, self.code, self.heads
 
         def at(i):
             return f"base + 0x{i * 4 & 0xFFFFFFFF:X}u"
 
         def jump(i):
-            return f"goto L_{i};" if i in code else f"return {at(i)};"
+            return f"goto L_{i};" if i in heads else f"return {at(i)};"
 
         def instr(i, in_slot):
             w = words[i]
@@ -112,37 +141,25 @@ class Unit:
             late = r and (in_slot or i + 1 >= len(words) or sees_old(words[i + 1], r))
             return plain(w, i * 4, bool(late))
 
-        out.append(f"static uint32_t {name}(uint32_t pc, uint32_t base)\n{{")
-        out.append("    switch ((pc - base) >> 2) {")
-        out.append("    " + " ".join(f"case {i}: goto L_{i};" for i in sorted(code)))
-        out.append(f'    default: fatal("{name} entered at %08X", pc);\n    }}')
-        falls = None  # the instruction the previous one runs into, if any
-        for i in sorted(code):
-            if falls is not None and falls != i:
-                out.append(f"    return {at(falls)};")
+        def control(i):
+            """A jump or branch with its delay slot. Returns True if execution can go on below it."""
             w = words[i]
             op, rs, rt, rd, fn = w >> 26, (w >> 21) & 31, (w >> 16) & 31, (w >> 11) & 31, w & 63
-            out.append(f"L_{i}: BLOCK({at(i)}, 1, 0x{read_mask(w):08X}u);")
-            if not is_control(w):
-                out.append("    " + instr(i, False))
-                falls = i + 1
-                continue
             slot = "SLOT(); " + instr(i + 1, True)
             ret = at(i + 2)
-            falls = None
             if op == 0 and fn == 8:
                 out.append(f"    {{ uint32_t t = {reg(rs)}; {slot} return t; }}")
-                continue
+                return
             if op == 0 and fn == 9:
-                done = "return p;" if i + 2 not in code else f"if (p != {ret}) return p;"
+                done = "return p;" if i + 2 not in heads else f"if (p != {ret}) return p;"
                 out.append(f"    {{ uint32_t t = {reg(rs)}, p; {assign(rd, ret)} {slot} p = recomp_call(t); {done} }}")
-                if i + 2 not in code:
-                    continue
+                if i + 2 not in heads:
+                    return
             elif op in (2, 3):
                 t = f"0x{0x80000000 | ((w & 0x3FFFFFF) << 2):08X}u"  # level pages all live in the same quarter of the address space
                 if op == 2:
                     out.append(f"    {slot} return {t};")
-                    continue
+                    return
                 out.append(f"    {{ uint32_t p; R[31] = {ret}; {slot} p = recomp_call({t}); if (p != {ret}) return p; }}")
             else:
                 S, T = reg(rs), reg(rt)
@@ -152,15 +169,54 @@ class Unit:
                 target = jump(i + 1 + simm(w))
                 if w >> 16 == 0x1000:
                     out.append(f"    {slot} {target}")
-                    continue
+                    return
                 out.append(f"    {{ int c = {cond};{link} {slot} if (c) {target} }}")
             out.append("    " + jump(i + 2))  # step over the delay slot, which may be an entry of its own
+
+        out.append(f"static uint32_t {name}(uint32_t pc, uint32_t base)\n{{")
+        out.append("    switch ((pc - base) >> 2) {")
+        out.append("    " + " ".join(f"case {i}: goto L_{i};" for i in sorted(heads)))
+        out.append(f'    default: fatal("{name} entered at %08X", pc);\n    }}')
+        falls = None  # the instruction the previous run runs into, if any
+        for h in sorted(heads):
+            if falls is not None and falls != h:
+                out.append(f"    return {at(falls)};")
+            run = [h]
+            while not is_control(words[run[-1]]) and run[-1] + 1 in code and run[-1] + 1 not in heads:
+                run.append(run[-1] + 1)
+            out.append(f"L_{h}: RUN({at(h)}, {len(run)}, 0x{read_mask(words[h]):08X}u);")
+            for m, i in enumerate(run):
+                w = words[i]
+                if is_control(w):
+                    control(i)
+                    falls = None
+                    break
+                out.append("    " + instr(i, False))
+                left = len(run) - m - 1
+                if left and (0x20 <= w >> 26 <= 0x2E or w >> 26 in (0x32, 0x3A)):
+                    out.append(f"    TOUCHED({left}, {at(i + 1)});")  # it may have reached hardware
+                falls = i + 1
         if falls is not None:
             out.append(f"    return {at(falls)};")
         out.append("}\n")
 
 
 EXTRA = """
+/* Level-file code is charged one instruction at a time by the interpreter, with a possible
+ * stop before any of them. Translated, a run of instructions is charged at once, which gives
+ * the same result as long as nothing could have stopped it inside: no clock tick falls in the
+ * run (checked here) and no interrupt becomes due (checked after each access to memory, the
+ * only way one can). Otherwise the interpreter takes the run, one instruction at a time. */
+#define RUN(addr, k, reads) do { \\
+    if (interp_event.any | (uint32_t)(interp_until_tick <= (int)(k))) { if (run_slow(k, reads)) return addr; } \\
+    else { interp_count += k; interp_until_tick -= k; } \\
+} while (0)
+/* After a memory access inside a run: if it made an interrupt due, give back the time of the
+ * instructions not yet run and leave, so that it is taken exactly here. */
+#define TOUCHED(left, next) do { \\
+    if (hw_irq && (cpu.cop0[12] & 0x401) == 0x401) { interp_count -= left; interp_until_tick += left; return next; } \\
+} while (0)
+
 /* A delay slot: it costs time like any instruction, but nothing can stop the program here. */
 #define SLOT() do { interp_count++; if (--interp_until_tick <= 0) { interp_until_tick += 256; hw_tick(256); } } while (0)
 """
@@ -208,7 +264,7 @@ def main():
     for n, u in enumerate(units):
         out.append(f"static const uint32_t w_{n}[] = {{" + ",".join(f"0x{w:X}" for w in u.words) + "};")
         u.emit(out, f"g_{n}")
-    keys = sorted((u.words[i], n, i) for n, u in enumerate(units) for i in u.code)
+    keys = sorted((u.words[i], n, i) for n, u in enumerate(units) for i in u.heads)
     out.append("const struct level_unit level_units[] = {" + ",".join(f"{{w_{n},{len(u.words)},g_{n}}}" for n, u in enumerate(units)) + "};")
     out.append("const struct level_key level_keys[] = {" + ",".join(f"{{0x{w:X},{n},{i}}}" for w, n, i in keys) + "};")
     out.append(f"const uint32_t level_nkeys = {len(keys)};")

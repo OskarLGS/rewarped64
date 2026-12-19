@@ -81,4 +81,18 @@ The console has 8 MB with its memory expansion, and the game's own memory needs 
 - Every block starts with the bookkeeping that keeps both engines in step (chapter 4): charge time, check for an interrupt, check for a pause, land a delayed load. It is written out in full at each of the 14,745 blocks of the executable.
 - In level-file code every instruction is its own block, which was the simplest way to keep it exact. That is why 150 KB turns into 8.4 MB.
 
-Both are next: keep the bookkeeping to one short test per block with the rare cases moved out of line, and group level-file code into real blocks. Every change of that kind is checked by the tests of chapter 5 before it stays.
+Both were done the same day, and nothing else changed:
+
+| Translated code, compiled for N64 (size) | As first generated | One short test per block | Runs in level-file code |
+|---|---|---|---|
+| The executable | 4.1 MB | 2.5 MB | 2.5 MB |
+| Level-file code and the extra code file | 8.4 MB | 3.9 MB | 2.2 MB |
+| Together | 12.5 MB | 6.4 MB | 4.7 MB |
+
+**One short test per block.** The three rare reasons to leave a block (the host wants control, an interrupt waits, a loaded value is still on its way) now sit side by side in one word of memory. A block asks one question, "is that word non-zero, or is the clock due?", and in the usual case just adds its instructions to the count. Otherwise it calls one shared function that applies the full rule, the same as before.
+
+**Runs in level-file code.** The interpreter charges this code one instruction at a time, and recorded sessions depend on exactly that, so the count could not change. Instead, consecutive instructions are grouped into a *run* that is taken in one go only when nothing could have stopped it inside: no clock tick falls within it and no interrupt is due. When one of those is the case, the interpreter takes the run instruction by instruction. One case is left: a store inside a run can itself make an interrupt due (by writing to the interrupt controller). After each memory access the run checks, and if so hands back the time it charged for the instructions not yet executed and leaves right there.
+
+That last path taught a lesson about tests. Broken on purpose, it changed nothing in a recorded session nor in the sweep of all 42 level files: the game never does that. A path no test runs is not verified, however careful the reasoning. So the made-up-state test of chapter 5 got a new kind of situation (interrupts let through, some waiting behind a closed mask, and registers pointing at the mask): with it the broken version shows 168 differences and the right one none.
+
+4.7 MB of code plus the game's 2 MB now fits in 8, with little to spare for picture and sound. The executable's 2.5 MB is next: most of it is the checks around every memory access and the registers kept in memory.

@@ -58,6 +58,7 @@ int main(int argc, char **argv)
     if (getenv("R64_PROFILE")) interp_profile = calloc(2 * 0x80000, sizeof *interp_profile); /* what the interpreter ran: counts, then words */
     if (argc > 4 && !(rec = fopen(argv[4], "rb"))) fatal("cannot open %s", argv[4]);
     interp_pc = pc;
+    gpu_nodraw = getenv("R64_NODRAW") != NULL;
     if (getenv("R64_FUZZ")) { /* R64_FUZZ=function,seed (hex): call one function of the executable in a made-up situation.
         * Nothing sensible happens, and that is the point: whatever happens must happen the same in both engines.
         * It reaches code that no played session gets to. tools/fuzz.py runs it for every function. */
@@ -77,6 +78,12 @@ int main(int argc, char **argv)
         for (i = 1; i < 32; i++) cpu.r[i] = VALUE;
         if (unit != ~0u) /* R64_FUZZ=address,seed,piece,where: first put that piece of level-file code in memory */
             memcpy(MEM_AT(fuzz_home = home), level_units[fuzz_unit = unit].words, level_units[unit].count * 4);
+        if (seed & 4) { /* seeds 4-7: interrupts are let through, some wait behind a closed mask, and a few
+                         * registers point at the mask: a store through one makes an interrupt due mid-block */
+            cpu.cop0[12] = 0x401;
+            for (i = 0; i < 11; i++) hw_raise((int)i);
+            for (i = 0; i < 8; i++) { a = 1 + NEXT % 31; cpu.r[a] = 0x1F801074u - 4 * (NEXT % 16); }
+        }
         cpu.r[SP] = 0x801FF000u;
         cpu.r[RA] = RETURN_TO_HOST;
         budget = 1; /* one video frame at most */

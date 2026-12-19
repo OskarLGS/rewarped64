@@ -73,6 +73,7 @@ void cd_write(int reg, uint32_t v);
 void cd_dma(uint32_t addr, uint32_t bytes);
 
 /* Graphics chip. */
+extern int gpu_nodraw;       /* drawing commands are read and dropped: faster, for tests that compare the two engines */
 void gpu_gp0(uint32_t word); /* drawing commands and pixel data */
 void gpu_gp1(uint32_t word); /* display control */
 uint32_t gpu_read(void), gpu_status(void);

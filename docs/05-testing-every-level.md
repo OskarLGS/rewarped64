@@ -177,3 +177,13 @@ python -I tools/fuzz.py build/pc/trace.exe extracted/usa/<executable> "<image>.b
 python -I tools/fuzz.py build/pc/trace.exe extracted/usa/<executable> "<image>.bin" blocks=build/usa/recomp.c  # every block
 python -I tools/fuzz.py build/pc/trace.exe extracted/usa/<executable> "<image>.bin" levels=build/usa/recomp_levels.c  # level-file code
 ```
+
+## Making the tests quicker
+
+A sweep of one disc took about ten minutes, most of it spent drawing a picture nobody looks at: the software graphics chip is 72% of the run time. `fast=1` on the sweep's command line (`R64_NODRAW=1` for the trace) makes the graphics chip read its drawing commands and drop them. The game runs exactly the same, because it never looks at what was drawn; the sweep of the USA disc takes 2 minutes 42 seconds.
+
+The picture is then no longer part of what is compared, so the quick sweep is for working, and the full one is run before a change is trusted.
+
+Since level-file code is translated in runs (chapter 7), the interpreter takes over for the few runs a clock tick or an interrupt falls into. "Nothing interpreted" therefore no longer holds for level files: a sweep shows around a hundred thousand interpreted instructions per level, out of thousands of millions. The states still have to match.
+
+Seeds 4 to 7 of the made-up-state test start with interrupts let through and registers pointing at the interrupt controller, which reaches the paths where an interrupt becomes due in the middle of a block.
