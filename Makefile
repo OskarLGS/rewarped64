@@ -2,13 +2,18 @@
 CC = gcc
 CFLAGS = -O2 -std=c99 -Wall -Wextra
 
-RUNTIME = runtime/interp.c runtime/bios.c runtime/hw.c runtime/cdrom.c
+RUNTIME = runtime/interp.c runtime/bios.c runtime/hw.c runtime/cdrom.c runtime/gte.c
 
 build/pc/trace.exe: $(RUNTIME) runtime/main_trace.c runtime/r64.h
 	mkdir -p build/pc
 	$(CC) $(CFLAGS) -o $@ $(RUNTIME) runtime/main_trace.c
 
+test: runtime/gte.c runtime/test_gte.c runtime/r64.h
+	mkdir -p build/pc
+	$(CC) $(CFLAGS) -o build/pc/test_gte.exe runtime/gte.c runtime/test_gte.c
+	build/pc/test_gte.exe
+
 clean:
 	rm -rf build/pc
 
-.PHONY: clean
+.PHONY: clean test

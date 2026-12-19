@@ -12,7 +12,7 @@
 enum { FRAME = 150000 };
 
 static uint8_t io[0x2000]; /* 0x1F801000-0x1F802FFF */
-static uint32_t i_stat, i_mask, dicr, gte[64];
+static uint32_t i_stat, i_mask, dicr;
 static uint64_t now, next_vblank = FRAME;
 int hw_irq;
 
@@ -111,7 +111,3 @@ void hw_write(uint32_t addr, uint32_t v, int size)
     if (p >= 0x1F801080 && p < 0x1F8010F0 && (p & 0xF) == 8 && (v & 0x01000000))
         dma_run((int)((p - 0x1F801080) >> 4));
 }
-
-uint32_t gte_read(int reg) { return gte[reg]; }
-void gte_write(int reg, uint32_t v) { gte[reg] = v; }
-void gte_command(uint32_t opcode) { log_once(0x67E00000 | (opcode & 63), "GTE command %02X not implemented", opcode & 63); }
