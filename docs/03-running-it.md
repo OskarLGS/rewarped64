@@ -126,7 +126,7 @@ Step 2 says "every frame that is due" for a reason found the hard way. At first 
 
 Video memory already has a pixel layout SDL understands (15 bits, red lowest), so step 3 needs no conversion.
 
-Keys: arrows for the d-pad, `Z` cross, `X` circle, `A` square, `S` triangle, `Q`/`W` for L1/R1, `1`/`2` for L2/R2, `Enter` start, `Backspace` select, `Esc` to quit. The window title shows how many frames per second the game itself produces, counted by how often it swaps its two display buffers.
+Keys: arrows for the d-pad, `Z` cross, `X` circle, `A` square, `S` triangle, `Q`/`W` for L1/R1, `1`/`2` for L2/R2, `Enter` start, `Backspace` select, `Esc` to quit. A gamepad, if one is plugged in, plays as well: buttons sit where the original controller has them, and the left stick doubles as the d-pad. The window title shows how many frames per second the game itself produces, counted by how often it swaps its two display buffers.
 
 Measured on the development PC with the frame limiter off: about 240 video frames per second, four times what the console needs, with everything interpreted and every pixel drawn in software. Speed is not a problem on PC. It will be the whole problem on the N64.
 

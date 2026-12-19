@@ -4,6 +4,7 @@
  *
  * Keys: arrows = d-pad, Z = cross, X = circle, A = square, S = triangle,
  *       Q/W = L1/R1, 1/2 = L2/R2, Enter = start, Backspace = select, Esc = quit.
+ * A gamepad works too, with its buttons where the original controller has them.
  *
  * ponytail: no sound, and the picture is uploaded whole every frame. */
 #include <stdio.h>
@@ -37,6 +38,16 @@ static const struct { SDL_Scancode key; int bit; } keys[] = {
     { SDL_SCANCODE_S, 12 }, { SDL_SCANCODE_X, 13 }, { SDL_SCANCODE_Z, 14 }, { SDL_SCANCODE_A, 15 },
 };
 
+/* The same bits for a gamepad, laid out like the original controller. */
+static const struct { SDL_GameControllerButton button; int bit; } pad_map[] = {
+    { SDL_CONTROLLER_BUTTON_BACK, 0 }, { SDL_CONTROLLER_BUTTON_START, 3 },
+    { SDL_CONTROLLER_BUTTON_DPAD_UP, 4 }, { SDL_CONTROLLER_BUTTON_DPAD_RIGHT, 5 },
+    { SDL_CONTROLLER_BUTTON_DPAD_DOWN, 6 }, { SDL_CONTROLLER_BUTTON_DPAD_LEFT, 7 },
+    { SDL_CONTROLLER_BUTTON_LEFTSHOULDER, 10 }, { SDL_CONTROLLER_BUTTON_RIGHTSHOULDER, 11 },
+    { SDL_CONTROLLER_BUTTON_Y, 12 }, { SDL_CONTROLLER_BUTTON_B, 13 },
+    { SDL_CONTROLLER_BUTTON_A, 14 }, { SDL_CONTROLLER_BUTTON_X, 15 },
+};
+
 int main(int argc, char *argv[])
 {
     SDL_Window *window;
@@ -46,6 +57,7 @@ int main(int argc, char *argv[])
     Uint32 started, second;
     int running = 1;
     SDL_AudioDeviceID audio = 0;
+    SDL_GameController *gamepad = 0;
     FILE *rec;
     double due;
 
@@ -60,7 +72,7 @@ int main(int argc, char *argv[])
     spu_init();
     interp_pc = load_exe(argv[1]);
 
-    if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_AUDIO) != 0) fatal("SDL: %s", SDL_GetError());
+    if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_AUDIO | SDL_INIT_GAMECONTROLLER) != 0) fatal("SDL: %s", SDL_GetError());
     if (!limit) {
         SDL_AudioSpec want;
         SDL_zero(want);
@@ -89,9 +101,27 @@ int main(int argc, char *argv[])
         int ran = 0;
 
         while (SDL_PollEvent(&e))
+        {
             if (e.type == SDL_QUIT || (e.type == SDL_KEYDOWN && e.key.keysym.scancode == SDL_SCANCODE_ESCAPE)) running = 0;
+            if (e.type == SDL_CONTROLLERDEVICEADDED && !gamepad) gamepad = SDL_GameControllerOpen(e.cdevice.which);
+            if (e.type == SDL_CONTROLLERDEVICEREMOVED && gamepad && !SDL_GameControllerGetAttached(gamepad)) {
+                SDL_GameControllerClose(gamepad);
+                gamepad = 0;
+            }
+        }
         for (i = 0; i < sizeof keys / sizeof keys[0]; i++)
             if (held[keys[i].key]) buttons &= (uint16_t)~(1u << keys[i].bit);
+        if (gamepad) { /* the first gamepad plugged in plays too; the left stick doubles as the d-pad */
+            int x = SDL_GameControllerGetAxis(gamepad, SDL_CONTROLLER_AXIS_LEFTX), y = SDL_GameControllerGetAxis(gamepad, SDL_CONTROLLER_AXIS_LEFTY);
+            for (i = 0; i < sizeof pad_map / sizeof pad_map[0]; i++)
+                if (SDL_GameControllerGetButton(gamepad, pad_map[i].button)) buttons &= (uint16_t)~(1u << pad_map[i].bit);
+            if (SDL_GameControllerGetAxis(gamepad, SDL_CONTROLLER_AXIS_TRIGGERLEFT) > 16000) buttons &= (uint16_t)~(1u << 8);
+            if (SDL_GameControllerGetAxis(gamepad, SDL_CONTROLLER_AXIS_TRIGGERRIGHT) > 16000) buttons &= (uint16_t)~(1u << 9);
+            if (y < -16000) buttons &= (uint16_t)~(1u << 4);
+            if (x > 16000) buttons &= (uint16_t)~(1u << 5);
+            if (y > 16000) buttons &= (uint16_t)~(1u << 6);
+            if (x < -16000) buttons &= (uint16_t)~(1u << 7);
+        }
         pad_buttons = buttons;
 
         /* The console shows 60 frames per second (50 in Europe) and the game must advance at that pace whatever

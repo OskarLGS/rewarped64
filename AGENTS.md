@@ -15,7 +15,7 @@ Common rules and knowledge: `~/cerebro/AGENTS.md` (do not repeat here what is al
 - **Familia:** personal
 - **Publicado:** not released
 - **En curso:** PC: playable with sound, running as translated C (1,207 functions) with the interpreter as fallback and reference, since 19-12-2026
-- **Siguiente:** finish the PC version before the N64: the author tries saving and loading; gamepad; native code in level files; reverb; load delay check
+- **Siguiente:** finish the PC version before the N64: the author tries saving and loading; native code in level files; reverb; load delay check
 
 ## Goals
 - **Main:** the recompiled game running on PC, then on N64 (ares, then real hardware with Expansion Pak).
@@ -77,6 +77,7 @@ python -I tools/dis.py extracted/usa/SCUS_942.44 800489F8 40                   #
 - `build/level1.rec` is the author's recorded session through the first level (kept locally, not in git): the reference replay for checking the translator.
 - The window runs console frames by the clock and shows one picture per loop: with the window in the background, showing a picture takes 30 ms (system limit), and the game still advances 60.1 frames per second (measured). `build/level3.rec` is a second recorded session.
 - European version (19-12-2026): `make REGION=eur` builds `build/pc-eur/` from `extracted/eur/SCES_014.20` (1,209 functions translated). A scripted run of 6,579 frames reaches the opening scene; translated code and interpreter end in the same state. It selects the 50 Hz video standard (`hw_pal`): 50 frames per second, 882 sound samples and 314 scanlines per frame, picture 512x256. Not played by a person; the language menu and the other four languages have not been looked at.
+- Gamepad support (SDL game controller, first one plugged in) was added on 19-12-2026 and has never been tried with a real gamepad.
 - A program refuses to start with an executable other than the one it was translated from (checksum in the generated code).
 - `build/pc/vram.png` and `build/pc/frame.png` show the game's artwork: never commit or publish them.
 - Translated code against interpreter: `trace.exe <exe> <image> <millions> [recording]` prints a state hash; with `R64_INTERPRET=1` in the environment it interprets everything. Both must match. Checked 19-12-2026 on a scripted start (2,632 frames) and both recorded sessions (15,825 and 23,881 frames): identical. With a recording the trace stops when the recording ends.
