@@ -6,6 +6,10 @@ REGION ?= usa
 DISC_BYTES ?= 250000000
 BUILD_DIR = ../build/n64
 include $(N64_INST)/include/n64.mk
+# Extra compiler options go in EXTRA (make -C n64 EXTRA="-DPROFILE=900"). Never N64_CFLAGS+=... on the
+# command line: that replaces the SDK's own options (processor, optimisation, a section per function)
+# instead of adding to them, and the program comes out slower with no warning.
+N64_CFLAGS += $(EXTRA)
 
 EXE := $(firstword $(wildcard ../extracted/$(REGION)/S[CL][UEP][SM]_*.* ../extracted/$(REGION)/PAPX_*.*))
 RUNTIME = interp bios hw cdrom gte gpu pad cardfs spu log
@@ -15,6 +19,14 @@ PYTHON ?= $(firstword $(wildcard /c/Python3*/python.exe) python3)
 # (all of it at -O2 does not fit in 8 MB).
 OPT ?= -O2
 R64_CFLAGS = $(N64_CFLAGS) -Wno-error $(OPT) -I../runtime
+
+.DEFAULT_GOAL := all
+# Objects are rebuilt when the options change (make only looks at file dates otherwise).
+$(BUILD_DIR)/options: FORCE
+	@mkdir -p $(BUILD_DIR)
+	@[ "$$(cat $@ 2>/dev/null)" = "$(EXTRA) $(OPT)" ] || echo "$(EXTRA) $(OPT)" > $@
+FORCE:
+$(OBJS): $(BUILD_DIR)/options
 
 # The ROM lands next to this file (libdragon's rules want it so); *.z64 is ignored by git.
 all: rewarped64.z64
@@ -46,7 +58,19 @@ $(BUILD_DIR)/rewarped64.dfs: $(EXE)
 	head -c $(DISC_BYTES) "$(IMAGE)" > $(N64_MKDFS_ROOT)/disc.bin
 	$(N64_MKDFS) $@ $(N64_MKDFS_ROOT) >/dev/null
 
-$(BUILD_DIR)/rewarped64.elf: $(OBJS)
+# Where code sits matters on this console (docs/06): the functions busiest at the same time are
+# put side by side at the start of the program, so that they cannot push each other out of the
+# 16 KB instruction cache. Each function is compiled into a section of its own (.text.<name>);
+# renaming that section to plain .text is enough, because the linker places .text first.
+# Which ones: from a profile (-DPROFILE, tools/n64prof.py). The game's own are per disc, by address.
+HOT_RUNTIME ?= mem_w32 mem_r32 cd_dma recomp_call block_slow interp_tick ramp envelope hw_tick load_block spu_tick step \
+	run_slow mem_r32_slow mem_w32_slow mem_r16_slow gte_command gte_write gte_read project lit hw_take_irq sio_tick op_lwr average_z
+HOT_GAME_usa ?= 8003AC44
+HOT = $(HOT_RUNTIME) $(HOT_GAME_$(REGION):%=f_%)
+LINKED = $(OBJS:$(BUILD_DIR)/%.o=$(BUILD_DIR)/placed_%.o)
+$(BUILD_DIR)/placed_%.o: $(BUILD_DIR)/%.o Makefile
+	$(N64_OBJCOPY) $(HOT:%=--rename-section .text.%=.text) $< $@
+$(BUILD_DIR)/rewarped64.elf: $(LINKED)
 rewarped64.z64: N64_ROM_TITLE = "Rewarped 64"
 rewarped64.z64: $(BUILD_DIR)/rewarped64.dfs
 

@@ -130,7 +130,7 @@ Sector numbers stay as they were, so nothing else changes: a recorded session en
 
 The game does its own 3D: what it hands to the graphics chip is a flat list of triangles and rectangles in screen coordinates, already sorted from back to front. That is close to what the N64's graphics hardware takes, so the hardware layer gained one hook (`gpu_draw` in `runtime/r64.h`): a platform that sets it receives each drawing command as the game sent it, and the software graphics chip stays out of the way. `n64/draw.c` turns them into calls to libdragon's `rdpq`.
 
-The first stage drew every polygon in its own colours only. It ran, and nobody could tell whether it was right, because a script cannot look at an emulator's window (and a screenshot of the desktop is not something to take from someone's computer). So the ROM learned to describe its own picture: it counts the lit pixels of what it has drawn now and then, and built with `-DDUMP_PICTURE=<n>` it writes picture n as text on the debug channel, which a few lines of Python turn into an image. That image is the game's artwork: it stays on the machine.
+The first stage drew every polygon in its own colours only. It ran, and nobody could tell whether it was right, because a script cannot look at an emulator's window (and a screenshot of the desktop is not something to take from someone's computer). So the ROM learned to describe its own picture: it counts the lit pixels of what it has drawn now and then, and built with `EXTRA="-DDUMP_PICTURE=<n>"` it writes picture n as text on the debug channel, which a few lines of Python turn into an image. That image is the game's artwork: it stays on the machine.
 
 ## Textures
 
@@ -155,7 +155,7 @@ Guessing what is slow had failed four times, and putting a stopwatch around one 
 The simplest kind needs nothing but a timer. Built with `-DPROFILE=<frame>`, the ROM sets a timer that fires 2,500 times a second; each time, it notes which instruction of *our* program was interrupted (the processor keeps that address for the return) and adds one to a counter for that 128-byte stretch of the program. After 60 frames it prints the counters. `tools/n64prof.py` reads them next to the program's symbol list and prints the share of each function:
 
 ```sh
-make -C n64 IMAGE=... DISC_BYTES=16000000 N64_CFLAGS+=" -DPROFILE=900"
+make -C n64 IMAGE=... DISC_BYTES=16000000 EXTRA="-DPROFILE=900"
 mips64-elf-nm -n build/n64/rewarped64.elf > build/n64/syms.txt
 timeout 75 ares n64/rewarped64.z64 > build/ares.txt
 python -I tools/n64prof.py build/ares.txt build/n64/syms.txt
@@ -195,15 +195,19 @@ The opening now shows 28 to 29 pictures a second; the game itself makes 30. The 
 
 ## Where the code sits matters
 
-One more thing the measurements showed, by accident: a build with one extra debugging option, which never ran during the measured frames, was 15% slower. The cause is the console's instruction cache: 16 KB, and each address has exactly one place in it. Two pieces of code that are busy at the same time and happen to land on the same places keep evicting each other. Moving the drawing code by 2 KB, with nothing else changed, made drawing 30% slower; moving it by 8 KB gave the original speed back.
+The console's instruction cache is 16 KB, and each address has exactly one place in it. Two pieces of code that are busy at the same time and happen to land on the same places keep evicting each other. An experiment showed it: moving the drawing code by 2 KB, with nothing else changed, made drawing 30% slower; moving it by 8 KB gave the original speed back.
 
-Two lessons. Compare speeds only between builds that differ in what is being measured, and distrust differences under a tenth. And the translated code, seven times the size of the original, is spread over far more cache than the game's authors ever had to think about: placing the busiest functions next to each other is a lever not pulled yet.
+The translated code is seven times the size of the original, spread over far more cache than the game's authors ever had to think about. So the busiest functions are now placed side by side at the start of the program, where they cannot collide with each other. The compiler already puts every function in a section of its own (`.text.<name>`) and the linker places plain `.text` first, so renaming the sections of the chosen functions is all it takes: `objcopy --rename-section`, done by `n64/Makefile` on copies of the object files (`HOT_RUNTIME`, `HOT_GAME_<disc>`). Which functions: `tools/n64prof.py` with a third argument (the output of `nm -S -n`) ranks them by samples per byte; the list is filled from the top until about 15 KB. Measured: 3 to 6% faster in the demo scenes.
+
+**A mistake worth telling.** For a while the numbers in this chapter made no sense: a build with one more debugging option was 15% slower although the option did nothing during the measured frames, and I blamed the cache for that too. The real cause: the option was passed as `make N64_CFLAGS+="-D..."`. On make's command line, `+=` does not add to what the makefiles set: it replaces it. Those builds had lost the SDK's own options (the processor, the optimisation level, a section per function) and said nothing. Options now go in `EXTRA=`, which the Makefile adds itself, and the objects are rebuilt when it changes. The shift experiment above was run that way too, with all three builds equally handicapped: it shows that placement matters, and its exact figures should not be trusted. When a measurement surprises you, check how the thing was built before explaining it.
 
 ## Sound, by a quicker road
 
 The sound chip's own way of working is sample by sample and, inside each sample, voice by voice: 24 voices, 44,100 times a second. It has to be, in general: a voice can bend the pitch of the next one, and the reverb listens to all of them at once. On this console that loop alone would eat a sixth of the processor.
 
 But the game uses none of that. In the reference session not one sample needs it: no bending, no noise, no gliding volumes, reverb off. When that is so, the voices do not meet until they are added up, and the work can be turned inside out: take one voice through all the samples of the frame, then the next. A voice alone is simple. Between two events of its own (its envelope taking a step, its block of 28 samples running out) its loudness and its data stay put, so those samples are a five-line loop, and the events are found by arithmetic instead of by counting. A silent voice costs nothing.
+
+Inside a block of 28 samples only the envelope can change, so the loop runs a block at a time, in chunks of 128 samples so that the running sums stay in the small data cache.
 
 `spu.c` now has both roads and takes the quick one whenever its conditions hold, checked again before every chunk; the slow one remains for whatever the game might do elsewhere. Two things keep the quick road honest:
 

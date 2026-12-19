@@ -16,7 +16,7 @@ static int to_debug(char *buf, unsigned int len) { fwrite(buf, 1, len, stderr); 
 #ifdef PROFILE
 /* Where the console's time goes: a timer looks, 2,500 times a second, at which instruction was
  * running, and counts per 128 bytes of program. Printed once; tools/n64prof.py names the functions.
- * Build with N64_CFLAGS+=" -DPROFILE=1200" to watch the 60 frames from frame 1200. */
+ * Build with EXTRA="-DPROFILE=1200" to watch the 60 frames from frame 1200. */
 static uint16_t prof[0x8000];
 static volatile int prof_on;
 static void prof_tick(int ovfl) { (void)ovfl; if (prof_on) { uint32_t i = ((uint32_t)C0_EPC() - 0x80000400u) >> 7; prof[i < 0x8000 ? i : 0x7FFF]++; } }

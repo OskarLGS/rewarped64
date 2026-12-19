@@ -34,6 +34,18 @@ def main():
     print(f"{total} samples")
     for name, n in groups.most_common(30):
         print(f"{100 * n / total:5.1f}%  {name}")
+    if len(sys.argv) > 3:  # third argument: `nm -S -n` output; ranks functions by samples per byte, for placing them (n64/Makefile, HOT)
+        size = {}
+        for line in open(sys.argv[3]):
+            p = line.split()
+            if len(p) == 4 and p[2] in "tT":
+                size[p[3]] = max(size.get(p[3], 0), int(p[1], 16))
+        ranked = sorted(((n / max(size.get(k, 0), 128), k, n) for k, n in per.items() if size.get(k)), reverse=True)
+        used = 0
+        print("by samples per byte (name, share, bytes, bytes so far):")
+        for _, k, n in ranked[:60]:
+            used += size[k]
+            print(f"  {k:28} {100 * n / total:5.1f}% {size[k]:6} {used:7}")
     print("busiest translated functions:", ", ".join(f"{k} {100 * v / total:.1f}%" for k, v in per.most_common(80) if k.startswith("f_"))[:400])
 
 

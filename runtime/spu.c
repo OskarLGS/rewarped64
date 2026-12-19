@@ -227,11 +227,11 @@ static void step(int i, uint32_t pitch)
  * the only order in which a voice can bend the next one, and the reverb hear them all. When
  * nothing of the kind is going on (no bending, no noise, no gliding volumes, reverb off and
  * unheard), the voices do not meet until they are added up. So each voice is taken alone
- * through all the samples, jumping from one event of its own to the next (a step of its
- * envelope, the end of a block): between two events its loudness and its block stay put, and
- * the samples are a short loop. Same output, bit for bit (test_spu.c compares the two).
+ * through all the samples, a block of its recording at a time: inside a block only its
+ * envelope can change, and the samples are a short loop. Same output, bit for bit
+ * (test_spu.c compares the two).
  * With spu_half only every second sample is made: half the work, for 22,050 Hz. */
-enum { CHUNK = 1024 };
+enum { CHUNK = 128 }; /* small: the sums of a chunk are gone over once per voice, and must stay in a small data cache */
 int spu_slow, spu_half;
 
 static int quick_ok(void)
@@ -250,7 +250,7 @@ static void quick(int n)
 {
     static int32_t sum[2 * CHUNK];
     static int odd; /* with spu_half: whether the next sample is one of those left out */
-    int i, s, skip = spu_half ? 1 : 0;
+    int i, s, skip = spu_half ? 1 : 0, sh = skip; /* with spu_half the sums of the samples made sit side by side */
 
     spu_quick_n += (unsigned long)n;
     if (!spu_mute) memset(sum, 0, (size_t)n * 2 * sizeof sum[0]);
@@ -259,30 +259,38 @@ static void quick(int n)
         int vl = volume(reg[i * 8]), vr = volume(reg[i * 8 + 1]);
         if (!spu_mute) { voice[i].vol[0] = vl; voice[i].vol[1] = vr; }
         for (s = 0; s < n; ) {
-            /* samples that pass with nothing happening: the envelope still waiting, the block not finished */
-            int quiet = voice[i].wait > 1 ? voice[i].wait - 1 : 0, run;
-            int room = pitch ? (int)((BLOCK - 1 - voice[i].pos) / pitch) : n;
+            /* how many samples before the block runs out (found by a division: once per stretch, not per sample) */
+            int room = pitch ? (int)((BLOCK - 1 - voice[i].pos) / pitch) : n - s, j;
+            uint32_t pos = voice[i].pos;
             if (voice[i].phase == OFF) { voice[i].out = 0; break; }
-            if (quiet > room) quiet = room;
-            if (quiet > n - s) quiet = n - s;
-            run = quiet ? quiet : 1; /* with no quiet stretch: this one sample, then the event */
-            if (!spu_mute) {
-                uint32_t pos = voice[i].pos;
-                int level = voice[i].level, j, k, a, b, x;
-                for (j = 0; j < run; j++, pos += pitch) {
-                    if ((s + j + odd) & skip) continue;
-                    k = (int)(pos >> 12);
-                    a = k ? voice[i].pcm[k - 1] : voice[i].last;
-                    b = voice[i].pcm[k];
-                    x = a + (((b - a) * (int)(pos & 0xFFF)) >> 12);
-                    voice[i].out = x = (x * level) >> 15;
-                    sum[(s + j) * 2] += (x * vl) >> 15;
-                    sum[(s + j) * 2 + 1] += (x * vr) >> 15;
+            if (room > n - s) room = n - s;
+            if (room == 0) { /* this sample ends the block: the slow road's own step deals with that */
+                if (!spu_mute && !((s + odd) & skip)) {
+                    int k = (int)(pos >> 12), a = k ? voice[i].pcm[k - 1] : voice[i].last, x;
+                    x = a + (((voice[i].pcm[k] - a) * (int)(pos & 0xFFF)) >> 12);
+                    voice[i].out = x = (x * voice[i].level) >> 15;
+                    sum[(s >> sh) * 2] += (x * vl) >> 15;
+                    sum[(s >> sh) * 2 + 1] += (x * vr) >> 15;
+                }
+                step(i, pitch);
+                s++;
+                continue;
+            }
+            for (j = 0; j < room; j++, pos += pitch) { /* inside the block: only the envelope can happen */
+                if (!spu_mute && !((s + j + odd) & skip)) {
+                    int k = (int)(pos >> 12), a = k ? voice[i].pcm[k - 1] : voice[i].last, x;
+                    x = a + (((voice[i].pcm[k] - a) * (int)(pos & 0xFFF)) >> 12);
+                    voice[i].out = x = (x * voice[i].level) >> 15;
+                    sum[((s + j) >> sh) * 2] += (x * vl) >> 15;
+                    sum[((s + j) >> sh) * 2 + 1] += (x * vr) >> 15;
+                }
+                if (--voice[i].wait <= 0) {
+                    envelope(i);
+                    if (voice[i].phase == OFF) { j++; pos += pitch; break; } /* released to nothing */
                 }
             }
-            if (quiet) { voice[i].wait -= quiet; voice[i].pos += (uint32_t)quiet * pitch; }
-            else step(i, pitch);
-            s += run;
+            voice[i].pos = pos;
+            s += j;
         }
     }
     if (spu_mute) return;
@@ -290,8 +298,8 @@ static void quick(int n)
     for (s = 0; s < n; s++) {
         if ((s + odd) & skip) continue;
         if (spu_out_n < (int)(sizeof spu_out / sizeof spu_out[0]) - 1) { /* nobody listening: drop */
-            spu_out[spu_out_n++] = (int16_t)clamp16((sum[s * 2] * main_vol[0]) >> 15);
-            spu_out[spu_out_n++] = (int16_t)clamp16((sum[s * 2 + 1] * main_vol[1]) >> 15);
+            spu_out[spu_out_n++] = (int16_t)clamp16((sum[(s >> sh) * 2] * main_vol[0]) >> 15);
+            spu_out[spu_out_n++] = (int16_t)clamp16((sum[(s >> sh) * 2 + 1] * main_vol[1]) >> 15);
         }
     }
     odd = (odd + n) & 1;
