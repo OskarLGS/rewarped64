@@ -2,7 +2,7 @@
 CC = gcc
 CFLAGS = -O2 -std=c99 -Wall -Wextra
 
-RUNTIME = runtime/interp.c runtime/bios.c runtime/hw.c runtime/cdrom.c runtime/gte.c
+RUNTIME = runtime/interp.c runtime/bios.c runtime/hw.c runtime/cdrom.c runtime/gte.c runtime/gpu.c
 
 build/pc/trace.exe: $(RUNTIME) runtime/main_trace.c runtime/r64.h
 	mkdir -p build/pc

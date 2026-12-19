@@ -42,6 +42,13 @@ uint32_t cd_read(int reg);
 void cd_write(int reg, uint32_t v);
 void cd_dma(uint32_t addr, uint32_t bytes);
 
+/* Graphics chip. */
+void gpu_gp0(uint32_t word); /* drawing commands and pixel data */
+void gpu_gp1(uint32_t word); /* display control */
+uint32_t gpu_read(void), gpu_status(void);
+void gpu_report(void);
+void gpu_dump(const char *path); /* raw video memory, for tools/vram2png.py */
+
 /* BIOS replacement. bios_call and exception_enter return the address to continue at. */
 void kernel_init(void);
 void kernel_vblank(void);

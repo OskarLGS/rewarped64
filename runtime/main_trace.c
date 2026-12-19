@@ -69,6 +69,8 @@ int main(int argc, char **argv)
     kernel_report();
     hw_report();
     cd_report();
+    gpu_report();
+    gpu_dump("build/pc/vram.bin");
     if (interp_pc != RETURN_TO_HOST) {
         /* Where is it spinning? Sample the range of addresses of a further stretch. */
         uint32_t lo = 0xFFFFFFFF, hi = 0;

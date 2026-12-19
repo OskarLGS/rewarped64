@@ -1,0 +1,348 @@
+/* The PSX graphics chip, drawn in software.
+ *
+ * The chip owns 1 MB of video memory: a 1024x512 grid of 15-bit pixels that
+ * holds the picture on screen, the back buffer and every texture and palette.
+ * The program sends it lists of 2D primitives, already projected and sorted
+ * back to front. There is no depth buffer and no perspective correction.
+ *
+ * ponytail: no dithering and no exact emulation of the chip's rounding. This
+ * is the readable reference; each platform will have its own fast version. */
+#include <stdio.h>
+#include <string.h>
+#include "r64.h"
+
+enum { VW = 1024, VH = 512 };
+enum { TEXTURED = 4, SEMI = 2, RAW = 1 }; /* bits of the command byte */
+
+typedef struct { int x, y, u, v, r, g, b; } Vertex;
+
+static uint16_t vram[VW * VH];
+static uint32_t fifo[64];
+static int fifo_len;
+static struct { int x, y, w, i, n; } load, readback; /* transfers in progress, in pixels */
+static uint32_t read_latch;
+static int tex_x, tex_y, blend_mode, tex_depth;     /* texture page */
+static int win_mask_x, win_mask_y, win_off_x, win_off_y;
+static int clip_x0, clip_y0, clip_x1 = VW - 1, clip_y1 = VH - 1, off_x, off_y;
+static uint16_t set_mask;
+static int check_mask, dma_dir, display_off;
+static int disp_x, disp_y, disp_w = 320, disp_h = 240;
+static unsigned long n_polygons, n_lines, n_rects, n_loads, n_fills;
+
+static uint16_t to15(uint32_t c) { return (uint16_t)(((c >> 3) & 31) | ((c >> 11) & 31) << 5 | ((c >> 19) & 31) << 10); }
+static int sx11(uint32_t v) { return ((int)(v & 0x7FF) ^ 0x400) - 0x400; } /* 11-bit signed coordinate */
+
+static uint16_t blend(uint16_t back, uint16_t front)
+{
+    int i, out = 0;
+    for (i = 0; i < 15; i += 5) {
+        int b = (back >> i) & 31, f = (front >> i) & 31, c;
+        switch (blend_mode) {
+        case 0: c = (b + f) >> 1; break;
+        case 1: c = b + f; break;
+        case 2: c = b - f; break;
+        default: c = b + (f >> 2);
+        }
+        out |= (c < 0 ? 0 : c > 31 ? 31 : c) << i;
+    }
+    return (uint16_t)out;
+}
+
+static void put(int x, int y, uint16_t c, int semi)
+{
+    uint16_t *p;
+    if (x < clip_x0 || x > clip_x1 || y < clip_y0 || y > clip_y1) return;
+    p = &vram[(y & (VH - 1)) * VW + (x & (VW - 1))];
+    if (check_mask && (*p & 0x8000)) return;
+    if (semi) c = blend(*p, c) | (c & 0x8000);
+    *p = c | set_mask;
+}
+
+/* A texel is found through the texture page, the colour depth and, for 4 and 8 bit textures, a palette. */
+static uint16_t texel(int u, int v, int clut)
+{
+    int cx = (clut & 0x3F) * 16, cy = (clut >> 6) & 0x1FF;
+    uint16_t w;
+
+    u = (u & ~win_mask_x) | win_off_x;
+    v = (v & ~win_mask_y) | win_off_y;
+    if (tex_depth == 0) {
+        w = vram[(tex_y + v) * VW + ((tex_x + u / 4) & (VW - 1))];
+        return vram[cy * VW + ((cx + ((w >> ((u & 3) * 4)) & 15)) & (VW - 1))];
+    }
+    if (tex_depth == 1) {
+        w = vram[(tex_y + v) * VW + ((tex_x + u / 2) & (VW - 1))];
+        return vram[cy * VW + ((cx + ((w >> ((u & 1) * 8)) & 255)) & (VW - 1))];
+    }
+    return vram[(tex_y + v) * VW + ((tex_x + u) & (VW - 1))];
+}
+
+/* One pixel of a primitive: texture lookup, tint, transparency. Colour is 8 bits per channel. */
+static void shade(int x, int y, int r, int g, int b, int u, int v, int flags, int clut)
+{
+    uint16_t c;
+    if (flags & TEXTURED) {
+        uint16_t t = texel(u & 255, v & 255, clut);
+        if (!t) return; /* all-zero texels are transparent */
+        if (flags & RAW) c = t;
+        else { /* 0x80 leaves the texel as it is; brighter values can saturate */
+            int tr = (t & 31) * r >> 7, tg = ((t >> 5) & 31) * g >> 7, tb = ((t >> 10) & 31) * b >> 7;
+            c = (uint16_t)((tr > 31 ? 31 : tr) | (tg > 31 ? 31 : tg) << 5 | (tb > 31 ? 31 : tb) << 10 | (t & 0x8000));
+        }
+        put(x, y, c, (flags & SEMI) && (t & 0x8000));
+    } else {
+        put(x, y, (uint16_t)((r >> 3) | (g >> 3) << 5 | (b >> 3) << 10), flags & SEMI);
+    }
+}
+
+static int64_t edge(const Vertex *a, const Vertex *b, int px, int py)
+{
+    return (int64_t)(b->x - a->x) * (py - a->y) - (int64_t)(b->y - a->y) * (px - a->x);
+}
+
+/* Pixels exactly on an edge belong to the triangle only on its top and left sides,
+ * so two triangles that share an edge never draw the same pixel twice. */
+static int bias(const Vertex *a, const Vertex *b)
+{
+    int dx = b->x - a->x, dy = b->y - a->y;
+    return (dy < 0 || (dy == 0 && dx > 0)) ? 0 : -1;
+}
+
+static void triangle(Vertex a, Vertex b, Vertex c, int flags, int clut)
+{
+    int64_t area = edge(&a, &b, c.x, c.y);
+    int x0, y0, x1, y1, x, y, b0, b1, b2;
+
+    if (area == 0) return;
+    if (area < 0) { Vertex t = b; b = c; c = t; area = -area; }
+    x0 = a.x < b.x ? a.x : b.x; if (c.x < x0) x0 = c.x;
+    x1 = a.x > b.x ? a.x : b.x; if (c.x > x1) x1 = c.x;
+    y0 = a.y < b.y ? a.y : b.y; if (c.y < y0) y0 = c.y;
+    y1 = a.y > b.y ? a.y : b.y; if (c.y > y1) y1 = c.y;
+    if (x1 - x0 > 1023 || y1 - y0 > 511) return; /* the chip refuses oversized primitives */
+    if (x0 < clip_x0) x0 = clip_x0;
+    if (y0 < clip_y0) y0 = clip_y0;
+    if (x1 > clip_x1) x1 = clip_x1;
+    if (y1 > clip_y1) y1 = clip_y1;
+    b0 = bias(&b, &c); b1 = bias(&c, &a); b2 = bias(&a, &b);
+
+    for (y = y0; y <= y1; y++)
+        for (x = x0; x <= x1; x++) {
+            int64_t w0 = edge(&b, &c, x, y), w1 = edge(&c, &a, x, y), w2 = edge(&a, &b, x, y);
+            if (w0 + b0 < 0 || w1 + b1 < 0 || w2 + b2 < 0) continue;
+            shade(x, y,
+                  (int)((w0 * a.r + w1 * b.r + w2 * c.r) / area), (int)((w0 * a.g + w1 * b.g + w2 * c.g) / area),
+                  (int)((w0 * a.b + w1 * b.b + w2 * c.b) / area),
+                  (int)((w0 * a.u + w1 * b.u + w2 * c.u) / area), (int)((w0 * a.v + w1 * b.v + w2 * c.v) / area),
+                  flags, clut);
+        }
+}
+
+static void line(Vertex a, Vertex b, int flags)
+{
+    int dx = b.x - a.x, dy = b.y - a.y, steps = (dx < 0 ? -dx : dx) > (dy < 0 ? -dy : dy) ? (dx < 0 ? -dx : dx) : (dy < 0 ? -dy : dy), i;
+    if (steps > 1023) return;
+    for (i = 0; i <= steps; i++) {
+        int n = steps ? steps : 1;
+        shade(a.x + dx * i / n, a.y + dy * i / n, a.r + (b.r - a.r) * i / n, a.g + (b.g - a.g) * i / n,
+              a.b + (b.b - a.b) * i / n, 0, 0, flags & SEMI, 0);
+    }
+}
+
+static void set_texpage(uint32_t v)
+{
+    tex_x = (int)(v & 15) * 64;
+    tex_y = (int)((v >> 4) & 1) * 256;
+    blend_mode = (int)(v >> 5) & 3;
+    tex_depth = (int)(v >> 7) & 3;
+}
+
+static Vertex vertex(uint32_t color, uint32_t xy)
+{
+    Vertex v;
+    v.r = (int)(color & 255); v.g = (int)((color >> 8) & 255); v.b = (int)((color >> 16) & 255);
+    v.x = sx11(xy) + off_x; v.y = sx11(xy >> 16) + off_y;
+    v.u = v.v = 0;
+    return v;
+}
+
+static void polygon(void)
+{
+    int op = (int)(fifo[0] >> 24), n = (op & 8) ? 4 : 3, i = 0, k, clut = 0;
+    uint32_t color = fifo[0];
+    Vertex v[4];
+
+    for (k = 0; k < n; k++) {
+        if (k == 0 || (op & 0x10)) color = fifo[i++];
+        v[k] = vertex(color, fifo[i++]);
+        if (op & TEXTURED) {
+            uint32_t uv = fifo[i++];
+            v[k].u = (int)(uv & 255); v[k].v = (int)((uv >> 8) & 255);
+            if (k == 0) clut = (int)(uv >> 16);
+            if (k == 1) set_texpage(uv >> 16);
+        }
+    }
+    triangle(v[0], v[1], v[2], op, clut);
+    if (n == 4) triangle(v[1], v[2], v[3], op, clut);
+    n_polygons++;
+}
+
+static void rectangle(void)
+{
+    static const int sizes[4] = { 0, 1, 8, 16 };
+    int op = (int)(fifo[0] >> 24), i = 2, w, h, x, y, u = 0, v = 0, clut = 0;
+    Vertex p = vertex(fifo[0], fifo[1]);
+
+    if (op & TEXTURED) { u = (int)(fifo[i] & 255); v = (int)((fifo[i] >> 8) & 255); clut = (int)(fifo[i] >> 16); i++; }
+    w = h = sizes[(op >> 3) & 3];
+    if (!w) { w = (int)(fifo[i] & 0x3FF); h = (int)((fifo[i] >> 16) & 0x1FF); }
+    for (y = 0; y < h; y++)
+        for (x = 0; x < w; x++)
+            shade(p.x + x, p.y + y, p.r, p.g, p.b, u + x, v + y, op, clut);
+    n_rects++;
+}
+
+static void fill(void)
+{
+    int x0 = (int)(fifo[1] & 0x3F0), y0 = (int)((fifo[1] >> 16) & 0x1FF);
+    int w = (int)(((fifo[2] & 0x3FF) + 15) & ~15u), h = (int)((fifo[2] >> 16) & 0x1FF), x, y;
+    uint16_t c = to15(fifo[0]);
+    for (y = 0; y < h; y++)
+        for (x = 0; x < w; x++)
+            vram[((y0 + y) & (VH - 1)) * VW + ((x0 + x) & (VW - 1))] = c;
+    n_fills++;
+}
+
+static void copy(void)
+{
+    int sx = (int)(fifo[1] & 0x3FF), sy = (int)((fifo[1] >> 16) & 0x1FF), dx = (int)(fifo[2] & 0x3FF), dy = (int)((fifo[2] >> 16) & 0x1FF);
+    int w = (int)(((fifo[3] - 1) & 0x3FF) + 1), h = (int)((((fifo[3] >> 16) - 1) & 0x1FF) + 1), x, y;
+    for (y = 0; y < h; y++)
+        for (x = 0; x < w; x++)
+            vram[((dy + y) & (VH - 1)) * VW + ((dx + x) & (VW - 1))] = vram[((sy + y) & (VH - 1)) * VW + ((sx + x) & (VW - 1))];
+}
+
+/* How many words a command takes, from its first word. 0 = until a terminator (polylines). */
+static int command_length(uint32_t w)
+{
+    int op = (int)(w >> 24);
+    if (op == 0x02) return 3;
+    if (op >= 0x20 && op < 0x40) {
+        int n = (op & 8) ? 4 : 3;
+        return 1 + n * ((op & TEXTURED) ? 2 : 1) + ((op & 0x10) ? n - 1 : 0);
+    }
+    if (op >= 0x40 && op < 0x60) return (op & 8) ? 0 : (op & 0x10) ? 4 : 3;
+    if (op >= 0x60 && op < 0x80) return 2 + ((op & TEXTURED) ? 1 : 0) + (((op >> 3) & 3) ? 0 : 1);
+    if (op >= 0x80 && op < 0xA0) return 4;
+    if (op >= 0xA0 && op < 0xE0) return 3;
+    return 1;
+}
+
+static void execute(void)
+{
+    uint32_t w = fifo[0];
+    int op = (int)(w >> 24);
+
+    if (op == 0x02) fill();
+    else if (op >= 0x20 && op < 0x40) polygon();
+    else if (op >= 0x40 && op < 0x60) {
+        int step = (op & 0x10) ? 2 : 1, i; /* shaded lines carry a colour per point */
+        for (i = 1; i + step < fifo_len && (fifo[i + step] & 0xF000F000) != 0x50005000; i += step)
+            line(vertex((op & 0x10) && i > 1 ? fifo[i - 1] : fifo[0], fifo[i]),
+                 vertex((op & 0x10) ? fifo[i + 1] : fifo[0], fifo[i + step]), op);
+        n_lines++;
+    }
+    else if (op >= 0x60 && op < 0x80) rectangle();
+    else if (op >= 0x80 && op < 0xA0) copy();
+    else if (op >= 0xA0 && op < 0xE0) { /* pixel transfer to (A0) or from (C0) video memory */
+        int tw = (int)(((fifo[2] - 1) & 0x3FF) + 1), th = (int)((((fifo[2] >> 16) - 1) & 0x1FF) + 1);
+        if (op < 0xC0) { load.x = (int)(fifo[1] & 0x3FF); load.y = (int)((fifo[1] >> 16) & 0x1FF); load.w = tw; load.i = 0; load.n = tw * th; n_loads++; }
+        else { readback.x = (int)(fifo[1] & 0x3FF); readback.y = (int)((fifo[1] >> 16) & 0x1FF); readback.w = tw; readback.i = 0; readback.n = tw * th; }
+    }
+    else switch (op) {
+    case 0x00: case 0x01: break;
+    case 0xE1: set_texpage(w); break;
+    case 0xE2: /* texture window: repeat a part of the page */
+        win_mask_x = (int)(w & 31) * 8; win_mask_y = (int)((w >> 5) & 31) * 8;
+        win_off_x = ((int)((w >> 10) & 31) * 8) & win_mask_x; win_off_y = ((int)((w >> 15) & 31) * 8) & win_mask_y;
+        break;
+    case 0xE3: clip_x0 = (int)(w & 0x3FF); clip_y0 = (int)((w >> 10) & 0x1FF); break;
+    case 0xE4: clip_x1 = (int)(w & 0x3FF); clip_y1 = (int)((w >> 10) & 0x1FF); break;
+    case 0xE5: off_x = sx11(w); off_y = sx11(w >> 11); break;
+    case 0xE6: set_mask = (w & 1) ? 0x8000 : 0; check_mask = (int)(w >> 1) & 1; break;
+    default: log_once(0x69000000 | (uint32_t)op, "GPU command %02X not implemented", op);
+    }
+}
+
+void gpu_gp0(uint32_t w)
+{
+    int need;
+
+    if (load.i < load.n) { /* two pixels per word */
+        int k;
+        for (k = 0; k < 2 && load.i < load.n; k++, load.i++)
+            vram[((load.y + load.i / load.w) & (VH - 1)) * VW + ((load.x + load.i % load.w) & (VW - 1))] = (uint16_t)(w >> (k * 16));
+        return;
+    }
+    if (fifo_len == 64) { log_once(0x690000FF, "GPU command too long, dropped"); fifo_len = 0; }
+    fifo[fifo_len++] = w;
+    need = command_length(fifo[0]);
+    if (need ? fifo_len >= need : (fifo_len >= 4 && (w & 0xF000F000) == 0x50005000)) {
+        execute();
+        fifo_len = 0;
+    }
+}
+
+void gpu_gp1(uint32_t w)
+{
+    static const int widths[4] = { 256, 320, 512, 640 };
+    switch (w >> 24) {
+    case 0x00: /* reset */
+        fifo_len = 0; load.n = readback.n = 0; display_off = 1; dma_dir = 0;
+        clip_x0 = clip_y0 = 0; clip_x1 = VW - 1; clip_y1 = VH - 1; off_x = off_y = 0;
+        break;
+    case 0x01: fifo_len = 0; load.n = 0; break;
+    case 0x02: break;
+    case 0x03: display_off = (int)(w & 1); break;
+    case 0x04: dma_dir = (int)(w & 3); break;
+    case 0x05: disp_x = (int)(w & 0x3FF); disp_y = (int)((w >> 10) & 0x1FF); break;
+    case 0x06: case 0x07: break; /* position of the picture on the TV */
+    case 0x08:
+        disp_w = (w & 0x40) ? 368 : widths[w & 3];
+        disp_h = ((w & 0x24) == 0x24) ? 480 : 240;
+        break;
+    case 0x10: read_latch = (w & 15) == 7 ? 2 : 0; break; /* chip version */
+    default: log_once(0x69100000 | (w >> 24), "GPU control %02X not implemented", w >> 24);
+    }
+}
+
+uint32_t gpu_read(void)
+{
+    uint32_t v = 0;
+    int k;
+    if (readback.i >= readback.n) return read_latch;
+    for (k = 0; k < 2 && readback.i < readback.n; k++, readback.i++)
+        v |= (uint32_t)vram[((readback.y + readback.i / readback.w) & (VH - 1)) * VW + ((readback.x + readback.i % readback.w) & (VW - 1))] << (k * 16);
+    return v;
+}
+
+uint32_t gpu_status(void)
+{
+    static uint32_t polls; /* the interlace bit has to move or the libraries wait forever */
+    return 0x1C000000 | (dma_dir ? 0x02000000u : 0) | (uint32_t)dma_dir << 29 | (uint32_t)display_off << 23 | (polls++ & 1) << 31;
+}
+
+void gpu_report(void)
+{
+    printf("GPU: %lu polygons, %lu rectangles, %lu lines, %lu fills, %lu texture loads; display %dx%d at (%d,%d)%s\n",
+           n_polygons, n_rects, n_lines, n_fills, n_loads, disp_w, disp_h, disp_x, disp_y, display_off ? ", switched off" : "");
+}
+
+/* Writes video memory as raw 16-bit pixels; tools/vram2png.py turns it into a picture. */
+void gpu_dump(const char *path)
+{
+    FILE *f = fopen(path, "wb");
+    if (!f) return;
+    fwrite(vram, 1, sizeof vram, f);
+    fclose(f);
+}

@@ -43,11 +43,27 @@ void hw_report(void)
 
 static void dma_run(int ch)
 {
-    uint32_t addr = io32(0x80 + ch * 0x10) & 0x1FFFFC, words = io32(0x84 + ch * 0x10) & 0xFFFF;
+    uint32_t addr = io32(0x80 + ch * 0x10) & 0x1FFFFC, bcr = io32(0x84 + ch * 0x10), words = bcr & 0xFFFF;
     uint32_t chcr = io32(0x88 + ch * 0x10) & ~0x01000000u;
 
     if (!words) words = 0x10000;
-    if (ch == 3) cd_dma(addr, words * 4);
+    if (ch == 2 && ((chcr >> 9) & 3) == 2) {
+        /* The frame's drawing list: a chain of packets, each with a word count and the address of the next. */
+        int guard;
+        for (guard = 0; guard < 0x100000; guard++) {
+            uint32_t header = mem_r32(addr), n = header >> 24, i;
+            for (i = 0; i < n; i++) gpu_gp0(mem_r32(addr + 4 + i * 4));
+            if (header & 0x800000) break;
+            addr = header & 0x1FFFFC;
+        }
+    } else if (ch == 2) { /* a plain block, to the chip (textures) or from it */
+        if (((chcr >> 9) & 3) == 1) words *= bcr >> 16;
+        for (; words--; addr += 4) {
+            if (chcr & 1) gpu_gp0(mem_r32(addr));
+            else mem_w32(addr, gpu_read());
+        }
+    }
+    else if (ch == 3) cd_dma(addr, words * 4);
     else if (ch == 6) { /* build an empty ordering table: each entry points to the one below */
         while (words--) {
             mem_w32(addr, words ? (addr - 4) & 0xFFFFFF : 0xFFFFFF);
@@ -65,14 +81,13 @@ static void dma_run(int ch)
 uint32_t hw_read(uint32_t addr, int size)
 {
     uint32_t p = addr & 0x1FFFFFFF, v = 0;
-    static uint32_t polls;
 
     switch (p) {
     case 0x1F801070: return i_stat;
     case 0x1F801074: return i_mask;
     case 0x1F8010F4: return dicr;
-    case 0x1F801810: return 0;
-    case 0x1F801814: return 0x1C000000 | ((polls++ & 1) << 31); /* GPU idle and ready; line bit toggles */
+    case 0x1F801810: return gpu_read();
+    case 0x1F801814: return gpu_status();
     case 0x1F801100: case 0x1F801120: return (uint32_t)now & 0xFFFF;
     case 0x1F801110: return (uint32_t)(now / (FRAME / 263)) & 0xFFFF; /* timer 1 counts scanlines */
     case 0x1F801DAE: return io32(0xDAA) & 0x3F;                       /* sound status mirrors control */
@@ -99,6 +114,8 @@ void hw_write(uint32_t addr, uint32_t v, int size)
         dicr = (v & 0x00FF803F) | (dicr & 0x7F000000 & ~v);
         if (dicr & 0x7F000000) dicr |= 0x80000000u;
         return;
+    case 0x1F801810: gpu_gp0(v); return;
+    case 0x1F801814: gpu_gp1(v); return;
     }
     if (p >= 0x1F801800 && p < 0x1F801804) { cd_write((int)(p & 3), v); return; }
     if (p < 0x1F801000 || p >= 0x1F803000) {
