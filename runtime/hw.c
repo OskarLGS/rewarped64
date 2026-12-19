@@ -121,6 +121,7 @@ uint32_t hw_read(uint32_t addr, int size)
     case 0x1F801DAE: return io32(0xDAA) & 0x3F;                       /* sound status mirrors control */
     }
     if (p >= 0x1F801800 && p < 0x1F801804) return cd_read((int)(p & 3));
+    if (p >= 0x1F801040 && p < 0x1F801050) return sio_read(p & 0xF);
     if (p < 0x1F801000 || p >= 0x1F803000) {
         log_once(0x10000000 | (p & 0xFFFFFF), "read from unmapped address %08X (%d bytes)", addr, size);
         return 0;
@@ -147,6 +148,7 @@ void hw_write(uint32_t addr, uint32_t v, int size)
     case 0x1F801814: gpu_gp1(v); return;
     }
     if (p >= 0x1F801800 && p < 0x1F801804) { cd_write((int)(p & 3), v); return; }
+    if (p >= 0x1F801040 && p < 0x1F801050) { sio_write(p & 0xF, v); return; }
     if (p < 0x1F801000 || p >= 0x1F803000) {
         log_once(0x20000000 | (p & 0xFFFFFF), "write to unmapped address %08X = %08X (%d bytes)", addr, v, size);
         return;

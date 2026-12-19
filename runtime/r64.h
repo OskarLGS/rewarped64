@@ -49,6 +49,11 @@ uint32_t gpu_read(void), gpu_status(void);
 void gpu_report(void);
 void gpu_dump(const char *path); /* raw video memory, for tools/vram2png.py */
 
+/* Controller port. */
+uint32_t sio_read(uint32_t reg);
+void sio_write(uint32_t reg, uint32_t v);
+extern uint16_t pad_buttons; /* bit clear = pressed */
+
 /* BIOS replacement. bios_call and exception_enter return the address to continue at. */
 void kernel_init(void);
 void kernel_vblank(void);

@@ -13,6 +13,7 @@ static uint32_t saved_pc;
 static uint32_t pad_buf[2];
 static int pads_started;
 static unsigned long exceptions, unhandled, calls[3][256];
+static uint32_t chain[4];         /* interrupt handlers queued by the program, by priority (SysEnqIntRP) */
 
 void kernel_report(void)
 {
@@ -34,11 +35,19 @@ void kernel_report(void)
 enum { EVENT_HANDLE = 0xF1000000, EV_CALLBACK = 0x1000 };
 static struct { uint32_t cls, spec, mode, func; int open, enabled, fired; } events[32];
 
+/* Runs a function of the program from inside the kernel and comes back when it returns.
+ * A handler may instead finish with ReturnFromException: that ends the call too, and
+ * returned_from_exception tells the caller to resume the interrupted program. */
+static int call_depth, returned_from_exception;
+
 static void guest_call(uint32_t func)
 {
     uint32_t ra = cpu.r[RA];
     cpu.r[RA] = RETURN_TO_HOST;
-    interp_run(func, (uint64_t)-1);
+    call_depth++;
+    interp_run(func, 50000000);
+    call_depth--;
+    if (interp_pc != RETURN_TO_HOST) fatal("function %08X called by the kernel did not return (stuck near %08X)", func, interp_pc);
     cpu.r[RA] = ra;
 }
 
@@ -102,16 +111,40 @@ static uint32_t load_jmp(uint32_t buf, uint32_t value)
     return cpu.r[RA];
 }
 
+static uint32_t exception_leave(void)
+{
+    memcpy(cpu.r, saved.r, sizeof cpu.r);
+    cpu.hi = saved.hi; cpu.lo = saved.lo;
+    cpu.cop0[12] = (cpu.cop0[12] & ~0xFu) | ((cpu.cop0[12] >> 2) & 0xF);
+    return saved_pc;
+}
+
 uint32_t exception_enter(uint32_t pc)
 {
-    if (!exit_hook) { unhandled++; return pc; } /* nobody to handle it yet */
+    int prio, guard;
+
+    if (!exit_hook && !chain[0] && !chain[1] && !chain[2] && !chain[3]) { unhandled++; return pc; } /* nobody to handle it yet */
     exceptions++;
     saved = cpu;
     saved_pc = pc;
     cpu.cop0[12] = (cpu.cop0[12] & ~0x3Fu) | ((cpu.cop0[12] << 2) & 0x3F); /* interrupts off */
     cpu.cop0[13] = 0x400;
     cpu.cop0[14] = pc;
-    return load_jmp(exit_hook, 1);
+    /* The kernel first offers the interrupt to every queued handler: each element has a
+     * "is it mine?" function and a "handle it" function that gets the first one's answer.
+     * Only then does it jump to the place registered with HookEntryInt. */
+    cpu.r[SP] -= 0x100;
+    for (prio = 0; prio < 4; prio++) {
+        uint32_t e = chain[prio];
+        for (guard = 0; e && guard < 16; guard++, e = mem_r32(e)) {
+            uint32_t handle = mem_r32(e + 4), check = mem_r32(e + 8);
+            if (!check) continue;
+            guest_call(check);
+            if (!returned_from_exception && cpu.r[V0] && handle) { cpu.r[A0] = cpu.r[V0]; guest_call(handle); }
+            if (returned_from_exception) { returned_from_exception = 0; return exception_leave(); }
+        }
+    }
+    return exit_hook ? load_jmp(exit_hook, 1) : exception_leave();
 }
 
 static char *str(uint32_t addr)
@@ -166,6 +199,7 @@ uint32_t bios_call(uint32_t table)
     case 0xA02A: if (p0 && p1) memmove(p0, p1, a2); *v0 = a0; break;       /* memcpy */
     case 0xA02B: if (p0) memset(p0, (int)a1, a2); *v0 = a0; break;         /* memset */
     case 0xA03F: guest_printf(); break;
+    case 0xA049: gpu_gp0(a0); break;                                       /* GPU_cw: one word to the graphics chip */
     case 0xA044: break;                                                    /* FlushCache: nothing to flush */
     case 0xA070: case 0xA072: break;                                       /* _bu_init, CdRemove */
     case 0xB007: event_deliver(a0, a1); break;                             /* DeliverEvent */
@@ -181,14 +215,24 @@ uint32_t bios_call(uint32_t table)
     case 0xB013: pads_started = 1; *v0 = 1; break;                         /* StartPAD */
     case 0xB014: pads_started = 0; break;                                  /* StopPAD */
     case 0xB017:                                                           /* ReturnFromException */
-        memcpy(cpu.r, saved.r, sizeof cpu.r);
-        cpu.hi = saved.hi; cpu.lo = saved.lo;
-        cpu.cop0[12] = (cpu.cop0[12] & ~0xFu) | ((cpu.cop0[12] >> 2) & 0xF);
-        return saved_pc;
+        if (call_depth) { returned_from_exception = 1; return RETURN_TO_HOST; }
+        return exception_leave();
     case 0xB018: exit_hook = 0; break;                                     /* ResetEntryInt */
     case 0xB019: exit_hook = a0; break;                                    /* HookEntryInt */
     case 0xB03F: printf("%s", str(a0)); break;                             /* puts */
     case 0xB056: case 0xB057: *v0 = DUMMY_TABLE; break;                    /* GetC0Table, GetB0Table */
+    case 0xC002:                                                           /* SysEnqIntRP(priority, element) */
+        log_once(0xC0020000 | (a1 & 0xFFFF), "interrupt handler queued at priority %u: check %08X, handle %08X",
+                 a0, mem_r32(a1 + 8), mem_r32(a1 + 4));
+        mem_w32(a1, chain[a0 & 3]); chain[a0 & 3] = a1;
+        break;
+    case 0xC003: {                                                         /* SysDeqIntRP(priority, element) */
+        uint32_t prev = 0, e = chain[a0 & 3];
+        int guard;
+        for (guard = 0; e && e != a1 && guard < 16; guard++) { prev = e; e = mem_r32(e); }
+        if (e && e == a1) { if (prev) mem_w32(prev, mem_r32(e)); else chain[a0 & 3] = mem_r32(e); }
+        break;
+    }
     case 0xB05B: case 0xC00A: break;                                       /* ChangeClearPAD, ChangeClearRCnt */
     default:
         log_once(0xB1000000 | key, "BIOS %X(%02X) not implemented (a0=%08X a1=%08X a2=%08X ra=%08X)",
