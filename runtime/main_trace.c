@@ -30,6 +30,8 @@ int main(int argc, char **argv)
 
     interp_compiled = !getenv("R64_INTERPRET");
     interp_check_delay = getenv("R64_LOADDELAY") != 0; /* needs R64_INTERPRET too */ /* set it to run the reference: everything interpreted */
+    if (getenv("R64_POKE")) /* R64_POKE=address,register,value,visits to skip (hex): how the tests enter levels nobody played to */
+        sscanf(getenv("R64_POKE"), "%x,%x,%x,%x", &interp_poke[0], &interp_poke[1], &interp_poke[2], &interp_poke[3]);
     if (getenv("R64_STORES")) interp_watch = (uint32_t)strtoul(getenv("R64_STORES"), 0, 16); /* with R64_INTERPRET: who writes this word */
     if (getenv("R64_PROFILE")) interp_profile = calloc(2 * 0x80000, sizeof *interp_profile); /* what the interpreter ran: counts, then words */
     if (argc > 4 && !(rec = fopen(argv[4], "rb"))) fatal("cannot open %s", argv[4]);
@@ -43,6 +45,7 @@ int main(int argc, char **argv)
             pad_buttons = (uint16_t)(b[0] | b[1] << 8);
         }
         interp_stop = 0;
+        interp_compiled = !getenv("R64_INTERPRET") && !interp_poke[0]; /* a poke is waited for in the interpreter; both engines keep the same time */
         while (hw_frames == frame && interp_pc != RETURN_TO_HOST) n += interp_run(interp_pc, ~0ull); /* always whole frames */
         if (getenv("R64_WATCH")) { /* R64_WATCH=addr,addr: report when those words of memory change, frame by frame */
             static uint32_t was[8];

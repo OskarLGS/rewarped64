@@ -70,7 +70,8 @@ void interp_delay_report(void)
  * (our stand-in for kernel code), inside it (what the translator left out), above it (code
  * loaded from level files). */
 uint64_t interp_slow[3];
-uint32_t interp_watch = 1; /* interpreter only: report 32-bit stores to this address */
+uint32_t interp_poke[4]; /* testing aid, interpreter only: at this address, set this register to this value, after skipping this many visits */
+uint32_t interp_watch = 0xFFFFFFFF; /* interpreter only: report 32-bit stores to this address */
 uint32_t *interp_profile; /* optional: per word of memory, times interpreted, then the instruction seen there */
 
 /* Load delay. A value read from memory (or from a coprocessor) reaches its register one
@@ -188,6 +189,7 @@ uint64_t interp_run(uint32_t pc, uint64_t budget)
             fatal("jump to %08X (ra %08X)", pc, r[RA]);
 
         w = mem_r32(pc);
+        if (pc == interp_poke[0] && interp_poke[3]-- == 0) { r[interp_poke[1] & 31] = interp_poke[2]; interp_poke[0] = 0; }
         if (interp_check_delay) {
             unsigned op = w >> 26, was = loaded, i;
             loaded = ((op >= 0x20 && op <= 0x26) || ((op == 0x10 || op == 0x12) && !(w & (1 << 25)) && ((w >> 21) & 31) < 4)) ? (w >> 16) & 31 : 0;
@@ -293,7 +295,7 @@ uint64_t interp_run(uint32_t pc, uint64_t budget)
         case 0x29: mem_w16(ea, t); break;
         case 0x2A: sh = (ea & 3) * 8; m = mem_r32(ea & ~3u); mem_w32(ea & ~3u, sh == 24 ? t : (m & (0xFFFFFF00u << sh)) | (t >> (24 - sh))); break;
         case 0x2B:
-            if (ea == interp_watch) printf("store %08X to %08X at %08X (ra %08X, a0 %08X, frame %lu)\n", t, ea, cur, r[RA], r[4], hw_frames);
+            if (!((ea ^ interp_watch) & 0x1FFFFC)) printf("store %08X to %08X at %08X (ra %08X, a0 %08X, frame %lu)\n", t, ea, cur, r[RA], r[4], hw_frames);
             mem_w32(ea, t); break;
         case 0x2E: sh = (ea & 3) * 8; m = mem_r32(ea & ~3u); mem_w32(ea & ~3u, sh ? (m & (0x00FFFFFFu >> (24 - sh))) | (t << sh) : t); break;
         case 0x32: gte_write(rt, mem_r32(ea)); break;

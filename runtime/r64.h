@@ -123,7 +123,7 @@ extern uint32_t interp_load_reg, interp_load_val; /* a load on its way to a regi
 extern int interp_force;
 void interp_flush_load(void);
 extern uint64_t interp_slow[3];             /* interpreted instructions: kernel area, executable, above it */
-extern uint32_t interp_watch;
+extern uint32_t interp_watch, interp_poke[4];
 extern uint32_t *interp_profile;            /* set to 2 x 0x80000 zeroed words to collect what the interpreter runs */
 extern int interp_check_delay;              /* interpreter only: note instructions that depend on the load delay */
 void interp_delay_report(void);
