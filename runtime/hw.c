@@ -15,6 +15,8 @@ enum { FRAME = 380000 };
 static uint8_t io[0x2000]; /* 0x1F801000-0x1F802FFF */
 static uint32_t i_stat, i_mask, dicr;
 static uint64_t now, next_vblank = FRAME;
+
+void hw_first_vblank(uint64_t at) { next_vblank = at; } /* for the tests: a short first frame */
 int hw_irq;
 unsigned long hw_frames;
 

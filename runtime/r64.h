@@ -49,6 +49,7 @@ void hw_tick(int cycles);  /* advances time: video frames, CD drive */
 void hw_raise(int bit);    /* requests an interrupt (bit of the interrupt status register) */
 extern int hw_irq;         /* non-zero while an enabled interrupt is waiting */
 extern int hw_pal;         /* the program chose the European video standard: 50 frames per second */
+void hw_first_vblank(uint64_t at);
 extern unsigned long hw_frames; /* video frames since power on */
 int hw_take_irq(int bit);  /* if that interrupt is waiting and enabled, acknowledge it and return 1 */
 

@@ -1,13 +1,15 @@
 """Call every function of the executable in made-up situations, in both engines, and compare.
 
-Usage: python -I tools/fuzz.py <trace> <exe> <disc image> [seeds=4] [first=1] [cover=<file>] [blocks=<recomp.c>] [levels=<recomp_levels.c>] [function ...]
+Usage: python -I tools/fuzz.py <trace> <exe> <disc image> [seeds=4] [first=1] [short=<n>] [cover=<file>] [blocks=<recomp.c>] [levels=<recomp_levels.c>] [function ...]
 
 Playing only tests the code the player reaches. This reaches the rest: each function is called
 with registers and memory full of plausible nonsense (small numbers, pointers into memory), and
 runs for at most one video frame. What it computes means nothing; the translated code and the
 interpreter must still end in exactly the same state, or stop with the same error. With
 blocks=build/<disc>/recomp.c it starts at every block of the translated code instead (a block is
-a stretch with one way in), which reaches the insides of functions that give up early. With
+a stretch with one way in), which reaches the insides of functions that give up early. short=<n> stops
+each run after about n instructions: nonsense run for a whole frame often ends up writing over the
+program, and then the run cannot be compared; stopped early, the same start does count. With
 cover=<file> the instructions that ran are added to <file>.cov, the record tools/sweep.py keeps.
 """
 import concurrent.futures
@@ -21,8 +23,11 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from analyze import Exe, discover
 
 
+SHORT = 0  # short=<n>: stop each run after about n instructions instead of a whole frame
+
+
 def run(trace, exe, image, function, seed, interpret, cover):
-    env = dict(os.environ, R64_FUZZ=function if isinstance(function, str) else f"{function:X},{seed:X}")
+    env = dict(os.environ, R64_FUZZ=function if isinstance(function, str) else f"{function:X},{seed:X},FFFFFFFF,0,{SHORT:X}")
     env.pop("R64_INTERPRET", None)
     if interpret:
         env["R64_INTERPRET"] = "1"
@@ -80,7 +85,8 @@ def levels(trace, exe, image, options, seeds, first):
 def main():
     trace, exe, image = [os.path.abspath(a) for a in sys.argv[1:4]]
     options = dict(a.split("=") for a in sys.argv[4:] if "=" in a)
-    seeds, first = int(options.get("seeds", 4)), int(options.get("first", 1))
+    global SHORT
+    seeds, first, SHORT = int(options.get("seeds", 4)), int(options.get("first", 1)), int(options.get("short", 0))
     owner, starts = discover(Exe(exe))[:2]
     functions = [int(a, 16) for a in sys.argv[4:] if "=" not in a] or sorted(starts)
     if "blocks" in options:  # start at every block of the translated code, not only where functions begin

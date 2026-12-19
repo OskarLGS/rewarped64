@@ -61,9 +61,10 @@ int main(int argc, char **argv)
     if (getenv("R64_FUZZ")) { /* R64_FUZZ=function,seed (hex): call one function of the executable in a made-up situation.
         * Nothing sensible happens, and that is the point: whatever happens must happen the same in both engines.
         * It reaches code that no played session gets to. tools/fuzz.py runs it for every function. */
-        uint32_t seed = 1, size, a, x, i, unit = ~0u, home = 0;
+        uint32_t seed = 1, size, a, x, i, unit = ~0u, home = 0, stop = 0;
         FILE *f = fopen(argv[1], "rb");
-        sscanf(getenv("R64_FUZZ"), "%x,%x,%x,%x", &interp_pc, &seed, &unit, &home);
+        sscanf(getenv("R64_FUZZ"), "%x,%x,%x,%x,%x", &interp_pc, &seed, &unit, &home, &stop);
+        if (stop) hw_first_vblank(stop); /* fifth value: stop after about that many instructions, before nonsense has time to do damage */
         fseek(f, 0x1C, SEEK_SET);
         if (fread(&size, 4, 1, f) != 1) fatal("cannot read %s", argv[1]);
         fclose(f);
