@@ -1,7 +1,7 @@
 /* Boot trace: loads a PS-X EXE, runs it in the interpreter with placeholder
  * hardware and reports how far it gets and what it asked for.
  *
- * Usage: trace <PS-X EXE> [millions of instructions, default 50] */
+ * Usage: trace <PS-X EXE> <disc image .bin> [millions of instructions, default 50] */
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -43,10 +43,12 @@ int main(int argc, char **argv)
     size_t got;
     FILE *f;
 
-    if (argc < 2 || !(f = fopen(argv[1], "rb"))) {
-        printf("usage: trace <PS-X EXE> [millions of instructions]\n");
+    if (argc < 3 || !(f = fopen(argv[1], "rb"))) {
+        printf("usage: trace <PS-X EXE> <disc image .bin> [millions of instructions]\n");
         return 2;
     }
+    cd_open(argv[2]);
+    kernel_init();
     got = fread(file, 1, sizeof file, f);
     fclose(f);
     if (got < 0x800 || memcmp(file, "PS-X EXE", 8)) fatal("not a PS-X EXE");
@@ -59,11 +61,14 @@ int main(int argc, char **argv)
     cpu.r[GP] = gp;
     cpu.r[SP] = cpu.r[FP] = sp;
     cpu.r[RA] = RETURN_TO_HOST;
-    budget = (argc > 2 ? strtoull(argv[2], 0, 10) : 50) * 1000000;
+    budget = (argc > 3 ? strtoull(argv[3], 0, 10) : 50) * 1000000;
 
     n = interp_run(pc, budget);
     printf("\nran %llu instructions; stopped at %08X (ra %08X, sp %08X)\n",
            (unsigned long long)n, interp_pc, cpu.r[RA], cpu.r[SP]);
+    kernel_report();
+    hw_report();
+    cd_report();
     if (interp_pc != RETURN_TO_HOST) {
         /* Where is it spinning? Sample the range of addresses of a further stretch. */
         uint32_t lo = 0xFFFFFFFF, hi = 0;

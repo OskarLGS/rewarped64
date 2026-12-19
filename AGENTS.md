@@ -6,14 +6,16 @@ Static recompilation of a PSX game, from the user's own copy of the disc, to run
 
 **Everything in this repo is in English**: README, docs, comments and commit messages. Replies to the author in chat stay in Spanish. The local folder is still called `crash64warped`.
 
+**Documentation is the main product.** The project is educational: every step must end up explained in `docs/` (numbered chapters, written for someone who has never done this), with the README index and status kept current. Explain in our own words: no listings of the game's code, no dumps of its data. A change is not finished until its chapter is.
+
 Common rules and knowledge: `~/cerebro/AGENTS.md` (do not repeat here what is already there).
 
 ## Estado
 <!-- Field names stay in Spanish: ~/cerebro/herramientas/estado.py parses them. -->
 - **Familia:** personal
 - **Publicado:** not released
-- **En curso:** PC runtime (interpreter, BIOS and hardware replacements), since 19-12-2026
-- **Siguiente:** interrupts and CD-ROM replacement so the boot gets past the CD init; then the MIPS-to-C translator, checked against the interpreter
+- **En curso:** PC runtime: the game boots and runs its main loop in the interpreter, since 19-12-2026
+- **Siguiente:** 3D coprocessor (GTE), then the graphics chip so there is a picture on PC; then the MIPS-to-C translator, checked against the interpreter
 
 ## Goals
 - **Main:** the recompiled game running on PC, then on N64 (ares, then real hardware with Expansion Pak).
@@ -35,7 +37,8 @@ python -I tools/dis.py extracted/usa/SCUS_942.44 800489F8 40                   #
 
 ## Layout
 - `tools/` — analysis and extraction scripts for the disc images.
-- `runtime/` — C code that runs the game: `interp.c` (MIPS I interpreter and guest memory), `bios.c` (BIOS replacements), `hw_stub.c` (placeholder hardware that logs what is touched), `main_trace.c` (boot trace program).
+- `runtime/` — C code that runs the game: `interp.c` (MIPS I interpreter and guest memory), `bios.c` (BIOS replacement: calls, interrupt delivery, events), `hw.c` (interrupt controller, DMA, timers, placeholders for graphics and sound), `cdrom.c` (CD drive fed from the disc image), `main_trace.c` (boot trace program).
+- `docs/` — the educational chapters (`01-the-disc.md`, `02-the-executable.md`, `03-running-it.md`) and `decisions.md`.
 - Planned split, as folders of this repo: the recompiler (`tools/`, platform independent), the shared runtime (`runtime/`) and one hardware layer per platform (PC, N64). Separate repos only if the recompiler becomes useful for other games.
 - `extracted/` — files taken from the discs (ignored by git).
 - `build/` — everything generated: function lists, later the recompiled C (ignored by git).
@@ -57,14 +60,16 @@ python -I tools/dis.py extracted/usa/SCUS_942.44 800489F8 40                   #
 - The European version has the same structure with shifted addresses (checked only with the first pass of the analysis).
 
 ## Boot trace (19-12-2026)
-- The USA executable starts in the interpreter: it sets up interrupts and DMA, calls the BIOS and reaches the CD library init (it prints its `CD_init` message).
-- It then waits for a CD-ROM interrupt that never comes, times out and ends up executing data. Needed next: interrupt delivery (vertical blank, CD) and a CD-ROM replacement.
-- BIOS calls seen and not implemented yet: `A0(13)`, `A0(72)`, `B0(19)`, `B0(56)`, `B0(5B)`, `C0(0A)`.
+- USA, 600 million instructions: libraries initialised, CD drive conversation working, 527 sectors loaded from the disc image, then a per-frame loop that uses the 3D coprocessor. No fatal errors.
+- Placeholders still in the way of a picture: 3D coprocessor commands (first one hit: `0x12`), graphics DMA (channel 2), sound DMA (channel 4).
+- BIOS calls seen and not implemented: memory card `B0(4A)`, `B0(4B)`; interrupt chain `C0(02)`, `C0(03)`.
+- The European version has not been run yet.
+- The run ends by budget, not by reaching a known point: "main loop" is inferred from the steady per-frame pattern, not confirmed.
 
 ## Toolchain
 - GCC and Make, on Windows through MSYS2 (UCRT64), installed in `C:\msys64` (GCC 16.2, Make 4.4.1). Same compiler family and build style as libdragon, the N64 SDK.
 - Build from the MSYS2 UCRT64 shell: `make`. From another shell (Git Bash, an agent): `MSYSTEM=UCRT64 /c/msys64/usr/bin/bash.exe -lc "cd /c/Users/<user>/Documents/crash64warped && make"`.
-- Run the trace: `build/pc/trace.exe extracted/usa/SCUS_942.44 50`.
+- Run the trace: `build/pc/trace.exe extracted/usa/SCUS_942.44 "<image>.bin" 600` (millions of instructions).
 
 ## Decisions
 In `docs/decisions.md`, with their reasons.

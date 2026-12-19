@@ -28,10 +28,26 @@ void mem_w8(uint32_t addr, uint32_t v), mem_w16(uint32_t addr, uint32_t v), mem_
 uint64_t interp_run(uint32_t pc, uint64_t budget);
 extern uint32_t interp_pc; /* where the interpreter stopped */
 
-/* Hardware layer (one implementation per platform). */
+/* Hardware registers. */
 uint32_t hw_read(uint32_t addr, int size);
 void hw_write(uint32_t addr, uint32_t v, int size);
-void bios_call(uint32_t table); /* table is 0xA0, 0xB0 or 0xC0; function number in t1 */
+void hw_tick(int cycles);  /* advances time: video frames, CD drive */
+void hw_raise(int bit);    /* requests an interrupt (bit of the interrupt status register) */
+extern int hw_irq;         /* non-zero while an enabled interrupt is waiting */
+
+/* CD-ROM drive, fed from a raw disc image. */
+void cd_open(const char *path);
+void cd_tick(int cycles);
+uint32_t cd_read(int reg);
+void cd_write(int reg, uint32_t v);
+void cd_dma(uint32_t addr, uint32_t bytes);
+
+/* BIOS replacement. bios_call and exception_enter return the address to continue at. */
+void kernel_init(void);
+void kernel_vblank(void);
+void kernel_report(void), hw_report(void), cd_report(void); /* print state, for the trace */
+uint32_t bios_call(uint32_t table); /* table is 0xA0, 0xB0 or 0xC0; function number in t1 */
+uint32_t exception_enter(uint32_t pc);
 void sys_call(void);
 
 /* 3D coprocessor. */

@@ -40,16 +40,22 @@ uint64_t interp_run(uint32_t pc, uint64_t budget)
     uint32_t *r = cpu.r, npc = pc + 4;
     uint64_t n;
 
-    for (n = 0; n < budget; n++) {
+    /* Never stops between a branch and its delay slot, so a run can be resumed at interp_pc. */
+    for (n = 0; n < budget || npc != pc + 4; n++) {
         uint32_t w, cur, rs, rt, rd, s, t, imm, simm, ea, sh, m;
 
         if (pc == RETURN_TO_HOST)
             break;
         if (pc == 0xA0 || pc == 0xB0 || pc == 0xC0) { /* BIOS entry points */
-            bios_call(pc);
-            pc = r[RA];
+            pc = bios_call(pc);
             npc = pc + 4;
             continue;
+        }
+        if ((n & 255) == 0)
+            hw_tick(256);
+        if (hw_irq && npc == pc + 4 && (cpu.cop0[12] & 0x401) == 0x401) {
+            pc = exception_enter(pc);
+            npc = pc + 4;
         }
         if ((pc & 3) || !mem_ptr(pc))
             fatal("jump to %08X (ra %08X)", pc, r[RA]);

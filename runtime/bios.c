@@ -1,8 +1,110 @@
-/* High-level replacements for the PSX BIOS functions the game calls.
+/* High-level replacements for the PSX BIOS: the functions the game calls and the
+ * part of the kernel that delivers interrupts.
  * Anything not implemented is logged once and returns 0, so a run shows what is missing. */
 #include <stdio.h>
 #include <string.h>
 #include "r64.h"
+
+enum { DUMMY_TABLE = 0x674, DUMMY_CODE = 0x2000 }; /* low memory, below the executable */
+
+static uint32_t exit_hook;        /* jmp_buf the kernel jumps to after an exception (HookEntryInt) */
+static Cpu saved;                 /* interrupted state, restored by ReturnFromException */
+static uint32_t saved_pc;
+static uint32_t pad_buf[2];
+static int pads_started;
+static unsigned long exceptions, unhandled;
+
+void kernel_report(void)
+{
+    printf("kernel: %lu interrupts delivered, %lu with no handler installed; status register %08X, exit hook %08X\n",
+           exceptions, unhandled, cpu.cop0[12], exit_hook);
+}
+
+/* Kernel events: how drivers tell the game that something finished. An event is opened
+ * for a (class, spec) pair; when it is delivered it either gets marked as fired, for the
+ * game to poll, or calls a function straight away. */
+enum { EVENT_HANDLE = 0xF1000000, EV_CALLBACK = 0x1000 };
+static struct { uint32_t cls, spec, mode, func; int open, enabled, fired; } events[32];
+
+static void guest_call(uint32_t func)
+{
+    uint32_t ra = cpu.r[RA];
+    cpu.r[RA] = RETURN_TO_HOST;
+    interp_run(func, (uint64_t)-1);
+    cpu.r[RA] = ra;
+}
+
+static uint32_t event_open(uint32_t cls, uint32_t spec, uint32_t mode, uint32_t func)
+{
+    int i;
+    for (i = 0; i < 32; i++)
+        if (!events[i].open) {
+            events[i].cls = cls; events[i].spec = spec; events[i].mode = mode; events[i].func = func;
+            events[i].open = 1; events[i].enabled = 0; events[i].fired = 0;
+            return EVENT_HANDLE | (uint32_t)i;
+        }
+    fatal("out of kernel events");
+    return 0;
+}
+
+static void event_deliver(uint32_t cls, uint32_t spec)
+{
+    int i;
+    for (i = 0; i < 32; i++)
+        if (events[i].open && events[i].enabled && events[i].cls == cls && events[i].spec == spec) {
+            if (events[i].mode == EV_CALLBACK) guest_call(events[i].func);
+            else events[i].fired = 1;
+        }
+}
+
+void kernel_init(void)
+{
+    /* Libraries fetch the kernel's function tables and patch the code they point to.
+     * Give them a table whose entries all point at scratch memory. */
+    int i;
+    for (i = 0; i < 0x60; i++) mem_w32(DUMMY_TABLE + i * 4, DUMMY_CODE);
+}
+
+void kernel_vblank(void)
+{
+    /* The BIOS pad driver fills the buffers given to InitPAD once per frame. */
+    static const uint8_t no_buttons[4] = { 0x00, 0x41, 0xFF, 0xFF }; /* ok, digital pad, nothing pressed */
+    uint8_t *p;
+    if (!pads_started) return;
+    if ((p = mem_ptr(pad_buf[0])) != 0) memcpy(p, no_buttons, 4);
+    if ((p = mem_ptr(pad_buf[1])) != 0) p[0] = 0xFF; /* second pad not connected */
+}
+
+/* jmp_buf layout: ra, sp, fp, s0-s7, gp */
+static void save_jmp(uint32_t buf)
+{
+    int i;
+    mem_w32(buf, cpu.r[RA]); mem_w32(buf + 4, cpu.r[SP]); mem_w32(buf + 8, cpu.r[FP]);
+    for (i = 0; i < 8; i++) mem_w32(buf + 12 + i * 4, cpu.r[16 + i]);
+    mem_w32(buf + 44, cpu.r[GP]);
+}
+
+static uint32_t load_jmp(uint32_t buf, uint32_t value)
+{
+    int i;
+    cpu.r[RA] = mem_r32(buf); cpu.r[SP] = mem_r32(buf + 4); cpu.r[FP] = mem_r32(buf + 8);
+    for (i = 0; i < 8; i++) cpu.r[16 + i] = mem_r32(buf + 12 + i * 4);
+    cpu.r[GP] = mem_r32(buf + 44);
+    cpu.r[V0] = value;
+    return cpu.r[RA];
+}
+
+uint32_t exception_enter(uint32_t pc)
+{
+    if (!exit_hook) { unhandled++; return pc; } /* nobody to handle it yet */
+    exceptions++;
+    saved = cpu;
+    saved_pc = pc;
+    cpu.cop0[12] = (cpu.cop0[12] & ~0x3Fu) | ((cpu.cop0[12] << 2) & 0x3F); /* interrupts off */
+    cpu.cop0[13] = 0x400;
+    cpu.cop0[14] = pc;
+    return load_jmp(exit_hook, 1);
+}
 
 static char *str(uint32_t addr)
 {
@@ -30,20 +132,23 @@ static void guest_printf(void)
 
 void sys_call(void)
 {
-    /* 1 = EnterCriticalSection, 2 = ExitCriticalSection: interrupt enable bit of SR. */
-    if (cpu.r[A0] == 1) { cpu.r[V0] = cpu.cop0[12] & 1; cpu.cop0[12] &= ~1u; }
-    else if (cpu.r[A0] == 2) cpu.cop0[12] |= 1;
+    /* 1 = EnterCriticalSection, 2 = ExitCriticalSection: interrupt enable bits of SR. */
+    if (cpu.r[A0] == 1) { cpu.r[V0] = (cpu.cop0[12] & 0x401) == 0x401; cpu.cop0[12] &= ~0x401u; }
+    else if (cpu.r[A0] == 2) cpu.cop0[12] |= 0x401;
     else log_once(0x5C000000 | cpu.r[A0], "syscall %u not implemented", cpu.r[A0]);
 }
 
-void bios_call(uint32_t table)
+uint32_t bios_call(uint32_t table)
 {
     uint32_t fn = cpu.r[T1], a0 = cpu.r[A0], a1 = cpu.r[A1], a2 = cpu.r[A2];
     uint32_t key = (table << 8) | fn, *v0 = &cpu.r[V0];
     uint8_t *p0 = mem_ptr(a0), *p1 = mem_ptr(a1);
+    int ev = (int)(a0 & 31); /* for the calls that take an event handle */
 
     *v0 = 0;
     switch (key) {
+    case 0xA013: save_jmp(a0); break;                                      /* setjmp */
+    case 0xA014: return load_jmp(a0, a1);                                  /* longjmp */
     case 0xA018: *v0 = (uint32_t)strncmp(str(a0), str(a1), a2); break;
     case 0xA019: strcpy(str(a0), str(a1)); *v0 = a0; break;
     case 0xA01B: *v0 = (uint32_t)strlen(str(a0)); break;
@@ -53,9 +158,32 @@ void bios_call(uint32_t table)
     case 0xA02B: if (p0) memset(p0, (int)a1, a2); *v0 = a0; break;         /* memset */
     case 0xA03F: guest_printf(); break;
     case 0xA044: break;                                                    /* FlushCache: nothing to flush */
+    case 0xA070: case 0xA072: break;                                       /* _bu_init, CdRemove */
+    case 0xB007: event_deliver(a0, a1); break;                             /* DeliverEvent */
+    case 0xB008: *v0 = event_open(a0, a1, a2, cpu.r[A3]); break;           /* OpenEvent */
+    case 0xB009: events[ev].open = 0; *v0 = 1; break;                      /* CloseEvent */
+    case 0xB00A: case 0xB00B:                                              /* WaitEvent, TestEvent */
+        /* ponytail: WaitEvent should block; it reports like TestEvent and the caller's loop does the waiting. */
+        *v0 = (uint32_t)events[ev].fired; events[ev].fired = 0; break;
+    case 0xB00C: events[ev].enabled = 1; *v0 = 1; break;                   /* EnableEvent */
+    case 0xB00D: events[ev].enabled = 0; *v0 = 1; break;                   /* DisableEvent */
+    case 0xB020: events[ev].fired = 0; break;                              /* UnDeliverEvent(class, spec): close enough */
+    case 0xB012: pad_buf[0] = a0; pad_buf[1] = a2; break;                  /* InitPAD(buf1, len1, buf2, len2) */
+    case 0xB013: pads_started = 1; *v0 = 1; break;                         /* StartPAD */
+    case 0xB014: pads_started = 0; break;                                  /* StopPAD */
+    case 0xB017:                                                           /* ReturnFromException */
+        memcpy(cpu.r, saved.r, sizeof cpu.r);
+        cpu.hi = saved.hi; cpu.lo = saved.lo;
+        cpu.cop0[12] = (cpu.cop0[12] & ~0xFu) | ((cpu.cop0[12] >> 2) & 0xF);
+        return saved_pc;
+    case 0xB018: exit_hook = 0; break;                                     /* ResetEntryInt */
+    case 0xB019: exit_hook = a0; break;                                    /* HookEntryInt */
     case 0xB03F: printf("%s", str(a0)); break;                             /* puts */
+    case 0xB056: case 0xB057: *v0 = DUMMY_TABLE; break;                    /* GetC0Table, GetB0Table */
+    case 0xB05B: case 0xC00A: break;                                       /* ChangeClearPAD, ChangeClearRCnt */
     default:
         log_once(0xB1000000 | key, "BIOS %X(%02X) not implemented (a0=%08X a1=%08X a2=%08X ra=%08X)",
                  table, fn, a0, a1, a2, cpu.r[RA]);
     }
+    return cpu.r[RA];
 }

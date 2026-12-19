@@ -16,3 +16,6 @@
 - **Toolchain: GCC and Make (MSYS2 on Windows).** Why: same compiler family and build style as libdragon, so PC and N64 builds stay alike. Chosen for the project, not for what happened to be installed.
 - **N64 emulators: ares as the reference, Project64 as a second target.** Why: ares is the strict one and the best predictor of real hardware; the author also wants the ROM to run on Project64.
 - **Optional goal: fit a 64 MB cartridge.** Why: asked by the author; it was the largest size actually released. The bundled demo and the extra languages can be dropped for it.
+- **The CD drive is replaced at register level for now.** Why: the original CD library then runs unmodified, with no guessing about which library functions the game uses. The N64 port will want to replace the library calls instead, to read straight from the cartridge.
+- **No console BIOS is used.** Why: the calls and the interrupt handling are replaced by our own code, so nothing from the console maker is needed to run or to distribute the tools.
+- **Documentation is the main product.** Why: asked by the author; the project is educational. Every step gets a chapter in `docs/`.
