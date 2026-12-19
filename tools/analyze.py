@@ -11,6 +11,8 @@ VALID_SPECIAL = {0, 2, 3, 4, 6, 7, 8, 9, 0xC, 0xD, 0x10, 0x11, 0x12, 0x13, 0x18,
                  0x20, 0x21, 0x22, 0x23, 0x24, 0x25, 0x26, 0x27, 0x2A, 0x2B}
 VALID_OP = set(range(1, 0x10)) | {0x10, 0x12, 0x20, 0x21, 0x22, 0x23, 0x24, 0x25, 0x26,
                                   0x28, 0x29, 0x2A, 0x2B, 0x2E, 0x32, 0x3A}
+REG = ("zero at v0 v1 a0 a1 a2 a3 t0 t1 t2 t3 t4 t5 t6 t7 "
+       "s0 s1 s2 s3 s4 s5 s6 s7 t8 t9 k0 k1 gp sp fp ra").split()
 GTE = {0x01: "RTPS", 0x06: "NCLIP", 0x0C: "OP", 0x10: "DPCS", 0x11: "INTPL", 0x12: "MVMVA",
        0x13: "NCDS", 0x14: "CDP", 0x16: "NCDT", 0x1B: "NCCS", 0x1C: "CC", 0x1E: "NCS",
        0x20: "NCT", 0x28: "SQR", 0x29: "DCPL", 0x2A: "DPCT", 0x2D: "AVSZ3", 0x2E: "AVSZ4",
@@ -69,6 +71,10 @@ def explore(exe, seeds, owner, stats):
                 if op == 0 and fn in (8, 9) or op in (1, 2, 3, 4, 5, 6, 7):
                     if exe.has(pc + 4):
                         owner.setdefault(pc + 4, start)  # delay slot
+                if op == 0 and fn in (8, 9) and rs == 0:  # jump to address 0: this is data
+                    stats["invalid instruction reached"] += 1
+                    del owner[pc]
+                    break
                 if op == 0 and fn == 8:  # jr
                     if rs != 31:
                         stats["jr to a register other than ra"] += 1
@@ -82,7 +88,7 @@ def explore(exe, seeds, owner, stats):
                                 stats["tables"][pc] = cases
                                 todo.extend(cases)
                             else:
-                                stats["unresolved"][pc] = start
+                                stats["unresolved"][pc] = (start, rs)
                     break
                 if op == 0 and fn == 9:
                     stats["jalr (indirect calls)"] += 1
@@ -244,7 +250,13 @@ def main():
     print("hardware touched:", ", ".join(f"{k} {v}" for k, v in stats["io"].most_common()))
     print("BIOS calls:", ", ".join(f"{t:X}({n:02X})x{c}" for (t, n), c in sorted(stats["bios"].items())))
 
-    print("unresolved jr at:", ", ".join(f"{pc:08X} (in {fn:08X})" for pc, fn in sorted(stats["unresolved"].items())))
+    # What is left cannot be known before running: return addresses kept in registers other
+    # than ra, jumps into unrolled loops, tables whose address is only known at run time.
+    # The recompiler has to dispatch these at run time.
+    regs = collections.Counter(REG[r] for _, r in stats["unresolved"].values())
+    hosts = sorted({fn for fn, _ in stats["unresolved"].values()})
+    print("unresolved jr by register:", ", ".join(f"{k} {v}" for k, v in regs.most_common()))
+    print(f"functions that need run-time dispatch: {len(hosts)}, from {hosts[0]:08X} to {hosts[-1]:08X}")
     # Contiguous unreached runs: code we failed to find, or data sitting between functions.
     runs, prev = [], None
     for a in unreached:
@@ -266,7 +278,7 @@ def main():
         sizes = collections.Counter(owner.values())
         with open(sys.argv[2], "w") as f:
             for a in funcs:
-                f.write(f"{a:08X} {sizes[a]}\n")
+                f.write(f"{a:08X} {sizes[a]}{' dispatch' if a in hosts else ''}\n")
 
 
 if __name__ == "__main__":

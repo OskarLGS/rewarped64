@@ -12,8 +12,8 @@ Common rules and knowledge: `~/cerebro/AGENTS.md` (do not repeat here what is al
 <!-- Field names stay in Spanish: ~/cerebro/herramientas/estado.py parses them. -->
 - **Familia:** personal
 - **Publicado:** not released
-- **En curso:** disassembly of the USA executable, since 19-12-2026
-- **Siguiente:** resolve the 45 indirect jumps in the hand-written assembly, then build the C recompiler with a hardware layer for PC
+- **En curso:** C recompiler, since 19-12-2026
+- **Siguiente:** write the MIPS-to-C translator (with run-time dispatch for the 25 functions that need it) and get the recompiled executable to start on PC
 
 ## How to run
 ```sh
@@ -23,6 +23,7 @@ python -I tools/isols.py "<image>.bin" extracted/usa         # list and extract 
 python -I tools/nsfstat.py extracted/usa                     # size by page type
 python -I tools/entrystat.py extracted/usa                   # size by entry type, native code check
 python -I tools/analyze.py extracted/usa/SCUS_942.44 build/usa/functions.txt   # functions and hardware usage
+python -I tools/dis.py extracted/usa/SCUS_942.44 800489F8 40                   # disassemble 40 instructions
 ```
 
 ## Layout
@@ -39,9 +40,9 @@ python -I tools/analyze.py extracted/usa/SCUS_942.44 build/usa/functions.txt   #
 - 54 of the 118 object code entries (GOOL) in USA contain what looks like native MIPS (an aligned `jr ra`). The recompiler has to handle that code too, not only the executable.
 
 ## Measured on the USA executable (19-12-2026)
-- 1,268 functions found and 76,631 instructions reached. 724 of those functions come from guesses (unreferenced prologue, address built in code, or whatever starts right after another function ends): guesses that run into an invalid instruction are dropped, but they are not verified one by one.
+- 1,266 functions found and 76,623 instructions reached. 722 of those functions come from guesses (unreferenced prologue, address built in code, or whatever starts right after another function ends): guesses that run into an invalid instruction are dropped, but they are not verified one by one.
 - 9.1 KB remain unreached before `0x8005DDC4`: half is data (strings and pointer tables at the start and between the libraries) and there is at least one 1.5 KB block of valid code at `0x80042648` that is never reached.
-- 30 jump tables resolved and 45 indirect jumps unresolved, almost all between `0x80038E28` and `0x80042ED4` (the hand-written assembly). They need to be looked at one by one: they probably use other registers as the return address rather than being tables.
+- 30 jump tables resolved. 44 indirect jumps cannot be resolved before running, in 25 functions (10.5 KB of code, marked `dispatch` in `functions.txt`), almost all in the hand-written assembly between `0x80038E28` and `0x80042ED4`. Seen so far: return addresses kept in registers other than `ra` (`at` is the most common), computed jumps into unrolled loops, tables whose address is loaded at run time, and two thunks that jump through pointers stored above the executable image.
 - It barely touches the hardware directly: 39 distinct BIOS calls, 3 timer accesses and 2 to the sound chip; graphics, CD and pad go through the libraries linked into the executable. Heavy use of the scratchpad.
 - 3D coprocessor: 9 distinct commands (MVMVA, RTPT, RTPS, DPCS, AVSZ4, NCLIP, AVSZ3, DPCT, GPL).
 - The European version has the same structure with shifted addresses (checked only with the first pass of the analysis).
