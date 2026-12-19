@@ -288,7 +288,7 @@ void interp_wait_turns(uint64_t room)
     t = mem_r32(slot);
     k = (uint32_t)(interp_until_tick - 1) / 14;
     if (k > t) k = t;                                 /* stop before the turn where the time-out runs out */
-    if (k > room / 14) k = (uint32_t)(room / 14);     /* and before the caller's instruction budget does */
+    if (room < 14ull * k) k = (uint32_t)(room / 14);  /* and before the caller's instruction budget does */
     if (!k) return;
     mem_w32(slot, t - k);
     cpu.r[V0] = 1;

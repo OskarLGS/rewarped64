@@ -92,6 +92,17 @@ static const Tile *tile_for(uint32_t page, uint32_t clut, int u0, int v0, int u1
     pal = (uint16_t *)(tex + TILE_BYTES);
     for (j = 0; j < th; j++) {
         const uint16_t *row = vram + (ty + ((*cv + (j << s)) & 255)) * VW;
+        if (s == 0 && depth < 2 && *cu + tw <= 256) { /* the usual case, a word of video memory at a time (4 or 2 texels) */
+            const uint16_t *src = row + tx + (*cu >> (2 - depth));
+            uint8_t *dst = tex + j * (depth ? tw : tw / 2);
+            int words = tw >> (2 - depth);
+            for (i = 0; i < words; i++) {
+                uint16_t w = src[i]; /* its low byte comes first; at 4 bits, so does each byte's low half */
+                if (depth == 0) w = (uint16_t)((w & 0x0F0F) << 4 | (w & 0xF0F0) >> 4);
+                dst[i * 2] = (uint8_t)w; dst[i * 2 + 1] = (uint8_t)(w >> 8);
+            }
+            continue;
+        }
         for (i = 0; i < tw; i++) {
             int u = (*cu + (i << s)) & 255;
             if (depth == 0) { /* 4 bits a texel: two to a byte, first one in the high half */

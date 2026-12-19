@@ -225,13 +225,20 @@ void spu_tick(int samples) /* 44100 samples make a second */
 {
     if (spu_mute && !(reg[0x190 / 2] | reg[0x192 / 2])) {
         /* Nobody listening and no voice bending another: the voices do not meet, so each one
-         * is taken through all the samples by itself, and a silent voice costs nothing. */
+         * is taken through all the samples by itself, jumping over the stretches where nothing
+         * happens to it; a silent voice costs nothing. */
         int i, n;
         for (i = 0; i < 24; i++) {
             uint32_t pitch = reg[i * 8 + 2] > 0x4000 ? 0x4000 : reg[i * 8 + 2];
-            for (n = samples; n > 0; n--) {
+            for (n = samples; n > 0; ) {
+                /* samples that pass with nothing happening: the envelope still waiting, the block not finished */
+                int quiet = voice[i].wait > 1 ? voice[i].wait - 1 : 0;
+                int room = pitch ? (int)((BLOCK - 1 - voice[i].pos) / pitch) : n;
                 if (voice[i].phase == OFF) { voice[i].out = 0; break; }
-                step(i, pitch);
+                if (quiet > room) quiet = room;
+                if (quiet > n) quiet = n;
+                if (quiet > 0) { voice[i].wait -= quiet; voice[i].pos += (uint32_t)quiet * pitch; n -= quiet; }
+                else { step(i, pitch); n--; }
             }
         }
         return;
