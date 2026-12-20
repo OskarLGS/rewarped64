@@ -104,7 +104,7 @@ def plain(w, pc, late=False):
             return assign(rt, f"gte_read({rd + (32 if rs == 2 else 0)})")
         if rs in (4, 6):
             return f"gte_write({rd + (32 if rs == 6 else 0)}, {T});"
-    sum_, ea = ea, f"AT({S}, {sx})"
+    sum_, ea = ea, f"GUEST({S}, {sx})"
     loads = {0x20: f"(uint32_t)(int8_t)mem_r8({ea})", 0x21: f"(uint32_t)(int16_t)mem_r16({ea})",
              0x22: f"op_lwl({T}, {sum_})", 0x23: f"mem_r32({ea})", 0x24: f"mem_r8({ea})",
              0x25: f"mem_r16({ea})", 0x26: f"op_lwr({T}, {sum_})"}
@@ -388,10 +388,10 @@ static inline void op_divu(uint32_t s, uint32_t t)
     if (t == 0) { cpu.lo = 0xFFFFFFFF; cpu.hi = s; }
     else { cpu.lo = s / t; cpu.hi = s % t; }
 }
-static inline uint32_t op_lwl(uint32_t t, uint32_t ea) { uint32_t sh = (ea & 3) * 8; return (t & (0x00FFFFFFu >> sh)) | (mem_r32(AT(ea & ~3u, 0)) << (24 - sh)); }
-static inline uint32_t op_lwr(uint32_t t, uint32_t ea) { uint32_t sh = (ea & 3) * 8, m = mem_r32(AT(ea & ~3u, 0)); return sh ? (t & (0xFFFFFF00u << (24 - sh))) | (m >> sh) : m; }
-static inline void op_swl(uint32_t ea, uint32_t t) { uint32_t sh = (ea & 3) * 8, m = mem_r32(AT(ea & ~3u, 0)); mem_w32(AT(ea & ~3u, 0), sh == 24 ? t : (m & (0xFFFFFF00u << sh)) | (t >> (24 - sh))); }
-static inline void op_swr(uint32_t ea, uint32_t t) { uint32_t sh = (ea & 3) * 8, m = mem_r32(AT(ea & ~3u, 0)); mem_w32(AT(ea & ~3u, 0), sh ? (m & (0x00FFFFFFu >> (24 - sh))) | (t << sh) : t); }
+static inline uint32_t op_lwl(uint32_t t, uint32_t ea) { uint32_t sh = (ea & 3) * 8; return (t & (0x00FFFFFFu >> sh)) | (mem_r32(GUEST(ea & ~3u, 0)) << (24 - sh)); }
+static inline uint32_t op_lwr(uint32_t t, uint32_t ea) { uint32_t sh = (ea & 3) * 8, m = mem_r32(GUEST(ea & ~3u, 0)); return sh ? (t & (0xFFFFFF00u << (24 - sh))) | (m >> sh) : m; }
+static inline void op_swl(uint32_t ea, uint32_t t) { uint32_t sh = (ea & 3) * 8, m = mem_r32(GUEST(ea & ~3u, 0)); mem_w32(GUEST(ea & ~3u, 0), sh == 24 ? t : (m & (0xFFFFFF00u << sh)) | (t >> (24 - sh))); }
+static inline void op_swr(uint32_t ea, uint32_t t) { uint32_t sh = (ea & 3) * 8, m = mem_r32(GUEST(ea & ~3u, 0)); mem_w32(GUEST(ea & ~3u, 0), sh ? (m & (0x00FFFFFFu >> (24 - sh))) | (t << sh) : t); }
 
 /* A call through a register: straight into compiled code if there is any at that address. */
 static inline uint32_t recomp_call(uint32_t t)

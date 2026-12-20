@@ -137,12 +137,12 @@ static inline void mem_w8(uint32_t a, uint32_t v) { if (MEM_FAST(a) && MEM_WRITA
 static inline void mem_w16(uint32_t a, uint32_t v) { if (MEM_OK(a, 2) && MEM_WRITABLE) ram_w16(MEM_AT(a ^ HX), v); else mem_w16_slow(a, v); }
 static inline void mem_w32(uint32_t a, uint32_t v) { if (MEM_OK(a, 4) && MEM_WRITABLE) ram_w32(MEM_AT(a), v); else mem_w32_slow(a, v); }
 
-/* Translated code says AT(register, offset) for an address, because on the N64 it has its own way to
+/* Translated code says GUEST(register, offset) for an address, because on the N64 it has its own way to
  * memory: the routines in n64/mem.S, called so that the compiler knows how little they change. Of
  * the variables of this program only those listed here may be different afterwards (a hardware register
  * may have been written); in particular not cpu, so the program's registers can stay in real ones. */
 #if defined N64 && defined TRANSLATED
-#define AT(base, off) base, off
+#define GUEST(base, off) base, off
 #define MEM_STATE "+m"(interp_until_tick), "+m"(interp_held), "+m"(interp_event)
 #define MEM_CALL(name) ".set push; .set noreorder; jal " name "; addiu $4, %z[base], %[off]; .set pop"
 #define MEM_READ(name, b, o) ({ register uint32_t v_ __asm__("$2"); \
@@ -156,7 +156,7 @@ static inline void mem_w32(uint32_t a, uint32_t v) { if (MEM_OK(a, 4) && MEM_WRI
 #define mem_w16(...) MEM_WRITE("near_w16", __VA_ARGS__)
 #define mem_w32(...) MEM_WRITE("near_w32", __VA_ARGS__)
 #else
-#define AT(base, off) ((base) + (off))
+#define GUEST(base, off) ((base) + (off))
 #endif
 
 /* Runs guest code at pc until it returns to RETURN_TO_HOST or the budget runs out.
