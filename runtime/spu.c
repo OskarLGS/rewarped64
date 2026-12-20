@@ -48,9 +48,14 @@ static unsigned asked;             /* extras the program has used: 1 noise, 2 pi
 static unsigned long n_keyon, n_ended, n_uploaded;
 
 unsigned long spu_quick_n, spu_slow_n; /* samples taken by each road */
-static int16_t out_here[2 * 8192] __attribute__((aligned(16)));
+#ifdef R64_SMALL
+enum { OUT_HERE = 2 * 1024 }; /* a frame is 368 pairs there (spu_half) */
+#else
+enum { OUT_HERE = 2 * 8192 };
+#endif
+static int16_t out_here[OUT_HERE] __attribute__((aligned(16)));
 int16_t *spu_out = out_here; /* interleaved left and right, taken by the platform every frame */
-int spu_out_n, spu_out_max = 2 * 8192;
+int spu_out_n, spu_out_max = OUT_HERE;
 
 void spu_report(void)
 {

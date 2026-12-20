@@ -397,6 +397,7 @@ void pad_report(void);
 void card_open(const char *path);                           /* the memory card file; 0 = a fresh card, never saved */
 void card_write_sector(unsigned sector, const uint8_t *data);
 extern void (*card_written)(unsigned sector, const uint8_t *data); /* called with every sector that changes */
+extern const uint8_t *(*card_fetch)(unsigned sector);       /* set by a platform that keeps the card itself: both before card_open */
 const uint8_t *card_sector_ptr(unsigned sector);
 int cardfs_first(const char *path, char name[21], uint32_t *size); /* files on the card (cardfs.c) */
 int cardfs_next(char name[21], uint32_t *size);

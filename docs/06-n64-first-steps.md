@@ -319,6 +319,18 @@ How we know it gives the same sound: `runtime/spu_list.h` does in C what a list 
 
 **And then it was measured, and it lost.** Inside level 1, 60 video frames take 5.0 seconds with the sound mixed by the main processor and 5.1 with the second one. The RSP is not idle: it works out the edges of every triangle, and while it mixes, the drawing waits (0.63 seconds become 0.78). It also takes 147 KB of memory, which is nearly all there was left. So the main processor mixes, and `EXTRA=-DSOUND_RSP` is there for the day the balance changes. The longer stretches, which began as a preparation, stay: they help either way. An estimate made by counting instructions had promised 2%; it did not count the waiting.
 
+**Measured again that evening, it wins.** By then the geometry of scenery and objects was on the RSP too, so one would expect it to have even less time to spare; but that geometry no longer makes the main processor wait for each triangle, and what the main processor does is now the longest part of a frame. Seconds per 60 video frames, the same program both ways:
+
+| | Main processor | RSP |
+|---|---|---|
+| Opening (frames 600 to 1,560) | 1.80 | 1.65 |
+| Inside level 1 (4,800 to 5,400) | 2.74 | 2.59 |
+| The whole session up to 5,400 | 2.68 | 2.60 |
+
+The memory it takes came from the copy of the memory card that used to be kept there ("Saving", below). So now the RSP mixes, and `EXTRA=-DSOUND_CPU` is the old way. The lesson is the usual one here: a measurement says which is faster *today*, and the answer is worth asking again when the rest has changed.
+
+What stays on the main processor is the unpacking of the recordings and the writing of the list. Games made for this console had the RSP unpack them too; that is the next step.
+
 The comparison also found an old mistake of ours: many loud voices together passed what 32 bits hold, and the sum came out with the wrong sign. The reference session never gets that loud.
 
 ## The controller
@@ -361,6 +373,8 @@ The original saves on a memory card; `pad.c` and `cardfs.c` already imitate one,
 `n64/main.c` does two things. At start it reads the save memory; if it begins with a card's signature, that is the card, and if not, it writes a freshly formatted one and reads its first sector back to see whether it stayed. After that, every sector the game writes is written to the save memory at once (`card_written`, a hook in `pad.c`), so there is no moment when switching off loses a save that the game has called finished. The ROM's header says which kind of memory it wants (`N64_ROM_SAVETYPE = sram1m` in the Makefile): emulators and flashcarts read it there.
 
 Checked in ares, with recordings instead of hands: one ROM walks to the save screen and saves, and the save memory then holds the game's file in the card's directory; another starts from a card written on the PC and loads it: the pause menu shows its name. One trap: the emulator writes the save memory to disk when its window is closed, not when it is killed.
+
+At first the program also kept a copy of the whole card in memory, as it does on the PC. Nothing needs it: the game looks at the card only in its save screens, and one sector takes the cartridge a moment. Now `card_fetch`, the other hook in `pad.c`, reads each sector from the cartridge when it is asked for, and 128 KB of memory are free for something else.
 
 Not tried: Project64, a real cartridge, and the other ways of saving this console has (a Controller Pak).
 

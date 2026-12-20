@@ -4,6 +4,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "r64.h"
+void fatal(const char *fmt, ...) { printf("fatal: %s\n", fmt); exit(1); }
 
 unsigned long hw_frames;
 static int acks;

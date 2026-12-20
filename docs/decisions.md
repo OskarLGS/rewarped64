@@ -52,7 +52,8 @@
 
 ## 20-12-2026
 - **One language is also an option of the packer, and fixes the language from the start.** Why: the same reasons; and a game with one voice has nothing to choose from.
-- **The N64's main processor mixes the sound, although the second one can.** Why: measured, the second processor is busy with triangles and the game came out 3% slower, with 147 KB less memory. The other way stays behind `-DSOUND_RSP`, for when drawing leaves it free.
+- **The N64's second processor mixes the sound** (changed the evening of 20-12-2026; before, the main one did). Why: measured again once geometry was on the second processor too, the game is 5% faster inside level 1 and 8% in the opening. It takes 147 KB, which came from not keeping a copy of the memory card. `-DSOUND_CPU` is the old way.
+- **The memory card is not kept in the N64's memory.** Why: 128 KB for something the game looks at only in its save screens. Without save memory in the cartridge nothing can be saved, not even until switching off.
 - **Which functions share the N64's instruction cache is written by hand (`n64/code.ld`).** Why: left to the linker, any unrelated change moved the speed by up to 8%, and no measurement could be trusted.
 - **The N64 build does not know the isolated cache, and stops with a message if a program asks for it.** Why: asking at every write cost 6% of the time, for a mode never seen in use. The PC build, the reference, still knows it.
 - **Busy data is placed by hand too (`n64/data.ld`).** Why: where it happened to fall changed the speed by up to 10%.

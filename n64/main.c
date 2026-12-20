@@ -78,29 +78,23 @@ static void save_sector(unsigned sector, const uint8_t *data)
     dma_write_raw_async(sector_buf, SAVE_MEMORY + sector * CARD_SECTOR, CARD_SECTOR);
     dma_wait();
 }
-static void load_sector(unsigned sector)
+static const uint8_t *load_sector(unsigned sector) /* nothing of the card stays in memory: those 128 KB are needed */
 {
     data_cache_hit_writeback_invalidate(sector_buf, CARD_SECTOR);
     dma_read_raw_async(sector_buf, SAVE_MEMORY + sector * CARD_SECTOR, CARD_SECTOR);
     dma_wait();
+    return sector_buf;
 }
 static void open_saves(void)
 {
     volatile uint32_t *pi = (volatile uint32_t *)0xA4600000;
     unsigned i, used = 0;
     pi[9] = 5; pi[10] = 12; pi[11] = 13; pi[12] = 2; /* how slow that memory is, against the rest of the cartridge */
-    card_open(0); /* an empty card */
-    load_sector(0);
-    if (sector_buf[0] == 'M' && sector_buf[1] == 'C') {
-        for (i = 0; i < CARD_SECTORS; i++) { load_sector(i); card_write_sector(i, sector_buf); }
-        for (i = 1; i <= 15; i++) used += card_sector_ptr(i)[0] == 0x51;
-        debugf("save memory: a card with %u files\n", used);
-    } else {
-        for (i = 0; i < CARD_SECTORS; i++) save_sector(i, card_sector_ptr(i));
-        load_sector(0);
-        debugf("save memory: new card, %s\n", sector_buf[0] == 'M' ? "written" : "NOT KEPT: this cartridge has no such memory");
-    }
+    card_fetch = load_sector;
     card_written = save_sector;
+    card_open(0); /* formats it the first time */
+    for (i = 1; i <= 15; i++) used += load_sector(i)[0] == 0x51;
+    debugf("save memory: a card with %u files%s\n", used, load_sector(0)[0] == 'M' ? "" : ": NOT KEPT: this cartridge has no such memory");
 }
 
 #ifdef PROFILE
@@ -160,10 +154,7 @@ int main(void)
     guest_map();
     kernel_init();
     spu_init();
-#if defined SOUND_CHECK && !defined SOUND_RSP
-#define SOUND_RSP
-#endif
-#ifdef SOUND_RSP /* mixed by the second processor: the same sound, but slower today, since the triangles already keep it busy (docs/06) */
+#ifndef SOUND_CPU /* mixed by the second processor; -DSOUND_CPU: by this one, the same sound (docs/06) */
     sound_open();
 #endif
     interp_pc = load_exe("rom:/game.exe");
@@ -194,7 +185,7 @@ int main(void)
         vibrate();
         /* The frame's sound. While the game runs slower than the real thing there is not enough of it,
          * and it comes out in bursts with silence between: nothing to do about that but run faster. */
-#ifdef SOUND_RSP
+#ifndef SOUND_CPU
         sound_frame();
 #else
         {

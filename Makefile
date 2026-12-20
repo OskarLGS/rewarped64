@@ -22,13 +22,27 @@ PYTHON = $(firstword $(wildcard /c/Python3*/python.exe) python3)
 RUNTIME = runtime/interp.c runtime/bios.c runtime/hw.c runtime/cdrom.c runtime/pack.c runtime/gte.c runtime/gpu.c runtime/pad.c runtime/cardfs.c runtime/spu.c runtime/world.c runtime/objects.c runtime/log.c
 GENERATED = $(OUT)/recomp.o $(OUT)/recomp_levels.o
 
-all: $(OUT)/trace.exe $(OUT)/rewarped.exe
+# Platform differences: Windows (MSYS2 UCRT64) uses .exe names, a resource icon, -mconsole and SDL2.dll.
+ifneq (,$(findstring _NT,$(shell uname -s))) # not $(OS): some ways into the MSYS2 shell lose it
+EXE_EXT = .exe
+ICON_OBJ = $(OUT)/icon.o
+PC_LDFLAGS = -mconsole
+# Copy SDL2.dll next to the program so it also starts outside the MSYS2 shell.
+COPY_SDL = -cp /ucrt64/bin/SDL2.dll $(OUT)/ 2>/dev/null
+else
+EXE_EXT =
+ICON_OBJ =
+PC_LDFLAGS =
+COPY_SDL =
+endif
+
+all: $(OUT)/trace$(EXE_EXT) $(OUT)/rewarped$(EXE_EXT)
 
 # The game in a window.
-$(OUT)/rewarped.exe: $(RUNTIME) $(GENERATED) runtime/main_pc.c runtime/r64.h $(OUT)/icon.o
+$(OUT)/rewarped$(EXE_EXT): $(RUNTIME) $(GENERATED) runtime/main_pc.c runtime/r64.h $(ICON_OBJ)
 	mkdir -p $(OUT)
-	$(CC) $(CFLAGS) -o $@ $(RUNTIME) $(GENERATED) $(OUT)/icon.o runtime/main_pc.c $(shell pkg-config --cflags --libs sdl2) -mconsole
-	-cp /ucrt64/bin/SDL2.dll $(OUT)/ 2>/dev/null   # so the program also starts outside the MSYS2 shell
+	$(CC) $(CFLAGS) -o $@ $(RUNTIME) $(GENERATED) $(ICON_OBJ) runtime/main_pc.c $(shell pkg-config --cflags --libs sdl2) $(PC_LDFLAGS)
+	$(COPY_SDL)
 
 # The program's icon (Windows): the file's icon in Explorer, and SDL uses it for the window too.
 $(OUT)/icon.o: runtime/rewarped.rc assets/rewarped.ico
@@ -36,7 +50,7 @@ $(OUT)/icon.o: runtime/rewarped.rc assets/rewarped.ico
 	windres $< -o $@
 
 # The boot trace: no window, runs a fixed number of instructions and reports.
-$(OUT)/trace.exe: $(RUNTIME) $(GENERATED) runtime/main_trace.c runtime/r64.h runtime/spu_list.h
+$(OUT)/trace$(EXE_EXT): $(RUNTIME) $(GENERATED) runtime/main_trace.c runtime/r64.h runtime/spu_list.h
 	mkdir -p $(OUT)
 	$(CC) $(CFLAGS) -o $@ $(RUNTIME) $(GENERATED) runtime/main_trace.c
 
@@ -60,28 +74,28 @@ $(OUT)/recomp_levels.o: $(LEVELS) runtime/r64.h
 
 test: runtime/gte.c runtime/test_gte.c runtime/spu.c runtime/test_spu.c runtime/gpu.c runtime/test_gpu.c runtime/pad.c runtime/test_pad.c runtime/r64.h runtime/spu_list.h
 	mkdir -p build/pc
-	$(CC) $(CFLAGS) -o build/pc/test_gte.exe runtime/gte.c runtime/test_gte.c
-	build/pc/test_gte.exe
-	$(CC) $(CFLAGS) -o build/pc/test_spu.exe runtime/spu.c runtime/test_spu.c
-	build/pc/test_spu.exe
-	$(CC) $(CFLAGS) -o build/pc/test_gpu.exe runtime/gpu.c runtime/test_gpu.c
-	build/pc/test_gpu.exe
-	$(CC) $(CFLAGS) -o build/pc/test_pad.exe runtime/pad.c runtime/test_pad.c
-	build/pc/test_pad.exe
+	$(CC) $(CFLAGS) -o build/pc/test_gte$(EXE_EXT) runtime/gte.c runtime/test_gte.c
+	build/pc/test_gte$(EXE_EXT)
+	$(CC) $(CFLAGS) -o build/pc/test_spu$(EXE_EXT) runtime/spu.c runtime/test_spu.c
+	build/pc/test_spu$(EXE_EXT)
+	$(CC) $(CFLAGS) -o build/pc/test_gpu$(EXE_EXT) runtime/gpu.c runtime/test_gpu.c
+	build/pc/test_gpu$(EXE_EXT)
+	$(CC) $(CFLAGS) -o build/pc/test_pad$(EXE_EXT) runtime/pad.c runtime/test_pad.c
+	build/pc/test_pad$(EXE_EXT)
 
 # A packed disc (tools/pack.py) against the image it came from, sector by sector.
 packcheck: runtime/pack.c runtime/test_pack.c runtime/r64.h
 	mkdir -p build/pc
-	$(CC) $(CFLAGS) -o build/pc/test_pack.exe runtime/pack.c runtime/test_pack.c
-	build/pc/test_pack.exe "$(PACK)" "$(IMAGE)"
+	$(CC) $(CFLAGS) -o build/pc/test_pack$(EXE_EXT) runtime/pack.c runtime/test_pack.c
+	build/pc/test_pack$(EXE_EXT) "$(PACK)" "$(IMAGE)"
 
 # The check that matters: replay a recorded session in the translated code and in the
 # interpreter; both must end in the same machine state. A recording is what the window
 # writes to build/pc/input.rec, or what tools/padscript.py makes.
-check: $(OUT)/trace.exe
+check: $(OUT)/trace$(EXE_EXT)
 	@test -n "$(IMAGE)" -a -n "$(REC)" || { echo 'usage: make check IMAGE=<disc image> REC=<recording> [REGION=...]'; exit 2; }
-	@a=$$($(OUT)/trace.exe $(EXE) "$(IMAGE)" 999999 "$(REC)" | grep -a '^state' | sed 's/.*: //'); \
-	b=$$(R64_INTERPRET=1 $(OUT)/trace.exe $(EXE) "$(IMAGE)" 999999 "$(REC)" | grep -a '^state' | sed 's/.*: //'); \
+	@a=$$($(OUT)/trace$(EXE_EXT) $(EXE) "$(IMAGE)" 999999 "$(REC)" | grep -a '^state' | sed 's/.*: //'); \
+	b=$$(R64_INTERPRET=1 $(OUT)/trace$(EXE_EXT) $(EXE) "$(IMAGE)" 999999 "$(REC)" | grep -a '^state' | sed 's/.*: //'); \
 	echo "translated code: $$a   interpreter: $$b"; test -n "$$a" -a "$$a" = "$$b"
 
 clean:

@@ -38,6 +38,7 @@
  *
  * ponytail: one controller and one card, both in slot 1. */
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include "r64.h"
 
@@ -59,49 +60,65 @@ static int rx_full, ack_flag, ack_delay;
 static int device, step;       /* who answered the first byte (0 nobody, 1 pad, 2 card), and how far we are */
 static unsigned long reads_done, card_reads, card_writes, motor_reads[2]; /* motor_reads: how many readings asked each motor to move */
 
-static uint8_t card[CARD_SIZE];
+static uint8_t *card;         /* its contents, from card_open on; none if the platform keeps them */
 static const char *card_path;  /* where the card is kept between runs; none = memory only */
 static uint8_t card_flag = 0x08, card_cmd, card_sum, card_prev, card_buf[SECTOR];
 static unsigned card_sector;
 
-/* An empty, formatted card: a header, 15 free directory entries, an empty bad-sector list. */
-static void card_format(void)
+/* For a platform that keeps the card somewhere other than here (the N64, in the cartridge). With card_fetch
+ * set nothing of the card is in memory: what it returns is good until the next sector is asked for. */
+const uint8_t *(*card_fetch)(unsigned sector);
+void (*card_written)(unsigned sector, const uint8_t *data);
+
+static const uint8_t *card_get(unsigned sector) { sector &= 0x3FF; return card_fetch ? card_fetch(sector) : card + sector * SECTOR; }
+static void card_put(unsigned sector, const uint8_t *data)
 {
-    int i;
-    memset(card, 0, sizeof card);
-    card[0] = 'M'; card[1] = 'C'; card[127] = 0x0E;
-    for (i = 1; i <= 15; i++) {
-        uint8_t *e = card + i * SECTOR;
-        e[0] = 0xA0; e[8] = e[9] = 0xFF; e[127] = 0xA0;
-    }
-    for (i = 16; i <= 35; i++) memset(card + i * SECTOR, 0xFF, 4), memset(card + i * SECTOR + 8, 0xFF, 2);
-    memcpy(card + 63 * SECTOR, card, SECTOR);
+    sector &= 0x3FF;
+    if (!card_fetch) memcpy(card + sector * SECTOR, data, SECTOR);
+    if (card_written) card_written(sector, data);
 }
 
-void card_open(const char *path) /* 0 = a fresh card that is never saved */
+/* An empty, formatted card: a header (and its copy), 15 free directory entries, an empty bad-sector list. */
+static void card_format(void)
+{
+    uint8_t e[SECTOR];
+    unsigned i;
+    for (i = 0; i < CARD_SIZE / SECTOR; i++) {
+        memset(e, 0, SECTOR);
+        if (i == 0 || i == 63) e[0] = 'M', e[1] = 'C', e[127] = 0x0E;
+        else if (i <= 15) e[0] = 0xA0, e[8] = e[9] = 0xFF, e[127] = 0xA0;
+        else if (i <= 35) memset(e, 0xFF, 4), e[8] = e[9] = 0xFF;
+        card_put(i, e);
+    }
+}
+
+void card_open(const char *path) /* 0 = a fresh card that is never saved, or the platform's own */
 {
     FILE *f = path ? fopen(path, "rb") : 0;
     card_path = path;
-    if (!f || fread(card, 1, CARD_SIZE, f) != CARD_SIZE) card_format();
+    if (card_fetch) {
+        const uint8_t *e = card_fetch(0);
+        if (e[0] != 'M' || e[1] != 'C') card_format();
+    } else {
+        if (!card && !(card = malloc(CARD_SIZE))) fatal("no memory for the memory card");
+        if (!f || fread(card, 1, CARD_SIZE, f) != CARD_SIZE) card_format();
+    }
     if (f) fclose(f);
 }
-
-void (*card_written)(unsigned sector, const uint8_t *data); /* for a platform that keeps the card somewhere other than a file */
 
 void card_write_sector(unsigned sector, const uint8_t *data)
 {
     FILE *f;
-    memcpy(card + (sector & 0x3FF) * SECTOR, data, SECTOR);
+    card_put(sector, data);
     card_flag = 0;
     card_writes++;
-    if (card_written) card_written(sector & 0x3FF, data);
     if (card_path && (f = fopen(card_path, "wb"))) { /* ponytail: the whole file each time; it is 128 KB */
         fwrite(card, 1, CARD_SIZE, f);
         fclose(f);
     }
 }
 
-const uint8_t *card_sector_ptr(unsigned sector) { card_reads++; return card + (sector & 0x3FF) * SECTOR; }
+const uint8_t *card_sector_ptr(unsigned sector) { card_reads++; return card_get(sector); }
 
 void pad_report(void)
 {
@@ -217,12 +234,11 @@ static int card_byte(uint8_t v)
     if (n == 4) { rx = 0; card_sector = (unsigned)v << 8; card_sum = v; card_prev = v; return 1; }
     if (n == 5) { rx = card_prev; card_sector |= v; card_sum ^= v; card_prev = v; return 1; }
     if (card_cmd == 'R') {
-        const uint8_t *data = card + (card_sector & 0x3FF) * SECTOR;
         if (n == 6) { rx = 0x5C; return 1; }
         if (n == 7) { rx = 0x5D; return 1; }
         if (n == 8) { rx = (uint8_t)(card_sector >> 8); return 1; }
-        if (n == 9) { rx = (uint8_t)card_sector; card_reads++; return 1; }
-        if (n < 10 + SECTOR) { rx = data[n - 10]; card_sum ^= rx; return 1; }
+        if (n == 9) { rx = (uint8_t)card_sector; card_reads++; memcpy(card_buf, card_get(card_sector), SECTOR); return 1; }
+        if (n < 10 + SECTOR) { rx = card_buf[n - 10]; card_sum ^= rx; return 1; }
         if (n == 10 + SECTOR) { rx = card_sum; return 1; }
         rx = 'G'; device = 0; return 0;
     }
