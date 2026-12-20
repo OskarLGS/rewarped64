@@ -328,7 +328,7 @@ typedef struct {               /* one object of one picture. Its matrix and the 
     int32_t origin[3], base[2], average; /* the place in the table: base less a third of the sum of the depths, as average says */
     uint32_t side, fog, screen; /* side: the top bit turns all its triangles round; fog: how much, of 4,096; the screen's far corner */
 } ObjectCall;
-enum { OBJECT_CORNERS = 448, OBJECT_DRAWN = 1792, OBJECT_MEMORY = 0x30000 }; /* at most: corners in an object, triangles drawn of all the objects in a picture */
+enum { OBJECT_CORNERS = 448, OBJECT_PARTS = 6, OBJECT_FACES = 2816, OBJECT_DRAWN = 2176, OBJECT_MEMORY = 0x30000 }; /* at most: corners in a part of an object, parts, triangles of all the objects in a picture, and those of them that are drawn (the rest look away or are outside: measured, one in four at least) */
 extern struct ObjectHooks {    /* all zero: this platform takes commands */
     uint8_t *memory;           /* OBJECT_MEMORY bytes */
     void (*texture)(ObjectTexture *t, uint32_t code, const uint32_t *uv, uint32_t far, uint32_t *tint); /* fills it in; tint: whatever it is about the texture that its triangles' colours depend on */

@@ -10,7 +10,7 @@
 #include "r64.h"
 
 enum { ACK_DELAY = 5000, DONE_DELAY = 20000 }; /* in instructions */
-int cd_sector_delay = 15000; /* a sector at double speed; a cartridge can set it lower (the game must still get time to take each sector) */
+int cd_sector_delay = 15000; /* between sectors: about ten times faster than the real drive; a cartridge can set it lower (the game must still get time to take each sector) */
 enum { INT_DATA = 1, INT_DONE = 2, INT_ACK = 3, INT_ERROR = 5 };
 
 typedef struct { int delay; uint8_t irq, n, bytes[8]; } Response;

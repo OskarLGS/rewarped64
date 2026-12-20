@@ -176,6 +176,11 @@ typedef struct {
     uint32_t faces, textures, states;
     uint32_t sum;              /* of its colours: some change by themselves (the sky, as the day goes by) */
     uint16_t n_faces, n_corners, n_textures, n_colors;
+    /* The other processor has room for OBJECT_CORNERS corners: a bigger model goes in parts, one behind another.
+     * Of each: its first triangle (an even number: 20 bytes each, and that processor reads from multiples of 8) and
+     * how many, the first corner it needs (a multiple of 8) and how many from there on. */
+    uint16_t n_parts;
+    struct { uint16_t face, n, corner, n_corners; } part[OBJECT_PARTS];
 } Model;
 typedef struct { uint32_t at, packing, first, loads, n, given, place, last; } KeptPose; /* first, last: the corner before its first one and its last */
 typedef struct { uint32_t id, tint; } State; /* of a texture: which one it is now, and how it colours its triangles */
@@ -203,7 +208,7 @@ static uint16_t order[512]; /* the textures a model asks for, as walk found them
 static RARE int walk(Model *m, uint32_t word, int two_bases)
 {
     static uint16_t number[512], place[128]; /* of each texture a word may ask for (from 1), and of each corner kept */
-    uint32_t list = m->list, color_1 = 0, color_2 = 0, color_3 = 0, a = 0, b = 0, c = 0, corners = 0, faces = 0, textures = 0, most = 0;
+    uint32_t list = m->list, color_1 = 0, color_2 = 0, color_3 = 0, a = 0, b = 0, c = 0, corners = 0, faces = 0, textures = 0, most = 0, parts = 0;
     ObjectFace *out = m->faces != ~0u ? KEPT(ObjectFace, m->faces) : 0;
     memset(number, 0, sizeof number);
 #define CORNER(w) ((w) & 0x04000000 ? place[(w) >> 16 & 0x7F] : (place[(w) >> 16 & 0x7F] = (uint16_t)corners++))
@@ -229,12 +234,29 @@ static RARE int walk(Model *m, uint32_t word, int two_bases)
             order[textures] = (uint16_t)tex;
             number[tex] = (uint16_t)++textures;
         }
-        if (out) {
+        if (!out) { /* does it fit in the part being made? */
+            uint32_t low = (a < b ? a < c ? a : c : b < c ? b : c) & ~7u, high = (a > b ? a > c ? a : c : b > c ? b : c) + 1;
+            if (parts && parts <= OBJECT_PARTS) {
+                uint32_t was = m->part[parts - 1].corner, end = was + m->part[parts - 1].n_corners;
+                if (was < low) low = was;
+                if (end > high) high = end;
+            }
+            if (!parts || high - low > OBJECT_CORNERS) { /* no: another begins with it */
+                low = (a < b ? a < c ? a : c : b < c ? b : c) & ~7u; high = (a > b ? a > c ? a : c : b > c ? b : c) + 1;
+                faces += faces & 1;
+                if (parts++ < OBJECT_PARTS) m->part[parts - 1].face = (uint16_t)faces;
+            }
+            if (parts <= OBJECT_PARTS) { m->part[parts - 1].corner = (uint16_t)low; m->part[parts - 1].n_corners = (uint16_t)(high - low); m->part[parts - 1].n = (uint16_t)(faces + 1 - m->part[parts - 1].face); }
+            if (high - low > OBJECT_CORNERS) parts = OBJECT_PARTS + 1; /* one triangle with corners that far apart: not seen */
+        } else {
             const ObjectTexture *t = &KEPT(ObjectTexture, m->textures)[number[tex] - 1];
             uint32_t colors[3], id = KEPT(State, m->states)[number[tex] - 1].id & 0xFFFF, uv[3] = { 0, 0, 0 };
             ObjectFace f;
+            uint32_t first;
+            if (!parts || faces == (uint32_t)m->part[parts - 1].face + m->part[parts - 1].n) faces = m->part[parts++].face;
+            first = m->part[parts - 1].corner;
             colors[0] = color_1; colors[1] = color_2; colors[2] = color_3;
-            f.corner[0] = (uint16_t)(a * 4); f.corner[1] = (uint16_t)(b * 4); f.corner[2] = (uint16_t)(c * 4);
+            f.corner[0] = (uint16_t)((a - first) * 4); f.corner[1] = (uint16_t)((b - first) * 4); f.corner[2] = (uint16_t)((c - first) * 4);
             f.how = (uint16_t)((number[tex] - 1) << 5 | (word >> 28 & 1) | (word >> 28 & 2) | (word >> 22 & 4) | (two_bases && (int32_t)(word << 6) <= 0 ? FACE_BASE_2 : 0));
             if (id) for (k = 0; k < 3; k++) uv[k] = mem_r32(m->table + 12 * id - 12 + 4 * k);
             object_hooks.paint(f.rgba, colors, !id ? 0x30 : (uv[1] & 0x600000) == 0x600000 ? 0x34 : 0x36, uv, t);
@@ -247,7 +269,8 @@ static RARE int walk(Model *m, uint32_t word, int two_bases)
         if (faces > 2047 || textures > 2047) break;
     }
     m->n_faces = (uint16_t)faces; m->n_corners = (uint16_t)(corners > 0xFFFF ? 0xFFFF : corners); m->n_textures = (uint16_t)textures; m->n_colors = (uint16_t)(most + 1);
-    return corners <= OBJECT_CORNERS && faces <= OBJECT_DRAWN && corners;
+    if (!out) m->n_parts = (uint16_t)parts;
+    return parts <= OBJECT_PARTS && faces <= OBJECT_DRAWN && corners;
 }
 
 /* The corners of a pose, kept or unpacked now. last: what the packing needs to know of the corner before, and then of its last one. */
@@ -310,7 +333,7 @@ static RARE int hand_object(int two_bases, uint32_t average, uint32_t screen)
     }
     taken = m->used == s->turn && !again; /* already in this picture, perhaps with other textures (two kinds of crate): what was handed over then may still have to be read */
     m->used = s->turn;
-    if (!m->n_faces || s->faces + m->n_faces > 2 * OBJECT_DRAWN || object_given - scene_since() > OBJECT_MEMORY / 4) { n_refused++; return 0; }
+    if (!m->n_faces || s->faces + m->n_faces > OBJECT_FACES || object_given - scene_since() > OBJECT_MEMORY / 4) { n_refused++; return 0; }
     s->faces += m->n_faces;
 
     for (k = 0; k < 3; k++) { uint32_t c = gte_read(32 + 21 + (int)k); far |= ((int32_t)c < 0 ? 0 : c > 0xFF0 ? 255 : c >> 4) << (8 * k); }
@@ -351,19 +374,25 @@ static RARE int hand_object(int two_bases, uint32_t average, uint32_t screen)
     memcpy(as_they_were, pose, sizeof pose);
     for (k = 0; k < (uint32_t)model.poses; k++) o.pose[k] = unpacked((int)k, r[GP], m->n_corners);
     if (model.poses == 1) o.pose[1] = o.pose[0];
-    o.faces = m->faces; o.textures = m->textures;
-    o.n_faces = m->n_faces; o.n_corners = m->n_corners;
+    o.textures = m->textures;
     o.origin[0] = (int16_t)model.origin_xy; o.origin[1] = (int16_t)(model.origin_xy >> 16) & ~1; o.origin[2] = (int16_t)model.origin_z;
     o.base[0] = (int32_t)ram_r32(PAD(two_bases ? P_BASE_2 : P_BASE)); o.base[1] = (int32_t)ram_r32(PAD(P_BASE_3));
     o.average = (int32_t)average;
     o.side = flags & 0x80000000; o.fog = flags & 0xFFFF; o.screen = screen;
-    if (!object_hooks.draw(s, &o)) {
-        memcpy(pose, as_they_were, sizeof pose);
-        model.packing = r[GP];
-        n_refused++;
-        return 0;
+    for (k = 0; k < m->n_parts; k++) {
+        uint32_t i, ahead = m->part[k].corner / 8 * 24u - (k ? m->part[k - 1].corner / 8 * 24u : 0);
+        for (i = 0; i < 2; i++) o.pose[i] += ahead;
+        o.faces = m->faces + m->part[k].face * (uint32_t)sizeof(ObjectFace);
+        o.n_faces = m->part[k].n;
+        o.n_corners = m->part[k].n_corners;
+        if (!object_hooks.draw(s, &o)) { /* what stops it is the same for all its parts: it can only be the first */
+            memcpy(pose, as_they_were, sizeof pose);
+            model.packing = r[GP];
+            n_refused++;
+            return 0;
+        }
+        s->objects++;
     }
-    s->objects++;
     s->ahead = ram_r32(ram + s->table) & 0x1FFFFC;
     n_handed++;
     if (r[GP]) for (k = 0; k < (uint32_t)model.poses; k++) ram_w32(PAD(P_LAST + 4 * k), pose[k].last);

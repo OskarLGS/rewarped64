@@ -6,14 +6,14 @@
 
 void log_once(uint32_t key, const char *fmt, ...)
 {
-    static uint32_t seen[4096];
+    static uint32_t seen[1024];
     static int count;
     va_list ap;
     int i;
 
     for (i = 0; i < count; i++)
         if (seen[i] == key) return;
-    if (count < 4096) seen[count++] = key;
+    if (count < 1024) seen[count++] = key;
     va_start(ap, fmt);
     vprintf(fmt, ap);
     va_end(ap);

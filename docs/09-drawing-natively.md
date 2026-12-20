@@ -206,7 +206,7 @@ Half of the triangles are dropped, nearly all for facing away. But the number th
 1. `n64/rsp_object.S`: middle point of the two poses, turn and project the corners eight at a time, drop what faces away, work out the place from the average depth, mix in the fog, and hang each triangle, ready to draw, from its place in a second table of our own.
 2. `n64/rsp_scene.S`, which already walked the scenery from far to near, takes in each place first the objects' triangles and then the scenery.
 
-Left to the old way: the flat shadow, the polished kinds, models of more than 448 corners, and whatever does not fit in memory. In the recorded session 84,394 objects go the new way and 4,733 that could have gone do not.
+Left to the old way: the flat shadow, the polished kinds, and whatever does not fit in memory (models of more than 448 corners too, at first: see "A model too big for the RSP" below). In the recorded session 84,394 objects go the new way and 4,733 that could have gone do not.
 
 How it was checked:
 
@@ -247,6 +247,23 @@ Milliseconds per 60 video frames, before and after, in ares:
 In two of those 12 level files, `0D` and `1C`, played by the automatic player, only 2.5%, and in some stretches of `0D` it is up to 3% slower: scenery as commands and objects as lists take turns, and each turn sets the drawing hardware up again (12,800 changes of mode per 60 frames instead of 2,900). Handing over the scenery of those levels is what is left there.
 
 After it, the last pictures of all 42 level files drawn both ways on the PC differ by 0.62% of the pixels at most. Two pictures out of ROMs with and without objects on the RSP (the talking head and `0D`): 0.56% and 0.30% of the pixels differ by more than 6 steps of 31, all of them on edges, where the RSP places corners to a quarter of a pixel.
+
+**A model too big for the RSP.** In the scene with the huge talking head nothing was gained: the head has more corners than the 448 the RSP has room for in its 4 KB of memory, so it went the old way, and it is nearly all there is in the picture. Now a model like that is cut in parts when it is first seen, each part a run of consecutive triangles whose corners lie within 448 of each other, and each part is handed over as if it were an object: same poses, read from its own first corner on. Up to 6 parts; the biggest model of the 42 level files needs 6 (735 triangles, 829 corners).
+
+The first ROM made that way stopped with an error of the drawing hardware, though every check on the PC passed. The RSP reads from the console's memory only from addresses that are multiples of 8, a triangle of ours takes 20 bytes, and a part that began at an odd triangle began at an address that is not. Parts now begin at even triangles, and the PC's reference stops if it is ever given an address the RSP could not read: that check found the mistake at once when run against the first version.
+
+Room was made too: a picture may hold 2,816 triangles of objects, of which 2,176 drawn (the rest face away or fall outside: at least one in four, measured over all 42 level files, where the most drawn in one picture is 2,076).
+
+| Milliseconds per 60 video frames | Before | After |
+|---|---|---|
+| The talking head (3,900 to 4,560) | 1,954 | 889 |
+| Opening and title (600 to 1,560) | 1,190 | 1,198 |
+| Level 1 (4,800 to 5,400) | 2,268 | 2,265 |
+| The whole session up to 5,400 | 2,271 | 2,086 |
+
+The picture of that scene out of the old and the new ROM: no pixel differs by more than 6 steps of 31. All 42 level files on the PC, both ways of drawing: 0.62% at most, as before.
+
+It nearly cost 100 KB of memory for 9 KB of tables: the game's own memory has to begin at a multiple of 64 KB, and those 9 KB pushed it over one. A table of messages already printed, four times longer than it needed to be, paid for it; 104 KB are left at the worst moment of the session.
 
 Not checked: a real console, and most levels in the ROM.
 

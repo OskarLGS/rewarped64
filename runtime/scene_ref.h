@@ -40,6 +40,7 @@ static int ref_object(Scene *s, const ObjectCall *o)
     int k, i, j, which = (int)(s->turn & 1);
     if (!s->objects) { for (i = 0; i < 0x800; i++) ref_heads[which][i] = -1; ref_n[which] = 0; }
     ref_objects++;
+    if ((o->faces | o->pose[0] | o->pose[1] | o->textures) & 7) fatal("an object the RSP could not read: it reads from multiples of 8");
     for (k = 0; k < o->n_corners; k++) {
         const uint8_t *a = object_hooks.memory + o->pose[0] + k / 8 * 24 + k % 8, *b = object_hooks.memory + o->pose[1] + k / 8 * 24 + k % 8;
         uint32_t x = (uint32_t)((a[0] + b[0]) * 16 + o->origin[0]), y = (uint32_t)((a[8] + b[8]) * 16 + o->origin[1]);
