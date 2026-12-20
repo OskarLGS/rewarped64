@@ -1,3 +1,4 @@
 # Functions of the game rewritten by hand (runtime/n_<address>.c), USA disc: address and the sum of the
-# function's words, which tools/recomp.py prints when it does not match (another disc, or not that function).
+# function's words, which tools/recomp.py prints when it does not match (another disc, or not that function),
+# and, for hand-written code that returns through another register than ra, that register's number.
 800422A0 791dd6b7d0f0f7ae79ce426b31e7cfcb

@@ -21,7 +21,7 @@ uint32_t native_also; /* set by a native function: registers to compare besides 
 enum { KEPT = 64 };
 static struct { uint32_t start; unsigned long calls, left, wrong; } tally[KEPT];
 
-int native_call(int (*fn)(void), uint32_t start)
+int native_call(int (*fn)(void), uint32_t start, int link)
 {
 #ifndef R64_SMALL
     static uint8_t *before, *ours;
@@ -56,11 +56,11 @@ int native_call(int (*fn)(void), uint32_t start)
      * wrote there itself would be compared wrongly. Save and restore it here when one does. */
     memcpy(ram, before, RAM_SIZE); memcpy(scratch, before + RAM_SIZE, sizeof scratch);
     cpu = was;
-    cpu.r[31] = RETURN_TO_HOST;
+    cpu.r[link] = RETURN_TO_HOST; /* where it returns to: ra, or another register for hand-written code */
     cpu.cop0[12] &= ~1u; /* no interrupt in the middle: what its handler did would count as the function's */
     interp_run(start, ~0ull);
     interp_flush_load();
-    cpu.r[31] = was.r[31];
+    cpu.r[link] = was.r[link];
     cpu.cop0[12] = (cpu.cop0[12] & ~1u) | (was.cop0[12] & 1u);
     interp_attend();
     busy = 0;
@@ -80,7 +80,7 @@ int native_call(int (*fn)(void), uint32_t start)
     }
     return 1;
 #else
-    (void)start;
+    (void)start; (void)link;
     return fn();
 #endif
 }

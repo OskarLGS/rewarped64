@@ -16,7 +16,7 @@ So "rewrite level 1" means two very different jobs: a few dozen functions that m
 
 ## One way in for all of them
 
-Each rewritten function lives in its own file, `runtime/n_<address>.c`, and is listed in `runtime/natives.txt` with the address where the USA disc has it and a sum of its words. The translator puts at the start of that function a call to `native_call` (`runtime/natives.c`), which calls ours; ours answers 1 when it has done the whole job, or 0, having touched nothing, to leave that call to the original. The sum is there because another disc may have something else at that address: if the words do not match, the translator says so and keeps the translated code.
+Each rewritten function lives in its own file, `runtime/n_<address>.c`, and is listed in `runtime/natives.txt` with the address where the USA disc has it and a sum of its words. The translator puts at the start of that function a call to `native_call` (`runtime/natives.c`), which calls ours; ours answers 1 when it has done the whole job, or 0, having touched nothing, to leave that call to the original. The sum is there because another disc may have something else at that address: if the words do not match, the translator says so and keeps the translated code. A third number, when there is one, is the register through which the function returns: the game's hand-written drawing code is reached through tables of pointers and goes back through `a2` or `t9` as often as through `ra`.
 
 Two rules make the comparison possible:
 
