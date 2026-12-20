@@ -68,13 +68,17 @@ $(BUILD_DIR)/rewarped64.dfs: $(EXE)
 # 16 KB instruction cache. Each function is compiled into a section of its own (.text.<name>);
 # renaming that section to plain .text is enough, because the linker places .text first.
 # Which ones: from a profile (-DPROFILE, tools/n64prof.py). The game's own are per disc, by address.
-HOT_RUNTIME ?= mem_w32 mem_r32 cd_dma recomp_call block_slow interp_tick ramp envelope hw_tick load_block spu_tick step \
-	run_slow mem_r32_slow mem_w32_slow mem_r16_slow gte_project gte_nclip gte_average3 gte_average4 gte_multiply lit hw_take_irq sio_tick op_lwr
+# Only the small ones: with the big drawing loops in the list too, it was slower (docs/06).
+HOT_RUNTIME ?= mem_w32 mem_r32 mem_r16 mem_w16 block_slow gpu_packet gte_project gte_fog3 op_mult ramp polygon load_block \
+	interp_wait_turns.part.0 interp_wait_turns recomp_call interp_tick hw_tick
 # (none of the game's own since the profiler counts finely: the one there was here never ran inside a level)
 HOT_GAME_usa ?=
 HOT = $(HOT_RUNTIME) $(HOT_GAME_$(REGION):%=f_%)
 LINKED = $(OBJS:$(BUILD_DIR)/%.o=$(BUILD_DIR)/placed_%.o)
-$(BUILD_DIR)/placed_%.o: $(BUILD_DIR)/%.o Makefile
+$(BUILD_DIR)/hot: FORCE
+	@mkdir -p $(BUILD_DIR)
+	@[ "$$(cat $@ 2>/dev/null)" = "$(HOT)" ] || echo "$(HOT)" > $@
+$(BUILD_DIR)/placed_%.o: $(BUILD_DIR)/%.o Makefile $(BUILD_DIR)/hot
 	$(N64_OBJCOPY) $(HOT:%=--rename-section .text.%=.text) $< $@
 $(BUILD_DIR)/rewarped64.elf: $(LINKED)
 rewarped64.z64: N64_ROM_TITLE = "Rewarped 64"
