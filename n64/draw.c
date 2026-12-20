@@ -160,6 +160,16 @@ static void convert(Tile *t, int tx, int ty, int cu, int cv, int s, int cx, int 
     }
 }
 
+/* Wait until everything sent so far is drawn. Not rspq_wait: it wakes the second processor once, and a wake-up that comes
+ * just as that one goes to sleep is lost (the library knows, and tries twice; in ares both can be). Here: until it is done. */
+static void wait_drawn(void)
+{
+    rspq_syncpoint_t s;
+    rdpq_fence();
+    s = rspq_syncpoint_new();
+    do rspq_flush(); while (!rspq_syncpoint_check(s));
+}
+
 /* A place for a new tile, small or big. The hardware runs behind the processor, so a tile of
  * this picture or the last may not have been read yet, and writing over it would put the new
  * texture where the old one belongs (a stretch of stone wall once came out as grass). Take the
@@ -179,7 +189,7 @@ static Tile *place(int small)
             if (loaded == t) loaded = 0;
             return t;
         }
-        if (--n == 0) { rspq_wait(); now += 2; n = to - from; }
+        if (--n == 0) { wait_drawn(); now += 2; n = to - from; }
     }
 }
 

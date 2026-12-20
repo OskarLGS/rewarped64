@@ -55,7 +55,11 @@ static void rdpq_set_other_modes_raw(uint64_t m) { (void)m; mode_changes(); }
 static void rdpq_set_mode_fill(color_t c) { (void)c; mode_changes(); }
 static uint64_t rdpq_get_other_modes_raw(void) { return 1; }
 static void rdpq_fill_rectangle(int x0, int y0, int x1, int y1) { if (x0 >= x1 || y0 >= y1) fail("empty fill"); }
-static void rspq_wait(void);
+typedef int rspq_syncpoint_t;
+static void rdpq_fence(void) {}
+static void rspq_flush(void) {}
+static bool rspq_syncpoint_check(int s) { (void)s; return true; }
+static rspq_syncpoint_t rspq_syncpoint_new(void);
 
 static uint16_t vram[512 * 1024];
 const uint16_t *gpu_vram(void) { return vram; }
@@ -75,7 +79,7 @@ static void done(uint32_t before) /* it reads them at the last moment: then they
     }
     n_waiting = k;
 }
-static void rspq_wait(void) { n_waits++; done(~0u); }
+static rspq_syncpoint_t rspq_syncpoint_new(void) { n_waits++; done(~0u); return 0; }
 static void reads(uint32_t at, uint32_t n)
 {
     if (n_waiting == 100000) fail("too much waiting");
