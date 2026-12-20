@@ -174,6 +174,27 @@ static void check_tile(const Tile *t, uint32_t page, uint32_t clut, int mixed)
     }
 }
 
+/* Prepared in one picture, drawn in the next: with the right texture, or not at all. */
+static struct { uint32_t f[12], page, clut; int corners; } late[4000];
+static int n_late;
+static unsigned long n_prepared, n_drawn_late;
+static void draw_late(void)
+{
+    int i;
+    for (i = 0; i < n_late; i++) {
+        uint32_t lost = draw_stat[5];
+        if (i % 50 == 49) { const Tile *t = &tiles[late[i].f[6] >> 24]; draw_written(t->x0, t->y0, 1, 1); vram[t->y0 * 1024 + (t->x0 & 1023)] ^= 0x4321; }
+        n_words = 0;
+        draw_prepared(late[i].f, late[i].corners, 0, 0);
+        if (draw_stat[5] != lost) continue;
+        check_tile(loaded, late[i].page, late[i].clut, 0);
+        piped = 0;
+        n_drawn_late++;
+    }
+    n_late = 0;
+    loaded = 0; /* these words did not go through the imitation of the hardware below */
+}
+
 static void polygon_test(void)
 {
     static const uint8_t ops[8] = { 0x20, 0x24, 0x28, 0x2C, 0x30, 0x34, 0x38, 0x3C };
@@ -199,6 +220,15 @@ static void polygon_test(void)
         p[k].s = (float)color; /* kept here until it is known whether the primitive is mixed */
     }
     n_words = 0;
+    if ((op & 0xF7) == 0x34 && (rnd() & 1)) { /* the short cut must send the same */
+        for (k = 0; k < corners; k++) f[3 * k + 1] = (uint32_t)(sx11(f[3 * k + 1]) & 0xFFFF) | (uint32_t)sx11(f[3 * k + 1] >> 16) << 16; /* as the coprocessor gives them, with their sign */
+        draw_prepare(f, corners);
+        if (f[0] >> 24 != GPU_PREPARED) fail("not marked as prepared");
+        if (rnd() % 64 == 0) { int x = loaded ? loaded->x0 : 0, y = loaded ? loaded->y0 : 0; draw_written(x, y, 1, 1); vram[y * 1024 + x] ^= 0x1234; } /* the texture may change meanwhile */
+        if (n_late < 4000) { memcpy(late[n_late].f, f, sizeof f); late[n_late].corners = corners; late[n_late].page = page; late[n_late++].clut = clut; }
+        draw_prepared(f, corners, 0, off_y - 12);
+        n_prepared++;
+    } else
     draw_command(f, n, off_x, off_y, off_x, 12);
     n_commands++;
     mixed = op & 2;
@@ -315,6 +345,7 @@ int main(void)
         draw_begin(&fb);
         draw_command(fill, 3, 0, 12, 0, 12);
         if (top != 12 || window_h != 216) fail("window");
+        draw_late();
         for (k = 0; k < prims; k++) {
             polygon_test();
             if (rnd() % 64 == 0) draw_command(dot, 2, 0, 12, 0, 12);
@@ -326,5 +357,6 @@ int main(void)
     lights();
     printf("%lu primitives, %lu triangles, same words as rdpq's; %u tiles made, %d waits: ok\n",
            n_commands, n_triangles, draw_stat[2], n_waits);
+    printf("%lu by the short cut, %lu of them again in the next picture (%u lost their tile)\n", n_prepared, n_drawn_late, draw_stat[5]);
     return 0;
 }

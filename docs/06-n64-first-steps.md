@@ -112,6 +112,8 @@ Nothing can happen between two ticks of this project's clock (every 256 instruct
 
 On the PC it makes no difference to the translated code (the loop was cheap there) and makes interpreting everything a third faster. During the console's first 53 frames it removes 900,000 turns.
 
+Much later a profile showed this wait still taking between 4% and 8% of the time inside a level: a tick every 256 instructions is 1,500 visits a frame to find nothing to do. But the hardware layer knows when its next event is due (a timer, the drive, the end of the frame). So now the turns are taken up to there in one go, and the ticks in between are only counted (`hw_idle`, `hw_pass`). The wait disappeared from the profile, and the recorded sessions of the American and European discs, and the scripted start of the Japanese one, end in the same states as before.
+
 ## Sound nobody hears
 
 The sound chip mixed 24 voices, an echo and a hiss for each of 44,100 samples a second, on a console that plays none of it yet. The program can notice only two things about the chip: the level of each voice's envelope and whether a voice has reached its end. With `spu_mute` set (`R64_MUTE=1` in the trace) those still happen and nothing is mixed. A recorded session ends in the same state with it, and the console's 53 frames take 4.2 seconds instead of 5.7: 12 frames a second.
@@ -209,6 +211,26 @@ Two experiments followed from a profile that no longer moved by itself:
 
 - **A question asked at every write.** The original's processor has a mode, used only to empty its cache, in which writes do not reach memory. `mem_w32` asked whether it was on before each write, and that cost as much as the write. Counted over the reference session: never on; and the only instruction in each executable that could turn it on touches another bit. The N64 build no longer asks (`R64_NEVER_ISOLATED`); if a program ever turned it on, it would stop with a message instead of spoiling memory. 4.7 seconds instead of 5.0. The PC still asks: it is the reference.
 - **More optimisation, less speed.** The 60 busiest translated functions compiled for speed (`-O2`) instead of size: 5.0 seconds instead of 4.7. They came out about half as big again, and what they saved in instructions they lost waiting for them to arrive. Here translated code has to get smaller to get faster.
+
+Two more, about waiting:
+
+- **A third picture.** With two pictures in memory, one on screen and one being drawn, a finished picture can only be shown when the screen starts its next pass, and until then there is nowhere to draw: the processor stood still 190 milliseconds of every 4.7 seconds. With a third one it goes straight on: 4.5 seconds. It costs 240 KB, paid for by leaving out of the N64 program what only serves checks on the PC (`R64_SMALL`).
+- **Writing without reading first.** When the processor writes to memory its data cache does not hold, it first reads the 16 bytes around. For the list of drawing commands, where everything there is about to be overwritten, that reading is wasted. One instruction tells the cache so (`about_to_fill` in `r64.h`). Worth little here: under 1%.
+
+### Where the data sits matters more
+
+The processor has a second cache, for data: 8 KB, and again one place for each address. I had never looked at it. Then two ROMs with the same changes, one of them with the profiler compiled in but not yet running, differed by 11%, and the one with more code was the faster. Nothing in the program explained it. The addresses did: the original's registers (264 bytes that every translated instruction reads or writes), its fast memory (1 KB), the sound voices, the sums of the mixer and a few dozen loose variables had been left by the linker wherever they fell, some on top of others.
+
+Put side by side they are 7 KB: they fit, with room for the stack. `n64/data.ld` lists them and the Makefile puts them right after the small variables, starting on a multiple of 8 KB. Three ROMs told the causes apart, in seconds for 60 video frames inside level 1:
+
+| | |
+|---|---|
+| As the linker left it | 4.65 |
+| Only the code after the busy groups moved by 352 bytes | 4.45 |
+| Only the data side by side | 4.21 |
+| Both | 4.17 |
+
+Nearly a tenth of the time without touching the program. The code's share is luck, not a plan, so only the data was kept. `tools/n64layout.py` checks both lists.
 
 **A mistake worth telling.** For a while the numbers in this chapter made no sense: a build with one more debugging option was 15% slower although the option did nothing during the measured frames, and I blamed the cache for that too. The real cause: the option was passed as `make N64_CFLAGS+="-D..."`. On make's command line, `+=` does not add to what the makefiles set: it replaces it. Those builds had lost the SDK's own options (the processor, the optimisation level, a section per function) and said nothing. Options now go in `EXTRA=`, which the Makefile adds itself, and the objects are rebuilt when it changes. The shift experiment above was run that way too, with all three builds equally handicapped: it shows that placement matters, and its exact figures should not be trusted. When a measurement surprises you, check how the thing was built before explaining it.
 

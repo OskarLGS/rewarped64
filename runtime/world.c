@@ -27,7 +27,10 @@
 /* The effects stay out of the main loop, which has to fit in the N64's 16 KB instruction cache. */
 #define RARE __attribute__((noinline))
 
-int native_on, native_check;
+int native_on;
+#ifndef R64_SMALL
+int native_check;
+#endif
 static unsigned long n_calls, n_left, n_wrong;
 
 /* Places inside the routine, from its start. The parameters hold pointers to them: that is
@@ -317,10 +320,12 @@ static int draw(uint32_t start)
             }
             for (k = 0; k < corners_n; k++) { *w++ = c[k].color; *w++ = c[k].xy; *w++ = uv[k]; }
             words[0] |= (corners_n == 4 ? 0x3C000000u : 0x34000000u) | ((uv[1] & 0x600000) == 0x600000 ? 0 : 0x02000000u);
+            gpu_ready(words, (int)corners_n);
         }
         len = (uint32_t)(w - words);
 
         /* into the table */
+        about_to_fill(MEM_AT(out), 4 + 4 * len);
         if (link == LINK_SORTED) { /* the list's order rules: never nearer than the one before. The table is made as we go */
             while (slot > at) { head = slot & 0xFFFFFF; slot -= 4; if (slot != at) PUT(slot, head); }
             PUT(out, head | len << 24);

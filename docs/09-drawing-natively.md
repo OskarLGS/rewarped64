@@ -135,10 +135,26 @@ Then the objects, on top of two other pieces of work that the profile asked for 
 | Small savings | 9.8 |
 | Objects by our code | 8.7 |
 | Our own commands for the console's chip (chapter 6) | 6.1 |
+| Code and data placed by hand, no useless questions or waits (chapter 6), the short cut below | 4.2 |
 | Needed | 1.0 |
 
 The first try at the objects' row showed exactly the same times as the row before, to the millisecond. No change is worth exactly nothing: the ROM had been built with the translated code from before the change. The emulator repeats itself so well that two equal measurements mean two equal programs.
 
+## A short cut for our own polygons
+
+The commands were made only to be taken apart again: `n64/draw.c` read each one back, looked at all its texture coordinates to find which patch of which page it used, searched for that patch among the converted ones and worked out every colour. The routine that wrote the command knew most of that.
+
+So on the N64 our two routines now hand each opaque textured polygon over before it goes into the list (`gpu_prepare`). Its words are rewritten in place with what the console wants: colours in its order, places in quarters of a pixel, coordinates inside the converted tile. Which tile it is gets remembered by the texture coordinates, since they come from a table and are the same picture after picture. When the list is sent, the words only have to be copied.
+
+Two details made it fit:
+
+- **Not one word more.** The game's buffer for commands has a size, and it is not ours to change. The tile's number travels in the top bytes of the colours, which an opaque polygon does not use.
+- **The texture may change between writing and drawing.** The game uploads textures in between. A tile whose video memory changed is converted again at the last moment, and one whose place was given to another is recognised by a small counter, and not drawn.
+
+The test on the PC (`n64/test_draw.c`) sends half of its random polygons this way and asks for the same words as the long road; it also keeps some for the next picture, and spoils textures in between. Three faults put in on purpose were caught.
+
+It was worth less than expected: 1.4% of the time. Finding the tile again was cheap; the rest of the work only moved.
+
 ## What comes next
 
-The commands are still made only to be taken apart again: `n64/draw.c` reads each one back and turns it into the N64's own. The next step is to skip that for the scenery: keep a short list of polygons in our own form, with the depth of every corner, which the original throws away and which correct perspective needs. Then the same treatment for objects.
+The depth of every corner, which the original throws away and which correct perspective needs, can now travel with our own polygons. And the projection of the corners, still imitating the original's coprocessor on the main processor, is a job for the console's second one.

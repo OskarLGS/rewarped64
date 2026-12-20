@@ -282,6 +282,8 @@ static int command_length(uint32_t w)
 int gpu_nodraw;
 void (*gpu_draw)(const uint32_t *words, int n, int off_x, int off_y, int clip_x, int clip_y);
 void (*gpu_written)(int x, int y, int w, int h);
+void (*gpu_prepare)(uint32_t *words, int corners);
+void (*gpu_prepared)(const uint32_t *words, int corners, int off_x, int off_y);
 
 /* Not everything is drawn to be seen. The game draws the hero's outline, from below, into a
  * corner of video memory under the pictures, and then uses that corner as a texture: it is
@@ -373,6 +375,10 @@ void gpu_gp0(uint32_t w)
  * this one, pixels, polylines) goes word by word, as it would reach the chip. */
 void gpu_packet(const uint32_t *w, int n)
 {
+    if (w[0] >> 24 == GPU_PREPARED && gpu_prepared) { /* by our own routines, which put one in each packet, and only for the screen */
+        gpu_prepared(w, n / 3, off_x - clip_x0, off_y - clip_y0);
+        return;
+    }
     while (n > 0) {
         int need = fifo_len || load.i < load.n ? 0 : command_length(w[0]);
         if (need && need <= n) { cmd = w; cmd_len = need; execute(); }

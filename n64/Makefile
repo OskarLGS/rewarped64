@@ -9,7 +9,7 @@ include $(N64_INST)/include/n64.mk
 # Extra compiler options go in EXTRA (make -C n64 EXTRA="-DPROFILE=900"). Never N64_CFLAGS+=... on the
 # command line: that replaces the SDK's own options (processor, optimisation, a section per function)
 # instead of adding to them, and the program comes out slower with no warning.
-N64_CFLAGS += -DR64_NEVER_ISOLATED $(EXTRA)
+N64_CFLAGS += -DR64_NEVER_ISOLATED -DR64_SMALL $(EXTRA)
 
 EXE := $(firstword $(wildcard ../extracted/$(REGION)/S[CL][UEP][SM]_*.* ../extracted/$(REGION)/PAPX_*.*))
 RUNTIME = interp bios hw cdrom pack gte gpu pad cardfs spu world objects log
@@ -64,12 +64,10 @@ $(BUILD_DIR)/rewarped64.dfs: $(EXE)
 	$(N64_MKDFS) $@ $(N64_MKDFS_ROOT) >/dev/null
 
 # Where code sits matters on this console (docs/06): code.ld says what goes where, and is put inside the SDK's linker script.
-# Data too: its cache is 8 KB. The small variables, the scratchpad among them, go at the start of one turn of it and the game's
-# memory at a fixed place, or every change in the size of the program would move them against each other.
 N64_LDFLAGS := $(subst -Tn64.ld,-T$(BUILD_DIR)/n64.ld,$(N64_LDFLAGS))
-$(BUILD_DIR)/n64.ld: $(N64_LIBDIR)/n64.ld code.ld Makefile
+$(BUILD_DIR)/n64.ld: $(N64_LIBDIR)/n64.ld code.ld data.ld
 	@mkdir -p $(BUILD_DIR)
-	sed -e '/\*(\.boot)/r code.ld' -e 's/\.sbss : {/.sbss ALIGN(0x2000) : {/' -e 's/\.bss : {/.bss ALIGN(0x2000) : {\n        . = 0xCD0; *rt_interp.o(.bss.ram)/' $< > $@
+	sed -e '/\*(\.boot)/r code.ld' -e '/^ *\.bss : {/r data.ld' -e 's/^ *\.sdata : {/    . = ALIGN(0x2000);\n&/' $< > $@
 $(BUILD_DIR)/rewarped64.elf: $(OBJS) $(BUILD_DIR)/n64.ld
 rewarped64.z64: N64_ROM_TITLE = "Rewarped 64"
 rewarped64.z64: N64_ROM_SAVETYPE = sram1m

@@ -42,6 +42,7 @@ typedef struct {
     int16_t next;                   /* the next one with the same hash, -1: none */
     uint32_t used;                  /* when it was last needed: see now */
     uint8_t kind, live, hash;
+    uint8_t turn;                   /* how many times its place has been given away, of 32 (see draw_prepare) */
     uint8_t solid;                  /* most of its colours carry no see-through mark: drawn solid even by a see-through primitive */
     uint8_t twice, hue[3], pale;    /* for a primitive that adds: its amounts are doubled; the colour of its light and how near to white that is (see light_of) */
     uint8_t *texels;                /* where the graphics hardware reads them: never through the processor's cache */
@@ -227,6 +228,7 @@ static Tile *place(int small)
             while (*p >= 0 && *p != t - tiles) p = &tiles[*p].next;
             if (*p >= 0) *p = t->next;
             if (loaded == t) loaded = 0;
+            t->turn = (t->turn + 1) & 31;
             return t;
         }
         if (--n == 0) { draw_wait(); now += 2; n = to - from; }
@@ -510,6 +512,89 @@ static void command(const uint32_t *f, int n, int off_x, int off_y, int clip_x, 
             polygon(SHADED, p, 4);
         }
     }
+}
+
+/* The short cut for our own scenery and objects (see gpu_prepare in r64.h). Most of what a
+ * polygon costs above is finding out again what the routine that wrote it knew: which patch
+ * of which page. So that is settled when the polygon is written, and remembered by its texture
+ * coordinates, which come from a table of the game's and are the same picture after picture.
+ * In each group of three words, one per corner:
+ *   the colour as the hardware wants it, red highest, in the low 24 bits. Above, for the first
+ *   corner GPU_PREPARED; for the second and the third, 16 bits: the tile, its turn, the page's way of mixing;
+ *   the place, in quarters of a pixel (it must come with its sign in all 16 bits, as the coprocessor gives it);
+ *   the texture coordinate in the tile. */
+void draw_prepare(uint32_t *f, int corners)
+{
+    static struct { uint32_t uv[4], st[4]; uint16_t what, live; } known[256], *e;
+    uint32_t uv3 = corners == 4 ? f[11] & 0xFFFF : 0x10000; /* no coordinate: a triangle */
+    Tile *t;
+    int k;
+    e = &known[((f[2] ^ f[5] << 5 ^ f[8] << 11 ^ f[8] >> 13) * 2654435761u) >> 24];
+    t = &tiles[e->what & 511];
+    if (e->live && e->uv[0] == f[2] && e->uv[1] == f[5] && e->uv[2] == f[8] && e->uv[3] == uv3 && t->live && t->turn == (e->what >> 9 & 31)) t->used = now;
+    else {
+        int u0 = 255, v0 = 255, u1 = 0, v1 = 0, s;
+        for (k = 0; k < corners; k++) {
+            int u = (int)(f[3 * k + 2] & 255), v = (int)(f[3 * k + 2] >> 8 & 255);
+            if (u < u0) u0 = u;
+            if (u > u1) u1 = u;
+            if (v < v0) v0 = v;
+            if (v > v1) v1 = v;
+        }
+        bl = 0;
+        t = &tiles[tile_for(f[5] >> 16 & 0x1FF, f[2] >> 16, u0, v0, u1, v1) - tiles];
+        s = (int)(t->patch >> 16 & 15);
+        e->uv[0] = f[2]; e->uv[1] = f[5]; e->uv[2] = f[8]; e->uv[3] = uv3;
+        for (k = 0; k < corners; k++)
+            e->st[k] = pair(((int)(f[3 * k + 2] & 255) - (int)(t->patch & 255)) * 32 >> s, ((int)(f[3 * k + 2] >> 8 & 255) - (int)(t->patch >> 8 & 255)) * 32 >> s);
+        e->what = (uint16_t)((t - tiles) | t->turn << 9 | (f[5] >> 21 & 3) << 14);
+        e->live = 1;
+    }
+    for (k = 0; k < corners; k++, f += 3) {
+        uint32_t c = f[0], xy = f[1], bright = c >> 7 & 0x010101;
+        c = (c << 1 & 0xFEFEFE) | bright * 255; /* 0x80 means "as it is": twice, and no more than 255 (the last bit is always 0 or all are 1, as in paint) */
+        f[0] = (c & 255) << 16 | (c & 0xFF00) | (c >> 16 & 255) | (k == 0 ? (uint32_t)GPU_PREPARED << 24 : k == 1 ? (uint32_t)(e->what >> 8) << 24 : (uint32_t)e->what << 24);
+        f[1] = xy << 18 | (xy >> 14 & 0xFFFC);
+        f[2] = e->st[k];
+    }
+}
+
+/* Its video memory changed after it was chosen. What was sent with the old texels goes first. */
+static void remake(Tile *t)
+{
+    int tx = (int)(t->page & 15) * 64, ty = (int)(t->page >> 4 & 1) * 256;
+    draw_wait();
+    draw_stat[2]++;
+    convert(t, tx, ty, (int)(t->patch & 255), (int)(t->patch >> 8 & 255), (int)(t->patch >> 16 & 15), t->px0, t->py, 0);
+    t->live = 1;
+    if (loaded == t) loaded = 0;
+}
+
+static void prepared(const uint32_t *f, int corners, uint32_t dx, uint32_t dy)
+{
+    uint32_t what = (f[3] >> 16 & 0xFF00) | f[6] >> 24, how;
+    Tile *t = &tiles[what & 511];
+    if (t->turn != (what >> 9 & 31)) { draw_stat[5]++; return; } /* its place was given away since: only when one picture needs more tiles than there are */
+    if (!t->live) remake(t);
+    t->used = now;
+    texpage = (t->page & 0x19F) | (what >> 14) << 5;
+    bl = 0;
+    set_mode(kinds[t->kind].depth == 2 ? 6 : 2);
+    use(t);
+    how = TEXTURED | t->kind;
+#define AT(k) ((f[3 * (k) + 1] & 0xFFFF0000) + dx) | ((f[3 * (k) + 1] + dy) & 0xFFFF)
+    rspq_write(RDPQ_OVL_ID, RDPQ_CMD_TRIANGLE_DATA, 0, AT(0), 0, f[0] << 8 | 255, f[2], 0x10000, 0x10000);
+    rspq_write(RDPQ_OVL_ID, RDPQ_CMD_TRIANGLE_DATA, 32, AT(1), 0, f[3] << 8 | 255, f[5], 0x10000, 0x10000);
+    rspq_write(RDPQ_OVL_ID, RDPQ_CMD_TRIANGLE_DATA, 64, AT(2), 0, f[6] << 8 | 255, f[8], 0x10000, 0x10000, CMD(RDPQ_CMD_TRIANGLE) | how);
+    if (corners == 4) rspq_write(RDPQ_OVL_ID, RDPQ_CMD_TRIANGLE_DATA, 0, AT(3), 0, f[9] << 8 | 255, f[11], 0x10000, 0x10000, CMD(RDPQ_CMD_TRIANGLE) | how);
+    busy = 1;
+}
+void draw_prepared(const uint32_t *f, int corners, int off_x, int off_y)
+{
+    uint32_t t = C0_COUNT();
+    prepared(f, corners, (uint32_t)off_x << 18, (uint32_t)(off_y + top) * 4);
+    draw_stat[0] += C0_COUNT() - t;
+    draw_stat[1]++;
 }
 
 void draw_command(const uint32_t *f, int n, int off_x, int off_y, int clip_x, int clip_y)

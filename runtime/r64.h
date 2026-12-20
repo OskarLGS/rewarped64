@@ -117,6 +117,19 @@ static inline void cop0_write(int r, uint32_t v) { cpu.cop0[r] = v; interp_atten
 #endif
 static inline void cop0_restore(void) { cpu.cop0[12] = (cpu.cop0[12] & ~0xFu) | ((cpu.cop0[12] >> 2) & 0xF); interp_attend(); } /* rfe: interrupts as they were */
 #define MEM_WRITABLE (!CACHE_ISOLATED)
+
+/* Before writing all of p..p+n: the N64's data cache would first read from memory the lines it is
+ * about to lose, and that wait is most of what a write to new memory costs. This tells it not to,
+ * for the 16-byte lines that lie wholly inside. */
+static inline void about_to_fill(uint8_t *p, uint32_t n)
+{
+#if defined __mips__ && !defined NO_FILL_HINT
+    uint8_t *line = (uint8_t *)(((uintptr_t)p + 15) & ~(uintptr_t)15), *end = p + n;
+    for (; line + 16 <= end; line += 16) __asm__ volatile ("cache 0x0D, 0(%0)" : : "r" (line) : "memory"); /* create dirty exclusive */
+#else
+    (void)p; (void)n;
+#endif
+}
 static inline uint32_t mem_r8(uint32_t a) { return MEM_FAST(a) ? *MEM_AT(a ^ BX) : mem_r8_slow(a); }
 static inline uint32_t mem_r16(uint32_t a) { return MEM_OK(a, 2) ? ram_r16(MEM_AT(a ^ HX)) : mem_r16_slow(a); }
 static inline uint32_t mem_r32(uint32_t a) { return MEM_OK(a, 4) ? ram_r32(MEM_AT(a)) : mem_r32_slow(a); }
@@ -176,6 +189,8 @@ int run_slow(unsigned k, uint32_t reads);                       /* the same for 
 uint32_t hw_read(uint32_t addr, int size);
 void hw_write(uint32_t addr, uint32_t v, int size);
 void hw_tick(int cycles);  /* advances time: video frames, CD drive */
+int hw_idle(void);         /* cycles that can pass with nothing happening; */
+void hw_pass(int cycles);  /* and letting them pass, in one go */
 void hw_raise(int bit);    /* requests an interrupt (bit of the interrupt status register) */
 extern int hw_pal;         /* the program chose the European video standard: 50 frames per second */
 void hw_first_vblank(uint64_t at);
@@ -198,6 +213,14 @@ void cd_dma(uint32_t addr, uint32_t bytes);
  * rectangles), as the game sent them, with the drawing offset and the corner of the drawing
  * area in video memory. Video memory is then no longer drawn to. */
 extern void (*gpu_draw)(const uint32_t *words, int n, int off_x, int off_y, int clip_x, int clip_y);
+/* A short cut between our own drawing routines and the platform's graphics hardware (0 = none). An opaque
+ * textured polygon with a colour per corner (commands 34 and 3C) can be handed over before it goes into
+ * the list: gpu_prepare rewrites its words in place, as many as before, starting with GPU_PREPARED, in
+ * whatever form suits the hardware; when the list is sent, gpu_prepared gets them back. */
+enum { GPU_PREPARED = 0x0B }; /* a command number the original chip ignores */
+extern void (*gpu_prepare)(uint32_t *words, int corners);
+extern void (*gpu_prepared)(const uint32_t *words, int corners, int off_x, int off_y);
+static inline void gpu_ready(uint32_t *words, int corners) { if (gpu_prepare && (words[0] >> 24 & 0xF7) == 0x34) gpu_prepare(words, corners); }
 extern void (*gpu_written)(int x, int y, int w, int h); /* that rectangle of video memory is about to change: textures made from it are stale */
 extern int gpu_nodraw;       /* drawing commands are read and dropped: faster, for tests that compare the two engines */
 void gpu_gp0(uint32_t word); /* drawing commands and pixel data */
@@ -377,12 +400,17 @@ extern uint64_t interp_count_base;
 #define interp_count (interp_count_base - (uint64_t)(int64_t)interp_left)
 void interp_tick(void);                     /* the countdown ran out: the clock advances 256 instructions */
 int interp_touched(unsigned left);          /* translated level code, after a memory access that left an interrupt waiting */
-void interp_wait_turns(uint64_t room);      /* at the head of that loop: takes the turns that fit before the next clock tick */
+void interp_wait_turns(uint64_t room);      /* at the head of that loop: takes the turns in which nothing can happen */
 void interp_find_wait(void);                /* after loading the executable: looks for the library's wait-for-frame loop */
 extern int interp_skip_wait;                /* 0 = run that loop turn by turn, as the console does (same result, slower) */
 /* Our own versions of game routines (world.c), called by the translated code in their place. */
 extern int native_on;                       /* 0 = the game's own code everywhere (the reference) */
-extern int native_check;                    /* run both and compare what they leave */
+#ifdef R64_SMALL /* the N64: no memory to spare for the checks */
+#define native_check 0
+#else
+extern int native_check;
+#endif
+                                           /* run both and compare what they leave */
 int native_world(uint32_t start);           /* the scenery; 1 = done */
 int native_objects(uint32_t start);         /* an object (objects.c); 1 = done */
 void native_report(void), native_objects_report(void);
