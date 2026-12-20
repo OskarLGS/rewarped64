@@ -51,6 +51,7 @@ Just want to play? The [player guide](docs/guide.md) goes from your disc to a PC
 7. [A map for porting](docs/07-porting-map.md): what is shared and what a new platform must supply, where the time goes, and how big the translated code is on the N64.
 8. [Fitting the cartridge](docs/08-fitting-the-cartridge.md): what the disc is made of, and how the whole game goes into a 64 MB ROM without changing what it reads.
 9. [Drawing with our own code](docs/09-drawing-natively.md): how the game turns a level into a picture, our replacement for the scenery routine, and how both are run side by side to prove it equal.
+10. [Two consoles](docs/10-two-consoles.md): how the two machines differ, what made the game slow on the N64 and what cured it, what a cartridge allows, where the space went, and how much is still translated.
 
 Also: [the roadmap](docs/roadmap.md), what comes next step by step, and [decisions and their reasons](docs/decisions.md).
 
@@ -62,7 +63,7 @@ The translated code is checked against the interpreter: after minutes of recorde
 
 The PC version is close to complete; what is left is playing more of the game to find what breaks.
 
-The N64 port has started: in the emulator the game boots and draws its opening and its self-playing demo with the console's own graphics hardware, textured, at 10 to 29 pictures a second depending on the scene (30 is full speed), sends its sound to the console's output, reads the controller and drives the Rumble Pak; a recorded session shows level 1 drawn correctly but at about eight pictures a second, and the whole USA game fits a 64 MB cartridge. Not all drawing features yet, and sound, controller and vibration have not been tried by a person.
+The N64 port has started: in the emulator the game boots and draws its opening and its self-playing demo with the console's own graphics hardware, textured, at 10 to 29 pictures a second depending on the scene (30 is full speed), sends its sound to the console's output, reads the controller and drives the Rumble Pak; a recorded session shows level 1 drawn correctly but at about 13 pictures a second, and the whole USA game fits a 64 MB cartridge. Not all drawing features yet, and sound, controller and vibration have not been tried by a person.
 
 No pictures of the game are included here: they are the game's artwork.
 

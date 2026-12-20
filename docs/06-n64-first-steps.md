@@ -423,7 +423,7 @@ It is not free. This controller's conversations are longer, and the game repeats
 
 ## Saving
 
-The original saves on a memory card; `pad.c` and `cardfs.c` already imitate one, as 1,024 sectors of 128 bytes (chapter 3). A cartridge of this console can carry a battery-backed memory of its own, and the largest common kind holds exactly the same 128 KB. So there is nothing to convert: the whole card lives there, in the format other PSX emulators use.
+The original saves on a memory card; `pad.c` and `cardfs.c` already imitate one, as 1,024 sectors of 128 bytes (chapter 3). A cartridge of this console can carry a battery-backed memory of its own, and flashcarts offer one that holds exactly the same 128 KB (no cartridge sold at the time had that kind: theirs held 32 KB, or 128 KB of another memory, FlashRAM, which is written in a different way). So there is nothing to convert: the whole card lives there, in the format other PSX emulators use.
 
 `n64/main.c` does two things. At start it reads the save memory; if it begins with a card's signature, that is the card, and if not, it writes a freshly formatted one and reads its first sector back to see whether it stayed. After that, every sector the game writes is written to the save memory at once (`card_written`, a hook in `pad.c`), so there is no moment when switching off loses a save that the game has called finished. The ROM's header says which kind of memory it wants (`N64_ROM_SAVETYPE = sram1m` in the Makefile): emulators and flashcarts read it there.
 

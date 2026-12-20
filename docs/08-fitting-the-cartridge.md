@@ -1,6 +1,6 @@
 # 8. Fitting the cartridge
 
-The largest cartridges this console ever got held 64 MB. The disc holds 650. This chapter is about the distance between the two, and it turns out to be short: the whole game, losing nothing, now sits in a ROM of 54.5 million bytes (63.1 in the first version).
+The largest cartridges this console ever got held 64 MB. A disc holds about 620. This chapter is about the distance between the two, and it turns out to be short: the whole game, losing nothing, now sits in a ROM of 54.5 million bytes (63.1 in the first version).
 
 ## What is on the disc
 
@@ -81,7 +81,7 @@ Three checks, in growing order of trust:
 
 `make -C n64 IMAGE=../build/usa/disc.pack` originally built a ROM of 63.1 million bytes (60.2 MiB) with the whole USA game (54.5 million bytes after keeping sound by recordings, described above). In ares it runs as before; the only visible cost is unpacking while a level loads: about one second more on the first load, measured against the cut image.
 
-**The wait for the drive, measured before removing it.** Our drive hands over a sector every 15,000 instructions, like the original at double speed. A cartridge needs no such wait, so the delay became a number that can be lowered (`cd_sector_delay`; `R64_CDDELAY=<n>` in the trace). Over the first 4,300 frames of a scripted start, 2,706 sectors are read; with the delay fifteen times shorter the same point of the game arrives 14 frames earlier, a quarter of a second, and with a delay of 300 the game's driver cannot keep up and crashes. Loading is paced by the game's own work, not by the drive. The delay stays as it was: nothing worth the risk.
+**The wait for the drive, measured before removing it.** Our drive hands over a sector every 15,000 instructions, about ten times faster than the original at double speed. A cartridge needs no such wait, so the delay became a number that can be lowered (`cd_sector_delay`; `R64_CDDELAY=<n>` in the trace). Over the first 4,300 frames of a scripted start, 2,706 sectors are read; with the delay fifteen times shorter the same point of the game arrives 14 frames earlier, a quarter of a second, and with a delay of 300 the game's driver cannot keep up and crashes. Loading is paced by the game's own work, not by the drive. The delay stays as it was: nothing worth the risk.
 
 ## Closing the door to the other demo
 

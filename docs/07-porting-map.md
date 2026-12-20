@@ -106,4 +106,4 @@ The same new situations then found a real mistake in the first change. The share
 
 ## The cartridge is not a CD
 
-In a recorded session of the first level (almost six minutes) the game reads 6,571 sectors, about 15 MB. A double-speed drive delivers 150 sectors a second, so that is some 44 seconds of reading on the original machine, seeks not counted. The drive in this project answers ten times faster (4 seconds), and a cartridge has no delay to speak of. A port to a cartridge can make loading screens nearly disappear, and can afford to fetch things when they are needed instead of keeping them in memory.
+In a recorded session of the first level (almost six minutes) the game reads 6,571 sectors, 13.5 MB of data. A double-speed drive delivers 150 sectors a second, so that is some 44 seconds of reading on the original machine, seeks not counted. The drive in this project answers ten times faster (4 seconds), and a cartridge has no delay to speak of. A port to a cartridge can make loading screens nearly disappear, and can afford to fetch things when they are needed instead of keeping them in memory.
