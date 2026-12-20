@@ -18,3 +18,6 @@ __pycache__/
 *.mcd
 *.rec
 Gemini_Generated_Image_*.png
+
+# Working copies of parallel sessions
+.claude/worktrees/
