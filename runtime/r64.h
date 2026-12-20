@@ -178,8 +178,32 @@ extern int spu_slow;       /* always sample by sample, for the test that compare
 extern int spu_half;       /* make every second sample only: the platform plays at 22,050 Hz */
 extern int spu_mute;       /* nothing is mixed; what the program can notice of the chip still happens */
 void spu_init(void);
-extern int16_t spu_out[];   /* sound produced since the platform last took it: left, right, left... */
+extern int16_t *spu_out;    /* sound produced since the platform last took it: left, right, left... */
+extern int spu_out_max;     /* the room there is; a platform may put its own buffer in place of ours */
 extern int spu_out_n;       /* how many values; the platform sets it back to 0 */
+
+/* Mixing by somebody else. With a list in place (spu_list_start) the quick road keeps every voice up to
+ * date as always, but where it would mix it writes down what there is to mix: one Stretch for each run of
+ * samples out of the same block of a recording. spu_list.h does what a list says, in C, as the reference;
+ * the N64 has its second processor do it (n64/rsp_sound.S, which knows this layout by heart). */
+typedef struct {
+    uint32_t pcm;              /* the block's 29 samples: bytes from the list's pcm */
+    uint32_t at;               /* where in it the first sample is (20.12) */
+    uint16_t stride;           /* and how far apart they are */
+    uint8_t to, n;             /* they are added to sums to, to + 1... n of them */
+    uint16_t level;            /* the envelope falls by 1 << down every 1 << slow units of time... */
+    uint8_t slow, down;
+    int16_t vol[4];            /* left, -1 if that is negative, right, the same */
+    uint16_t gone, turn;       /* ...the first sample being at time gone, and the next ones turn apart */
+    uint32_t unused;
+} __attribute__((aligned(8))) Stretch;
+/* With n = 0: the sums so far are complete. Those from `to` (0 or 1) up to, not including, `at` are put out,
+ * under the main volumes vol[0] and vol[1], to the place for number 0: `pcm` bytes into the output. */
+enum { LIST_STRETCHES = 1280, LIST_BLOCKS = 448 };
+typedef struct { Stretch stretch[LIST_STRETCHES]; int16_t pcm[LIST_BLOCKS][32]; } SoundList;
+void spu_list_start(SoundList *list); /* a new, empty list from now on; NULL: mix here again */
+extern int spu_list_n, spu_list_blocks; /* what is in it so far */
+extern unsigned long spu_list_lost;     /* stretches there was no room for: not heard */
 void pad_report(void);
 void card_open(const char *path);                           /* the memory card file; 0 = a fresh card, never saved */
 void card_write_sector(unsigned sector, const uint8_t *data);

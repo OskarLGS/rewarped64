@@ -9,7 +9,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include "r64.h"
+#include "spu_list.h"
 
 static uint32_t fuzz_unit = ~0u, fuzz_home; /* the piece of level-file code under test, and where it was put */
 static uint8_t original[RAM_SIZE]; /* memory as the executable was loaded, to see at the end whether it changed its own code */
@@ -33,6 +33,8 @@ static void overwritten(void)
 int main(int argc, char **argv)
 {
     uint64_t budget, n = 0;
+    SoundList *list = 0;
+    int list_most = 0, blocks_most = 0;
     FILE *rec = 0, *wav = getenv("R64_WAV") ? fopen(getenv("R64_WAV"), "wb") : 0; /* raw 44100 Hz stereo, 16 bits */
     uint32_t pc;
 
@@ -62,6 +64,7 @@ int main(int argc, char **argv)
     spu_mute = getenv("R64_MUTE") != NULL;
     spu_half = getenv("R64_HALF") != NULL; /* every second sample, as the N64 asks for */
     if (getenv("R64_CDDELAY")) cd_sector_delay = atoi(getenv("R64_CDDELAY"));
+    if (getenv("R64_LIST")) spu_list_start(list = malloc(sizeof *list)); /* mixed from lists, the way the N64's second processor does it */
     spu_slow = getenv("R64_SPUSLOW") != NULL; /* sound sample by sample always: to compare its output with the quick road's */
     if (getenv("R64_NATIVE")) { native_on = 1; native_check = !strcmp(getenv("R64_NATIVE"), "check"); } /* our own drawing routines; "check" compares them with the game's at every call */
     interp_skip_wait = !getenv("R64_NOSKIP"); /* R64_NOSKIP: run the wait-for-frame loop turn by turn */
@@ -121,6 +124,12 @@ int main(int argc, char **argv)
                 p = strchr(p, ','); if (p) p++;
             }
         }
+        if (list) {
+            if (spu_list_n > list_most) list_most = spu_list_n;
+            if (spu_list_blocks > blocks_most) blocks_most = spu_list_blocks;
+            spu_list_mix(list, spu_list_n, spu_out);
+            spu_list_start(list);
+        }
         if (wav) fwrite(spu_out, 2, (size_t)spu_out_n, wav);
         spu_out_n = 0;
         if (hw_frames % 600 == 0) printf("frame %lu: the game has swapped buffers %lu times\n", hw_frames, gpu_flips);
@@ -135,6 +144,7 @@ int main(int argc, char **argv)
     gte_report();
     pad_report();
     spu_report();
+    if (list) printf("sound lists: at most %d stretches and %d blocks in a frame; %lu did not fit\n", list_most, blocks_most, spu_list_lost);
     native_report(); native_objects_report();
     printf("interpreted: %.2f%% of %llu instructions (kernel area %llu, executable %llu, level files %llu)\n",
            100.0 * (double)(interp_slow[0] + interp_slow[1] + interp_slow[2]) / (double)(interp_count ? interp_count : 1), (unsigned long long)interp_count,

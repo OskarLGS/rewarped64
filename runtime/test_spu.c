@@ -88,6 +88,94 @@ static void played(int16_t *out, int slow)
     check(n == 12 * 735 * (spu_half ? 1 : 2), "every sample asked for is made");
 }
 
+/* The same comparison with everything drawn by lot: speeds, volumes of either sign, envelopes of every
+ * kind and rate, voices started and let go at any moment, calls of any length. What the program can
+ * read back (levels, voices ended) must agree as well. One run per road, from the same starting point. */
+static uint32_t dice;
+static uint32_t roll(uint32_t sides) { dice = dice * 1664525u + 1013904223u; return (dice >> 8) % sides; }
+
+enum { QUICK, SLOW, LIST };
+#ifndef RUNS
+#define RUNS 300
+#endif
+static SoundList sheet;
+#ifndef MIX /* the N64's test puts its second processor here */
+#include "spu_list.h"
+#define MIX spu_list_mix
+#endif
+
+static void take(int16_t *out, int *n, int how) /* what was made so far */
+{
+    if (how == LIST) { MIX(&sheet, spu_list_n, spu_out); spu_list_start(&sheet); }
+    memcpy(out + *n, spu_out, (size_t)spu_out_n * 2);
+    *n += spu_out_n;
+    spu_out_n = 0;
+}
+
+static uint32_t lot(int16_t *out, int *n, int how, uint32_t seed)
+{
+    uint32_t seen = 0;
+    int turn, k, left;
+    dice = seed;
+    spu_init();
+    spu_slow = how == SLOW;
+    if (how == LIST) spu_list_start(&sheet);
+    spu_out_n = 0;
+    *n = 0;
+    for (turn = 0; turn < 150; turn++) {
+        uint32_t v = roll(24) * 16;
+        spu_write(v + 0, roll(0x8000)); spu_write(v + 2, roll(4) ? roll(0x8000) : 0);
+        spu_write(v + 4, roll(5) ? roll(0x3000) : roll(0x10000));
+        spu_write(v + 6, (roll(4) ? 0x3000 : 0x2000) >> 3);
+        spu_write(v + 8, roll(0x10000) & (roll(2) ? 0xFFFF : 0x83FF)); /* half of them with the quickest of attacks */
+        spu_write(v + 10, roll(2) ? roll(0x10000) : roll(0x10000) & 0xFFDF);
+        if (roll(3)) spu_write(v < 256 ? 0x188 : 0x18A, 1u << (v / 16 % 16));
+        v = roll(24);
+        if (!roll(3)) spu_write(v < 16 ? 0x18C : 0x18E, 1u << v % 16);
+        for (left = roll(2) ? 1 + (int)roll(12) : 1 + (int)roll(735); left > 0; left -= 13) { /* in small bites: voices as wild as these fill a list quickly */
+            spu_tick(left < 13 ? left : 13);
+            if (spu_list_n > LIST_STRETCHES / 3 || spu_list_blocks > LIST_BLOCKS / 2 || spu_out_n > 4000) take(out, n, how);
+        }
+        for (k = 0; k < 24; k++) seen = seen * 31 + spu_read((uint32_t)k * 16 + 0xC);
+        seen = seen * 31 + (spu_read(0x19C) | spu_read(0x19E) << 16);
+    }
+    take(out, n, how);
+    spu_slow = 0;
+    spu_list_start(0);
+    spu_write(0x18C, 0xFFFF); spu_write(0x18E, 0xFF);
+    return seen;
+}
+
+static void lots(void)
+{
+    static int16_t slow[150 * 735 * 2], quick[150 * 735 * 2];
+    uint32_t seed;
+    int i, a, b;
+    for (seed = 1; seed <= RUNS; seed++) {
+        uint32_t same;
+        lot(quick, &b, QUICK, seed); /* once for nothing: both roads then start from what a run leaves behind */
+        same = lot(slow, &a, SLOW, seed);
+        check(lot(quick, &b, QUICK, seed) == same, "whatever the voices do, the program reads the same from both roads");
+        check(a == b && !memcmp(slow, quick, (size_t)a * 2), "and both give the same samples");
+        spu_half = 1;
+        lot(quick, &b, QUICK, seed);
+        spu_half = 0;
+        for (a /= 2, i = 0; i < b / 2 && !memcmp(quick + i * 2, slow + i * 4, 4); i++) {}
+        if (i < b / 2) for (i = 0; i < b / 2 && !memcmp(quick + i * 2, slow + i * 4 + 2, 4); i++) {}
+        check(i == b / 2 && abs(i * 2 - a) <= 1, "also at half the rate");
+        a = b;
+        memcpy(slow, quick, (size_t)b * 2);
+        spu_half = 1;
+        check(lot(quick, &b, LIST, seed) == same, "nor does it change what the program reads when the mixing is written down in a list");
+        spu_half = 0;
+        check(spu_list_lost == 0, "everything fits in the list");
+        for (i = 0; i < a && quick[i] == slow[i]; i++) {}
+        if (i < a) printf("run %u, sample %d: %d against %d\n", (unsigned)seed, i / 2, quick[i], slow[i]);
+        check(a == b && i == a, "and the list gives the same samples");
+    }
+    printf("chance checks passed (%d runs)\n", RUNS);
+}
+
 static void roads(void)
 {
     static int16_t slow[12 * 735 * 2], quick[12 * 735 * 2];
@@ -197,5 +285,6 @@ int main(void)
     printf("reverb checks passed (first echo after %d steps, peak %d, level after five seconds %d)\n", first, peak, late);
     extras();
     roads();
+    lots();
     return 0;
 }

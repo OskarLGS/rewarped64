@@ -36,7 +36,7 @@ $(OUT)/icon.o: runtime/rewarped.rc assets/rewarped.ico
 	windres $< -o $@
 
 # The boot trace: no window, runs a fixed number of instructions and reports.
-$(OUT)/trace.exe: $(RUNTIME) $(GENERATED) runtime/main_trace.c runtime/r64.h
+$(OUT)/trace.exe: $(RUNTIME) $(GENERATED) runtime/main_trace.c runtime/r64.h runtime/spu_list.h
 	mkdir -p $(OUT)
 	$(CC) $(CFLAGS) -o $@ $(RUNTIME) $(GENERATED) runtime/main_trace.c
 
@@ -58,7 +58,7 @@ $(OUT)/recomp_levels.o: $(LEVELS) runtime/r64.h
 	mkdir -p $(OUT)
 	$(CC) $(CFLAGS) -O1 -Wno-unused-label -Wno-unused-function -Iruntime -c -o $@ $(LEVELS)   # -O1: huge functions, and almost no time is spent in them
 
-test: runtime/gte.c runtime/test_gte.c runtime/spu.c runtime/test_spu.c runtime/gpu.c runtime/test_gpu.c runtime/r64.h
+test: runtime/gte.c runtime/test_gte.c runtime/spu.c runtime/test_spu.c runtime/gpu.c runtime/test_gpu.c runtime/r64.h runtime/spu_list.h
 	mkdir -p build/pc
 	$(CC) $(CFLAGS) -o build/pc/test_gte.exe runtime/gte.c runtime/test_gte.c
 	build/pc/test_gte.exe
