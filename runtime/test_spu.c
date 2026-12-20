@@ -9,6 +9,8 @@ Cpu cpu; /* the sound chip only touches the program's memory when asked to copy 
 uint8_t ram[RAM_SIZE];
 uint32_t mem_r8_slow(uint32_t a) { (void)a; return 0; }
 void mem_w8_slow(uint32_t a, uint32_t v) { (void)a; (void)v; }
+uint8_t mem_dirty_on;
+void mem_dirty_note(uint32_t a) { (void)a; }
 
 static void check(int ok, const char *what)
 {

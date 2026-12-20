@@ -69,23 +69,25 @@ uint32_t mem_r8_slow(uint32_t a) { if (SCRATCH_OK(a, 1)) return *SCRATCH_AT(a ^ 
 uint32_t mem_r16_slow(uint32_t a) { if (SCRATCH_OK(a, 2)) return ram_r16(SCRATCH_AT(a ^ HX)); uint8_t *p = mem_ptr(a & ~3u); return !p ? hw_read(a, 2) : MEM_FLIP && (a & 1) ? bytes_r(a, 2) : ram_r16(p + ((a & 3) ^ HX)); }
 uint32_t mem_r32_slow(uint32_t a) { if (SCRATCH_OK(a, 4)) return ram_r32(SCRATCH_AT(a)); uint8_t *p = mem_ptr(a & ~3u); return !p ? hw_read(a, 4) : MEM_FLIP && (a & 3) ? bytes_r(a, 4) : ram_r32(p + (a & 3)); }
 
-void mem_w8_slow(uint32_t a, uint32_t v) { if (SCRATCH_OK(a, 1)) { if (!CACHE_ISOLATED) *SCRATCH_AT(a ^ BX) = (uint8_t)v; return; } uint8_t *p = mem_byte(a); if (!p) hw_write(a, v, 1); else if (!CACHE_ISOLATED) *p = (uint8_t)v; }
+void mem_w8_slow(uint32_t a, uint32_t v) { if (SCRATCH_OK(a, 1)) { if (!CACHE_ISOLATED) *SCRATCH_AT(a ^ BX) = (uint8_t)v; return; } uint8_t *p = mem_byte(a); if (!p) hw_write(a, v, 1); else if (!CACHE_ISOLATED) { MEM_NOTE(a); *p = (uint8_t)v; } }
 void mem_w16_slow(uint32_t a, uint32_t v)
 {
     if (SCRATCH_OK(a, 2)) { if (!CACHE_ISOLATED) ram_w16(SCRATCH_AT(a ^ HX), v); return; }
     uint8_t *p = mem_ptr(a & ~3u);
-    if (!p) hw_write(a, v, 2);
-    else if (CACHE_ISOLATED) return;
-    else if (MEM_FLIP && (a & 1)) bytes_w(a, v, 2);
+    if (!p) { hw_write(a, v, 2); return; }
+    if (CACHE_ISOLATED) return;
+    MEM_NOTE(a); MEM_NOTE(a + 1);
+    if (MEM_FLIP && (a & 1)) bytes_w(a, v, 2);
     else ram_w16(p + ((a & 3) ^ HX), v);
 }
 void mem_w32_slow(uint32_t a, uint32_t v)
 {
     if (SCRATCH_OK(a, 4)) { if (!CACHE_ISOLATED) ram_w32(SCRATCH_AT(a), v); return; }
     uint8_t *p = mem_ptr(a & ~3u);
-    if (!p) hw_write(a, v, 4);
-    else if (CACHE_ISOLATED) return;
-    else if (MEM_FLIP && (a & 3)) bytes_w(a, v, 4);
+    if (!p) { hw_write(a, v, 4); return; }
+    if (CACHE_ISOLATED) return;
+    MEM_NOTE(a); MEM_NOTE(a + 3);
+    if (MEM_FLIP && (a & 3)) bytes_w(a, v, 4);
     else ram_w32(p + (a & 3), v);
 }
 

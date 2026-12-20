@@ -1,4 +1,5 @@
-# Functions of the game rewritten by hand (runtime/n_<address>.c), USA disc: address and the sum of the
-# function's words, which tools/recomp.py prints when it does not match (another disc, or not that function),
-# and, for hand-written code that returns through another register than ra, that register's number.
-800422A0 791dd6b7d0f0f7ae79ce426b31e7cfcb
+# Functions of the game rewritten by hand, one a line: the address where the USA disc has it; the sum of the
+# function's words, which tools/recomp.py prints when it does not match (another disc, or not that function);
+# its name in C, the file being runtime/n_<name>.c; and, for hand-written code that returns through another
+# register than ra, that register's number.
+800422A0 791dd6b7d0f0f7ae79ce426b31e7cfcb sine_cosine

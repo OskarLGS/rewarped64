@@ -7,7 +7,7 @@
 enum { TABLE = 0x8005C91C };
 static int32_t at(uint32_t a) { return (int16_t)mem_r16(a); }
 
-int n_800422A0(void)
+int sine_cosine(void)
 {
     uint32_t angle = cpu.r[A0], i = (angle & 0x7FF) * 2, back = angle & 0x800;
 

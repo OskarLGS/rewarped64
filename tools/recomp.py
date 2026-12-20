@@ -283,9 +283,9 @@ class Function:
                     out.append(f"    if (native_on && native_world(0x{pc:08X}u)) return R[31];")
                 if pc == self.start and pc in NATIVES:  # a function rewritten by hand: runtime/n_<address>.c
                     sum_ = hashlib.md5(b"".join(exe.word(x).to_bytes(4, "little") for x in sorted(self.addrs))).hexdigest()
-                    want, link = NATIVES[pc]
+                    want, name, link = NATIVES[pc]
                     if sum_ == want:
-                        out.append(f"    {{ int n_{pc:08X}(void); if (native_on && native_call(n_{pc:08X}, 0x{pc:08X}u, {link})) return R[{link}]; }}")
+                        out.append(f"    {{ int {name}(void); if (native_on && native_call({name}, 0x{pc:08X}u, {link})) return R[{link}]; }}")
                     else:
                         print(f"runtime/natives.txt: {pc:08X} is not that function here (its sum is {sum_})")
             if pc in self.middles:
@@ -349,11 +349,12 @@ SCENERY_HEAD = (0x48C02800, 0x48C03000, 0x48C03800, 0x24180555, 0x48D8E800, 0x24
 
 def natives():
     """Functions rewritten by hand, from runtime/natives.txt: address, the sum of the function's words (so that
-    another disc, where something else lives at that address, keeps its translated code), and the register that
-    holds where it returns to when that is not ra (hand-written code returns through others too)."""
+    another disc, where something else lives at that address, keeps its translated code), its name in C (the file
+    is runtime/n_<name>.c), and the register that holds where it returns to when that is not ra (hand-written code
+    returns through others too)."""
     path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "runtime", "natives.txt")
     lines = [l.split() for l in open(path) if l.strip() and not l.startswith("#")]
-    return {int(p[0], 16): (p[1], int(p[2]) if len(p) > 2 else 31) for p in lines}
+    return {int(p[0], 16): (p[1], p[2], int(p[3]) if len(p) > 3 else 31) for p in lines}
 
 
 NATIVES = natives()

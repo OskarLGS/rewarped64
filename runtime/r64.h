@@ -135,12 +135,21 @@ static inline void about_to_fill(uint8_t *p, uint32_t n)
     (void)p; (void)n;
 #endif
 }
+/* While a function rewritten by hand is checked (natives.c), every write to main memory notes its 4 KB page first,
+ * so that only the pages written have to be copied and compared. Not on the N64. */
+#ifndef R64_SMALL
+extern uint8_t mem_dirty_on;
+void mem_dirty_note(uint32_t a);
+#define MEM_NOTE(a) do { if (mem_dirty_on) mem_dirty_note(a); } while (0)
+#else
+#define MEM_NOTE(a) ((void)0)
+#endif
 static inline uint32_t mem_r8(uint32_t a) { return MEM_FAST(a) ? *MEM_AT(a ^ BX) : mem_r8_slow(a); }
 static inline uint32_t mem_r16(uint32_t a) { return MEM_OK(a, 2) ? ram_r16(MEM_AT(a ^ HX)) : mem_r16_slow(a); }
 static inline uint32_t mem_r32(uint32_t a) { return MEM_OK(a, 4) ? ram_r32(MEM_AT(a)) : mem_r32_slow(a); }
-static inline void mem_w8(uint32_t a, uint32_t v) { if (MEM_FAST(a) && MEM_WRITABLE) *MEM_AT(a ^ BX) = (uint8_t)v; else mem_w8_slow(a, v); }
-static inline void mem_w16(uint32_t a, uint32_t v) { if (MEM_OK(a, 2) && MEM_WRITABLE) ram_w16(MEM_AT(a ^ HX), v); else mem_w16_slow(a, v); }
-static inline void mem_w32(uint32_t a, uint32_t v) { if (MEM_OK(a, 4) && MEM_WRITABLE) ram_w32(MEM_AT(a), v); else mem_w32_slow(a, v); }
+static inline void mem_w8(uint32_t a, uint32_t v) { if (MEM_FAST(a) && MEM_WRITABLE) { MEM_NOTE(a); *MEM_AT(a ^ BX) = (uint8_t)v; } else mem_w8_slow(a, v); }
+static inline void mem_w16(uint32_t a, uint32_t v) { if (MEM_OK(a, 2) && MEM_WRITABLE) { MEM_NOTE(a); ram_w16(MEM_AT(a ^ HX), v); } else mem_w16_slow(a, v); }
+static inline void mem_w32(uint32_t a, uint32_t v) { if (MEM_OK(a, 4) && MEM_WRITABLE) { MEM_NOTE(a); ram_w32(MEM_AT(a), v); } else mem_w32_slow(a, v); }
 
 #if defined N64 && defined TRANSLATED
 register int32_t countdown __asm__("$30");
