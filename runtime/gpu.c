@@ -106,9 +106,11 @@ static void shade(int x, int y, int r, int g, int b, int u, int v, int flags, in
     }
 }
 
-static int64_t edge(const Vertex *a, const Vertex *b, int px, int py)
+/* (Coordinates are 11 bits plus an 11-bit offset, and a primitive is at most 1023 by 511: all
+ * of this fits in 32 bits, also multiplied by a colour further down.) */
+static int edge(const Vertex *a, const Vertex *b, int px, int py)
 {
-    return (int64_t)(b->x - a->x) * (py - a->y) - (int64_t)(b->y - a->y) * (px - a->x);
+    return (b->x - a->x) * (py - a->y) - (b->y - a->y) * (px - a->x);
 }
 
 /* Pixels exactly on an edge belong to the triangle only on its top and left sides,
@@ -119,10 +121,28 @@ static int bias(const Vertex *a, const Vertex *b)
     return (dy < 0 || (dy == 0 && dx > 0)) ? 0 : -1;
 }
 
+/* A triangle of one colour: nothing to work out per pixel. A row goes in from the left until it
+ * is inside all three sides, and is filled until it is outside one of them. w: how far inside
+ * each side the first pixel is (negative = outside); dx, dy: how that changes to the right and down. */
+static void flat_triangle(int x0, int y0, int x1, int y1, int *w, const int *dx, const int *dy, uint16_t c, int semi)
+{
+    int x, y;
+    for (y = y0; y <= y1; y++) {
+        uint16_t *row = vram + y * VW;
+        int w0 = w[0], w1 = w[1], w2 = w[2];
+        for (x = x0; x <= x1 && (w0 | w1 | w2) < 0; x++) { w0 += dx[0]; w1 += dx[1]; w2 += dx[2]; }
+        for (; x <= x1 && (w0 | w1 | w2) >= 0; x++) {
+            if (semi || check_mask) put(x, y, c, semi); else row[x] = c | set_mask;
+            w0 += dx[0]; w1 += dx[1]; w2 += dx[2];
+        }
+        w[0] += dy[0]; w[1] += dy[1]; w[2] += dy[2];
+    }
+}
+
 static void triangle(Vertex a, Vertex b, Vertex c, int flags, int clut)
 {
-    int64_t area = edge(&a, &b, c.x, c.y);
-    int x0, y0, x1, y1, x, y, b0, b1, b2, flat;
+    int area = edge(&a, &b, c.x, c.y);
+    int x0, y0, x1, y1, x, y, b0, b1, b2;
 
     if (area == 0) return;
     if (area < 0) { Vertex t = b; b = c; c = t; area = -area; }
@@ -137,18 +157,22 @@ static void triangle(Vertex a, Vertex b, Vertex c, int flags, int clut)
     if (y1 > clip_y1) y1 = clip_y1;
     b0 = bias(&b, &c); b1 = bias(&c, &a); b2 = bias(&a, &b);
 
-    flat = !(flags & TEXTURED) && a.r == b.r && a.r == c.r && a.g == b.g && a.g == c.g && a.b == b.b && a.b == c.b;
+    if (!(flags & TEXTURED) && a.r == b.r && a.r == c.r && a.g == b.g && a.g == c.g && a.b == b.b && a.b == c.b) {
+        int w[3] = { edge(&b, &c, x0, y0) + b0, edge(&c, &a, x0, y0) + b1, edge(&a, &b, x0, y0) + b2 };
+        int dx[3] = { b.y - c.y, c.y - a.y, a.y - b.y }, dy[3] = { c.x - b.x, a.x - c.x, b.x - a.x };
+        flat_triangle(x0, y0, x1, y1, w, dx, dy, (uint16_t)((a.r >> 3) | (a.g >> 3) << 5 | (a.b >> 3) << 10), flags & SEMI);
+        return;
+    }
 
     for (y = y0; y <= y1; y++) {
         /* how far inside each side; along a row each changes by a fixed step */
-        int64_t w0 = edge(&b, &c, x0, y), w1 = edge(&c, &a, x0, y), w2 = edge(&a, &b, x0, y);
+        int w0 = edge(&b, &c, x0, y), w1 = edge(&c, &a, x0, y), w2 = edge(&a, &b, x0, y);
         for (x = x0; x <= x1; x++, w0 -= c.y - b.y, w1 -= a.y - c.y, w2 -= b.y - a.y) {
             if (w0 + b0 < 0 || w1 + b1 < 0 || w2 + b2 < 0) continue;
-            if (flat) { shade(x, y, a.r, a.g, a.b, 0, 0, flags, 0); continue; } /* one colour: nothing to work out per pixel */
             shade(x, y,
-                  (int)((w0 * a.r + w1 * b.r + w2 * c.r) / area), (int)((w0 * a.g + w1 * b.g + w2 * c.g) / area),
-                  (int)((w0 * a.b + w1 * b.b + w2 * c.b) / area),
-                  (int)((w0 * a.u + w1 * b.u + w2 * c.u) / area), (int)((w0 * a.v + w1 * b.v + w2 * c.v) / area),
+                  (w0 * a.r + w1 * b.r + w2 * c.r) / area, (w0 * a.g + w1 * b.g + w2 * c.g) / area,
+                  (w0 * a.b + w1 * b.b + w2 * c.b) / area,
+                  (w0 * a.u + w1 * b.u + w2 * c.u) / area, (w0 * a.v + w1 * b.v + w2 * c.v) / area,
                   flags, clut);
         }
     }
