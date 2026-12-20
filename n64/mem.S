@@ -11,7 +11,6 @@
 
     .set noreorder
     .set noat
-    .section .text.mem_near, "ax", @progbits
 
 #define HOME (ram - 0x80000000)     /* add this to a guest address in main memory, as programs write it */
 
@@ -19,6 +18,7 @@
 # of the same memory, the hardware, and numbers at odd places are for the C functions.
 # flip: how a number smaller than a word moves inside its word (BX and HX in r64.h).
 .macro access name, op, reg, align, flip, slow
+    .section .text.\name, "ax", @progbits  /* a section each: code.ld says where they go */
     .balign 4
     .globl \name
     .type \name, @function

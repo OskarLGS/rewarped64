@@ -64,6 +64,8 @@ $(BUILD_DIR)/rewarped64.dfs: $(EXE)
 	$(N64_MKDFS) $@ $(N64_MKDFS_ROOT) >/dev/null
 
 # Where code sits matters on this console (docs/06): code.ld says what goes where, and is put inside the SDK's linker script.
+# Data too: its cache is 8 KB. The small variables, the scratchpad among them, go at the start of one turn of it and the game's
+# memory at a fixed place, or every change in the size of the program would move them against each other.
 N64_LDFLAGS := $(subst -Tn64.ld,-T$(BUILD_DIR)/n64.ld,$(N64_LDFLAGS))
 $(BUILD_DIR)/n64.ld: $(N64_LIBDIR)/n64.ld code.ld Makefile
 	@mkdir -p $(BUILD_DIR)

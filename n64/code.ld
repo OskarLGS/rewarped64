@@ -9,7 +9,7 @@
          * (Positions here count from the start of the section, 0x400: 0x1400 is 0x1800 in the cache.)
          * A name that no longer exists is ignored without a word: tools/n64layout.py looks. */
         . = ALIGN(32);
-        *(.text.mem_near .text.block_slow .text.recomp_call)
+        *(.text.near_r32 .text.near_w32 .text.near_r16 .text.near_w16 .text.near_r8 .text.near_w8 .text.block_slow .text.recomp_call)
         *(.text.gte_project .text.gte_fog3 .text.op_mult .text.interp_tick .text.hw_tick)
         *(.text.interp_wait_turns .text.interp_wait_turns.part.0)
         *(.text.block_enter .text.interp_attend .text.disable_interrupts .text.enable_interrupts)
