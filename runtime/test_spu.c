@@ -85,13 +85,13 @@ static void played(int16_t *out, int slow)
     spu_write(0x18C, 7);
     spu_out_n = 0;
     spu_tick(3000);
-    check(n == 12 * 735 * 2, "every sample asked for is made");
+    check(n == 12 * 735 * (spu_half ? 1 : 2), "every sample asked for is made");
 }
 
 static void roads(void)
 {
     static int16_t slow[12 * 735 * 2], quick[12 * 735 * 2];
-    int i, loud = 0;
+    int i, b, loud = 0;
     extern unsigned long spu_quick_n;
     unsigned long before;
     upload(0x2000, 10, 0);
@@ -105,6 +105,14 @@ static void roads(void)
         if (abs(slow[i]) > 2000) loud++;
     }
     check(loud > 2000, "and they are not silence");
+    spu_half = 1; /* half the samples: every second one of the same, whichever it starts with */
+    played(quick, 0);
+    spu_half = 0;
+    for (b = 0; b < 2; b++) {
+        for (i = 0; i < 12 * 735 && quick[i] == slow[(i / 2 * 2 + b) * 2 + i % 2]; i++) {}
+        if (i == 12 * 735) break;
+    }
+    check(b < 2, "at half the rate the samples are every second one of the full rate's");
     printf("quick road checks passed (%d loud values of %d)\n", loud, 12 * 735 * 2);
 }
 

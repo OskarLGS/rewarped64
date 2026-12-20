@@ -35,8 +35,8 @@ static uint32_t transfer;          /* where the next uploaded byte goes */
 static uint32_t endx;              /* voices that have reached an end block */
 static struct {
     uint32_t addr, loop, pos;      /* block being played, loop point, position in the block (20.12) */
-    int16_t pcm[28];               /* the block, expanded */
-    int last, old, older;          /* last sample of the previous block; the filter's memory */
+    int16_t pcm[29];               /* the last sample of the previous block, then the block, expanded */
+    int old, older;                /* the filter's memory */
     int phase, level, wait;        /* envelope: phase, level 0-0x7FFF, samples until the next step */
     int vol[2], vol_wait[2];       /* left and right volume while it sweeps */
     int out;                       /* what the voice last played, for the next voice's pitch modulation */
@@ -81,7 +81,7 @@ static void load_block(int i)
         s = clamp16(s + ((voice[i].old * f0[filter] + voice[i].older * f1[filter] + 32) >> 6));
         voice[i].older = voice[i].old;
         voice[i].old = s;
-        voice[i].pcm[k] = (int16_t)s;
+        voice[i].pcm[k + 1] = (int16_t)s;
     }
 }
 
@@ -212,7 +212,7 @@ static void step(int i, uint32_t pitch)
     if (voice[i].pos >= BLOCK) { /* the block is finished: on to the next one */
         uint8_t flags = sram[(voice[i].addr + 1) & (SPU_RAM - 1)];
         voice[i].pos -= BLOCK;
-        voice[i].last = voice[i].pcm[27];
+        voice[i].pcm[0] = voice[i].pcm[28];
         voice[i].addr = (voice[i].addr + 16) & (SPU_RAM - 1);
         if (flags & 1) {
             endx |= 1u << i;
@@ -228,7 +228,8 @@ static void step(int i, uint32_t pitch)
  * nothing of the kind is going on (no bending, no noise, no gliding volumes, reverb off and
  * unheard), the voices do not meet until they are added up. So each voice is taken alone
  * through all the samples, a block of its recording at a time: inside a block only its
- * envelope can change, and the samples are a short loop. Same output, bit for bit
+ * envelope can change, and it says how long until it does, so the samples up to then are a
+ * short loop with nothing to ask. Same output, bit for bit
  * (test_spu.c compares the two).
  * With spu_half only every second sample is made: half the work, for 22,050 Hz. */
 enum { CHUNK = 128 }; /* small: the sums of a chunk are gone over once per voice, and must stay in a small data cache */
@@ -250,56 +251,52 @@ static void quick(int n)
 {
     static int32_t sum[2 * CHUNK];
     static int odd; /* with spu_half: whether the next sample is one of those left out */
-    int i, s, skip = spu_half ? 1 : 0, sh = skip; /* with spu_half the sums of the samples made sit side by side */
+    int i, s, sh = spu_half ? 1 : 0, up = odd ? 0 : sh; /* the sums of the samples made sit side by side: the one for sample s, or the next one made, is at (s + up) >> sh */
 
     spu_quick_n += (unsigned long)n;
-    if (!spu_mute) memset(sum, 0, (size_t)n * 2 * sizeof sum[0]);
+    if (!spu_mute) memset(sum, 0, (size_t)((n + sh) >> sh) * 2 * sizeof sum[0]);
     for (i = 0; i < 24; i++) {
         uint32_t pitch = reg[i * 8 + 2] > 0x4000 ? 0x4000 : reg[i * 8 + 2];
         int vl = volume(reg[i * 8]), vr = volume(reg[i * 8 + 1]);
+        int room = -1; /* samples left before the one that ends the block; -1 = not worked out (a division: once per block) */
         if (!spu_mute) { voice[i].vol[0] = vl; voice[i].vol[1] = vr; }
         for (s = 0; s < n; ) {
-            /* how many samples before the block runs out (found by a division: once per stretch, not per sample) */
-            int room = pitch ? (int)((BLOCK - 1 - voice[i].pos) / pitch) : n - s, j;
             uint32_t pos = voice[i].pos;
+            int len;
             if (voice[i].phase == OFF) { voice[i].out = 0; break; }
-            if (room > n - s) room = n - s;
-            if (room == 0) { /* this sample ends the block: the slow road's own step deals with that */
-                if (!spu_mute && !((s + odd) & skip)) {
-                    int k = (int)(pos >> 12), a = k ? voice[i].pcm[k - 1] : voice[i].last, x;
-                    x = a + (((voice[i].pcm[k] - a) * (int)(pos & 0xFFF)) >> 12);
-                    voice[i].out = x = (x * voice[i].level) >> 15;
-                    sum[(s >> sh) * 2] += (x * vl) >> 15;
-                    sum[(s >> sh) * 2 + 1] += (x * vr) >> 15;
+            if (room < 0) room = pitch ? (int)((BLOCK - 1 - pos) / pitch) : n;
+            /* a stretch in which nothing changes: up to the end of the block or the envelope's next step */
+            len = voice[i].wait < room ? voice[i].wait : room;
+            if (len > n - s) len = n - s;
+            if (len < 1) len = 1;
+            if (!spu_mute) {
+                const int16_t *pcm = voice[i].pcm;
+                int32_t *to = sum + ((s + up) >> sh) * 2, *end = sum + ((s + len + up) >> sh) * 2;
+                uint32_t at = pos, stride = pitch << sh;
+                int level = voice[i].level, x = voice[i].out;
+                if ((s + odd) & sh) at += pitch; /* the first of them is left out */
+                for (; to < end; to += 2, at += stride) {
+                    const int16_t *p = pcm + (at >> 12);
+                    x = p[0] + (((p[1] - p[0]) * (int)(at & 0xFFF)) >> 12);
+                    x = (x * level) >> 15;
+                    to[0] += (x * vl) >> 15;
+                    to[1] += (x * vr) >> 15;
                 }
-                step(i, pitch);
-                s++;
-                continue;
+                voice[i].out = x;
             }
-            for (j = 0; j < room; j++, pos += pitch) { /* inside the block: only the envelope can happen */
-                if (!spu_mute && !((s + j + odd) & skip)) {
-                    int k = (int)(pos >> 12), a = k ? voice[i].pcm[k - 1] : voice[i].last, x;
-                    x = a + (((voice[i].pcm[k] - a) * (int)(pos & 0xFFF)) >> 12);
-                    voice[i].out = x = (x * voice[i].level) >> 15;
-                    sum[((s + j) >> sh) * 2] += (x * vl) >> 15;
-                    sum[((s + j) >> sh) * 2 + 1] += (x * vr) >> 15;
-                }
-                if (--voice[i].wait <= 0) {
-                    envelope(i);
-                    if (voice[i].phase == OFF) { j++; pos += pitch; break; } /* released to nothing */
-                }
-            }
-            voice[i].pos = pos;
-            s += j;
+            s += len;
+            if (!room) { step(i, pitch); room = -1; continue; } /* this sample ends the block: the slow road's own step deals with that */
+            room -= len;
+            voice[i].pos = pos + pitch * (uint32_t)len;
+            if ((voice[i].wait -= len) <= 0) envelope(i);
         }
     }
     if (spu_mute) return;
     main_vol[0] = volume(reg[0x180 / 2]); main_vol[1] = volume(reg[0x182 / 2]);
-    for (s = 0; s < n; s++) {
-        if ((s + odd) & skip) continue;
+    for (s = 0; s < (n + up) >> sh; s++) {
         if (spu_out_n < (int)(sizeof spu_out / sizeof spu_out[0]) - 1) { /* nobody listening: drop */
-            spu_out[spu_out_n++] = (int16_t)clamp16((sum[(s >> sh) * 2] * main_vol[0]) >> 15);
-            spu_out[spu_out_n++] = (int16_t)clamp16((sum[(s >> sh) * 2 + 1] * main_vol[1]) >> 15);
+            spu_out[spu_out_n++] = (int16_t)clamp16((sum[s * 2] * main_vol[0]) >> 15);
+            spu_out[spu_out_n++] = (int16_t)clamp16((sum[s * 2 + 1] * main_vol[1]) >> 15);
         }
     }
     odd = (odd + n) & 1;
@@ -332,8 +329,8 @@ void spu_tick(int samples) /* 44100 samples make a second */
             if (voice[i].phase == OFF) { voice[i].out = 0; continue; }
             if (mute) goto advance;
             k = (int)(voice[i].pos >> 12);
-            a = k ? voice[i].pcm[k - 1] : voice[i].last;
-            b = voice[i].pcm[k];
+            a = voice[i].pcm[k];
+            b = voice[i].pcm[k + 1];
             s = a + (((b - a) * (int)(voice[i].pos & 0xFFF)) >> 12);
             if (hiss_on & (1u << i)) s = hiss; /* the sample still runs underneath, and can still end the voice */
             voice[i].out = s = (s * voice[i].level) >> 15;
@@ -376,7 +373,7 @@ static void key(uint32_t bits, int on)
         }
         voice[i].addr = voice[i].loop = (uint32_t)reg[i * 8 + 3] << 3;
         voice[i].pos = 0;
-        voice[i].last = voice[i].old = voice[i].older = 0;
+        voice[i].pcm[0] = 0; voice[i].old = voice[i].older = 0;
         voice[i].phase = ATTACK;
         voice[i].level = 0;
         voice[i].wait = 0;
