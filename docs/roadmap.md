@@ -27,6 +27,8 @@ Measured for that question (20-12-2026): the European pack is 79.7 million bytes
 
 ## Phase 1: the N64 at 30 pictures a second inside a level
 
+Order set by the author on 20-12-2026: real speed first, that is, the translated code (step 5) and the geometry on the console's graphics hardware (step 3). Vibration and drawing fewer pictures come after.
+
 This is the phase that matters; the rest waits for it. Target: level 1 of `build/level1b.rec` at 30 pictures a second in ares (today 2).
 
 How to measure, always the same way: `make -C n64 IMAGE=../build/usa/disc.pack REC=../build/level1b.rec`, run in ares, read the `frame N: ... ms for 60 frames` lines from video frame 4,800 to 5,400. To look: `EXTRA="-DDUMP_PICTURE=5000"`.
