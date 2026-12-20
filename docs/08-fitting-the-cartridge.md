@@ -80,7 +80,20 @@ Finding the place took four steps, all with tools that already existed:
 
 So one number is enough. `pack.py` with `nodemo` turns that 8 into a 15, which the count never reaches. The question appears exactly once on the USA disc and once on the European one, in the file of the title screen, and the script refuses to go on if that is not so. The Japanese discs do not have it.
 
-Checked on the USA disc: with the sequence, the plain pack shows the third line and the new one does not; loading and starting a game from that menu work; the reference session ends in its usual state in both engines. The European pack was made, not played.
+Checked on the USA disc: with the sequence, the plain pack shows the third line and the new one does not; loading and starting a game from that menu work; the reference session ends in its usual state in both engines. The European pack was made and not played, and this page said so. It did not work: the European game adds up every page it loads, compares the sum with one written in the page, and asks for the page again if they differ, for ever. Changing a number without changing the sum was enough to hang it. `pack.py` now makes the sum again (`seal`). "Not tried" is worth writing down: it is where the next person should look first.
+
+## One language
+
+The European disc speaks five languages, and speech is 30 of its 88 MB. `pack.py <image> <out> only=es` (or `en`, `fr`, `de`, `it`) keeps one:
+
+- **Speech.** The same line exists five times, with names that differ in the first letter. Four of the five become silence of the same length. Nothing changes size or place, so every index on the disc stays right, and silence compresses to nearly nothing.
+- **Which language it is.** The game keeps it in a variable, and its scripts ask for it with one instruction, always the same. The packer turns that question into a fixed answer. The program itself is not touched.
+- **The menu.** The title screen draws a third line, the language, once per language. Those instructions now jump over it.
+- **The opening scene** exists five times, with its own lip movements. All five places hold the chosen one.
+
+The packs take 63.1 to 63.3 million bytes, whatever the language, against 88.1. With the program around it the ROM should come to about 65.8 million, under the 67.1 of a 64 MB cartridge; it has not been built.
+
+How we know it works: the titles of the five packs were looked at; the sound of the opening, in English, Spanish and German, is the same sample by sample as the original disc's set to that language by hand; every level file of the Spanish pack ends in the same state in both engines; and a pack made wrong on purpose, whose scripts ask for speech that is gone, does not hang. `tools/test_pack.py` checks the changes on made-up pages, with no disc. Nobody has listened to it or played it.
 
 ## The other discs
 

@@ -52,6 +52,8 @@ rewarped64: alive, 8 MB
 
 That was the first program: one that says hello, in one emulator.
 
+**When the emulator itself stops.** A few times, in long runs, the text simply ended: no error, the emulator still using the processor. The first suspect was our program waiting for the graphics chip for ever. Looking inside one of those frozen emulators (reading its memory from outside, and where its threads were) said otherwise: the console's processor stood still in the middle of a plain addition, always the same one, and the emulator's own thread was waiting for something inside the emulator. A program in an endless loop moves; this one did not. So it is not a loop of ours, though what the emulator waits for, and whether something we do provokes it, is not known. The scripts that time ROMs now treat four silent minutes as a freeze, start again, and say so.
+
 ## What comes next
 
 The plan is to bring the game over in the order that keeps it testable:

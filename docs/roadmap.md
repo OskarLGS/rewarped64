@@ -52,12 +52,7 @@ How to measure, always the same way: `make -C n64 IMAGE=../build/usa/disc.pack R
 ## Phase 3: the cartridge, all discs
 
 1. ~~Europe and Japan packed~~: 88.1 and 88.4 MB, same states as from the image. Too big for 64 MB: speech alone is 30 and 26 MB.
-2. **One language**: an option of the packer keeps a single language of the European disc; the game starts in it as if it had no other, with no selector. Found (20-12-2026):
-   - Speech entries carry the language in the first letter of their name (E, F, G, I, S), except in the five ending files.
-   - The ending exists five times, with its own lip movements: file `28` English, `2D` Spanish, `2E` French, `2F` German, `30` Italian. The executable adds the language to `2C`.
-   - The language is the word at `80069304` (0 English, 1 Spanish, 2 French, 3 German, 4 Italian, times 256). It starts at 0; the title screen's script (file `3C`) changes it, adding 1 or 4 and keeping the remainder by 5.
-   - Estimate with one language: a pack of about 62 MB, so a ROM just under the limit. Not built.
-   Left: how to start in a language other than English, hiding the selector, and what the pages that held the dropped entries must look like.
+2. ~~One language~~: `pack.py ... only=en|es|fr|de|it` keeps one language of the European disc, with no selector: 63.1 to 63.3 million bytes (chapter 8). Left: build the ROM (estimated 65.8 million, limit 67.1), try it on the N64, and somebody to listen to it. The same for Japan (88.4 MB, 26 of them speech in a single language) needs another idea: step 3.
 3. **Sound stored at no more than 22,050 Hz**, the rate the console plays; never lower. Measured (20-12-2026, chapter 8): of 6.9 MB of recordings heard in a sweep, 2.2 MB would be saved before compression. Left: find each recording's playing speed from the game's data instead of by listening, and resample in the packer.
 4. ~~Draw order lists removed~~: they say what is visible, not only the order. They stay.
 5. Optional: a build for 4 MB, without the Expansion Pak. Measure after phase 1; needs code loaded per level and textures converted instead of a copy of video memory.
