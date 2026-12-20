@@ -428,6 +428,40 @@ static void box(int x, int y, int w, int h, uint32_t c)
     rdpq_fill_rectangle(x, y, x + w, y + h);
 }
 
+/* All of a polygon but its places: the corners, the mode it needs and its tile (0: no texture).
+ * Inline by force: on its own it fell outside the part of the cache that code.ld keeps for commands, and they got 10% slower. */
+static inline __attribute__((always_inline)) const Tile *make_up(const uint32_t *f, int corners, int step, Corner *p, int *m)
+{
+    const uint32_t *q = f + 1; /* a corner: its place, its texture coordinate, the next one's colour */
+    const Tile *t = 0;
+    int op = (int)(f[0] >> 24), k, cu = 0, cv = 0, s = 0;
+    bl = op & 2;
+    if (op & 4) {
+        int u0 = 255, v0 = 255, u1 = 0, v1 = 0;
+        for (k = 0; k < corners; k++) {
+            int u = (int)(q[k * step + 1] & 255), v = (int)((q[k * step + 1] >> 8) & 255);
+            if (u < u0) u0 = u;
+            if (u > u1) u1 = u;
+            if (v < v0) v0 = v;
+            if (v > v1) v1 = v;
+        }
+        texpage = (q[step + 1] >> 16) & 0x1FF;
+        t = tile_for(texpage, q[1] >> 16, u0, v0, u1, v1);
+        cu = (int)(t->patch & 255); cv = (int)(t->patch >> 8 & 255); s = (int)(t->patch >> 16 & 15);
+        if (t->solid) bl = 0; /* the original mixes only the marked texels: with few of them (a character's skin) better not at all */
+        *m = tex_mode(t, 2);
+    } else *m = bl ? 8 : 0;
+    for (k = 0; k < corners; k++, q += step) {
+        p[k].rgba = k && !(op & 0x10) ? p[0].rgba : paint(q[-1], op & 5, t);
+        if (t) {
+            p[k].st = pair(((int)(q[1] & 255) - cu) * 32 >> s, ((int)(q[1] >> 8 & 255) - cv) * 32 >> s);
+            p[k].w = p[k].inv_w = 0x10000;
+        } else p[k].st = p[k].w = p[k].inv_w = 0;
+    }
+    same_light(p, corners);
+    return t;
+}
+
 static void command(const uint32_t *f, int n, int off_x, int off_y, int clip_x, int clip_y)
 {
     int op = (int)(f[0] >> 24), textured = op & 4;
@@ -436,36 +470,13 @@ static void command(const uint32_t *f, int n, int off_x, int off_y, int clip_x, 
     off_x -= clip_x; off_y += top - clip_y; /* from places in video memory to places on the screen */
 
     if (op >= 0x20 && op < 0x40) { /* polygon: 3 or 4 corners, each perhaps with a colour and a texture coordinate */
-        int corners = (op & 8) ? 4 : 3, step = 1 + (textured ? 1 : 0) + ((op & 0x10) ? 1 : 0), k, cu = 0, cv = 0, s = 0;
-        const uint32_t *q = f + 1; /* a corner: its place, its texture coordinate, the next one's colour */
-        const Tile *t = 0;
+        int corners = (op & 8) ? 4 : 3, step = 1 + (textured ? 1 : 0) + ((op & 0x10) ? 1 : 0), k, m;
         Corner p[4];
-        if (textured) {
-            int u0 = 255, v0 = 255, u1 = 0, v1 = 0;
-            for (k = 0; k < corners; k++) {
-                int u = (int)(q[k * step + 1] & 255), v = (int)((q[k * step + 1] >> 8) & 255);
-                if (u < u0) u0 = u;
-                if (u > u1) u1 = u;
-                if (v < v0) v0 = v;
-                if (v > v1) v1 = v;
-            }
-            texpage = (q[step + 1] >> 16) & 0x1FF;
-            t = tile_for(texpage, q[1] >> 16, u0, v0, u1, v1);
-            cu = (int)(t->patch & 255); cv = (int)(t->patch >> 8 & 255); s = (int)(t->patch >> 16 & 15);
-            if (t->solid) bl = 0; /* the original mixes only the marked texels: with few of them (a character's skin) better not at all */
-            set_mode(tex_mode(t, 2));
-            use(t);
-        } else set_mode(bl ? 8 : 0);
-        for (k = 0; k < corners; k++, q += step) {
-            p[k].xy = pair((sx11(q[0]) + off_x) * 4, (sx11(q[0] >> 16) + off_y) * 4);
-            p[k].rgba = k && !(op & 0x10) ? p[0].rgba : paint(q[-1], op & 5, t);
-            if (textured) {
-                p[k].st = pair(((int)(q[1] & 255) - cu) * 32 >> s, ((int)(q[1] >> 8 & 255) - cv) * 32 >> s);
-                p[k].w = p[k].inv_w = 0x10000;
-            } else p[k].st = p[k].w = p[k].inv_w = 0;
-        }
-        same_light(p, corners);
-        polygon(textured ? TEXTURED | t->kind : SHADED, p, corners);
+        const Tile *t = make_up(f, corners, step, p, &m);
+        set_mode(m);
+        if (t) use(t);
+        for (k = 0; k < corners; k++) p[k].xy = pair((sx11(f[1 + k * step]) + off_x) * 4, (sx11(f[1 + k * step] >> 16) + off_y) * 4);
+        polygon(t ? TEXTURED | t->kind : SHADED, p, corners);
     } else if (op == 0xE1) texpage = f[0] & 0x1FF;
     else if (op == 0x02) { /* fill: its coordinates are places in video memory, not on the screen */
         int x = (int)(f[1] & 0x3F0) - clip_x, y = (int)((f[1] >> 16) & 0x1FF) - clip_y;
@@ -603,4 +614,83 @@ void draw_command(const uint32_t *f, int n, int off_x, int off_y, int clip_x, in
     command(f, n, off_x, off_y, clip_x, clip_y);
     draw_stat[0] += C0_COUNT() - t;
     draw_stat[1]++;
+}
+
+/* The scenery, whose geometry and triangles the second processor does by itself (rsp_scene.S). Here: what
+ * a record holds besides the corners, and sending the lists, one command for each run of the same mode.
+ * A record stands for a tile, so whoever uses the one needs the other: still says if it is there yet.
+ * Between choosing the polygons and drawing them the game may go on to the next picture: hence now + 1.
+ * ponytail: if one picture needs more tiles than there are, some polygons show another's texture. */
+DEFINE_RSP_UCODE(rsp_scene);
+static uint32_t scene_overlay;
+
+static uint32_t scene_make(SceneRecord *r, const uint32_t *f, int corners, uint8_t *m)
+{
+    uint32_t page = texpage, tag;
+    int k, mode_needed;
+    Corner p[4];
+    const Tile *t = make_up(f, corners, f[0] >> 24 & 4 ? 3 : 2, p, &mode_needed);
+    texpage = page; /* that one is the drawing commands' */
+    *m = (uint8_t)mode_needed;
+    for (k = 0; k < corners; k++) { r->rgba[k] = p[k].rgba; r->st[k] = p[k].st; }
+    r->how = (uint16_t)(t ? TEXTURED | t->kind : SHADED);
+    if (!t) return ~0u;
+    tag = f[0] >> 25 & 1 ? 0x7FFF : f[2] >> 16 & 0x7FFF; /* which palette, not to load it twice in a row; one for a see-through polygon is made to its measure */
+    r->quad = (uint16_t)(tag << 1 | (corners == 4));
+    r->tile = PhysicalAddr(t->texels);
+    tiles[t - tiles].used = now + 1;
+    return (uint32_t)(t - tiles) | (uint32_t)t->turn << 9;
+}
+
+static int scene_still(uint32_t what)
+{
+    Tile *t;
+    if (what == ~0u) return 1; /* no texture */
+    t = &tiles[what & 511];
+    if (!t->live || t->turn != what >> 9) return 0;
+    t->used = now + 1;
+    return 1;
+}
+
+static void scene_draw(Scene *s, int end, int off_x, int off_y)
+{
+    static int16_t views[3][48] __attribute__((aligned(16))); /* as rsp_scene.S reads them: one for each list on its way */
+    static int turn;
+    uint32_t t = C0_COUNT();
+    int i, k;
+    if (!s->begun) {
+        int16_t *v;
+        turn = (turn + 1) % 3;
+        s->begun = turn + 1;
+        v = views[turn];
+        for (i = 0; i < 4; i++) { v[2 * i] = (int16_t)s->view[i]; v[2 * i + 1] = (int16_t)(s->view[i] >> 16); }
+        v[8] = (int16_t)s->view[4];
+        v[9] = (int16_t)((s->view[5] & 0xFFFF) >> 1);
+        v[10] = (int16_t)(s->view[5] >> 8 & 255); v[11] = (int16_t)(s->view[5] << 8);
+        v[12] = (int16_t)((s->view[6] >> 14) - 2); v[13] = (int16_t)((s->view[7] >> 14) - 2); /* half a pixel less: on average what cutting to whole pixels takes */
+        v[14] = (int16_t)(s->screen << 2); v[15] = (int16_t)(s->screen >> 16 << 2);
+        memcpy(v + 16, s->place, sizeof s->place);
+        data_cache_hit_writeback(v, sizeof views[0]);
+        data_cache_hit_writeback(s->items + s->first, (unsigned long)(s->end - s->first) * 4);
+    }
+    for (i = s->first; i < end; i = k) {
+        for (k = i + 1; k < end && s->modes[k] == s->modes[i]; k++) {}
+        set_mode(s->modes[i]);
+        rspq_write(scene_overlay, 0, PhysicalAddr(views[s->begun - 1]), PhysicalAddr(s->items + i), k - i, pair(off_x * 4, (off_y + top) * 4));
+        busy = 1;
+    }
+    loaded = 0;
+    draw_stat[1] += (uint32_t)(end - s->first);
+    draw_stat[0] += C0_COUNT() - t;
+}
+
+void draw_scenes(void)
+{
+    scene_overlay = rspq_overlay_register(&rsp_scene);
+    scene_hooks.records = malloc_uncached(SCENE_RECORDS * sizeof(SceneRecord));
+    if (!scene_hooks.records) fatal("no memory for the scenery's records");
+    scene_hooks.records_at = PhysicalAddr(scene_hooks.records);
+    scene_hooks.make = scene_make;
+    scene_hooks.still = scene_still;
+    scene_hooks.draw = scene_draw;
 }

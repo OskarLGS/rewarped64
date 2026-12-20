@@ -18,12 +18,14 @@
         *draw.o(.text.polygon)
 
         . = ALIGN(. - 0x1400, 0x4000) + 0x1400;
-        *rt_world.o(.text.draw .text.native_world)
-        *draw.o(.text.draw_prepare) /* the objects call it too: it sits past their end */
-        *rt_spu.o(.text.spu_tick)
+        *rt_world.o(.text.hand_over .text.look_up .text.native_world)
+        *draw.o(.text.scene_still .text.scene_draw)
+        *rt_gpu.o(.text.gpu_scene)
+        *rt_spu.o(.text.spu_tick .text.ramp .text.load_block)
 
         . = ALIGN(. - 0x1400, 0x4000) + 0x1400;
         *rt_objects.o(.text.corner .text.next_corner .text.take .text.texture .text.color .text.native_objects)
+        *draw.o(.text.draw_prepare) /* the objects' most of all: never on top of them */
         *rt_hw.o(.text.hw_write)
 
         . = ALIGN(. - 0x1400, 0x4000) + 0x1400;
@@ -33,4 +35,5 @@
         . = ALIGN(. - 0x1400, 0x4000) + 0x1400;
         *rt_interp.o(.text.interp_run)
         *rt_hw.o(.text.hw_read)
-        *rt_spu.o(.text.ramp .text.load_block)
+        *recomp.o(.text.f_80043310) /* USA; the busiest translated function: left to chance it fell on block_enter, 6% slower */
+        *(.text.gte_project)

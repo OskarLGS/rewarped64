@@ -373,6 +373,13 @@ void gpu_gp0(uint32_t w)
 /* A packet of a drawing list. Nearly always it holds whole commands, which can be carried out
  * from where they are. Anything else (a command begun in another packet or not finished in
  * this one, pixels, polylines) goes word by word, as it would reach the chip. */
+struct SceneHooks scene_hooks;
+void gpu_scene(Scene *s, int end)
+{
+    if (s->first < end) scene_hooks.draw(s, end, off_x - clip_x0, off_y - clip_y0);
+    s->first = end;
+}
+
 void gpu_packet(const uint32_t *w, int n)
 {
     if (w[0] >> 24 == GPU_PREPARED && gpu_prepared) { /* by our own routines, which put one in each packet, and only for the screen */

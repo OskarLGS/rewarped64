@@ -96,5 +96,5 @@ python -I tools/vram2png.py build/pc/vram.bin build/pc/vram.png   # look at vide
 4. Hardware layer for N64 with [libdragon](https://libdragon.dev), tested in [ares](https://ares-emu.net).
 5. Real console.
 
-Optional goal, reached for the USA disc on 19-12-2026: the N64 ROM fits a 64 MB cartridge, the size of the largest games actually released for the console (63.1 million bytes, nothing of the game left out; chapter 8).
+Optional goal, reached for the USA disc on 19-12-2026: the N64 ROM fits a 64 MB cartridge, the size of the largest games actually released for the console (54.5 million bytes, nothing of the game left out; chapter 8).
 

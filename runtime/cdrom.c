@@ -195,8 +195,11 @@ void cd_write(int reg, uint32_t v)
     }
 }
 
+uint8_t cd_loaded[32];
 void cd_dma(uint32_t addr, uint32_t bytes)
 {
+    cd_loaded[(addr & (RAM_SIZE - 1)) >> 16]++;
+    if (bytes) cd_loaded[((addr + bytes - 1) & (RAM_SIZE - 1)) >> 16]++;
     uint32_t have = data_pos < data_len ? (uint32_t)(data_len - data_pos) : 0;
     if (have > bytes) have = bytes;
     /* the usual case in one go: a stretch of the sector into plain memory */

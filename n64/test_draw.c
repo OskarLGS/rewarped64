@@ -36,6 +36,9 @@ static int n_words, n_waits, piped; /* piped: the pipeline has drained since the
 #define PhysicalAddr(p) ((uint32_t)((uint8_t *)(p) - pool))
 #define RGBA32(r, g, b, a) ((color_t){ (uint8_t)(r), (uint8_t)(g), (uint8_t)(b), (uint8_t)(a) })
 #define malloc_uncached malloc
+#define DEFINE_RSP_UCODE(name) static int name
+#define rspq_overlay_register(u) ((uint32_t)*(u))
+#define data_cache_hit_writeback(p, n) ((void)(p))
 #define rdpq_attach(fb, z) ((void)(fb))
 #define rdpq_set_scissor(x0, y0, x1, y1) ((void)0)
 #define rdpq_set_tile(...) ((void)0)
@@ -65,6 +68,8 @@ static rspq_syncpoint_t rspq_syncpoint_new(void);
 
 static uint16_t vram[512 * 1024];
 const uint16_t *gpu_vram(void) { return vram; }
+struct SceneHooks scene_hooks;
+void fatal(const char *f, ...) { fail(f); exit(1); }
 #include "draw.c"
 
 /* ---- what the console has been told, and has perhaps not done yet ---- */

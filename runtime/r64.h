@@ -226,6 +226,42 @@ extern void (*gpu_draw)(const uint32_t *words, int n, int off_x, int off_y, int 
 enum { GPU_PREPARED = 0x0B }; /* a command number the original chip ignores */
 extern void (*gpu_prepare)(uint32_t *words, int corners);
 extern void (*gpu_prepared)(const uint32_t *words, int corners, int off_x, int off_y);
+
+/* The scenery without commands (docs/09, "The second processor does the geometry"). A platform that can
+ * turn, project and draw polygons by itself gets them as they are in the level: each is prepared once and
+ * kept, and a picture is a list of which ones, from far to near. runtime/world.c makes the list;
+ * the drawing list's walker (hw.c) has each stretch of it drawn when its turn among the objects comes. */
+typedef struct {
+    int16_t x[4], y[4], z[4];  /* the corners, from the place of their piece of scenery; three: the last one twice */
+    uint16_t quad, how;        /* how and what follows belong to the platform, which fills them in (make) */
+    uint32_t tile, rgba[4], st[4];
+} SceneRecord;
+enum { SCENE_MAX = 2048 };     /* items in a list: the game's has 11 bits for the number, and has been seen with 949 */
+typedef struct {
+    uint32_t table;            /* the ordering table it belongs to, as a place in main memory */
+    int first, end;            /* what is left to draw of the arrays below */
+    uint32_t *items;           /* where the record is, plus the number of its piece of scenery (0 to 7): SCENE_MAX of them */
+    uint16_t slots[SCENE_MAX]; /* its place in the table: 0 is the farthest */
+    uint8_t modes[SCENE_MAX];  /* as make gave it */
+    int16_t place[8][4];       /* of each piece of scenery: x, y, z */
+    int32_t view[8];           /* the coprocessor's rotation (5 words), distance to the screen, and the screen's centre */
+    uint32_t screen;           /* its far corner: y, x */
+    int begun;
+} Scene;
+extern struct SceneHooks {     /* all zero: this platform takes commands */
+    SceneRecord *records;      /* SCENE_RECORDS of them, and as the platform wants them in its lists, the first one's address */
+    uint32_t records_at;
+    /* words: the command as the original would have it, but for the places. Returns a number for still, and the mode */
+    uint32_t (*make)(SceneRecord *r, const uint32_t *words, int corners, uint8_t *mode);
+    int (*still)(uint32_t what); /* is what make prepared still good? It will be used in this picture */
+    void (*draw)(Scene *s, int end, int off_x, int off_y);
+} scene_hooks;
+enum { SCENE_KEPT = 4096, SCENE_PASSING = 2048, SCENE_RECORDS = SCENE_KEPT + SCENE_PASSING };
+Scene *scene_at(uint32_t addr); /* the list still to be drawn whose table has that place in it, or 0 */
+void scene_done(void);         /* the last one found is drawn */
+void gpu_scene(Scene *s, int end); /* draws it up to there (not included) */
+extern uint8_t cd_loaded[32];  /* for each 64 KB of main memory, how many times the CD drive has written there (it wraps) */
+
 static inline void gpu_ready(uint32_t *words, int corners) { if (gpu_prepare && (words[0] >> 24 & 0xF7) == 0x34) gpu_prepare(words, corners); }
 extern void (*gpu_written)(int x, int y, int w, int h); /* that rectangle of video memory is about to change: textures made from it are stale */
 extern int gpu_nodraw;       /* drawing commands are read and dropped: faster, for tests that compare the two engines */

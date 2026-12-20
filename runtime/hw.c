@@ -171,8 +171,20 @@ static void dma_run(int ch)
     if (ch == 2 && ((chcr >> 9) & 3) == 2) {
         /* The frame's drawing list: a chain of packets, each with a word count and the address of the next. */
         int guard;
+        Scene *scene = 0; /* scenery that is not in the list: its turn comes by the places of the table the list goes through */
+        uint32_t place = 0, slot = addr, looked = 1;
         for (guard = 0; guard < 0x100000; guard++) {
             uint32_t header = ram_r32(ram + addr), n = header >> 24, i; /* more than half the entries are empty: keep their turn short */
+            if (!n) slot = addr; /* a place of the table, most likely */
+            else if (scene_hooks.make) {
+                if (!scene && slot != looked) scene = scene_at(looked = slot);
+                if (scene && slot - scene->table < 0x2000) place = (slot - scene->table) / 4 + 1;
+                if (place) { /* what is behind this place goes first */
+                    int end = scene->first;
+                    while (end < scene->end && scene->slots[end] < place - 1) end++;
+                    gpu_scene(scene, end);
+                }
+            }
             if (n && addr + 4 + n * 4 <= RAM_SIZE) {
 #ifdef R64_FLIP /* a PC imitating the N64's memory: its numbers are not its own */
                 uint32_t copy[255];
@@ -185,6 +197,8 @@ static void dma_run(int ch)
             if (header & 0x800000) break;
             addr = header & 0x1FFFFC;
         }
+        if (!scene && scene_hooks.make) scene = scene_at(slot); /* a list with nothing else in it */
+        if (scene) { gpu_scene(scene, scene->end); scene_done(); }
     } else if (ch == 2) { /* a plain block, to the chip (textures) or from it */
         if (((chcr >> 9) & 3) == 1) words *= bcr >> 16;
         for (; words--; addr += 4) {

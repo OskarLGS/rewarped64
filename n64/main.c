@@ -14,6 +14,7 @@ void draw_written(int x, int y, int w, int h);
 void draw_prepare(uint32_t *words, int corners);
 void draw_prepared(const uint32_t *words, int corners, int off_x, int off_y);
 void draw_wait(void);
+void draw_scenes(void);
 
 static int to_debug(char *buf, unsigned int len) { fwrite(buf, 1, len, stderr); return (int)len; } /* what the runtime prints */
 
@@ -120,6 +121,9 @@ int main(void)
     native_on = NATIVE; /* our own drawing routines instead of the game's, where there are any */
     gpu_draw = draw_command;
     gpu_written = draw_written;
+#ifndef NO_SCENES /* the scenery's geometry by the main processor, as before */
+    draw_scenes();
+#endif
 #ifndef NO_PREPARE
     gpu_prepare = draw_prepare;
     gpu_prepared = draw_prepared;

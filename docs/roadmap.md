@@ -5,8 +5,8 @@ What is left, in the order it should be done, written so that someone (or an age
 ## Where we are
 
 - **PC:** playable with sound. All code translated to C and checked against the interpreter on four discs (recorded sessions, a sweep of every level, a test of every function).
-- **N64 (ares):** boots, draws with the console's graphics chip, plays sound, reads the controller. Opening at full speed; self-playing demo 10 to 15 pictures a second; **inside level 1 about 8** (3.7 s per 60 video frames; 15.4 at first). Picture inside level 1 correct by eye. Saves and loads games.
-- **Cartridge:** the whole USA game in a ROM of 63.1 million bytes (`tools/pack.py`).
+- **N64 (ares):** boots, draws with the console's graphics chip, plays sound, reads the controller. Opening at full speed; self-playing demo 10 to 15 pictures a second; **inside level 1 about 9** (3.3 s per 60 video frames; 15.4 at first). Picture inside level 1 correct by eye. Saves and loads games.
+- **Cartridge:** the whole USA game in a ROM of 54.5 million bytes (`tools/pack.py`).
 - **Nobody has yet:** played a level on the N64, heard its sound, used a real gamepad.
 
 ## The rules that do not change
@@ -33,6 +33,7 @@ How to measure, always the same way: `make -C n64 IMAGE=../build/usa/disc.pack R
    - **Depth kept**, so the graphics chip can correct perspective (the enhancement the author asked for) and use its depth buffer.
    - ~~The draw order lists~~: they hold order **and** visibility (chapter 9). They stay.
    - ~~Scenery~~: written, same commands word for word, every effect, on all four discs (`runtime/world.c`, chapter 9).
+   - ~~Scenery's geometry on the RSP~~: `n64/rsp_scene.S`, chapter 9; 12% inside level 1. The objects come next, the same way.
    - ~~Objects~~: the same (`runtime/objects.c`). Left: three kinds of command (one call in 200) and the loops for reflections and cut models.
    - ~~Drawing without going through the original's commands~~: opaque textured polygons go ready made (`gpu_prepare`, chapter 9); worth 1.4%. Left: see-through ones, and packets of fewer words for the RSP: 36 words go for each four-sided polygon, and the queue they fill has to be cleared every time it is reused (some 4% of the time, not counting the writing). A bigger queue was tried with a changed copy of the SDK's file: 2 x 16 KB, 1% faster; 2 x 64 KB, 2.4%. Not worth carrying a changed SDK, but it says that the main processor hardly waits for the RSP: there is room there for the geometry.
    Done when: level 1 looks the same at frame 5,000 and the routines are gone from the profile.
@@ -47,13 +48,14 @@ How to measure, always the same way: `make -C n64 IMAGE=../build/usa/disc.pack R
 3. ~~Saving~~: the whole memory card lives in the cartridge's 128 KB save memory (chapter 6). Left: Project64 and hardware.
 4. ~~The other game's bundled demo~~: the hidden way into it is closed by `pack.py ... nodemo` (chapter 8).
 5. Project64 runs the ROM. Then real hardware with a flashcart.
-6. Enhancements, each behind a switch: bilinear filter and anti-aliasing; perspective-correct textures (needs 1.3); higher resolution only if speed is left over.
+6. **Vibration with a Rumble Pak, and the analog stick** (asked 20-12-2026). The game has a vibration option; our controller port (`runtime/pad.c`) only imitates the plain digital pad, so the game never sends any. To do: imitate the controller with two motors and sticks (its configuration commands, the motor bytes of each reading); on the N64 switch the Rumble Pak with them (it only knows on and off, so the big motor's strength becomes pulses), on the PC use the gamepad's own. Saves are in the cartridge, so the controller's only slot is free for it.
+7. Enhancements, each behind a switch: bilinear filter and anti-aliasing; perspective-correct textures (needs 1.3); higher resolution only if speed is left over.
 
 ## Phase 3: the cartridge, all discs
 
 1. ~~Europe and Japan packed~~: 88.1 and 88.4 MB, same states as from the image. Too big for 64 MB: speech alone is 30 and 26 MB.
-2. ~~One language~~: `pack.py ... only=en|es|fr|de|it` keeps one language of the European disc, with no selector: 63.1 to 63.3 million bytes (chapter 8). The Spanish ROM takes 65,830,912 bytes (limit 67,108,864). Left: try it on the N64, and somebody to listen to it. The same for Japan (88.4 MB, 26 of them speech in a single language) needs another idea: step 3.
-3. **Sound stored at no more than 22,050 Hz**, the rate the console plays; never lower. Measured (20-12-2026, chapter 8): of 6.9 MB of recordings heard in a sweep, 2.2 MB would be saved before compression. Left: find each recording's playing speed from the game's data instead of by listening, and resample in the packer.
+2. ~~One language~~: `pack.py ... only=en|es|fr|de|it` keeps one language of the European disc, with no selector: 55.4 million bytes in Spanish (chapter 8; limit for a ROM, 67,108,864). Left: try it on the N64, and somebody to listen to it. The same for Japan (88.4 MB, 26 of them speech in a single language) needs another idea: step 3.
+3. **Sound stored at no more than 22,050 Hz**, the rate the console plays; never lower. Measured (20-12-2026, chapter 8): of 6.9 MB of recordings heard in a sweep, 2.2 MB would be saved before compression. Done first, because it loses nothing: each recording kept once and the compressor's settings chosen per piece, 8 to 12 MB less per disc (USA 52.6, Europe 79.7, Japan 76.6, Europe in Spanish 55.4). Left: find each recording's playing speed from the game's data instead of by listening, and resample in the packer.
 4. ~~Draw order lists removed~~: they say what is visible, not only the order. They stay.
 5. Optional: a build for 4 MB, without the Expansion Pak. Measure after phase 1; needs code loaded per level and textures converted instead of a copy of video memory.
 

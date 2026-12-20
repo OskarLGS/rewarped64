@@ -163,6 +163,30 @@ To project a corner our routines gave the original's coprocessor its command, im
 
 The coprocessor's test compares it with the reference in 165,000 of its random situations, and the drawing of three discs still matches the original word for word. Inside level 1, 60 video frames went from 4.2 to 4.0 seconds: 5% for thirty lines.
 
+## The second processor does the geometry
+
+Up to here the main processor still turned and projected every corner, and the second one (the RSP) only worked out the edges of triangles. But turning and projecting is what that processor was made for: it does the same sum on eight numbers at once.
+
+**What has to be decided every picture, and what does not.** A count over the recorded session and 42 levels: the scenery is some 200 to 650 polygons a picture, and only 1 to 4 of them were not in the picture before. A level shows a few thousand different ones in all. So everything about a polygon that does not depend on the camera is worked out once, when it first appears, and kept in a *record* of 64 bytes: its corners as they are in the level, its colours as the console wants them, its texture already converted, and where in it each corner falls.
+
+What is left for the main processor is a list: which records, from far to near, and the place of each in the ordering table. It needs a depth for that, and takes that of the polygon's middle: one sum in place of four projections. Textures of several sizes have a record for each; water, and textures that move, get one for the occasion.
+
+**What the RSP does with each** (`n64/rsp_scene.S`): bring the record from memory, turn the four corners together, project them, drop the polygon if it is outside the screen, load its texture if it is not the one already loaded, and hand the triangles over. While it works on one, the next is on its way. The division is the one step that cannot be done for four corners at once: the hardware gives an inverse good to nine bits, one at a time, and a round of Newton's method makes it good enough.
+
+**Among the objects.** The commands of the objects stay in the game's table, and the scenery is no longer there. So whoever walks the table (`hw.c`) has to stop on the way: before the commands of one place in the table go out, the part of the scenery that lies behind it does.
+
+**Finer than the original.** Places on the screen come out in quarters of a pixel, where the original cuts them to whole ones. Far scenery trembles less when the camera moves.
+
+How it was checked:
+
+- The same list drawn on the PC in plain C (`runtime/scene_ref.h`, `R64_NATIVE=scene` in the trace) against the commands of `world.c`. At six moments of the session, at most 0.11% of the pixels differ: polygons that swap places because the depth of the middle is not exactly the average of the depths.
+- Every level file of the USA disc, played by the automatic player: at the last picture at most 0.61% of the pixels differ. This is the check that found the one serious mistake. Lists were matched with the game's tables by turn, and entering some levels the game fills a table that it never draws; from then on all the scenery was missing. The recorded session never does that. Now each list is found by its table.
+- The same picture from inside level 1 out of two ROMs, with and without: 1.3% of the pixels differ by more than 6 steps of 31, at the edges. The author looked at both and saw no difference.
+
+Inside level 1, 60 video frames take 3.3 seconds instead of 3.75; the stretch of the session where it pays most, 0.95 instead of 1.66. (`EXTRA=-DNO_SCENES` goes back to the old way.)
+
+**What it cost elsewhere.** The first ROM was 8% *slower* wherever there is no scenery at all, and the first explanation, one function that had fallen outside its place in the instruction cache, was wrong: with that corrected nothing changed. Comparing a profile of two ROMs function by function found the real ones. Making room for the new code had put `draw_prepare` on top of the objects, which call it all the time; the sound mixer had moved on top of its own unpacker; the busiest translated function had landed, by chance, on the start of every block; and the walk over the table looked for scenery at each of its 2,048 places. The first three are now placed by hand in `n64/code.ld`, and the search is made once per place that holds something. What is left is between 1% and 7%, depending on the scene.
+
 ## What comes next
 
-The depth of every corner, which the original throws away and which correct perspective needs, can now travel with our own polygons. And the projection of the corners, still imitating the original's coprocessor on the main processor, is a job for the console's second one.
+The objects, the same way. And the depth of every corner, which the original throws away and which correct perspective needs, is now known where the triangles are made.

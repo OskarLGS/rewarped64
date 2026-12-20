@@ -234,6 +234,238 @@ static uint32_t texture(const Section *s, uint32_t tex, uint32_t depth, uint32_t
     return s->coords + 12 * i - 12;
 }
 
+/* From here to draw: the scenery for a platform that does the geometry itself (see Scene in r64.h).
+ *
+ * The same few hundred polygons are seen picture after picture: 1 to 4 in each are new. So what can be
+ * known of a polygon without knowing where the camera is gets worked out once, into a record. What is
+ * left for each picture: how far its middle is, which decides its place in the table and the size of its
+ * texture. Polygons that change by themselves (water, textures in motion) get a record for the occasion. */
+enum { FIXED, SIZES, MOVING }; /* kinds: one record for ever; one per size of the texture; one per picture */
+typedef struct {
+    uint32_t key;       /* which piece of scenery, texture size, shape and number */
+    uint32_t info;      /* SIZES: the texture's entry; FIXED: what make answered */
+    uint32_t used;      /* the last picture it was in */
+    int16_t x, y, z;    /* its middle */
+    uint8_t kind, mode;
+} Known;
+static Known known[SCENE_KEPT];
+static struct { uint32_t tables[6], loads, name, used; } pieces[16];
+static uint32_t picture = 2, names; /* pictures: the last two may still be waiting to be drawn */
+static Scene *scenes;
+static int scenes_in, scenes_out;
+static uint32_t passing;            /* the next record for one picture */
+
+/* Found by its table, not by turn: the game has two tables and now and then fills one that it never draws
+ * (entering a level). By turn, every list after that one would have waited for the wrong table. */
+Scene *scene_at(uint32_t addr)
+{
+    int i;
+    for (i = scenes_in - 1; i >= scenes_out; i--) if (addr - scenes[i % 3].table < 4 * SLOTS) { scenes_out = i; return &scenes[i % 3]; }
+    return 0;
+}
+void scene_done(void) { scenes_out++; }
+
+/* A name for a piece of scenery that lasts while its tables are the same and nothing is loaded over them. */
+static uint32_t name_of(const Section *s)
+{
+    const uint32_t *t = &s->tris;
+    uint32_t loads = 0;
+    int i, old = 0;
+    for (i = 0; i < 6; i++) loads = loads * 31 + cd_loaded[t[i] >> 16 & 31] + cd_loaded[(t[i] + 0x3FFF) >> 16 & 31];
+    for (i = 0; i < 16; i++) {
+        if (pieces[i].name && pieces[i].loads == loads && !memcmp(pieces[i].tables, t, sizeof pieces[i].tables)) { pieces[i].used = picture; return pieces[i].name; }
+        if (pieces[i].used < pieces[old].used) old = i;
+    }
+    memcpy(pieces[old].tables, t, sizeof pieces[old].tables);
+    pieces[old].loads = loads;
+    pieces[old].used = picture;
+    return pieces[old].name = ++names;
+}
+
+/* A polygon of the list: its corners' numbers and its texture's. */
+static uint32_t take_apart(const Section *s, uint32_t shape, uint32_t i, uint32_t *v)
+{
+    uint32_t p, q;
+    if (shape == 0) { p = mem_r32(s->tris - 4 - 4 * i); q = mem_r16(s->tris + 2 * i); }
+    else { p = mem_r32(s->quads + 8 * i); q = mem_r32(s->quads + 8 * i + 4); }
+    v[0] = p >> 20; v[1] = p >> 8 & 0xFFF;
+    if (shape == 0) v[2] = q >> 4;
+    else { v[2] = q >> 20; v[3] = q >> 8 & 0xFFF; }
+    if (shape == 2) { v[0] = v[1]; v[1] = v[2]; v[2] = v[3]; } /* the second half of a four-sided one */
+    return (p << 4 | (q & 15)) & 0xFFF;
+}
+
+/* Its command but for the places: as draw writes it, with the texture coordinates at t (0: no texture). */
+static void dress(uint32_t *w, const uint32_t *colors, uint32_t t, uint32_t shape)
+{
+    uint32_t n = shape == 3 ? 4 : 3, k, uv[4];
+    if (!t) {
+        for (k = 0; k < n; k++) { *w++ = colors[k]; *w++ = 0; }
+        w[-2 * (int)n] |= n == 4 ? 0x38000000u : 0x30000000u;
+        return;
+    }
+    uv[0] = mem_r32(t); uv[1] = mem_r32(t + 4); uv[2] = mem_r32(t + 8); uv[3] = uv[2] >> 16;
+    if (shape == 2) {
+        uv[0] = (uv[0] & 0xFFFF0000u) | (uv[1] & 0xFFFF);
+        uv[1] = (uv[1] & 0xFFFF0000u) | (uv[2] & 0xFFFF);
+        uv[2] = uv[3];
+    }
+    for (k = 0; k < n; k++) { w[3 * k] = colors[k]; w[3 * k + 1] = 0; w[3 * k + 2] = uv[k]; }
+    w[0] |= (n == 4 ? 0x3C000000u : 0x34000000u) | ((uv[1] & 0x600000) == 0x600000 ? 0 : 0x02000000u);
+}
+
+/* Writes a polygon's record. moving: with the water where it is now. Returns what make does. */
+static RARE uint32_t record(SceneRecord *out, const Section *s, uint32_t shape, const uint32_t *v, uint32_t t, int moving, uint8_t *mode)
+{
+    uint32_t words[12], colors[4], n = shape == 3 ? 4 : 3, k, xy, z;
+    SceneRecord r;
+    memset(&r, 0, sizeof r);
+    r.quad = n == 4;
+    for (k = 0; k < 4; k++) {
+        uint32_t c = v[k < n ? k : n - 1], a = mem_r32(s->verts - 4 - 4 * c), b = mem_r16(s->verts + 2 * c), color;
+        color = mem_r32(s->colors + ((b & 15) << 2 | (a >> 6 & 0xC00) | (a << 6 & 0x3C0)));
+        xy = (a & 0xFFF0FFF0u) >> 2; z = (b & 0xFFF0) >> 2;
+        if (moving) { /* the wave depends on the place: there and back */
+            if (a & MARK_A) {
+                xy = corner_xy(s, a); z = corner_z(s, b);
+                move(&xy, &z);
+                xy = ((xy & 0xFFFF0000u) - (s->xy & 0xFFFF0000u)) | ((xy - s->xy) & 0xFFFF);
+                z -= s->z;
+            }
+            if ((a & MARK_B) && ripple.color) color = ripple.color;
+        }
+        r.x[k] = (int16_t)xy; r.y[k] = (int16_t)(xy >> 16); r.z[k] = (int16_t)z;
+        colors[k] = color;
+    }
+    dress(words, colors, t, shape);
+    k = scene_hooks.make(&r, words, (int)n, mode);
+    for (n = 0; n < sizeof r / 8; n++) ((uint64_t __attribute__((may_alias)) *)out)[n] = ((const uint64_t __attribute__((may_alias)) *)&r)[n];
+    return k;
+}
+
+/* The place of a polygon among the known ones, or one to write it in: two to choose from. 0 if
+ * both are in pictures still being drawn. */
+static Known *look_up(uint32_t key)
+{
+    Known *e = &known[(key * 2654435761u >> 21) * 2];
+    if (e->key == key || e[1].key == key) return e->key == key ? e : e + 1;
+    if (e[1].used < e->used) e++;
+    if (e->used + 2 >= picture) return 0;
+    e->key = 0;
+    return e;
+}
+
+static RARE int hand_over(const Section *sec, uint32_t list, int32_t n, uint32_t table, uint32_t screen, uint32_t detail, uint32_t time)
+{
+    uint32_t sizes[32], turn[3], names_now[8], slot = SLOTS - 1, i, k;
+    int pos = SCENE_MAX, waving = ripple.on != 0;
+    Scene *sc;
+
+    if (n > SCENE_MAX) return 0;
+    if (!scenes) {
+        scenes = calloc(3, sizeof *scenes);
+        if (!scenes) fatal("no memory for the scenery's lists");
+        for (i = 0; i < 3; i++) scenes[i].items = malloc(SCENE_MAX * 4);
+    }
+    if (scenes_in - scenes_out == 2) scenes_out++; /* never drawn: the game changed its mind */
+    sc = &scenes[scenes_in % 3];
+    picture++;
+    sc->table = table & (RAM_SIZE - 1);
+    sc->screen = screen;
+    sc->begun = 0;
+    for (i = 0; i < 5; i++) sc->view[i] = (int32_t)gte_read(32 + (int)i);
+    sc->view[5] = (int32_t)gte_read(32 + 26); sc->view[6] = (int32_t)gte_read(32 + 24); sc->view[7] = (int32_t)gte_read(32 + 25);
+    for (i = 0; i < 8; i++) {
+        names_now[i] = 0;
+        sc->place[i][0] = (int16_t)sec[i].xy; sc->place[i][1] = (int16_t)(sec[i].xy >> 16); sc->place[i][2] = (int16_t)sec[i].z; sc->place[i][3] = 0;
+    }
+    for (i = 0; i < 32; i++) sizes[i] = mem_r8(PAD + 0xD0 + i) & 31;
+    turn[0] = (uint32_t)(int16_t)(sc->view[3] & 0xFFFF); turn[1] = (uint32_t)(sc->view[3] >> 16); turn[2] = (uint32_t)(int16_t)(sc->view[4] & 0xFFFF);
+
+    for (; n > 0; n--) { /* from the nearest to the farthest */
+        uint32_t item = mem_r16(list + 2 + 2 * (uint32_t)n), number = item >> 13, key, depth, at, v[4], where;
+        const Section *s = &sec[number];
+        Known *e;
+        uint8_t mode;
+        int32_t z;
+
+        if (!names_now[number]) names_now[number] = name_of(s) << 16;
+        key = names_now[number] | (item & 0x1FFF);
+        e = look_up(key);
+        if (!e || e->key != key) { /* new */
+            static Known once;
+            uint32_t tex = take_apart(s, item >> 11 & 3, item & 0x7FF, v), marks = 0, corners_n = (item >> 11 & 3) == 3 ? 4 : 3, t = 0;
+            int32_t x = 0, y = 0;
+            if (!e) e = &once;
+            z = 0;
+            for (k = 0; k < corners_n; k++) {
+                uint32_t a = mem_r32(s->verts - 4 - 4 * v[k]);
+                marks |= a;
+                x += (int16_t)((a & 0xFFF0) >> 2); y += (int32_t)(a & 0xFFF00000u) >> 18 & 0x3FFC; z += (mem_r16(s->verts + 2 * v[k]) & 0xFFF0) >> 2;
+            }
+            e->x = (int16_t)(x / (int)corners_n); e->y = (int16_t)(y / (int)corners_n); e->z = (int16_t)(z / (int)corners_n);
+            e->kind = FIXED; e->info = 0;
+            if (tex & 0x800) {
+                e->info = mem_r32(s->info + 4 * (tex & 0x7FF));
+                e->kind = e->info >> 31 ? SIZES : MOVING;
+            } else if (tex) t = s->coords + 12 * tex - 12;
+            if (waving && (marks & (MARK_A | MARK_B))) e->kind = MOVING;
+            e->key = e == &once ? 0 : key;
+            if (e->kind == FIXED) {
+                if (e == &once) e->kind = MOVING; /* no place to keep it */
+                else e->info = record(&scene_hooks.records[e - known], s, item >> 11 & 3, v, t, 0, &e->mode);
+            }
+        }
+        e->used = picture;
+
+        z = (int32_t)(turn[0] * (uint32_t)(int32_t)(int16_t)(e->x + sc->place[number][0]) + turn[1] * (uint32_t)(int32_t)(int16_t)(e->y + sc->place[number][1])
+                    + turn[2] * (uint32_t)(int32_t)(int16_t)(e->z + sc->place[number][2])) >> 12;
+        depth = z < 0 ? 0 : (uint32_t)z >> 3;
+        at = depth < 0x770 ? 0x770 - depth : 0;
+        if (at < slot) slot = at; /* the list's order rules: never nearer than the one before */
+
+        if (e->kind == SIZES) {
+            uint32_t size = e->info >> sizes[(depth >> (detail & 31)) & 31] & 3, info = e->info;
+            Known *base = e;
+            e = look_up(key | (size + 1) << 13);
+            if (!e) { e = base; goto once_only; }
+            if (e->key != (key | (size + 1) << 13)) {
+                take_apart(s, item >> 11 & 3, item & 0x7FF, v);
+                e->key = key | (size + 1) << 13;
+                e->kind = FIXED;
+                e->info = record(&scene_hooks.records[e - known], s, item >> 11 & 3, v, s->coords + 12 * ((info & 0x7FF) + size) - 12, 0, &e->mode);
+            }
+            e->used = picture;
+        }
+        if (e->kind == MOVING) {
+            uint32_t tex;
+        once_only:
+            tex = take_apart(s, item >> 11 & 3, item & 0x7FF, v);
+            where = SCENE_KEPT + passing;
+            passing = (passing + 1) % SCENE_PASSING;
+            record(&scene_hooks.records[where], s, item >> 11 & 3, v, tex ? texture(s, tex, depth, detail, time) : 0, waving, &mode);
+        } else {
+            where = (uint32_t)(e - known);
+            if (!scene_hooks.still(e->info)) { /* its texture has lost its place: again */
+                uint32_t size = e->key >> 13 & 7, tex = take_apart(s, item >> 11 & 3, item & 0x7FF, v), t = tex ? s->coords + 12 * tex - 12 : 0;
+                if (size) t = s->coords + 12 * ((mem_r32(s->info + 4 * (tex & 0x7FF)) & 0x7FF) + size - 1) - 12;
+                e->info = record(&scene_hooks.records[where], s, item >> 11 & 3, v, t, 0, &e->mode);
+            }
+            mode = e->mode;
+        }
+        pos--;
+        sc->items[pos] = (scene_hooks.records_at + where * (uint32_t)sizeof(SceneRecord)) | number;
+        sc->slots[pos] = (uint16_t)slot;
+        sc->modes[pos] = mode;
+    }
+    sc->first = pos;
+    sc->end = SCENE_MAX;
+    scenes_in++;
+    /* the game's own table, empty, for the objects */
+    for (i = 0; i < SLOTS; i++) PUT(table + 4 * i, i == SLOTS - 1 ? 0x00FFFFFF : (table + 4 * i + 4) & 0xFFFFFF);
+    return 1;
+}
+
 /* Returns 0, having changed nothing, if this call is not one it knows how to do. */
 static int draw(uint32_t start)
 {
@@ -268,6 +500,7 @@ static int draw(uint32_t start)
     if (!(stamp += 1u << 15)) { memset(corners, 0, sizeof corners); stamp = 1u << 15; }
 
     screen = address_at(start + 0x164); /* its far corner, y and x: the European picture is taller */
+    if (scene_hooks.make && link == LINK_SORTED && effect <= RIPPLE && hand_over(sec, list, n, table, screen, detail, time)) return 1;
     out = mem_r32(ctx + 8);
     PUT(slot, head);
     for (; n > 0; n--) { /* from the nearest to the farthest */
