@@ -368,7 +368,23 @@ Seconds per 60 video frames:
 
 Part of those differences may be luck with the caches: two ROMs that do the same can differ by 2%. The samples are the same to the last bit: `make test`, `R64_LIST=1` over the whole session, `test_sound.z64`, and 2,645,266 values inside the game with `-DSOUND_CHECK`.
 
-**Tried, and worth nothing: a longer queue.** The profile shows the main processor waiting for the RSP to make room in its queue of commands, 8% of the time inside level 1. With a queue 8, 16 and 32 times as long the whole session takes the same, and level 1 a little more. The wait was never about room: there the RSP has more to do than it can.
+### Waiting for nothing
+
+The profile showed the main processor standing still 8% of the time inside level 1, waiting for room in the queue of commands to the RSP. The obvious cure is a longer queue. We tried it, the total did not move, and this chapter said for an afternoon that the RSP "has more to do than it can". That was a guess, and wrong.
+
+Two measurements settled it. The profiler learnt to look at the RSP too (`-DPROFILE`, and `-DPROFILE_WAITS` to look only while the main processor waits): it runs a quarter of the time, so it is far from full; but during those waits it is always busy, nearly always with the list of scenery. That list is one command that takes long, the queue is short, and whatever the game sends meanwhile does not fit.
+
+So why did the longer queue gain nothing? The time of the game itself had gone down by 200 ms in every 60 frames, and something we did not measure had gone up by as much: the sound. There were two lists of sound taking turns, and before writing a new one the program waited for the one before to be mixed, which stood in the same queue behind the same scenery. The wait had only moved.
+
+With three lists nobody waits, and then the longer queue pays. Sound may come out a frame later than it did. Milliseconds per 60 video frames:
+
+| | Before | Three lists, queue of 4,096 words |
+|---|---|---|
+| Opening (frames 600 to 1,560) | 1,534 | 1,517 |
+| Inside level 1 (4,800 to 5,400) | 2,508 | 2,354 |
+| The whole session up to 5,400 | 2,516 | 2,450 |
+
+Twice that queue gives the same; a fourth list, 1%, which is within what luck with the caches does, for 45 KB. The program now prints the time of the sound as well, so that it cannot hide again. Two lessons: the parts of a measurement must add up to the whole, and "it gained nothing" needs an explanation as much as a gain does.
 
 The comparison also found an old mistake of ours: many loud voices together passed what 32 bits hold, and the sum came out with the wrong sign. The reference session never gets that loud.
 

@@ -4,6 +4,7 @@
  *
  * The disc image and the executable are files inside the ROM (see the Makefile). */
 #include <libdragon.h>
+#include <rspq_constants.h>
 #include <system.h>
 #include "r64.h"
 #include "sound.h"
@@ -106,8 +107,55 @@ static void open_saves(void)
 enum { PROF_N = 0x10000 }; /* 2 MB of program; the last one counts everything above */
 static uint16_t prof[PROF_N];
 static volatile int prof_on;
-static void prof_tick(int ovfl) { (void)ovfl; if (prof_on) { uint32_t i = ((uint32_t)C0_EPC() - 0x80000400u) >> 5; prof[i < PROF_N ? i : PROF_N - 1]++; } }
+/* And the other two: whether the drawing hardware has work, whether the RSP is running, and where in which of its
+ * programs (they take turns at the same addresses: told apart by their first instruction, at 0x288). Only an
+ * emulator's word for it: a real RSP does not let its place be read while it runs, and ares does not take
+ * the time a real one takes to fill pixels. */
+static uint16_t prof_rsp[6][1024];
+static uint32_t prof_first[6], prof_n, prof_rdp_n, prof_rsp_n, prof_wait_n, prof_wait_idle;
+static void prof_tick(int ovfl)
+{
+    volatile uint32_t *imem = (volatile uint32_t *)0xA4001000;
+    uint32_t i = ((uint32_t)C0_EPC() - 0x80000400u) >> 5, first;
+    (void)ovfl;
+    if (!prof_on) return;
+    prof[i < PROF_N ? i : PROF_N - 1]++;
+    prof_n++;
+    { /* waiting for room in the queue of commands? (with -DPROFILE_WAITS the RSP is looked at only then) */
+        extern void rspq_next_buffer(void), __rsp_check_assert(const char *, int, const char *);
+        uint32_t pc = (uint32_t)C0_EPC();
+        int waits = pc - (uint32_t)rspq_next_buffer < 0x2C8 || pc - (uint32_t)__rsp_check_assert < 0x68;
+        if (waits) { prof_wait_n++; if (*(volatile uint32_t *)0xA4040010 & 1) prof_wait_idle++; }
+#ifdef PROFILE_WAITS
+        else return;
 #endif
+    }
+    if (*(volatile uint32_t *)0xA410000C & 0x160) prof_rdp_n++; /* its pipe, its commands or their way in */
+    if (*(volatile uint32_t *)0xA4040010 & 1) return; /* the RSP is stopped */
+    prof_rsp_n++;
+    first = imem[0x288 / 4];
+    for (i = 0; i < 5 && prof_first[i] && prof_first[i] != first; i++) {}
+    prof_first[i] = first;
+    prof_rsp[i][*(volatile uint32_t *)0xA4080000 >> 2 & 1023]++;
+}
+#endif
+
+/* The queue of commands to the second processor: two pieces of QUEUE words each, where the SDK gives 512. A list of
+ * scenery is one command that takes it long, and what the game sends meanwhile did not fit: this processor stood and
+ * waited. The SDK has no option for it, but it looks up where the pieces are and how long they are each time it goes
+ * from one to the other. (The start of its rspq_ctx_t, rspq.c.) */
+#ifndef QUEUE
+#define QUEUE 0x1000
+#endif
+static void longer_queue(void)
+{
+    extern struct { uint32_t *pieces[2]; int words, now; } *rspq_ctx;
+    uint32_t *more = malloc_uncached(QUEUE * 2 * 4);
+    if (!more || rspq_ctx->words != RSPQ_DRAM_LOWPRI_BUFFER_SIZE) { debugf("the SDK's queue stays as it is\n"); return; } /* another version of the SDK, perhaps */
+    rspq_ctx->pieces[0] = more;
+    rspq_ctx->pieces[1] = more + QUEUE;
+    rspq_ctx->words = QUEUE;
+}
 
 int main(void)
 {
@@ -115,7 +163,7 @@ int main(void)
     unsigned long flips = 0, frames_then = 0;
     uint32_t then;
     surface_t *fb;
-    uint32_t t_run = 0, t_show = 0, t;
+    uint32_t t_run = 0, t_show = 0, t_sound = 0, t;
     uint16_t pad_before = 0xFFFF;
     FILE *rec;
     int dumped = 0;
@@ -132,6 +180,7 @@ int main(void)
 #endif
     display_init(RESOLUTION_512x240, DEPTH_16_BPP, BUFFERS, GAMMA_NONE, FILTERS_DISABLED);
     rdpq_init();
+    longer_queue();
 
 #ifndef NATIVE
 #define NATIVE 1 /* -DNATIVE=0: the game's own routines, to measure what ours gain */
@@ -183,6 +232,7 @@ int main(void)
         while (hw_frames == frame && interp_pc != RETURN_TO_HOST) interp_run(interp_pc, ~0ull);
         t_run += C0_COUNT() - t;
         vibrate();
+        t = C0_COUNT();
         /* The frame's sound. While the game runs slower than the real thing there is not enough of it,
          * and it comes out in bursts with silence between: nothing to do about that but run faster. */
 #ifndef SOUND_CPU
@@ -195,6 +245,7 @@ int main(void)
             spu_out_n = 0;
         }
 #endif
+        t_sound += C0_COUNT() - t;
         t = C0_COUNT();
         if (gpu_flips != flips) { /* the game shows the buffer it has just drawn: so do we */
             flips = gpu_flips;
@@ -226,12 +277,15 @@ int main(void)
             debugf("frame %lu: %lu ms for 60 frames (%lu per second, 60 needed); pictures %lu\n", hw_frames, (unsigned long)(now - then),
                    (hw_frames - frames_then) * 1000ul / (unsigned long)(now - then ? now - then : 1), flips);
             /* where the time went (ms): everything the game ran, of which drawing commands; waiting to show the picture */
-            debugf("  ms: game %lu (drawing %lu), showing %lu; primitives %lu, tiles converted %lu, loaded %lu, mode changes %lu\n",
-                   (unsigned long)(t_run / 46875), (unsigned long)(draw_stat[0] / 46875), (unsigned long)(t_show / 46875),
+            debugf("  ms: game %lu (drawing %lu), sound %lu, showing %lu; primitives %lu, tiles converted %lu, loaded %lu, mode changes %lu\n",
+                   (unsigned long)(t_run / 46875), (unsigned long)(draw_stat[0] / 46875), (unsigned long)(t_sound / 46875), (unsigned long)(t_show / 46875),
                    (unsigned long)draw_stat[1], (unsigned long)draw_stat[2], (unsigned long)draw_stat[3], (unsigned long)draw_stat[4]);
 #ifdef PROFILE
             if (hw_frames == PROFILE) { timer_init(); new_timer(TIMER_TICKS(397), TF_CONTINUOUS, prof_tick); prof_on = 1; } /* only now: the timer costs speed */
-            if (hw_frames == PROFILE + 60) { int i; prof_on = 0; for (i = 0; i < PROF_N; i++) if (prof[i]) debugf("prof %08lX %u\n", 0x80000400ul + (unsigned long)i * 32, prof[i]); }
+            if (hw_frames == PROFILE + 60) { int i; prof_on = 0; for (i = 0; i < PROF_N; i++) if (prof[i]) debugf("prof %08lX %u\n", 0x80000400ul + (unsigned long)i * 32, prof[i]); 
+                int k; debugf("prof: %lu looks, the RSP running in %lu, the RDP in %lu\n", (unsigned long)prof_n, (unsigned long)prof_rsp_n, (unsigned long)prof_rdp_n);
+                debugf("prof: waiting for the queue in %lu, the RSP stopped in %lu of those\n", (unsigned long)prof_wait_n, (unsigned long)prof_wait_idle);
+                for (k = 0; k < 6; k++) for (i = 0; i < 1024; i++) if (prof_rsp[k][i]) debugf("rsp %08lX %03X %u\n", (unsigned long)prof_first[k], i * 4, prof_rsp[k][i]); }
 #endif
             /* sound, for a script that cannot hear: samples made, how many the output took, the loudest (of 32767) */
             debugf("  sound: %u samples made, %u taken, loudest %d\n", sound_made, sound_taken, sound_peak);
@@ -241,7 +295,7 @@ int main(void)
 #ifdef SHOW_STATE /* to compare two builds: -DSHOW_STATE */
             { uint64_t h = state_hash(); debugf("  state %08lX%08lX\n", (unsigned long)(h >> 32), (unsigned long)h); }
 #endif
-            t_run = t_show = 0;
+            t_run = t_show = t_sound = 0;
             memset(draw_stat, 0, sizeof draw_stat);
             then = now; frames_then = hw_frames;
         }

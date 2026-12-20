@@ -391,7 +391,11 @@ typedef struct {
 /* With n = LIST_UNPACK: the voice whose place is `pcm` goes on to another block of its recording, and the
  * sixteen bytes from vol on are that block, still packed. The mixer expands it where the one before was:
  * an entry speaks of the block its voice is in at that point of the list. at = 1: a voice that starts. */
+#ifdef R64_SMALL /* the N64 makes half the samples: at most 1,093 entries seen */
+enum { LIST_STRETCHES = 1280, LIST_UNPACK = 255 };
+#else
 enum { LIST_STRETCHES = 1664, LIST_UNPACK = 255 };
+#endif
 typedef struct { Stretch stretch[LIST_STRETCHES]; } SoundList;
 void spu_list_start(SoundList *list); /* a new, empty list from now on; NULL: mix here again */
 extern int spu_list_n;                  /* what is in it so far */
