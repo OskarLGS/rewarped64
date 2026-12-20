@@ -13,7 +13,7 @@ N64_CFLAGS += $(EXTRA)
 
 EXE := $(firstword $(wildcard ../extracted/$(REGION)/S[CL][UEP][SM]_*.* ../extracted/$(REGION)/PAPX_*.*))
 RUNTIME = interp bios hw cdrom pack gte gpu pad cardfs spu world objects log
-OBJS = $(BUILD_DIR)/main.o $(BUILD_DIR)/draw.o $(RUNTIME:%=$(BUILD_DIR)/rt_%.o) $(BUILD_DIR)/recomp.o $(BUILD_DIR)/recomp_module.o
+OBJS = $(BUILD_DIR)/main.o $(BUILD_DIR)/draw.o $(BUILD_DIR)/sound.o $(BUILD_DIR)/rsp_sound.o $(RUNTIME:%=$(BUILD_DIR)/rt_%.o) $(BUILD_DIR)/recomp.o $(BUILD_DIR)/recomp_module.o
 PYTHON ?= $(firstword $(wildcard /c/Python3*/python.exe) python3)
 # The runtime is small and hot: -O2. The translated code is big, and memory is what the console lacks: -Os
 # (all of it at -O2 does not fit in 8 MB).
@@ -85,7 +85,13 @@ rewarped64.z64: N64_ROM_TITLE = "Rewarped 64"
 rewarped64.z64: N64_ROM_SAVETYPE = sram1m
 rewarped64.z64: $(BUILD_DIR)/rewarped64.dfs
 
+# The sound checks as a ROM without the game (see test_sound.c): make -C n64 test_sound.z64
+$(BUILD_DIR)/test_sound.o: CFLAGS += -I../runtime -Wno-error
+$(BUILD_DIR)/test_sound.o: ../runtime/test_spu.c
+$(BUILD_DIR)/test_sound.elf: $(BUILD_DIR)/test_sound.o $(BUILD_DIR)/sound.o $(BUILD_DIR)/rsp_sound.o $(BUILD_DIR)/rt_spu.o
+test_sound.z64: N64_ROM_TITLE = "Sound checks"
+
 clean:
-	rm -rf $(BUILD_DIR) rewarped64.z64
+	rm -rf $(BUILD_DIR) rewarped64.z64 test_sound.z64
 
 -include $(wildcard $(BUILD_DIR)/*.d)

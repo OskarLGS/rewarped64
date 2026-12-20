@@ -6,6 +6,7 @@
 #include <libdragon.h>
 #include <system.h>
 #include "r64.h"
+#include "sound.h"
 
 void draw_begin(surface_t *fb);
 void draw_command(const uint32_t *words, int n, int off_x, int off_y, int clip_x, int clip_y);
@@ -99,8 +100,6 @@ int main(void)
     uint16_t pad_before = 0xFFFF;
     FILE *rec;
     int dumped = 0;
-    unsigned snd_made = 0, snd_taken = 0;
-    int snd_peak = 0;
     extern uint32_t draw_stat[6];
 
     debug_init_isviewer();
@@ -124,6 +123,9 @@ int main(void)
     open_saves();
     kernel_init();
     spu_init();
+#ifndef SOUND_HERE /* -DSOUND_HERE: mixed by the main processor, to measure what the second one saves */
+    sound_open();
+#endif
     interp_pc = load_exe("rom:/game.exe");
     draw_begin(fb = display_get());
     then = get_ticks_ms();
@@ -137,12 +139,16 @@ int main(void)
         t_run += C0_COUNT() - t;
         /* The frame's sound. While the game runs slower than the real thing there is not enough of it,
          * and it comes out in bursts with silence between: nothing to do about that but run faster. */
+#ifndef SOUND_HERE
+        sound_frame();
+#else
         {
             int i, taken = audio_push(spu_out, spu_out_n / 2, false);
-            for (i = 0; i < spu_out_n; i++) if (abs(spu_out[i]) > snd_peak) snd_peak = abs(spu_out[i]);
-            snd_made += (unsigned)spu_out_n / 2; snd_taken += (unsigned)taken;
+            for (i = 0; i < spu_out_n; i++) if (abs(spu_out[i]) > sound_peak) sound_peak = abs(spu_out[i]);
+            sound_made += (unsigned)spu_out_n / 2; sound_taken += (unsigned)taken;
             spu_out_n = 0;
         }
+#endif
         t = C0_COUNT();
         if (gpu_flips != flips) { /* the game shows the buffer it has just drawn: so do we */
             flips = gpu_flips;
@@ -182,8 +188,8 @@ int main(void)
             if (hw_frames == PROFILE + 60) { int i; prof_on = 0; for (i = 0; i < PROF_N; i++) if (prof[i]) debugf("prof %08lX %u\n", 0x80000400ul + (unsigned long)i * 32, prof[i]); }
 #endif
             /* sound, for a script that cannot hear: samples made, how many the output took, the loudest (of 32767) */
-            debugf("  sound: %u samples made, %u taken, loudest %d\n", snd_made, snd_taken, snd_peak);
-            snd_made = snd_taken = 0; snd_peak = 0;
+            debugf("  sound: %u samples made, %u taken, loudest %d\n", sound_made, sound_taken, sound_peak);
+            sound_made = sound_taken = 0; sound_peak = 0;
             t_run = t_show = 0;
             memset(draw_stat, 0, sizeof draw_stat);
             then = now; frames_then = hw_frames;
