@@ -30,6 +30,7 @@ NUMBER:  .half 0                  # of the last triangle written for this pictur
 
 	.align 4
 LIMITS:  .half -4096, 4092, 0, 0, 0, 0, 0, 0 # where the original cuts a place on the screen, in quarters of a pixel
+MASK:    .half 0, 0, 0, -1, 0, 0, 0, -1 # what the fog changes of two colours: the zeros are written for each texture
 
 	.bss
 	.align 4
@@ -304,6 +305,7 @@ Eight:
 #define v_hi        $v12
 #define v_lo        $v13
 #define v_far       $v14
+#define v_mask      $v15
 
 Triangles:
 	lw more, %lo(FACES_AT)
@@ -437,6 +439,13 @@ Seen:
 	li t0, DMA_SIZE(32, 1)
 	jal DMAIn
 	li s4, %lo(TEXTURE)
+	lw t0, %lo(TEXTURE) + 0x14      # all ones, or zero for light: there the fog takes from the amount (the fourth value), not from the colour
+	lw t1, %lo(TEXTURE) + 0x10
+	sw t0, %lo(MASK) + 0
+	sh t0, %lo(MASK) + 4
+	sw t0, %lo(MASK) + 8
+	sh t0, %lo(MASK) + 12
+	sw t1, %lo(TEXTURE) + 0x14      # the fog's colour twice: two corners are mixed at a time
 6:
 	lw t0, 8(face)
 	lw t1, 12(face)
@@ -450,10 +459,14 @@ Seen:
 	bnez t0, 7f
 	li t0, %lo(TEXTURE)
 	luv v_far, 0x10,t0
+	li t0, %lo(MASK)
+	lqv v_mask, 0,t0
 	luv v_a, 0x10,output
 	luv v_b, 0x18,output
 	vsub v_ab, v_far, v_a
 	vsub v_ba, v_far, v_b
+	vand v_ab, v_ab, v_mask
+	vand v_ba, v_ba, v_mask
 	vmudm v_ab, v_ab, v_t.e7
 	vmudm v_ba, v_ba, v_t.e7
 	vadd v_a, v_a, v_ab

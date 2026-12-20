@@ -13,7 +13,7 @@ N64_CFLAGS += -DR64_NEVER_ISOLATED -DR64_SMALL $(EXTRA)
 
 EXE := $(firstword $(wildcard ../extracted/$(REGION)/S[CL][UEP][SM]_*.* ../extracted/$(REGION)/PAPX_*.*))
 RUNTIME = interp bios hw cdrom pack gte gpu pad cardfs spu world objects log
-OBJS = $(BUILD_DIR)/main.o $(BUILD_DIR)/draw.o $(BUILD_DIR)/sound.o $(BUILD_DIR)/rsp_sound.o $(BUILD_DIR)/rsp_scene.o $(BUILD_DIR)/rsp_object.o $(BUILD_DIR)/mem.o $(BUILD_DIR)/guest.o $(RUNTIME:%=$(BUILD_DIR)/rt_%.o) $(BUILD_DIR)/recomp.o $(BUILD_DIR)/recomp_module.o
+OBJS = $(BUILD_DIR)/main.o $(BUILD_DIR)/splash.o $(BUILD_DIR)/draw.o $(BUILD_DIR)/sound.o $(BUILD_DIR)/rsp_sound.o $(BUILD_DIR)/rsp_scene.o $(BUILD_DIR)/rsp_object.o $(BUILD_DIR)/mem.o $(BUILD_DIR)/guest.o $(RUNTIME:%=$(BUILD_DIR)/rt_%.o) $(BUILD_DIR)/recomp.o $(BUILD_DIR)/recomp_module.o
 PYTHON ?= $(firstword $(wildcard /c/Python3*/python.exe) python3)
 # The runtime is small and hot: -O2. The translated code is big, and memory is what the console lacks: -Os
 # (all of it at -O2 does not fit in 8 MB).
@@ -27,6 +27,16 @@ $(BUILD_DIR)/options: FORCE
 	@[ "$$(cat $@ 2>/dev/null)" = "$(EXTRA) $(OPT)" ] || echo "$(EXTRA) $(OPT)" > $@
 FORCE:
 $(OBJS): $(BUILD_DIR)/options
+
+# What the start-up screen says about this build (splash.c). Written again only when it changes.
+# (MSYS2's shell does not see Git for Windows)
+VERSION := $(shell PATH="$$PATH:/c/Program Files/Git/cmd"; git describe --always --dirty=+ 2>/dev/null || echo unknown; git log -1 --format=%cs 2>/dev/null)
+$(BUILD_DIR)/build.h: FORCE
+	@mkdir -p $(BUILD_DIR)
+	@printf '#define BUILD_VERSION "%s"\n#define BUILD_DISC "%s"\n#define BUILD_OPTIONS "%s"\n' "$(strip $(VERSION))" "$(REGION) $(notdir $(EXE))" "$(subst -D,,$(strip $(EXTRA) $(OPT)))" > $@.new
+	@cmp -s $@.new $@ && rm $@.new || mv $@.new $@
+$(BUILD_DIR)/splash.o: $(BUILD_DIR)/build.h
+$(BUILD_DIR)/splash.o: CFLAGS += -I../runtime -I$(BUILD_DIR)
 
 # The ROM lands next to this file (libdragon's rules want it so); *.z64 is ignored by git.
 all: rewarped64.z64
@@ -53,8 +63,9 @@ $(BUILD_DIR)/recomp_module.o: $(BUILD_DIR)/recomp_module.c ../runtime/r64.h
 # The files the program opens as rom:/game.exe and rom:/disc.bin
 N64_MKDFS_ROOT = $(BUILD_DIR)/filesystem
 # (the image is not listed as a prerequisite: its name usually has spaces, which make cannot handle)
-$(BUILD_DIR)/rewarped64.dfs: $(EXE)
+$(BUILD_DIR)/rewarped64.dfs: $(EXE) ../assets/logo.png ../tools/splash.py
 	@mkdir -p $(N64_MKDFS_ROOT)
+	$(PYTHON) -I ../tools/splash.py ../assets/logo.png $(N64_MKDFS_ROOT)/logo.bin 208 144
 	cp "$(EXE)" $(N64_MKDFS_ROOT)/game.exe
 	# ponytail: a file in the ROM's file system cannot pass 256 MB, and the game's own files sit in
 	# the first 250 MB of every disc (the rest is the other game's demo and padding). Pack by file later.
@@ -70,6 +81,7 @@ $(BUILD_DIR)/n64.ld: $(N64_LIBDIR)/n64.ld code.ld data.ld Makefile
 	sed -e '/\*(\.boot)/r code.ld' -e '/^ *\.bss : {/r data.ld' -e 's/^ *\.sdata : {/    . = ALIGN(0x2000);\n&/' -e 's/^ *_gp = .*/&\n        *(.sdata.first)/' \
 	  -e '/^ *__bss_end = \.;/d' -e 's/^ *end = \.;/    .guest_ram (NOLOAD) : { *(.guest_ram) } :main\n    __bss_end = .;\n&/' $< > $@
 $(BUILD_DIR)/rewarped64.elf: $(OBJS) $(BUILD_DIR)/n64.ld
+$(BUILD_DIR)/rewarped64.elf: N64_LDFLAGS += --wrap sbrk  # memory for the start-up screen on a console with 4 MB (splash.c)
 rewarped64.z64: N64_ROM_TITLE = "Rewarped 64"
 rewarped64.z64: N64_ROM_SAVETYPE = sram1m
 rewarped64.z64: N64_ROM_CONTROLLER1 = n64,pak=rumble  # saved games are in the cartridge: the controller's slot is for vibration (emulators and flashcarts read this)

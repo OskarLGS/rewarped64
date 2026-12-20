@@ -223,9 +223,13 @@ Time for 60 video frames, the same code with and without (`EXTRA=-DNO_OBJECTS`),
 | Level 1 (frames 4,800 to 5,400) | 3,334 | 2,734 | 18% less |
 | Opening and title (600 to 1,560) | 1,948 | 1,842 | 5% less |
 
-Measured against the program from before any of this, the opening gains only 2%: the new code makes the old way 3.5% slower there, only by moving other code about in the cache. Giving the new functions a place of their own in `n64/code.ld` was tried twice and made the opening 6% slower, so they have none.
+A second pair of eyes built its own two ROMs, with one more line of code, and found the same gain in level 1 but none in the opening (1,827 with, 1,820 without): that 5% was other code falling in better places of the cache, not ours. In five other levels it is between 13 and 29% less. Giving the new functions a place of their own in `n64/code.ld` was tried twice and made the opening 6% slower, so they have none.
 
-Not checked: the ROM in any level but the first, a real console, and the other discs.
+**What the PC could not see.** Level files `23`, `04` and `11` in the ROM showed lightning and glows at half their strength. A light, for this console, is a colour at its brightest plus a fourth value that says how much of it to add; fog was being mixed into both, so it dimmed every light twice. Now each texture says whether its fog may touch the colour. The PC's drawing does not split light that way, so no comparison made there could have found it: somebody had to look at the ROM in other levels.
+
+**Where it does nothing.** In 12 of the 42 level files no object goes the new way: their scenery uses effects that are not handed over, and the objects need the list that the scenery makes. And a picture can hold 1,536 triangles of objects; one level file (`2A`) passes that now and then and loses a few.
+
+Not checked: a real console, and most levels in the ROM.
 
 ## What comes next
 

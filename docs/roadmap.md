@@ -58,9 +58,10 @@ How to measure, always the same way: `make -C n64 IMAGE=../build/usa/disc.pack R
 2. Drawing features missing: bright modulation, texture window; transparency exact where the approximation shows (two-pass drawing).
 3. ~~Saving~~: the whole memory card lives in the cartridge's 128 KB save memory (chapter 6). Left: Project64 and hardware.
 4. ~~The other game's bundled demo~~: the hidden way into it is closed by `pack.py ... nodemo` (chapter 8).
-5. Project64 runs the ROM. Then real hardware with a flashcart.
-6. ~~Vibration with a Rumble Pak, and the analog stick~~ (asked 20-12-2026): the controller with two motors and sticks is imitated (chapter 3); Rumble Pak and stick on the N64 (chapter 6), the gamepad's own on the PC. Left: somebody has to feel it, on both, and say whether the strengths are right (`vibrate` in `n64/main.c`, the call to SDL in `runtime/main_pc.c`).
-7. Enhancements, each behind a switch: bilinear filter and anti-aliasing; perspective-correct textures (needs 1.3); higher resolution only if speed is left over.
+5. Project64 runs the ROM. Then real hardware with a flashcart. A ROM that saves in the cartridge should stay under 66,977,792 bytes (chapter 6, "On a flashcart").
+6. **Saving on a Controller Pak too** (asked 20-12-2026, later): more games than the cartridge's one card holds. It has 32 KB and each saved game of the original takes a block of 8 KB, so about three fit in one; it shares the controller's slot with the Rumble Pak, so it is one or the other.
+7. ~~Vibration with a Rumble Pak, and the analog stick~~ (asked 20-12-2026): the controller with two motors and sticks is imitated (chapter 3); Rumble Pak and stick on the N64 (chapter 6), the gamepad's own on the PC. Left: somebody has to feel it, on both, and say whether the strengths are right (`vibrate` in `n64/main.c`, the call to SDL in `runtime/main_pc.c`).
+8. Enhancements, each behind a switch: bilinear filter and anti-aliasing; perspective-correct textures (needs 1.3); higher resolution only if speed is left over.
 
 ## Phase 3: the cartridge, all discs
 
@@ -78,6 +79,26 @@ How to measure, always the same way: `make -C n64 IMAGE=../build/usa/disc.pack R
 4. "Enhanced" flavour on PC: resolution, perspective, sub-pixel precision, in the graphics layer only.
 5. Optional, last: a browser build; Windows 98; a web interface for the recompilation; the other game's demo as a second recompilation.
 6. Ideas only: other consoles of the time (see `AGENTS.md`).
+
+## Long term: all of the game's code written by hand
+
+Asked by the author on 20-12-2026. The goal is a program in which **100% of the game's code has been rewritten by hand**: nothing interpreted, nothing translated automatically. The translation is the scaffolding that let the game run from the first day, and what each rewritten piece is compared with.
+
+What there is to replace, on the USA disc: the executable (1,296 functions found, some of them guesses, 77,207 instructions), the machine code inside level files (57 distinct pieces, about 35,000 instructions) and the extra code file (14 KB). Done so far: the scenery's routine and the main loop of the objects (`runtime/world.c`, `runtime/objects.c`), and not for every case: what they leave to the original has to be written too.
+
+In this order:
+
+1. **First, what takes most time on the N64.** It is phase 1 of this plan: the profile says which function is next. Each one gains speed and counts towards this goal at once.
+2. **Then the interpreter leaves the ROM.** The translated code of each level is loaded from the cartridge with the level, so nothing is left for the interpreter to run. This is done for the goal, not for speed: measured, it gains under 2% (phase 1, step 6). What has to be solved: room in memory for the largest level's code, and the jumps that today only the interpreter can follow. Done when: the ROM is linked without the interpreter and every level file runs.
+3. **Once the N64 reaches 30 pictures a second, function by function** until none is left translated: the game's logic, the code in level files, and the libraries (which are better replaced by what they are for than copied: phase 1, step 2). Done when: the ROM is linked without any generated file.
+
+Rules for each function:
+
+- **Compared with the original**, as `R64_NATIVE=check` does today: both run from the same state and must leave the same memory and registers, over the recorded session and every level file, plus made-up situations (`tools/fuzz.py`) for the functions no session enters (406 the last time they were listed). Where ours is different on purpose, as on the RSP, pictures are compared instead.
+- **Written from understanding what it does, in our own words**, not the translator's output tidied up: rule 4 above holds, the repo is public.
+- **Counted.** A table of how many functions and instructions are still translated, kept here, so that progress can be seen.
+
+**The interpreter stays, for tests only**: in the PC's test program it is the reference that says what the original does. The translator stays with it as a tool.
 
 ## For whoever continues
 

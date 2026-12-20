@@ -371,7 +371,7 @@ static RARE int hand_over(const Section *sec, uint32_t list, int32_t n, uint32_t
     if (!scenes) {
         scenes = calloc(3, sizeof *scenes);
         if (!scenes) fatal("no memory for the scenery's lists");
-        for (i = 0; i < 3; i++) scenes[i].items = malloc(SCENE_MAX * 4);
+        for (i = 0; i < 3; i++) if (!(scenes[i].items = malloc(SCENE_MAX * 4))) fatal("no memory for the scenery's lists");
     }
     if (scenes_in - scenes_out == 2) scenes_out++; /* never drawn: the game changed its mind */
     sc = &scenes[scenes_in % 3];

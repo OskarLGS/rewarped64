@@ -723,7 +723,8 @@ static void object_texture(ObjectTexture *o, uint32_t code, const uint32_t *uv, 
     f[0] |= code << 24;
     t = make_up(f, 3, step, p, &m);
     for (k = 0; k < 3; k++) o->st[k] = p[k].st;
-    o->far[0] = o->far[1] = p[0].rgba;
+    o->far = p[0].rgba;
+    o->tints = bl && (texpage & 0x20) ? 0 : ~0u; /* light: paint has put how much there is in "a" and left the colour at its brightest. Fog on both would dim it twice */
     w = (uint32_t)(!t ? 0 : code & 2 ? 0x7FFF << 1 : (uv[0] >> 16 & 0x7FFF) << 1) << 16 | (t ? TEXTURED | t->kind : SHADED) | (uint32_t)mode_code(m) << 3;
     o->tag = (uint16_t)(w >> 16); o->how = (uint16_t)w;
     o->tile = t ? PhysicalAddr(t->texels) : 0;

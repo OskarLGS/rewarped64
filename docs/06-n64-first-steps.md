@@ -364,6 +364,26 @@ Checked in ares, with recordings instead of hands: one ROM walks to the save scr
 
 Not tried: Project64, a real cartridge, and the other ways of saving this console has (a Controller Pak).
 
+## The first screen
+
+Before the game, the ROM shows the project's logo and what somebody reporting a problem would be asked: which version of the code it was built from (with a `+` if there were changes not saved in git), from which disc, with which options, whether the console has the Expansion Pak, and what is plugged into the controller (Rumble Pak, Controller Pak...). It lasts three seconds. **A** goes on at once, **B** stops the clock so that everything can be read, and then A goes on.
+
+The line about the Expansion Pak is the important one, because without it the game cannot run, and a black screen explains nothing. But can a program that needs 8 MB start in a console with 4, to say so? It can. What is copied from the cartridge, code and tables, ends below 2 MB; the rest of the 6 MB are empty tables that take no room in the ROM and are only a problem once somebody writes in them.
+
+What such a console does not have is anything to hand out: the memory that `malloc` gives begins after those tables, above the 4 MB, and the SDK asks for it to show a picture, to find files and to attend the controller. So there it is lent some: the table that would be the original's video memory lies below the 4 MB, and nobody will use it because the game will not start. Two attempts failed before that worked. Doing without the SDK crashed, because opening the ROM's files asks for memory too. Lending it at the start of `main` hung forever waiting for the controller: the SDK asks for memory *before* `main`, to note who attends each interrupt, got none, and said nothing. So it is done in `sbrk`, the function where every request ends, and the linker is told to put ours in front of the SDK's (`--wrap sbrk`).
+
+`n64/splash.c` is all of it, and `tools/splash.py` shrinks the logo to 208 x 144 points when the ROM is built. Checked in ares with 8 and with 4 MB (`--setting Nintendo64/ExpansionPak=false`), with both accessories, and with both buttons pressed by a script.
+
+## On a flashcart
+
+Not tried yet. What the documentation of one of them, the open source [SummerCart64](https://github.com/Polprzewodnikowy/SummerCart64), says about what this ROM needs (read on 20-12-2026):
+
+- 64 MB for the ROM: the one from the USA disc takes 54.5 million bytes.
+- Saved games in 128 KB of memory in the cartridge ("SRAM 1 Mib"): it has that kind, and keeps it on its SD card. Our ROM says in its header which kind it wants, in the format that homebrew programs use, and the cartridge's menu reads it.
+- But those 128 KB are the last ones of the same 64 MB. A ROM that saves this way should not pass **66,977,792 bytes**, unless the cartridge is told to keep the end of the ROM elsewhere. It matters for a ROM with several languages.
+
+The doubts are about the console, not the cartridge: the address translation and the second processor's programs were only ever run in an emulator.
+
 ## See-through things, and lines
 
 The original graphics chip can mix a primitive with the picture behind it in four ways: half of each, back plus front, back minus front, and back plus a quarter of the front. This console's blender does one thing reliably: front times *a* plus back times one minus *a*. (It can add, on paper, but a sum that overflows wraps around to dark instead of stopping at white.) So `n64/draw.c` translates, choosing *a*:

@@ -25,7 +25,7 @@ static void ref_texture(ObjectTexture *t, uint32_t code, const uint32_t *uv, uin
 {
     int k;
     for (k = 0; k < 3; k++) t->st[k] = uv[k];
-    t->how = (uint16_t)code; t->far[0] = far;
+    t->how = (uint16_t)code; t->far = far;
     *tint = 0;
 }
 static void ref_paint(uint32_t *rgba, const uint32_t *colors, uint32_t code, const uint32_t *uv, const ObjectTexture *t)
@@ -62,7 +62,7 @@ static int ref_object(Scene *s, const ObjectCall *o)
         slot = o->base[f->how & FACE_BASE_2 ? 1 : 0] - (int32_t)((c[0] + c[1] + c[2]) >> 6);
         slot = slot < 0 ? 0 : slot > 0x7FF ? 0x7FF : slot;
         if (o->fog && !(f->how & FACE_NO_FOG)) for (k = 0; k < 3; k++) for (j = 0; j < 24; j += 8) {
-            int32_t v = (int32_t)(colors[k] >> j & 255), far = (int32_t)(t->far[0] >> j & 255);
+            int32_t v = (int32_t)(colors[k] >> j & 255), far = (int32_t)(t->far >> j & 255);
             v += (far - v) * (int32_t)o->fog >> 12;
             colors[k] = (colors[k] & ~(255u << j)) | (uint32_t)(v < 0 ? 0 : v > 255 ? 255 : v) << j;
         }

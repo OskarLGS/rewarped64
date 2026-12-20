@@ -320,7 +320,7 @@ Scene *scene_now(uint32_t table); /* the one being made, if it is for that table
  * corners of each pose. An object of a picture is then a few numbers and the places of those three. */
 typedef struct { uint16_t corner[3], how; uint32_t rgba[3]; } ObjectFace; /* how: these, plus 32 times the number of its texture. corner: 4 times its number */
 enum { FACE_ONE_SIDED = 1, FACE_TURNED = 2, FACE_NO_FOG = 4, FACE_BASE_2 = 8 };
-typedef struct { uint32_t st[3], tile, far[2]; uint16_t tag, how; uint32_t what; } ObjectTexture; /* as SceneRecord's; far: the fog's colour, twice; what: for still */
+typedef struct { uint32_t st[3], tile, far, tints; uint16_t tag, how; uint32_t what; } ObjectTexture; /* as SceneRecord's; far: the fog's colour; tints: ~0, or 0 if the fog changes only the fourth value of a colour; what: for still */
 typedef struct {               /* one object of one picture. Its matrix and the rest are in the coprocessor */
     uint32_t faces, textures, pose[2]; /* places in the memory. A pose: for every eight corners, 8 x, 8 y and 8 z; a corner is the sum of both, times 16, plus origin */
     int n_faces, n_corners;

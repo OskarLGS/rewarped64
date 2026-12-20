@@ -1,0 +1,97 @@
+/* The first thing on the screen: the project's logo, which build this is, and what the console has:
+ * the Expansion Pak, without which the game cannot run, and what is plugged into the controller.
+ *
+ * Three seconds, unless the player says otherwise: A goes on at once, B stops the clock so that
+ * everything can be read (and then A goes on). */
+#include <libdragon.h>
+#include "r64.h"
+#include "build.h" /* made by the Makefile: BUILD_VERSION, BUILD_DISC, BUILD_OPTIONS */
+
+enum { W = 320, LOGO_W = 208, LOGO_H = 144, LOGO_Y = 8, COLUMNS = 36 }; /* the logo's size is also in the Makefile */
+
+/* On a console with 4 MB the program starts (what is loaded from the cartridge ends below 2 MB), but the
+ * SDK has nothing to hand out: its heap would begin above the 4 MB. There the game will not run, so the
+ * memory meant for the original's video memory, which lies lower, is free to be the heap.
+ * The SDK asks for memory even before main (to note who attends each interrupt), so this is done in the
+ * function every request ends in: the linker puts ours before libdragon's (--wrap, in the Makefile). */
+extern void *__real_sbrk(int n);
+void *__wrap_sbrk(int n)
+{
+    extern char *__heap_end, *__heap_top; /* libdragon's, system.c; empty until the first request */
+    if (!__heap_end && !is_memory_expanded()) {
+        __heap_end = (char *)(((uintptr_t)gpu_vram() + 63) & ~(uintptr_t)63);
+        __heap_top = (char *)gpu_vram() + GPU_VRAM_W * GPU_VRAM_H * 2;
+    }
+    return __real_sbrk(n);
+}
+
+static void line(surface_t *s, int y, uint32_t colour, const char *text)
+{
+    char cut[COLUMNS + 1];
+    strlcpy(cut, text, sizeof cut);
+    graphics_set_color(colour, 0);
+    graphics_draw_text(s, (W - 8 * (int)strlen(cut)) / 2, y, cut);
+}
+
+static const char *plugged(void)
+{
+    if (!joypad_is_connected(JOYPAD_PORT_1)) return "Controller: not connected";
+    switch (joypad_get_accessory_type(JOYPAD_PORT_1)) {
+    case JOYPAD_ACCESSORY_TYPE_NONE: return "Controller: nothing plugged in";
+    case JOYPAD_ACCESSORY_TYPE_RUMBLE_PAK: return "Controller: Rumble Pak";
+    case JOYPAD_ACCESSORY_TYPE_CONTROLLER_PAK: return "Controller: Controller Pak";
+    default: return "Controller: another accessory";
+    }
+}
+
+/* Needs the files of the ROM and the controllers ready. Returns only if there is memory enough to go on. */
+void splash(void)
+{
+    const int expanded = is_memory_expanded();
+    const uint32_t logo = dfs_rom_addr("/logo.bin");
+    const char *said = 0, *now;
+    uint32_t start, passed;
+    int stopped = 0, y;
+    char text[64];
+    surface_t *s;
+
+    display_init(RESOLUTION_320x240, DEPTH_16_BPP, 2, GAMMA_NONE, FILTERS_RESAMPLE);
+    const uint32_t white = graphics_make_color(255, 255, 255, 255), grey = graphics_make_color(170, 170, 170, 255),
+                   green = graphics_make_color(80, 255, 80, 255), red = graphics_make_color(255, 80, 80, 255);
+    snprintf(text, sizeof text, expanded ? "Expansion Pak: found (%d MB)" : "Expansion Pak: NOT FOUND (%d MB)", get_memory_size() >> 20);
+    debugf("splash: %s; disc %s; options %s; %s\n", BUILD_VERSION, BUILD_DISC, BUILD_OPTIONS, text);
+    start = get_ticks_ms();
+    do { /* made again every time: something may be plugged in meanwhile */
+        joypad_buttons_t b;
+        s = display_get();
+        graphics_fill_screen(s, 0);
+        for (y = 0; logo && y < LOGO_H; y++) dma_read((uint8_t *)s->buffer + (LOGO_Y + y) * s->stride + (W - LOGO_W), logo + y * LOGO_W * 2, LOGO_W * 2);
+        joypad_poll();
+        b = joypad_get_buttons(JOYPAD_PORT_1);
+        passed = (uint32_t)get_ticks_ms() - start;
+#ifdef SPLASH_PRESS /* for a script, which has no hands: -DSPLASH_PRESS=a, that button from the first second on */
+        if (passed >= 1000) b.SPLASH_PRESS = 1;
+#endif
+        now = plugged();
+        if (now != said) debugf("splash: %s\n", said = now);
+        line(s, 158, white, "Rewarped 64  " BUILD_VERSION);
+        line(s, 171, grey, "Disc: " BUILD_DISC);
+        line(s, 182, grey, "Options: " BUILD_OPTIONS);
+        line(s, 195, expanded ? green : red, text);
+        line(s, 206, grey, now);
+        line(s, 220, white, !expanded ? "The game needs the Expansion Pak." : stopped ? "Stopped. A: go on" : "A: go on    B: stop here");
+#ifdef DUMP_SPLASH /* as text: to look at it without a screen */
+        { static int dumped; int x;
+          if (passed >= 1500 && !dumped++) for (y = 0; y < s->height; y++) {
+              debugf("px ");
+              for (x = 0; x < W; x++) debugf("%04x", ((uint16_t *)s->buffer)[y * (s->stride / 2) + x]);
+              debugf("\n");
+          } }
+#endif
+        display_show(s);
+        if (b.b && !stopped && expanded) { stopped = 1; debugf("splash: stopped after %lu ms\n", (unsigned long)passed); }
+        if (b.a && expanded) break;
+    } while (stopped || !expanded || passed < 3000);
+    debugf("splash: over after %lu ms\n", (unsigned long)passed);
+    display_close();
+}

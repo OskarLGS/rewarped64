@@ -15,6 +15,7 @@ void draw_prepare(uint32_t *words, int corners);
 void draw_prepared(const uint32_t *words, int corners, int off_x, int off_y);
 void draw_wait(void);
 void draw_scenes(void);
+void splash(void);
 
 static int to_debug(char *buf, unsigned int len) { fwrite(buf, 1, len, stderr); return (int)len; } /* what the runtime prints */
 
@@ -130,6 +131,8 @@ int main(void)
     hook_stdio_calls(&out);
     debugf("rewarped64: %d MB\n", get_memory_size() >> 20);
     if (dfs_init(DFS_DEFAULT_LOCATION) != DFS_ESUCCESS) { debugf("no files in the ROM\n"); for (;;) {} }
+    joypad_init();
+    splash(); /* stays there when the console lacks the memory: nothing below would work */
 #ifndef BUFFERS
 #define BUFFERS 3 /* one on screen, one waiting for the screen's next turn, one to draw in: with two, every picture waited for that turn */
 #endif
@@ -149,7 +152,6 @@ int main(void)
     gpu_prepare = draw_prepare;
     gpu_prepared = draw_prepared;
 #endif
-    joypad_init();
     audio_init(22050, 4);
     spu_half = 1; /* every second sample: half the mixing, and the console's output is no finer than that anyway */
     cd_open("rom:/disc.bin");
@@ -165,6 +167,9 @@ int main(void)
     sound_open();
 #endif
     interp_pc = load_exe("rom:/game.exe");
+#ifdef LEVEL /* go into that level file from a new game (-DLEVEL=0x23, USA; REC= one of tools/autoplay.py's), as R64_POKE in the trace */
+    interp_poke[0] = 0x80014BC8; interp_poke[1] = 5; interp_poke[2] = LEVEL; interp_poke[3] = 1;
+#endif
     draw_begin(fb = display_get());
     then = get_ticks_ms();
     while (interp_pc != RETURN_TO_HOST) {
@@ -179,6 +184,9 @@ int main(void)
 #endif
         }
         if (pad_buttons != pad_before) debugf("pad %04X\n", pad_before = pad_buttons); /* for a script: what the game is being told */
+#ifdef LEVEL
+        interp_compiled = !interp_poke[0]; /* the place is waited for in the interpreter */
+#endif
         interp_stop = 0;
         t = C0_COUNT();
         while (hw_frames == frame && interp_pc != RETURN_TO_HOST) interp_run(interp_pc, ~0ull);
