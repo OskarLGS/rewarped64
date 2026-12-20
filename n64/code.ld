@@ -10,7 +10,7 @@
          * A name that no longer exists is ignored without a word: tools/n64layout.py looks. */
         . = ALIGN(32);
         *(.text.mem_w32 .text.mem_r32 .text.mem_r16 .text.mem_w16 .text.block_slow .text.recomp_call)
-        *(.text.gte_project .text.gte_fog3 .text.op_mult .text.interp_tick .text.hw_tick)
+        *(.text.gte_point .text.gte_fog3 .text.op_mult .text.interp_tick .text.hw_tick)
         *(.text.interp_wait_turns .text.interp_wait_turns.part.0)
         *rt_gpu.o(.text.gpu_packet)
         *draw.o(.text.polygon)

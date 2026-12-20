@@ -124,12 +124,8 @@ static const Corner *corner(const Section *s, uint32_t section, uint32_t i)
         if (a & MARK_A) { xy = moved_xy; z = moved_z; }
         if (!(a & MARK_B)) color = blend(color, ripple.color >> 16 & 0xFF0, ripple.color >> 8 & 0xFF0, ripple.color & 0xFF0, high);
     }
-    gte_write(0, xy);
-    gte_write(1, z);
-    gte_command(0x4A180001); /* RTPS */
+    gte_point(xy, z, &c->xy, &c->z);
     c->key = key;
-    c->xy = gte_read(14);
-    c->z = gte_read(19);
     c->color = color;
     return c;
 }

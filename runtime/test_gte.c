@@ -359,14 +359,14 @@ static void set(int reg, uint32_t v)
 
 static void against_reference(long steps)
 {
-    static unsigned long clean[64], flagged[64];
+    static unsigned long clean[64], flagged[64], points;
     static const uint8_t known[] = { 0x01, 0x30, 0x06, 0x2D, 0x2E, 0x10, 0x2A, 0x12, 0x0C, 0x28, 0x3D, 0x3E };
     long n;
     int i;
 
     for (i = 0; i < 64; i++) set(i, 0);
     for (n = 0; n < steps; n++) {
-        uint32_t op;
+        uint32_t op, point[2], keep[64];
         if (n % 8 == 0) wild = rnd() % 4 == 0;
         if (n % 8 == 0) for (i = 0; i < 64; i++) set(i, number(i));
         else for (i = (int)(rnd() % 4); i > 0; i--) {
@@ -375,6 +375,9 @@ static void against_reference(long steps)
             set(reg, v);
             if (!same("writing register", (uint32_t)reg)) return;
         }
+        memcpy(keep, gte_reg, sizeof keep); /* the short road for our own routines: the same place and depth */
+        gte_point(gte_reg[0], gte_reg[1], &point[0], &point[1]);
+        memcpy(gte_reg, keep, sizeof keep);
         if (rnd() & 1) {
             op = game[rnd() % N_GAME];
             command_constant(op);
@@ -386,9 +389,16 @@ static void against_reference(long steps)
         }
         ref_command(op);
         if (!same("command", op)) return;
+        if ((op & 0x3F) == 1 && (op & 0x80000) && !(op & 0x400)) {
+            points++;
+            expect("short road, place", point[0], ref_read(14));
+            expect("short road, depth", point[1], ref_read(19));
+            if (failures > 5) return;
+        }
         if (ref_read(C + 31)) flagged[op & 63]++; else clean[op & 63]++;
     }
     /* The comparison is worth nothing for a command that only ever overflowed, or never did. */
+    printf("short road: %lu points\n", points);
     printf("command: times without any flag / with flags\n");
     for (i = 0; i < (int)sizeof known; i++) {
         printf("  %02X: %lu / %lu\n", known[i], clean[known[i]], flagged[known[i]]);

@@ -323,6 +323,7 @@ GTE_INLINE void gte_command(uint32_t op)
     else gte_command_any(op);
 }
 void gte_report(void);
+void gte_point(uint32_t xy, uint32_t z, uint32_t *screen, uint32_t *far); /* RTPS for our own routines: place on the screen and depth, nothing else */
 
 /* Prints the message only the first time it is seen with this key. */
 void log_once(uint32_t key, const char *fmt, ...);

@@ -109,11 +109,7 @@ static Screen corner(uint32_t word)
         ram_w32(in_z, z);
     }
     n_projected++;
-    gte_write(0, xy);
-    gte_write(1, z);
-    gte_command(0x4A180001); /* RTPS */
-    kept[place].xy = gte_read(14);
-    kept[place].z = gte_read(19);
+    gte_point(xy, z, &kept[place].xy, &kept[place].z);
     kept_in[place] = now;
     return kept[place];
 }

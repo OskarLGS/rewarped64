@@ -136,6 +136,7 @@ Then the objects, on top of two other pieces of work that the profile asked for 
 | Objects by our code | 8.7 |
 | Our own commands for the console's chip (chapter 6) | 6.1 |
 | Code and data placed by hand, no useless questions or waits (chapter 6), the short cut below | 4.2 |
+| Corners projected with no extras (below) | 4.0 |
 | Needed | 1.0 |
 
 The first try at the objects' row showed exactly the same times as the row before, to the millisecond. No change is worth exactly nothing: the ROM had been built with the translated code from before the change. The emulator repeats itself so well that two equal measurements mean two equal programs.
@@ -154,6 +155,12 @@ Two details made it fit:
 The test on the PC (`n64/test_draw.c`) sends half of its random polygons this way and asks for the same words as the long road; it also keeps some for the next picture, and spoils textures in between. Three faults put in on purpose were caught.
 
 It was worth less than expected: 1.4% of the time. Finding the tile again was cheap; the rest of the work only moved.
+
+## Asking only for what is needed
+
+To project a corner our routines gave the original's coprocessor its command, imitated whole: the place on the screen and the depth, but also how much fog there is, a word of error flags, a queue of the last three corners and a dozen registers left as the real one leaves them. Ours read two numbers. `gte_point` in `gte.c` works out those two and nothing else, and sends the odd cases (a corner behind the camera, a number that does not fit) the long way.
+
+The coprocessor's test compares it with the reference in 165,000 of its random situations, and the drawing of three discs still matches the original word for word. Inside level 1, 60 video frames went from 4.2 to 4.0 seconds: 5% for thirty lines.
 
 ## What comes next
 

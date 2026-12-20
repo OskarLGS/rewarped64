@@ -239,6 +239,29 @@ void gte_project(uint32_t odd, int slot)
     set_flag(flag);
 }
 
+/* The same for our own drawing routines, which only want to know where a corner falls and how
+ * far it is: no fog, no flags, no queue, and nothing left in the registers. Whatever is out of
+ * the ordinary goes the long way (and does leave its traces). */
+void gte_point(uint32_t xy, uint32_t z0, uint32_t *screen, uint32_t *far)
+{
+    int32_t x = (int16_t)xy, y = (int32_t)xy >> 16, z = (int16_t)z0;
+    int64_t m1 = (int32_t)c[TRANSLATION] + row(c, 0, x, y, z);
+    int64_t m2 = (int32_t)c[TRANSLATION + 1] + row(c, 3, x, y, z);
+    int64_t m3 = (int32_t)c[TRANSLATION + 2] + row(c, 6, x, y, z);
+    uint32_t h = c[H] & 0xFFFF;
+
+    if (FIT(m1, m2, m3) && m3 >= 0) {
+        uint32_t n = h < (uint32_t)m3 * 2 ? divide(h, (uint32_t)m3) : 0x1FFFF;
+        int64_t sx = (wide(n, m1) + (int32_t)c[OFX]) >> 16, sy = (wide(n, m2) + (int32_t)c[OFY]) >> 16;
+        *far = (uint32_t)m3;
+        *screen = ((uint32_t)(sx < -0x400 ? -0x400 : sx > 0x3FF ? 0x3FF : sx) & 0xFFFF) | (uint32_t)(sy < -0x400 ? -0x400 : sy > 0x3FF ? 0x3FF : sy) << 16;
+        return;
+    }
+    d[0] = xy; d[1] = (uint32_t)z;
+    gte_project(0, 2);
+    *screen = d[SXY0 + 2]; *far = d[SZ0 + 3];
+}
+
 /* Which way a triangle faces: twice its signed area on the screen. Six products in the
  * manual, three here; each fits 32 bits, their sum may not. */
 void gte_nclip(void)
