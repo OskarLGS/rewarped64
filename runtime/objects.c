@@ -23,6 +23,9 @@
 #include <string.h>
 #include "r64.h"
 
+/* A word of a command or of the table: always main memory, so without mem_w32's questions. */
+#define PUT(a, v) ram_w32(MEM_AT(a), v)
+
 /* The routines the registers may point to, from the start of the loop. The same in every disc. */
 enum { ONE_POSE = 0x474, TWO_POSES = 0x1474, NORMAL = 0x3E30, TWO_BASES = 0x3E14, SILHOUETTE = 0x2F90, SHINY = 0xE14, SHINY_2 = 0x1C40 };
 enum { SLOTS = 0x800 };
@@ -272,9 +275,9 @@ static int draw(uint32_t start)
             len = (uint32_t)(w - words);
         }
     link:
-        mem_w32(out, mem_r32(slot) | len << 24);
-        mem_w32(slot, out & 0xFFFFFF);
-        for (k = 0; k < len; k++) mem_w32(out + 4 + 4 * k, words[k]);
+        PUT(out, mem_r32(slot) | len << 24);
+        PUT(slot, out & 0xFFFFFF);
+        for (k = 0; k < len; k++) PUT(out + 4 + 4 * k, words[k]);
         out += 4 + 4 * len;
     next:
         word = mem_r32(list);

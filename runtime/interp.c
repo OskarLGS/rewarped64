@@ -326,6 +326,15 @@ uint64_t interp_run(uint32_t pc, uint64_t budget)
         }
         if (pc == wait_head && wait_head && !in_slot && interp_count - start < budget) interp_wait_turns(budget - (interp_count - start));
         code = recomp_code(pc);
+        if (code == RECOMP_MIDDLE) { /* inside a block: nothing to charge or to stop for, whoever runs it */
+            if (interp_compiled && !interp_force && !in_slot) {
+                pc = recomp_fns[recomp_index[(pc - recomp_base) >> 2]](pc);
+                npc = pc + 4;
+                continue;
+            }
+            if (!in_slot) interp_force = 0;
+            code = 255;
+        }
         if (in_slot) { /* never stop or interrupt here; in translated code the block has paid for it */
             if (!code && --interp_until_tick <= 0) interp_tick();
         } else if (code != 255) {

@@ -21,6 +21,9 @@
 #include <string.h>
 #include "r64.h"
 
+/* A word of a command or of the table: always main memory, so without mem_w32's questions. */
+#define PUT(a, v) ram_w32(MEM_AT(a), v)
+
 /* The effects stay out of the main loop, which has to fit in the N64's 16 KB instruction cache. */
 #define RARE __attribute__((noinline))
 
@@ -267,7 +270,7 @@ static int draw(uint32_t start)
 
     screen = address_at(start + 0x164); /* its far corner, y and x: the European picture is taller */
     out = mem_r32(ctx + 8);
-    mem_w32(slot, head);
+    PUT(slot, head);
     for (; n > 0; n--) { /* from the nearest to the farthest */
         uint32_t item = mem_r16(list + 2 + 2 * (uint32_t)n), number = item >> 13, shape = item >> 11 & 3, v[4], tex, p, q, all, some, depth, at, len, *w, words[12];
         static Corner c[4]; /* copied: a later corner may take the place of an earlier one in the cache */
@@ -319,21 +322,21 @@ static int draw(uint32_t start)
 
         /* into the table */
         if (link == LINK_SORTED) { /* the list's order rules: never nearer than the one before. The table is made as we go */
-            while (slot > at) { head = slot & 0xFFFFFF; slot -= 4; if (slot != at) mem_w32(slot, head); }
-            mem_w32(out, head | len << 24);
-            mem_w32(slot, head = out & 0xFFFFFF);
+            while (slot > at) { head = slot & 0xFFFFFF; slot -= 4; if (slot != at) PUT(slot, head); }
+            PUT(out, head | len << 24);
+            PUT(slot, head = out & 0xFFFFFF);
         } else {
             if (link == LINK_BACKDROP) { /* the first section goes behind everything (it looks at the next item's: the original does) */
                 if (!(mem_r16(list + 2 * (uint32_t)n) >> 13)) at = table;
                 else { if (at < slot) slot = at; at = slot; }
             }
-            mem_w32(out, mem_r32(at) | len << 24);
-            mem_w32(at, out & 0xFFFFFF);
+            PUT(out, mem_r32(at) | len << 24);
+            PUT(at, out & 0xFFFFFF);
         }
-        for (k = 0; k < len; k++) mem_w32(out + 4 + 4 * k, words[k]);
+        for (k = 0; k < len; k++) PUT(out + 4 + 4 * k, words[k]);
         out += 4 + 4 * len;
     }
-    if (link == LINK_SORTED) while (slot > table) { slot -= 4; mem_w32(slot, (slot + 4) & 0xFFFFFF); }
+    if (link == LINK_SORTED) while (slot > table) { slot -= 4; PUT(slot, (slot + 4) & 0xFFFFFF); }
     mem_w32(ctx + 8, out);
     return 1;
 }

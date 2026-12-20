@@ -94,7 +94,7 @@ def main():
             text = f.read()
         base = int(re.search(r"recomp_base = 0x(\w+)u", text).group(1), 16)
         codes = re.search(r"recomp_map\[\] = \{([\d,]+)\}", text).group(1).split(",")
-        functions = [base + 4 * i for i, c in enumerate(codes) if c not in ("0", "255")]
+        functions = [base + 4 * i for i, c in enumerate(codes) if c not in ("0", "255")]  # 254, a way into the middle of a block, counts too
     if "levels" in options:
         return levels(trace, exe, image, options, seeds, first)
     ran = bad = errors = skipped = 0
