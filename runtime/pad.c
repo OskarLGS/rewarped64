@@ -94,6 +94,8 @@ void sio_tick(int cycles)
     }
 }
 
+int sio_next(void) { return ack_delay ? ack_delay : 0x7FFFFFFF; }
+
 uint32_t sio_read(uint32_t reg)
 {
     switch (reg) {
