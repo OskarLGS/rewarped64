@@ -15,7 +15,7 @@ Common rules and knowledge: `~/cerebro/AGENTS.md` (do not repeat here what is al
 - **Familia:** personal
 - **Publicado:** not released
 - **En curso:** N64 at 30 pictures a second inside a level (`docs/roadmap.md`, phase 1): about 13 in ares on 20-12-2026, USA disc only. Merged that day: scenery and objects' geometry on the RSP, the game's memory through address translation, vibration, a start-up screen. PC: playable with sound, all code translated to C
-- **Siguiente:** the next functions of the profile: translated code, and moving more work to the RSP, which inside a level is stopped three quarters of the time; the author tries vibration and a flashcart. Tasks other agents can take are in `~/cerebro/tareas/` (names with `rewarped64`)
+- **Siguiente:** rewriting level 1's busiest functions by hand (chapter 11; only `sine_cosine` merged). Unfinished and unchecked work, stopped on 21-12-2026, sits in local branches only (never pushed): `worktree-agent-a98d0d59c2fa01f26` (`8003D0FC`, `n_model_corner.c`), `worktree-agent-a5057d186b9dab8de` (`8003E0B8`), `worktree-agent-a9f72cfa8f0a6be6d` (`800418C4`), `worktree-agent-abc43bc0b3af94a77` (first game of the series: controller through the kernel's service), `worktree-agent-aec4f5543ed4d8e37` (second game: boot). Not started: `80041A3C`, `80041768`, `8004163C`, `80041C64` with `80041B7C`, `80032710`, `8001CA68`. Then measure the N64 gain inside level 1. Tasks other agents can take are in `~/cerebro/tareas/` (names with `rewarped64`)
 
 **Work on the USA disc only (asked 20-12-2026):** Europe and Japan are tested at the end, not with every change. Of the European disc only one thing matters now: whether all its languages can be made to fit a cartridge.
 
