@@ -70,7 +70,7 @@ int main(int argc, char **argv)
     if (getenv("R64_CDDELAY")) cd_sector_delay = atoi(getenv("R64_CDDELAY"));
     if (getenv("R64_LIST")) spu_list_start(list = malloc(sizeof *list)); /* mixed from lists, the way the N64's second processor does it */
     spu_slow = getenv("R64_SPUSLOW") != NULL; /* sound sample by sample always: to compare its output with the quick road's */
-    if (getenv("R64_NATIVE")) { native_on = 1; native_check = !strcmp(getenv("R64_NATIVE"), "check"); if (!strcmp(getenv("R64_NATIVE"), "scene")) scene_reference(); } /* our own drawing routines; "check" compares them with the game's at every call, "scene" takes the scenery as a list, the way the N64 does */
+    if (getenv("R64_NATIVE")) { native_on = 1; native_check = !strcmp(getenv("R64_NATIVE"), "check"); if (!strcmp(getenv("R64_NATIVE"), "scene") || !strcmp(getenv("R64_NATIVE"), "objects")) scene_reference(getenv("R64_NATIVE")[0] == 'o'); } /* our own drawing routines; "check" compares them with the game's at every call, "scene" takes the scenery as a list, the way the N64 does, "objects" the objects too */
     interp_skip_wait = !getenv("R64_NOSKIP"); /* R64_NOSKIP: run the wait-for-frame loop turn by turn */
     if (getenv("R64_FUZZ")) { /* R64_FUZZ=function,seed (hex): call one function of the executable in a made-up situation.
         * Nothing sensible happens, and that is the point: whatever happens must happen the same in both engines.

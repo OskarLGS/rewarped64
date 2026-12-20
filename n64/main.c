@@ -108,7 +108,7 @@ static void open_saves(void)
  * with coarser steps the start of one function was charged to the one before it, docs/06).
  * Printed once; tools/n64prof.py names the functions.
  * Build with EXTRA="-DPROFILE=1200" to watch the 60 frames from frame 1200. */
-enum { PROF_N = 0x18000 }; /* 3 MB of program; the last one counts everything above */
+enum { PROF_N = 0x10000 }; /* 2 MB of program; the last one counts everything above */
 static uint16_t prof[PROF_N];
 static volatile int prof_on;
 static void prof_tick(int ovfl) { (void)ovfl; if (prof_on) { uint32_t i = ((uint32_t)C0_EPC() - 0x80000400u) >> 5; prof[i < PROF_N ? i : PROF_N - 1]++; } }

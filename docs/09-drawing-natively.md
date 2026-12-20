@@ -187,6 +187,46 @@ Inside level 1, 60 video frames take 3.3 seconds instead of 3.75; the stretch of
 
 **What it cost elsewhere.** The first ROM was 8% *slower* wherever there is no scenery at all, and the first explanation, one function that had fallen outside its place in the instruction cache, was wrong: with that corrected nothing changed. Comparing a profile of two ROMs function by function found the real ones. Making room for the new code had put `draw_prepare` on top of the objects, which call it all the time; the sound mixer had moved on top of its own unpacker; the busiest translated function had landed, by chance, on the start of every block; and the walk over the table looked for scenery at each of its 2,048 places. The first three are now placed by hand in `n64/code.ld`, and the search is made once per place that holds something. What is left is between 1% and 7%, depending on the scene.
 
+## The objects too
+
+The scenery went to the second processor because its polygons never change. The objects' corners change with every step of an animation, each object has its own turn and place, and a picture has many. So first, a count over the recorded session (10,039 pictures):
+
+| | Per picture, on average | At most |
+|---|---|---|
+| Objects | 9.2 | 30 |
+| Triangles in their lists | 919 | 4,709 |
+| Triangles drawn | 473 | 3,500 |
+
+Half of the triangles are dropped, nearly all for facing away. But the number that decided the design is another: in the whole session there are only **248 models and 896 poses**. A level has between 5 and 94 models. What looked like something always new is a small set that comes back.
+
+**What is kept.** A model's list is walked once, and its triangles are kept with their colours as the console wants them. A pose is unpacked once. Both live in one piece of 192 KB that is given out round and round, and what is older than half a turn is made again. Per object and picture the main processor only looks whether its textures are still there, adds up its colours to see whether they changed, and writes a block of 112 bytes: which model, which poses, where.
+
+**What the RSP does** comes in two halves, because an object's triangles do not go out in the order of its list: each has its own place in the picture's table, among the scenery and the other objects.
+
+1. `n64/rsp_object.S`: middle point of the two poses, turn and project the corners eight at a time, drop what faces away, work out the place from the average depth, mix in the fog, and hang each triangle, ready to draw, from its place in a second table of our own.
+2. `n64/rsp_scene.S`, which already walked the scenery from far to near, takes in each place first the objects' triangles and then the scenery.
+
+Left to the old way: the flat shadow, the polished kinds, models of more than 448 corners, and whatever does not fit in memory. In the recorded session 84,394 objects go the new way and 4,733 that could have gone do not.
+
+How it was checked:
+
+- `R64_NATIVE=objects` in the trace draws the same lists on the PC in plain C (`runtime/scene_ref.h`), against the commands of `objects.c`. Seven moments of the session: at most 0.12% of the pixels differ, the same as with the scenery alone.
+- `tools/samepicture.py` does it for every level file, played by the automatic player. At most 0.62%, in level file `11`; the next is 0.12%.
+- Pictures out of two ROMs, with and without, at four moments (opening, title, level 1): at most 0.27% of the pixels differ by more than 6 steps of 31.
+
+Two mistakes are worth telling. **The sky went black** in seven level files, up to 40% of the picture. The obvious suspect was a colour that changes by itself, and the sum of the colours was added for that; the picture stayed black (the sum stays, as a safeguard). The sky is an object in the farthest place of the table, the same place where the order to clear the screen travels: ours was drawn first and then wiped. And **a crate with a question mark lost it** in the ROM only: two crates of one picture share the model and not the texture, and the second was written over the first before the RSP had read it. The PC's version draws at once, so it could not show it.
+
+Time for 60 video frames, the same code with and without (`EXTRA=-DNO_OBJECTS`), in milliseconds:
+
+| Stretch of the session | Without | With | |
+|---|---|---|---|
+| Level 1 (frames 4,800 to 5,400) | 3,334 | 2,734 | 18% less |
+| Opening and title (600 to 1,560) | 1,948 | 1,842 | 5% less |
+
+Measured against the program from before any of this, the opening gains only 2%: the new code makes the old way 3.5% slower there, only by moving other code about in the cache. Giving the new functions a place of their own in `n64/code.ld` was tried twice and made the opening 6% slower, so they have none.
+
+Not checked: the ROM in any level but the first, a real console, and the other discs.
+
 ## What comes next
 
-The objects, the same way. And the depth of every corner, which the original throws away and which correct perspective needs, is now known where the triangles are made.
+The depth of every corner, which the original throws away and which correct perspective needs, can now travel with our own polygons. And the three kinds of object left out, with the loops for reflections and cut models, still go the old way.

@@ -182,7 +182,7 @@ static void dma_run(int ch)
                 if (place) { /* what is behind this place goes first */
                     int end = scene->first;
                     while (end < scene->end && scene->slots[end] < place - 1) end++;
-                    gpu_scene(scene, end);
+                    gpu_scene(scene, end, (int)place - 2); /* the objects handed over of this same place come after what is here: the order to clear the screen is in the first one, and so may the sky be */
                 }
             }
             if (n && addr + 4 + n * 4 <= RAM_SIZE) {
@@ -198,7 +198,7 @@ static void dma_run(int ch)
             addr = header & 0x1FFFFC;
         }
         if (!scene && scene_hooks.make) scene = scene_at(slot); /* a list with nothing else in it */
-        if (scene) { gpu_scene(scene, scene->end); scene_done(); }
+        if (scene) { gpu_scene(scene, scene->end, 0x7FF); scene_done(); }
     } else if (ch == 2) { /* a plain block, to the chip (textures) or from it */
         if (((chcr >> 9) & 3) == 1) words *= bcr >> 16;
         for (; words--; addr += 4) {

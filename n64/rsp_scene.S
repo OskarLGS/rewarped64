@@ -9,6 +9,9 @@
 # screen come out in quarters of a pixel where the original cut them to whole ones.
 #
 # While one record is worked on, the next is already on its way from main memory.
+#
+# Among the scenery go the triangles of the objects, which rsp_object.S has left ready, in chains: one for
+# each place of the game's table, from far to near. In each place, first its chain and then its scenery.
 
 #include <rsp_queue.inc>
 
@@ -19,10 +22,12 @@
 #define VERTEX      24            /* as the SDK's triangle routine wants it */
 #define PRIMITIVE   0xB0          /* the longest command it writes */
 #define HELD        16            /* items brought in at a time */
+#define READY       48            /* an object's triangle: the last 48 bytes of a record, with its places on the screen in what is free */
+#define MODE        24            /* bytes in each of the modes */
 
 	.data
 	RSPQ_BeginOverlayHeader
-		RSPQ_DefineCommand Scene_Draw, 16
+		RSPQ_DefineCommand Scene_Draw, 20
 	RSPQ_EndOverlayHeader
 	RSPQ_EmptySavedState
 
@@ -58,8 +63,18 @@ LOADING_END:
 
 	.bss
 	.align 4
+MODE_NOW: .ds.l 1                 # as in the records, -1: any
+PLACE:   .ds.l 1                  # of the table, where it is
+LAST:    .ds.l 1                  # and where it stops
+	.align 4
+MOVE:    .ds.b 16                 # DELTA, four times
+HEADS:   .ds.b 64                 # a piece of the table: the first triangle of each chain, 0: none
 VIEW:    .ds.b 32                 # the rotation's nine numbers; nearest distance; scale, whole and fraction; centre; screen's end
 PLACES:  .ds.b 64                 # of the eight pieces of scenery
+MODES:   .ds.b MODE * 8           # what sets up the hardware for each
+HEADS_AT: .ds.l 1                 # the table, 0: no objects
+READY_AT: .ds.l 1                 # and the triangles
+VIEW_END:
 ITEMS:   .ds.b HELD * 4 + 16
 RECORDS: .ds.b RECORD * 2
 OUTPUT:  .ds.b PRIMITIVE * 2      # one being sent while the next is written
@@ -99,10 +114,21 @@ OUTPUT:  .ds.b PRIMITIVE * 2      # one being sent while the next is written
 #define v_limits    $v19
 #define v__         $v20
 
-	# a0: view and places   a1: items   a2: how many   a3: from the game's screen to the picture, x and y
+	# a0: view and all that follows it   a1: items   a2: how many   a3: from the game's screen to the picture, x and y
+	# and a fifth word: the last place of the table already drawn, and the last to draw now
 	.func Scene_Draw
 Scene_Draw:
 	sw a3, %lo(DELTA)
+	sw a3, %lo(MOVE) + 0
+	sw a3, %lo(MOVE) + 4
+	sw a3, %lo(MOVE) + 8
+	lw t0, CMD_ADDR(16, 20)
+	sra t1, t0, 16
+	andi t0, 0xFFFF
+	sw t1, %lo(PLACE)
+	sw t0, %lo(LAST)
+	li t0, -1
+	sw t0, %lo(MODE_NOW)
 	move items, a1
 	move left, a2
 	move held, zero
@@ -113,9 +139,15 @@ Scene_Draw:
 	li record, %lo(RECORDS) + RECORD
 	li coming, %lo(RECORDS)
 	move s0, a0
-	li t0, DMA_SIZE(96, 1)
+	li t0, DMA_SIZE(VIEW_END - VIEW, 1)
 	jal DMAIn
 	li s4, %lo(VIEW)
+	lw t0, %lo(HEADS_AT)
+	bnez t0, 1f
+	lw t1, %lo(LAST)
+	sw t1, %lo(PLACE)               # no objects: straight to the end, all the scenery is behind it
+1:	jal Heads
+	nop
 	jal Fetch
 	nop
 
@@ -125,6 +157,8 @@ Next:
 	jal Fetch
 	move coming, t0
 	beqz this, Finished
+	nop
+	bltz this, Object
 	andi t0, this, 7
 	sll t0, 3
 	li t1, %lo(VIEW)
@@ -235,6 +269,15 @@ Next:
 
 	vadd v_x, v_x, v_limits.e2
 	vadd v_y, v_y, v_limits.e3
+	ssv v_x.e0, 0,t0
+	ssv v_y.e0, 2,t0
+	ssv v_x.e1, 24,t0
+	ssv v_y.e1, 26,t0
+	ssv v_x.e2, 48,t0
+	ssv v_y.e2, 50,t0
+	ssv v_x.e3, 72,t0
+	ssv v_y.e3, 74,t0
+Colours:
 	lw t1, 32(record)
 	lw t2, 36(record)
 	lw t3, 40(record)
@@ -251,15 +294,18 @@ Next:
 	sw t2, 12 + VERTEX * 1(t0)
 	sw t3, 12 + VERTEX * 2(t0)
 	sw t4, 12 + VERTEX * 3(t0)
-	ssv v_x.e0, 0,t0
-	ssv v_y.e0, 2,t0
-	ssv v_x.e1, 24,t0
-	ssv v_y.e1, 26,t0
-	ssv v_x.e2, 48,t0
-	ssv v_y.e2, 50,t0
-	ssv v_x.e3, 72,t0
-	ssv v_y.e3, 74,t0
 
+	lhu t4, 26(record)              # how to draw it: first, the mode
+	lw t1, %lo(MODE_NOW)
+	andi t4, 0x38
+	beq t4, t1, Same_mode
+	sll t1, t4, 1
+	sw t4, %lo(MODE_NOW)
+	addu s4, t1, t4                 # 24 bytes each
+	addiu s4, %lo(MODES)
+	jal RDPQ_Send
+	addiu s3, s4, MODE
+Same_mode:
 	lhu t4, 26(record)              # the triangle's command: has it a texture, and in which tile
 	andi t0, t4, 0x200
 	beqz t0, Draw
@@ -321,6 +367,7 @@ Draw:
 
 Triangle:
 	lhu a0, 26(record)
+	andi a0, 0xFF07
 	move s3, output
 	li t0, %lo(OUTPUT)
 	beq output, t0, 1f
@@ -328,6 +375,20 @@ Triangle:
 	move output, t0
 1:	j RDPQ_Triangle_Send_Async
 	li v0, 2                        # no side is the back
+
+	# a triangle of an object: it only has to be moved to where the picture is being drawn
+Object:
+	li t0, %lo(MOVE)
+	lqv v_y, 0x00,t0
+	ldv v_x.e0, 16,record
+	llv v_x.e4, 44,record
+	li t0, %lo(VERTICES)
+	vaddc v_x, v_x, v_y
+	vadd v__, vzero, vzero          # no carry left over
+	slv v_x.e0, VERTEX * 0,t0
+	slv v_x.e2, VERTEX * 1,t0
+	j Colours
+	slv v_x.e4, VERTEX * 2,t0
 
 Finished:
 	jal_and_j RDPQ_Triangle_Send_End, RSPQ_Loop
@@ -338,13 +399,38 @@ RDPQ_Triangle_Cull:
 	nop
 	.endfunc
 
-	# The item that was next is now this one, and its record is here; the one after it is sent for.
+	# The piece of the table with the place where we are.
+	.func Heads
+Heads:
+	lw s0, %lo(HEADS_AT)
+	lw t0, %lo(PLACE)
+	beqz s0, JrRa
+	srl t0, 5                       # (before the first one, -1, whatever comes is not looked at)
+	sll t0, 6
+	addu s0, t0
+	li t0, DMA_SIZE(64, 1)
+	j DMAIn
+	li s4, %lo(HEADS)
+	.endfunc
+
+	# The item that was next is now this one, and its record is here; the one after it is chosen and sent for.
+	# What is next: the rest of the chain, the scenery up to this place, or whatever the next places have.
 	.func Fetch
 Fetch:
 	move t3, ra
 	move this, after
-	blez left, 2f
+	bgez this, Scenery
 	move after, zero
+1:	mfc0 t0, COP0_DMA_BUSY          # an object's triangle: which is the next in its chain, it says itself
+	bnez t0, 1b
+	nop
+	lw t4, 60(record)
+	bnez t4, Chain
+	nop
+Scenery:
+	li t5, 0x7FFFFFFF               # the place of the next item
+	blez left, Places
+	nop
 	bnez held, 1f
 	move s0, items
 	li t0, DMA_SIZE(HELD * 4 + 8, 1)
@@ -353,17 +439,65 @@ Fetch:
 	addiu items, HELD * 4
 	move item, s4                   # (4 bytes on, if they do not start at a multiple of 8)
 	li held, HELD
-1:	lw after, 0(item)
+1:	lw t6, 0(item)
+	srl t5, t6, 21                  # its eleven bits: eight at the top, three after the number of the piece
+	andi t5, 0x7F8
+	srl t0, t6, 3
+	andi t0, 7
+	or t5, t0
+Places:
+	lw t1, %lo(PLACE)
+	lw t2, %lo(LAST)
+	ble t5, t1, Item
+	nop
+2:	beq t1, t2, Nothing
+	addiu t1, 1
+	andi t0, t1, 31
+	bnez t0, 3f
+	sll t0, 1
+	sw t1, %lo(PLACE)
+	jal Heads
+	nop
+	lw t1, %lo(PLACE)
+	lw t2, %lo(LAST)
+	move t0, zero
+3:	lhu t4, %lo(HEADS)(t0)
+	bnez t4, 4f
+	nop
+	bgt t5, t1, 2b
+	nop
+	sw t1, %lo(PLACE)
+Item:
 	addiu item, 4
 	addiu held, -1
 	addiu left, -1
-2:	srl s0, after, 3
+	li t0, 0x00FFFFC7               # without the place
+	and after, t6, t0
+	srl s0, after, 3
 	sll s0, 3
 	li t0, DMA_SIZE(RECORD, 1)
-	jal DMAInAsync
+	b Send_for
 	move s4, coming
-3:	mfc0 t0, COP0_DMA_FULL          # the hardware holds two transfers: once this one is no longer waiting, those before are done
-	bnez t0, 3b
+Nothing:
+	b Arrived
+	sw t2, %lo(PLACE)
+4:	sw t1, %lo(PLACE)
+Chain:
+	addiu t4, -1                    # they count from 1
+	sll t0, t4, 5
+	sll t4, 4
+	addu t4, t0
+	lw s0, %lo(READY_AT)
+	addu s0, t4
+	li after, 0x80000000
+	li t0, DMA_SIZE(READY, 1)
+	addiu s4, coming, RECORD - READY
+Send_for:
+	jal DMAInAsync
+	nop
+Arrived:
+5:	mfc0 t0, COP0_DMA_FULL          # the hardware holds two transfers: once this one is no longer waiting, those before are done
+	bnez t0, 5b
 	nop
 	jr t3
 	nop

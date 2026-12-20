@@ -2,7 +2,7 @@
  * console against what rdpq's own functions would have sent for the same primitive. Here
  * rdpq is replaced by stand-ins that take notes. From the repo's root:
  *   mkdir -p build/test && : > build/test/libdragon.h
- *   gcc -O1 -Wall -o build/test/draw.exe -Ibuild/test -Iruntime n64/test_draw.c && build/test/draw.exe
+ *   gcc -O1 -Wall -o build/test/draw.exe -Ibuild/test -Iruntime n64/test_draw.c runtime/gte.c && build/test/draw.exe
  *
  * Checked: every triangle, word by word; the texels and palette of its tile, against video
  * memory read in the plainest way; what adding light gives over every background, against the
@@ -36,6 +36,7 @@ static int n_words, n_waits, piped; /* piped: the pipeline has drained since the
 #define PhysicalAddr(p) ((uint32_t)((uint8_t *)(p) - pool))
 #define RGBA32(r, g, b, a) ((color_t){ (uint8_t)(r), (uint8_t)(g), (uint8_t)(b), (uint8_t)(a) })
 #define malloc_uncached malloc
+#define malloc_uncached_aligned(align, n) malloc(n)
 #define DEFINE_RSP_UCODE(name) static int name
 #define rspq_overlay_register(u) ((uint32_t)*(u))
 #define data_cache_hit_writeback(p, n) ((void)(p))
@@ -69,6 +70,9 @@ static rspq_syncpoint_t rspq_syncpoint_new(void);
 static uint16_t vram[512 * 1024];
 const uint16_t *gpu_vram(void) { return vram; }
 struct SceneHooks scene_hooks;
+void log_once(uint32_t key, const char *f, ...) { (void)key; (void)f; }
+struct ObjectHooks object_hooks; /* the way to the second processor is not tested here */
+uint32_t object_memory(uint32_t bytes) { (void)bytes; return 0; }
 void fatal(const char *f, ...) { fail(f); exit(1); }
 #include "draw.c"
 

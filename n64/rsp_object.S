@@ -1,0 +1,502 @@
+# The geometry of one object, on the console's second processor (docs/09, "The objects too").
+#
+# The main processor says which model, in which pose or between which two, and where (ObjectCall in
+# runtime/r64.h). Here the corners are put together, turned and projected, eight at a time, and stay in this
+# processor's memory. Then the triangles: those that face away or fall outside the screen are dropped, and
+# the rest written to main memory ready but for one thing, their turn: each joins the chain of its place in
+# the picture's table, as in the original. rsp_scene.S follows the chains when the picture is drawn.
+#
+# The sums are those of rsp_scene.S.
+
+#include <rsp_queue.inc>
+
+	.set noreorder
+	.set at
+
+#define CORNERS     448           /* OBJECT_CORNERS and OBJECT_DRAWN in r64.h */
+#define DRAWN       1536
+#define RECORD      48            /* a triangle ready to be drawn */
+#define FACE        20            /* ObjectFace */
+#define FACES_HELD  16            /* brought in at a time */
+#define EIGHT       24            /* eight corners of a pose */
+
+	.data
+	RSPQ_BeginOverlayHeader
+		RSPQ_DefineCommand Object_Draw, 4
+	RSPQ_EndOverlayHeader
+	RSPQ_BeginSavedState
+NUMBER:  .half 0                  # of the last triangle written for this picture, from 1
+	RSPQ_EndSavedState
+
+	.align 4
+LIMITS:  .half -4096, 4092, 0, 0, 0, 0, 0, 0 # where the original cuts a place on the screen, in quarters of a pixel
+
+	.bss
+	.align 4
+OBJECT:  .ds.b 112                # as object_draw in draw.c writes it
+#define BASES       OBJECT + 0x30
+#define SIDE        OBJECT + 0x38
+#define SCREEN      OBJECT + 0x3C
+#define POSES       OBJECT + 0x40
+#define FACES_AT    OBJECT + 0x48
+#define TEXTURES    OBJECT + 0x4C
+#define HEADS_AT    OBJECT + 0x50
+#define RECORDS     OBJECT + 0x54
+#define N_EIGHTS    OBJECT + 0x58
+#define N_FACES     OBJECT + 0x5C
+#define FIRST       OBJECT + 0x60
+#define FOG         OBJECT + 0x2E
+PLACE:   .ds.b CORNERS * 4        # on the screen: x, y
+DEPTH:   .ds.b CORNERS * 2        # times 32 thirds of what the table's places take: see average
+POSE_1:                           # the corners of both poses while they are needed, then:
+FACES:   .ds.b FACE * FACES_HELD
+FACES_END:
+HEADS:   .ds.b 64                 # a piece of the table: the last triangle that joined each place
+TEXTURE: .ds.b 32                 # the last one needed
+OUTPUT:  .ds.b RECORD * 4         # triangles on their way out
+OUTPUT_END:
+#define POSE_2      POSE_1 + EIGHT * 4
+
+	.text
+
+#define from_1      s1
+#define from_2      s2
+#define eights      s3
+#define to_place    s5
+#define to_depth    s6
+#define here        t8
+
+#define v_m         $v01
+#define v_n         $v02          /* m33, nearest, scale (2), centre (2) */
+#define v_t         $v03          /* where it is (3), origin of its corners (3), average, fog */
+#define v_limits    $v04
+#define v_ones      $v05
+#define v_1         $v06
+#define v_2         $v07
+#define v_x         $v08
+#define v_y         $v09
+#define v_z         $v10
+#define v_xi        $v11
+#define v_xf        $v12
+#define v_yi        $v13
+#define v_yf        $v14
+#define v_zi        $v15
+#define v_zf        $v16
+#define v_di        $v17
+#define v_df        $v18
+#define v_ri        $v19
+#define v_rf        $v20
+#define v_ti        $v21
+#define v_tf        $v22
+#define v__         $v23
+
+	.func Object_Draw
+Object_Draw:
+	move s0, a0
+	li t0, DMA_SIZE(112, 1)
+	jal DMAIn
+	li s4, %lo(OBJECT)
+	lw t0, %lo(FIRST)
+	beqz t0, Corners
+	lw s0, %lo(HEADS_AT)
+
+	# the first of a picture: an empty table
+	li t0, %lo(PLACE)
+1:	sqv vzero, 0x00,t0
+	addiu t0, 16
+	li t1, %lo(PLACE) + 512
+	bne t0, t1, 1b
+	nop
+	li t3, 8
+2:	li t0, DMA_SIZE(512, 1)
+	jal DMAOut
+	li s4, %lo(PLACE)
+	addiu t3, -1
+	bnez t3, 2b
+	addiu s0, 512
+	sh zero, %lo(NUMBER)
+
+Corners:
+	li t0, %lo(OBJECT)
+	lqv v_m, 0x00,t0
+	lqv v_n, 0x10,t0
+	lqv v_t, 0x20,t0
+	li t0, %lo(LIMITS)
+	lqv v_limits, 0x00,t0
+	vor v_ones, vzero, K1
+	vadd v__, vzero, vzero          # no carry left over
+	lw from_1, %lo(POSES) + 0
+	lw from_2, %lo(POSES) + 4
+	lw eights, %lo(N_EIGHTS)
+	li to_place, %lo(PLACE)
+	li to_depth, %lo(DEPTH)
+
+More_corners:
+	move s0, from_1
+	li s4, %lo(POSE_1)
+	jal DMAInAsync
+	li t0, DMA_SIZE(EIGHT * 4, 1)
+	move s0, from_2
+	li s4, %lo(POSE_2)
+	jal DMAIn
+	li t0, DMA_SIZE(EIGHT * 4, 1)
+	addiu from_1, EIGHT * 4
+	addiu from_2, EIGHT * 4
+	li here, %lo(POSE_1)
+
+Eight:
+	# a corner: the sum of the two poses' (the same one twice, if there is only one), times 16, from the object's origin
+	luv v_1, 0x00,here
+	luv v_2, EIGHT * 4 + 0x00,here
+	vmudm v__, v_1, K8192
+	luv v_1, 0x08,here
+	vmadm v__, v_2, K8192
+	luv v_2, EIGHT * 4 + 0x08,here
+	vmadh v_x, v_ones, v_t.e3
+	vmudm v__, v_1, K8192
+	luv v_1, 0x10,here
+	vmadm v__, v_2, K8192
+	luv v_2, EIGHT * 4 + 0x10,here
+	vmadh v_y, v_ones, v_t.e4
+	vmudm v__, v_1, K8192
+	vmadm v__, v_2, K8192
+	vmadh v_z, v_ones, v_t.e5
+
+	# turned, and moved to its place
+	vmudh v__, v_x, v_m.e0
+	vmadh v__, v_y, v_m.e1
+	vmadh v__, v_z, v_m.e2
+	vsar v_xf, COP2_ACC_MD
+	vsar v_xi, COP2_ACC_HI
+	vmudh v__, v_x, v_m.e3
+	vmadh v__, v_y, v_m.e4
+	vmadh v__, v_z, v_m.e5
+	vsar v_yf, COP2_ACC_MD
+	vsar v_yi, COP2_ACC_HI
+	vmudh v__, v_x, v_m.e6
+	vmadh v__, v_y, v_m.e7
+	vmadh v__, v_z, v_n.e0
+	vsar v_zf, COP2_ACC_MD
+	vsar v_zi, COP2_ACC_HI
+	vmudn v_xf, v_xf, K16
+	vmadh v_xi, v_xi, K16
+	vmudn v_yf, v_yf, K16
+	vmadh v_yi, v_yi, K16
+	vmudn v_zf, v_zf, K16
+	vmadh v_zi, v_zi, K16
+	vadd v_xi, v_xi, v_t.e0
+	vadd v_yi, v_yi, v_t.e1
+	vadd v_zi, v_zi, v_t.e2
+
+	# how far, as the table counts it
+	vge v_1, v_zi, vzero
+	vmudm v_1, v_1, v_t.e6
+	sqv v_1, 0x00,to_depth
+
+	# the rest as in rsp_scene.S: not nearer than half the distance to the screen; the inverse, with a round of Newton's
+	vge v_zi, v_zi, v_n.e1
+	vmrg v_zf, v_zf, vzero
+	vmudl v__, v_zf, K16
+	vmadm v_di, v_zi, K16
+	vmadn v_df, vzero, vzero
+	vrcph v_ri.e0, v_di.e0
+	vrcpl v_rf.e0, v_df.e0
+	vrcph v_ri.e0, v_di.e1
+	vrcpl v_rf.e1, v_df.e1
+	vrcph v_ri.e1, v_di.e2
+	vrcpl v_rf.e2, v_df.e2
+	vrcph v_ri.e2, v_di.e3
+	vrcpl v_rf.e3, v_df.e3
+	vrcph v_ri.e3, v_di.e4
+	vrcpl v_rf.e4, v_df.e4
+	vrcph v_ri.e4, v_di.e5
+	vrcpl v_rf.e5, v_df.e5
+	vrcph v_ri.e5, v_di.e6
+	vrcpl v_rf.e6, v_df.e6
+	vrcph v_ri.e6, v_di.e7
+	vrcpl v_rf.e7, v_df.e7
+	vrcph v_ri.e7, vzero.e0
+	vmudl v__, v_rf, v_df
+	vmadm v__, v_ri, v_df
+	vmadn v_tf, v_rf, v_di
+	vmadh v_ti, v_ri, v_di
+	vsubc v_tf, vzero, v_tf
+	vsub v_ti, vzero, v_ti
+	vadd v_ti, v_ti, K1
+	vmudl v__, v_rf, v_tf
+	vmadm v__, v_ri, v_tf
+	vmadn v_rf, v_rf, v_ti
+	vmadh v_ri, v_ri, v_ti
+	vmudl v__, v_rf, v_n.e3
+	vmadm v__, v_ri, v_n.e3
+	vmadn v_rf, v_rf, v_n.e2
+	vmadh v_ri, v_ri, v_n.e2
+	vmudl v__, v_xf, v_rf
+	vmadm v__, v_xi, v_rf
+	vmadn v__, v_xf, v_ri
+	vmadh v_x, v_xi, v_ri
+	vmudl v__, v_yf, v_rf
+	vmadm v__, v_yi, v_rf
+	vmadn v__, v_yf, v_ri
+	vmadh v_y, v_yi, v_ri
+	vadd v_x, v_x, v_n.e4
+	vadd v_y, v_y, v_n.e5
+	vge v_x, v_x, v_limits.e0
+	vge v_y, v_y, v_limits.e0
+	vlt v_x, v_x, v_limits.e1
+	vlt v_y, v_y, v_limits.e1
+
+	addiu here, EIGHT
+	addiu eights, -1
+	addiu to_depth, 16
+	ssv v_x.e0, 0,to_place
+	ssv v_y.e0, 2,to_place
+	ssv v_x.e1, 4,to_place
+	ssv v_y.e1, 6,to_place
+	ssv v_x.e2, 8,to_place
+	ssv v_y.e2, 10,to_place
+	ssv v_x.e3, 12,to_place
+	ssv v_y.e3, 14,to_place
+	ssv v_x.e4, 16,to_place
+	ssv v_y.e4, 18,to_place
+	ssv v_x.e5, 20,to_place
+	ssv v_y.e5, 22,to_place
+	ssv v_x.e6, 24,to_place
+	ssv v_y.e6, 26,to_place
+	ssv v_x.e7, 28,to_place
+	ssv v_y.e7, 30,to_place
+	blez eights, Triangles
+	addiu to_place, 32
+	li t0, %lo(POSE_2)
+	bne here, t0, Eight
+	nop
+	j More_corners
+	nop
+
+#undef from_1
+#undef from_2
+#undef eights
+#undef to_place
+#undef to_depth
+#undef here
+#define more        s1            /* triangles still in main memory: where */
+#define left        s2            /* how many to go */
+#define face        s3            /* the one at hand */
+#define how         s5
+#define output      s6
+#define record      s7            /* where it goes */
+#define number      k0
+#define piece       k1            /* which 64 bytes of the table are here */
+#define texture     t8
+#define signs       t9
+#define screen      fp
+#define slot        v1
+#define xy_1        a1
+#define xy_2        a2
+#define xy_3        a3
+
+#define v_a         $v06
+#define v_b         $v07
+#define v_c         $v08
+#define v_ab        $v09
+#define v_ac        $v10
+#define v_ba        $v11
+#define v_hi        $v12
+#define v_lo        $v13
+#define v_far       $v14
+
+Triangles:
+	lw more, %lo(FACES_AT)
+	lw left, %lo(N_FACES)
+	li face, %lo(FACES_END)
+	li output, %lo(OUTPUT)
+	lhu number, %lo(NUMBER)
+	li piece, -1
+	li texture, -1
+	li signs, 0x80008000
+	lw screen, %lo(SCREEN)
+	sll t0, number, 5               # 48 bytes each
+	sll t1, number, 4
+	addu t0, t1
+	lw record, %lo(RECORDS)
+	addu record, t0
+
+Next:
+	beqz left, Finished
+	li t0, %lo(FACES_END)
+	bne face, t0, 1f
+	addiu left, -1
+	move s0, more
+	addiu more, FACE * FACES_HELD
+	li t0, DMA_SIZE(FACE * FACES_HELD, 1)
+	jal DMAIn
+	li s4, %lo(FACES)
+	li face, %lo(FACES)
+1:
+	lhu t4, 0(face)
+	lhu t5, 2(face)
+	lhu t6, 4(face)
+	lhu how, 6(face)
+	lw xy_1, %lo(PLACE)(t4)
+	lw xy_2, %lo(PLACE)(t5)
+	lw xy_3, %lo(PLACE)(t6)
+
+	# outside, if every corner is beyond the same side. Both coordinates in one subtraction
+	and t0, xy_1, xy_2
+	and t0, xy_3
+	subu t1, xy_1, screen
+	subu t2, xy_2, screen
+	or t1, t2
+	subu t2, xy_3, screen
+	or t1, t2
+	nor t1, zero
+	or t0, t1
+	and t0, signs
+	bnez t0, Drop
+	andi t0, how, 1                 # FACE_ONE_SIDED
+	beqz t0, Seen
+
+	# which way does it face?
+	addiu t0, t4, %lo(PLACE)
+	llv v_a.e0, 0,t0
+	addiu t0, t5, %lo(PLACE)
+	llv v_b.e0, 0,t0
+	addiu t0, t6, %lo(PLACE)
+	llv v_c.e0, 0,t0
+	vsub v_ab, v_b, v_a
+	vsub v_ac, v_c, v_a
+	vsub v_ba, v_a, v_b
+	vmudh v__, v_ab, v_ac.e1
+	vmadh v__, v_ac, v_ba.e1
+	vsar v_hi, COP2_ACC_HI
+	vsar v_lo, COP2_ACC_MD
+	lw t2, %lo(SIDE)
+	sll t3, how, 30                 # FACE_TURNED
+	xor t2, t3
+	mfc2 t0, v_hi.e0
+	mfc2 t1, v_lo.e0
+	xor t2, t0
+	bltz t2, Drop
+	or t0, t1
+	beqz t0, Drop
+Seen:
+	li t0, DRAWN
+	beq number, t0, Drop
+
+	# its place in the table
+	srl t4, 1
+	srl t5, 1
+	srl t6, 1
+	lhu t4, %lo(DEPTH)(t4)
+	lhu t5, %lo(DEPTH)(t5)
+	lhu t6, %lo(DEPTH)(t6)
+	addu t4, t5
+	addu t4, t6
+	srl t4, 6
+	andi t0, how, 8                 # FACE_BASE_2
+	srl t0, 1
+	lw slot, %lo(BASES)(t0)
+	subu slot, t4
+	bgez slot, 2f
+	addiu t0, slot, -0x7FF
+	move slot, zero
+	move t0, zero
+2:	blez t0, 3f
+	srl t3, slot, 5
+	li slot, 0x7FF
+	li t3, 0x7FF >> 5
+3:	beq t3, piece, 5f
+	sll s0, piece, 6
+	bltz piece, 4f
+	lw t1, %lo(HEADS_AT)
+	addu s0, t1
+	li t0, DMA_SIZE(64, 1)
+	jal DMAOutAsync
+	li s4, %lo(HEADS)
+	lw t1, %lo(HEADS_AT)
+4:	move piece, t3
+	sll s0, piece, 6
+	addu s0, t1
+	li t0, DMA_SIZE(64, 1)
+	jal DMAIn
+	li s4, %lo(HEADS)
+5:
+	addiu number, 1
+	andi t0, slot, 31
+	sll t0, 1
+	lhu t1, %lo(HEADS)(t0)
+	sh number, %lo(HEADS)(t0)
+	sw t1, 44(output)
+
+	srl t3, how, 5
+	beq t3, texture, 6f
+	sll s0, t3, 5
+	move texture, t3
+	lw t1, %lo(TEXTURES)
+	addu s0, t1
+	li t0, DMA_SIZE(32, 1)
+	jal DMAIn
+	li s4, %lo(TEXTURE)
+6:
+	lw t0, 8(face)
+	lw t1, 12(face)
+	lw t2, 16(face)
+	sw t0, 16(output)
+	sw t1, 20(output)
+	sw t2, 24(output)
+	lhu t0, %lo(FOG)
+	beqz t0, 7f
+	andi t0, how, 4                 # FACE_NO_FOG
+	bnez t0, 7f
+	li t0, %lo(TEXTURE)
+	luv v_far, 0x10,t0
+	luv v_a, 0x10,output
+	luv v_b, 0x18,output
+	vsub v_ab, v_far, v_a
+	vsub v_ba, v_far, v_b
+	vmudm v_ab, v_ab, v_t.e7
+	vmudm v_ba, v_ba, v_t.e7
+	vadd v_a, v_a, v_ab
+	vadd v_b, v_b, v_ba
+	suv v_a, 0x10,output
+	suv v_b, 0x18,output
+7:
+	lw t0, %lo(TEXTURE) + 0
+	lw t1, %lo(TEXTURE) + 4
+	lw t2, %lo(TEXTURE) + 8
+	lw t3, %lo(TEXTURE) + 12
+	lw t4, %lo(TEXTURE) + 24
+	sw xy_1, 0(output)
+	sw xy_2, 4(output)
+	sw t4, 8(output)
+	sw t3, 12(output)
+	sw xy_3, 28(output)
+	sw t0, 32(output)
+	sw t1, 36(output)
+	sw t2, 40(output)
+	move s0, record
+	addiu record, RECORD
+	li t0, DMA_SIZE(RECORD, 1)
+	jal DMAOutAsync
+	move s4, output
+	addiu output, RECORD
+	li t0, %lo(OUTPUT_END)
+	bne output, t0, Drop
+	nop
+	li output, %lo(OUTPUT)
+Drop:
+	j Next
+	addiu face, FACE
+
+Finished:
+	bltz piece, 1f
+	sh number, %lo(NUMBER)
+	sll s0, piece, 6
+	lw t1, %lo(HEADS_AT)
+	addu s0, t1
+	li t0, DMA_SIZE(64, 1)
+	jal DMAOut
+	li s4, %lo(HEADS)
+1:	j RSPQ_Loop
+	nop
+	.endfunc

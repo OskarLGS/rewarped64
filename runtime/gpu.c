@@ -374,10 +374,12 @@ void gpu_gp0(uint32_t w)
  * from where they are. Anything else (a command begun in another packet or not finished in
  * this one, pixels, polylines) goes word by word, as it would reach the chip. */
 struct SceneHooks scene_hooks;
-void gpu_scene(Scene *s, int end)
+struct ObjectHooks object_hooks;
+void gpu_scene(Scene *s, int end, int slot)
 {
-    if (s->first < end) scene_hooks.draw(s, end, off_x - clip_x0, off_y - clip_y0);
+    if (s->first < end || (s->objects && s->slot < slot)) scene_hooks.draw(s, end, slot, off_x - clip_x0, off_y - clip_y0);
     s->first = end;
+    s->slot = slot;
 }
 
 void gpu_packet(const uint32_t *w, int n)

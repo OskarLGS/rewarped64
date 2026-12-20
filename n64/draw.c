@@ -67,6 +67,7 @@ void draw_begin(surface_t *fb)
     int i;
     if (!pool) {
         pool = malloc_uncached(SMALL * SMALL_BYTES + (TILES - SMALL) * BIG_BYTES);
+        if (!pool) fatal("no memory for the textures");
         for (i = 0; i < TILES; i++) {
             tiles[i].texels = pool + (i < SMALL ? i * SMALL_BYTES : SMALL * SMALL_BYTES + (i - SMALL) * BIG_BYTES);
             tiles[i].palette = (uint64_t *)(tiles[i].texels + (i < SMALL ? SMALL_TEXELS : BIG_TEXELS));
@@ -287,16 +288,21 @@ static const Tile *tile_for(uint32_t page, uint32_t clut, int u0, int v0, int u1
  * textures (no palette); +8 mixed with what is already drawn; +16 the palette (or the texture) is
  * whiteness and alpha: the colour is the corners', taken that far towards white. The black of a primitive that takes stays black */
 #define WHITENED(colour) RDPQ_COMBINER1((1, colour, TEX0, colour), (TEX0, 0, colour, 0))
+static rdpq_combiner_t combiner(int m)
+{
+    if (m & 16) return (m & 3) == 2 ? WHITENED(SHADE) : WHITENED(PRIM);
+    return (m & 3) == 0 ? RDPQ_COMBINER_SHADE : (m & 3) == 2 ? RDPQ_COMBINER_TEX_SHADE : RDPQ_COMBINER_TEX_FLAT;
+}
+static uint64_t ready_modes[32]; /* what rdpq made of each mode, the first time it was needed */
 static void set_mode(int m)
 {
-    static uint64_t ready[32]; /* what rdpq made of each mode, the first time it was needed */
-    rdpq_combiner_t colour = (m & 3) == 0 ? RDPQ_COMBINER_SHADE : (m & 3) == 2 ? RDPQ_COMBINER_TEX_SHADE : RDPQ_COMBINER_TEX_FLAT;
-    if (m & 16) colour = (m & 3) == 2 ? WHITENED(SHADE) : WHITENED(PRIM);
+    rdpq_combiner_t colour;
     if (m == mode) return;
     mode = m;
+    colour = combiner(m);
     draw_stat[4]++;
     if (busy) rdpq_sync_pipe();
-    if (ready[m]) { rdpq_set_combiner_raw(colour); rdpq_set_other_modes_raw(ready[m]); return; }
+    if (ready_modes[m]) { rdpq_set_combiner_raw(colour); rdpq_set_other_modes_raw(ready_modes[m]); return; }
     rdpq_set_mode_standard();
     if (m & 8) rdpq_mode_blender(RDPQ_BLENDER_MULTIPLY);
     rdpq_mode_combiner(colour);
@@ -304,7 +310,7 @@ static void set_mode(int m)
         rdpq_mode_alphacompare(1); /* see-through texels are not drawn (the threshold stays in the hardware: nobody else sets it) */
         rdpq_mode_tlut((m & 4) ? TLUT_NONE : (m & 16) ? TLUT_IA16 : TLUT_RGBA16);
     }
-    ready[m] = rdpq_get_other_modes_raw(); /* waits for everything sent so far: once per mode, never again */
+    ready_modes[m] = rdpq_get_other_modes_raw(); /* waits for everything sent so far: once per mode, never again */
 }
 
 static void use(const Tile *t)
@@ -617,23 +623,26 @@ void draw_command(const uint32_t *f, int n, int off_x, int off_y, int clip_x, in
 }
 
 /* The scenery, whose geometry and triangles the second processor does by itself (rsp_scene.S). Here: what
- * a record holds besides the corners, and sending the lists, one command for each run of the same mode.
+ * a record holds besides the corners, and sending the lists.
  * A record stands for a tile, so whoever uses the one needs the other: still says if it is there yet.
  * Between choosing the polygons and drawing them the game may go on to the next picture: hence now + 1.
  * ponytail: if one picture needs more tiles than there are, some polygons show another's texture. */
 DEFINE_RSP_UCODE(rsp_scene);
 static uint32_t scene_overlay;
 
-static uint32_t scene_make(SceneRecord *r, const uint32_t *f, int corners, uint8_t *m)
+/* The modes these two programs use, as they know them: a number from 0 to 7, at 8 in a record's how. */
+static int mode_code(int m) { return m == 26 ? 2 : m == 30 ? 6 : m >> 1 & 7; }
+static uint32_t modes[8][6]; /* the commands for each: wait, colours, the rest */
+
+static uint32_t scene_make(SceneRecord *r, const uint32_t *f, int corners)
 {
     uint32_t page = texpage, tag;
     int k, mode_needed;
     Corner p[4];
     const Tile *t = make_up(f, corners, f[0] >> 24 & 4 ? 3 : 2, p, &mode_needed);
     texpage = page; /* that one is the drawing commands' */
-    *m = (uint8_t)mode_needed;
     for (k = 0; k < corners; k++) { r->rgba[k] = p[k].rgba; r->st[k] = p[k].st; }
-    r->how = (uint16_t)(t ? TEXTURED | t->kind : SHADED);
+    r->how = (uint16_t)((t ? TEXTURED | t->kind : SHADED) | mode_code(mode_needed) << 3);
     if (!t) return ~0u;
     tag = f[0] >> 25 & 1 ? 0x7FFF : f[2] >> 16 & 0x7FFF; /* which palette, not to load it twice in a row; one for a see-through polygon is made to its measure */
     r->quad = (uint16_t)(tag << 1 | (corners == 4));
@@ -652,45 +661,146 @@ static int scene_still(uint32_t what)
     return 1;
 }
 
-static void scene_draw(Scene *s, int end, int off_x, int off_y)
+/* What the second processor reads of a picture besides the items: the start of the object's block is the same. */
+typedef struct {
+    int16_t view[16], place[8][4];
+    uint32_t modes[8][6], heads, ready;
+} View;
+static void view_of(int16_t *v, const int32_t *view, uint32_t screen)
 {
-    static int16_t views[3][48] __attribute__((aligned(16))); /* as rsp_scene.S reads them: one for each list on its way */
+    int i;
+    for (i = 0; i < 4; i++) { v[2 * i] = (int16_t)view[i]; v[2 * i + 1] = (int16_t)(view[i] >> 16); }
+    v[8] = (int16_t)view[4];
+    v[9] = (int16_t)((view[5] & 0xFFFF) >> 1);
+    v[10] = (int16_t)(view[5] >> 8 & 255); v[11] = (int16_t)(view[5] << 8);
+    v[12] = (int16_t)((view[6] >> 14) - 2); v[13] = (int16_t)((view[7] >> 14) - 2); /* half a pixel less: on average what cutting to whole pixels takes */
+    v[14] = (int16_t)(screen << 2); v[15] = (int16_t)(screen >> 16 << 2);
+}
+
+/* The objects' triangles on their way from one program to the other: for each of two pictures (a third one is not begun
+ * before the first is sent), the chains of the table, then the triangles, 48 bytes each. */
+enum { HEADS_BYTES = 0x800 * 2, READY_BYTES = OBJECT_DRAWN * 48 };
+static uint8_t *ready;
+
+static void scene_draw(Scene *s, int end, int slot, int off_x, int off_y)
+{
+    static View views[3] __attribute__((aligned(16))); /* one for each list on its way */
     static int turn;
     uint32_t t = C0_COUNT();
-    int i, k;
     if (!s->begun) {
-        int16_t *v;
+        View *v;
         turn = (turn + 1) % 3;
         s->begun = turn + 1;
-        v = views[turn];
-        for (i = 0; i < 4; i++) { v[2 * i] = (int16_t)s->view[i]; v[2 * i + 1] = (int16_t)(s->view[i] >> 16); }
-        v[8] = (int16_t)s->view[4];
-        v[9] = (int16_t)((s->view[5] & 0xFFFF) >> 1);
-        v[10] = (int16_t)(s->view[5] >> 8 & 255); v[11] = (int16_t)(s->view[5] << 8);
-        v[12] = (int16_t)((s->view[6] >> 14) - 2); v[13] = (int16_t)((s->view[7] >> 14) - 2); /* half a pixel less: on average what cutting to whole pixels takes */
-        v[14] = (int16_t)(s->screen << 2); v[15] = (int16_t)(s->screen >> 16 << 2);
-        memcpy(v + 16, s->place, sizeof s->place);
-        data_cache_hit_writeback(v, sizeof views[0]);
+        v = &views[turn];
+        view_of(v->view, s->view, s->screen);
+        memcpy(v->place, s->place, sizeof v->place);
+        memcpy(v->modes, modes, sizeof v->modes);
+        v->heads = s->objects ? PhysicalAddr(ready + (s->turn & 1) * (HEADS_BYTES + READY_BYTES)) : 0;
+        v->ready = v->heads + HEADS_BYTES;
+        data_cache_hit_writeback(v, sizeof *v);
         data_cache_hit_writeback(s->items + s->first, (unsigned long)(s->end - s->first) * 4);
     }
-    for (i = s->first; i < end; i = k) {
-        for (k = i + 1; k < end && s->modes[k] == s->modes[i]; k++) {}
-        set_mode(s->modes[i]);
-        rspq_write(scene_overlay, 0, PhysicalAddr(views[s->begun - 1]), PhysicalAddr(s->items + i), k - i, pair(off_x * 4, (off_y + top) * 4));
-        busy = 1;
-    }
+    if (mode == 1) set_mode(0); /* fills have their own idea of where the picture ends */
+    rspq_write(scene_overlay, 0, PhysicalAddr(&views[s->begun - 1]), PhysicalAddr(s->items + s->first), end - s->first, pair(off_x * 4, (off_y + top) * 4), pair(s->slot, slot));
+    mode = -1;
+    busy = 1;
     loaded = 0;
     draw_stat[1] += (uint32_t)(end - s->first);
     draw_stat[0] += C0_COUNT() - t;
 }
 
+/* The objects (rsp_object.S). The texture of a triangle, with the fog's colour as that texture would have it. */
+DEFINE_RSP_UCODE(rsp_object);
+static uint32_t object_overlay;
+
+static void object_texture(ObjectTexture *o, uint32_t code, const uint32_t *uv, uint32_t far, uint32_t *tint)
+{
+    uint32_t f[9], page = texpage, w;
+    int k, m, step = code & 4 ? 3 : 2;
+    Corner p[4];
+    const Tile *t;
+    for (k = 0; k < 3; k++) { f[k * step] = far; f[k * step + 1] = 0; if (code & 4) f[k * step + 2] = uv[k]; }
+    f[0] |= code << 24;
+    t = make_up(f, 3, step, p, &m);
+    for (k = 0; k < 3; k++) o->st[k] = p[k].st;
+    o->far[0] = o->far[1] = p[0].rgba;
+    w = (uint32_t)(!t ? 0 : code & 2 ? 0x7FFF << 1 : (uv[0] >> 16 & 0x7FFF) << 1) << 16 | (t ? TEXTURED | t->kind : SHADED) | (uint32_t)mode_code(m) << 3;
+    o->tag = (uint16_t)(w >> 16); o->how = (uint16_t)w;
+    o->tile = t ? PhysicalAddr(t->texels) : 0;
+    o->what = t ? (uint32_t)(t - tiles) | (uint32_t)t->turn << 9 : ~0u;
+    *tint = !bl ? 0 : !t ? 1 : 1 | (uint32_t)t->twice << 1 | (texpage >> 5 & 3) << 2 | (uint32_t)(t->hue[0] >> 1) << 4 | (uint32_t)t->hue[1] << 11 | (uint32_t)t->hue[2] << 19;
+    if (t) tiles[t - tiles].used = now + 1;
+    texpage = page;
+}
+
+static void object_paint(uint32_t *rgba, const uint32_t *colors, uint32_t code, const uint32_t *uv, const ObjectTexture *o)
+{
+    const Tile *t = o->what == ~0u ? 0 : &tiles[o->what & 511];
+    uint32_t page = texpage;
+    Corner p[3];
+    int k;
+    texpage = uv[1] >> 16 & 0x1FF;
+    bl = (code & 2) && !(t && t->solid);
+    for (k = 0; k < 3; k++) p[k].rgba = paint(colors[k], (int)(code & 4), t);
+    same_light(p, 3);
+    for (k = 0; k < 3; k++) rgba[k] = p[k].rgba;
+    texpage = page;
+}
+
+static int object_draw(Scene *s, const ObjectCall *o)
+{
+    static int16_t block[56] __attribute__((aligned(16)));
+    int32_t view[8], far_away[3];
+    uint32_t at, *w = (uint32_t *)(void *)&block[24], place;
+    int i;
+    for (i = 0; i < 3; i++) far_away[i] = (int32_t)gte_read(32 + 5 + i);
+    for (i = 0; i < 3; i++) if (far_away[i] != (int16_t)far_away[i]) return 0;
+    for (i = 0; i < 5; i++) view[i] = (int32_t)gte_read(32 + i);
+    view[5] = (int32_t)gte_read(32 + 26); view[6] = (int32_t)gte_read(32 + 24); view[7] = (int32_t)gte_read(32 + 25);
+    view_of(block, view, o->screen);
+    for (i = 0; i < 3; i++) { block[16 + i] = (int16_t)far_away[i]; block[19 + i] = (int16_t)o->origin[i]; }
+    block[22] = (int16_t)(o->average << 5);
+    block[23] = (int16_t)(o->fog > 0xFFF ? 0xFFFF : o->fog << 4);
+    w[0] = (uint32_t)o->base[0]; w[1] = (uint32_t)o->base[1];
+    w[2] = o->side; w[3] = o->screen << 18 | (o->screen >> 14 & 0xFFFC);
+    at = PhysicalAddr(object_hooks.memory);
+    w[4] = at + o->pose[0]; w[5] = at + o->pose[1]; w[6] = at + o->faces; w[7] = at + o->textures;
+    w[8] = PhysicalAddr(ready + (s->turn & 1) * (HEADS_BYTES + READY_BYTES)); w[9] = w[8] + HEADS_BYTES;
+    w[10] = (uint32_t)(o->n_corners + 7) / 8; w[11] = (uint32_t)o->n_faces;
+    w[12] = !s->objects;
+    place = object_memory(sizeof block);
+    for (i = 0; i < (int)sizeof block / 8; i++) ((Eight *)(void *)(object_hooks.memory + place))[i] = ((const Eight *)(const void *)block)[i];
+    rspq_write(object_overlay, 0, at + place);
+    return 1;
+}
+
 void draw_scenes(void)
 {
+    static const uint8_t used[] = { 0, 8, 2, 6, 10, 14, 26, 30 };
+    unsigned i;
     scene_overlay = rspq_overlay_register(&rsp_scene);
-    scene_hooks.records = malloc_uncached(SCENE_RECORDS * sizeof(SceneRecord));
+    scene_hooks.records = malloc_uncached_aligned(64, SCENE_RECORDS * sizeof(SceneRecord));
     if (!scene_hooks.records) fatal("no memory for the scenery's records");
     scene_hooks.records_at = PhysicalAddr(scene_hooks.records);
     scene_hooks.make = scene_make;
     scene_hooks.still = scene_still;
     scene_hooks.draw = scene_draw;
+    for (i = 0; i < sizeof used; i++) {
+        uint32_t *c = modes[mode_code(used[i])];
+        uint64_t other, colour = combiner(used[i]);
+        set_mode(used[i]);
+        other = ready_modes[used[i]];
+        c[0] = CMD(RDPQ_CMD_SYNC_PIPE); c[1] = 0;
+        c[2] = 0xFC000000 | ((uint32_t)(colour >> 32) & 0xFFFFFF); c[3] = (uint32_t)colour;
+        c[4] = 0xEF000000 | ((uint32_t)(other >> 32) & 0xFFFFFF); c[5] = (uint32_t)other;
+    }
+#ifndef NO_OBJECTS /* the objects' geometry by the main processor, as before */
+    object_overlay = rspq_overlay_register(&rsp_object);
+    object_hooks.memory = malloc_uncached(OBJECT_MEMORY);
+    ready = malloc_uncached(2 * (HEADS_BYTES + READY_BYTES));
+    if (!object_hooks.memory || !ready) fatal("no memory for the objects");
+    object_hooks.texture = object_texture;
+    object_hooks.paint = object_paint;
+    object_hooks.draw = object_draw;
+#endif
 }

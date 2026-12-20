@@ -69,3 +69,4 @@
 - **Sticks are recorded in a file of their own, not in the recording.** Why: recordings keep their two bytes per frame and everything that reads or writes them stays as it is.
 - **The controller with motors acknowledges each byte after 100 instructions, the plain one still after 300.** Why: its conversations are twice as long and the game waits for every byte; the plain one cannot change without changing the recorded sessions.
 - **On the N64 the big motor's strength is a share of frames switched on.** Why: the Rumble Pak only knows on and off. A threshold would have been simpler, but the races use many small strengths that would all be lost.
+- **On the N64 the objects' models and poses are kept, and the second processor turns them.** Why: counted, a whole session has 248 models and 896 poses, so preparing them once costs little. It takes 18% off the time inside level 1 for some 350 KB of memory.

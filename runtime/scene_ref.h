@@ -1,29 +1,97 @@
 /* The scenery as a list of records (Scene in r64.h), drawn in the plainest way: what n64/rsp_scene.S does,
- * for the PC, with the software graphics chip at the end. Only for tests: R64_NATIVE=scene in the trace. */
+ * for the PC, with the software graphics chip at the end. The same for the objects (ObjectCall; n64/rsp_object.S).
+ * Only for tests: R64_NATIVE=scene in the trace, or objects for both. */
+#include <stdio.h>
 #include <stdlib.h>
 #include "r64.h"
 
-static uint32_t ref_make(SceneRecord *r, const uint32_t *words, int corners, uint8_t *mode)
+static uint32_t ref_make(SceneRecord *r, const uint32_t *words, int corners)
 {
     int step = words[0] >> 24 & 4 ? 3 : 2, k; /* colour, place and perhaps texture coordinate of each corner */
     r->how = (uint16_t)step;
     for (k = 0; k < corners; k++) { r->rgba[k] = words[k * step]; if (step == 3) r->st[k] = words[k * step + 2]; }
-    *mode = 0;
     return 0;
 }
 
 static int ref_still(uint32_t what) { (void)what; return 1; }
 
-static void ref_draw(Scene *s, int end, int off_x, int off_y)
+/* The triangles of the objects that are to be drawn: ready but for the order, which is a chain for each place of the table. */
+static struct { uint32_t words[9]; int n, next; } ref_faces[2][OBJECT_DRAWN];
+static int ref_heads[2][0x800], ref_n[2];
+static unsigned long ref_objects, ref_lost;
+static int ref_most;
+
+static void ref_texture(ObjectTexture *t, uint32_t code, const uint32_t *uv, uint32_t far, uint32_t *tint)
+{
+    int k;
+    for (k = 0; k < 3; k++) t->st[k] = uv[k];
+    t->how = (uint16_t)code; t->far[0] = far;
+    *tint = 0;
+}
+static void ref_paint(uint32_t *rgba, const uint32_t *colors, uint32_t code, const uint32_t *uv, const ObjectTexture *t)
+{
+    (void)code; (void)uv; (void)t;
+    rgba[0] = colors[0]; rgba[1] = colors[1]; rgba[2] = colors[2];
+}
+static int ref_object(Scene *s, const ObjectCall *o)
+{
+    static uint32_t xy[OBJECT_CORNERS], z[OBJECT_CORNERS];
+    const ObjectFace *f = (const ObjectFace *)(void *)(object_hooks.memory + o->faces);
+    int k, i, j, which = (int)(s->turn & 1);
+    if (!s->objects) { for (i = 0; i < 0x800; i++) ref_heads[which][i] = -1; ref_n[which] = 0; }
+    ref_objects++;
+    for (k = 0; k < o->n_corners; k++) {
+        const uint8_t *a = object_hooks.memory + o->pose[0] + k / 8 * 24 + k % 8, *b = object_hooks.memory + o->pose[1] + k / 8 * 24 + k % 8;
+        uint32_t x = (uint32_t)((a[0] + b[0]) * 16 + o->origin[0]), y = (uint32_t)((a[8] + b[8]) * 16 + o->origin[1]);
+        gte_point((x & 0xFFFF) | y << 16, (uint32_t)((a[16] + b[16]) * 16 + o->origin[2]), &xy[k], &z[k]);
+        z[k] = z[k] * (uint32_t)o->average >> 11;
+    }
+    for (i = 0; i < o->n_faces; i++, f++) {
+        const ObjectTexture *t = (const ObjectTexture *)(void *)(object_hooks.memory + o->textures) + (f->how >> 5);
+        uint32_t c[3], place[3], colors[3], all, some;
+        int32_t area, side, slot;
+        for (k = 0; k < 3; k++) { place[k] = xy[f->corner[k] / 4]; c[k] = z[f->corner[k] / 4]; colors[k] = f->rgba[k]; }
+#define X(k) ((int32_t)(int16_t)place[k])
+#define Y(k) ((int32_t)place[k] >> 16)
+        area = (X(1) - X(0)) * (Y(2) - Y(0)) - (X(2) - X(0)) * (Y(1) - Y(0));
+        side = (int32_t)((uint32_t)area ^ o->side ^ (f->how & FACE_TURNED ? 0x80000000u : 0));
+        if ((f->how & FACE_ONE_SIDED) && (!area || side < 0)) continue;
+        all = place[0] & place[1] & place[2];
+        some = (place[0] - o->screen) | (place[1] - o->screen) | (place[2] - o->screen);
+        if ((all | ~some) & 0x80008000u) continue;
+        slot = o->base[f->how & FACE_BASE_2 ? 1 : 0] - (int32_t)((c[0] + c[1] + c[2]) >> 6);
+        slot = slot < 0 ? 0 : slot > 0x7FF ? 0x7FF : slot;
+        if (o->fog && !(f->how & FACE_NO_FOG)) for (k = 0; k < 3; k++) for (j = 0; j < 24; j += 8) {
+            int32_t v = (int32_t)(colors[k] >> j & 255), far = (int32_t)(t->far[0] >> j & 255);
+            v += (far - v) * (int32_t)o->fog >> 12;
+            colors[k] = (colors[k] & ~(255u << j)) | (uint32_t)(v < 0 ? 0 : v > 255 ? 255 : v) << j;
+        }
+        if (ref_n[which] == OBJECT_DRAWN) { ref_lost++; continue; }
+        j = ref_n[which]++;
+        if (j > ref_most) ref_most = j;
+        ref_faces[which][j].n = t->how & 4 ? 9 : 6;
+        for (k = 0; k < 3; k++) {
+            uint32_t *w = &ref_faces[which][j].words[k * ref_faces[which][j].n / 3];
+            w[0] = colors[k]; w[1] = place[k];
+            if (t->how & 4) w[2] = t->st[k];
+        }
+        ref_faces[which][j].words[0] = (ref_faces[which][j].words[0] & 0xFFFFFF) | (uint32_t)t->how << 24;
+        ref_faces[which][j].next = ref_heads[which][slot];
+        ref_heads[which][slot] = j;
+    }
+    return 1;
+}
+static void ref_report(void) { printf("objects drawn the RSP's way: %lu; at most %d triangles in a picture, %lu lost\n", ref_objects, ref_most + 1, ref_lost); }
+
+static void ref_scenery(Scene *s, int end)
 {
     static const int from[8] = { 32, 33, 34, 35, 36, 58, 56, 57 }; /* the coprocessor's registers, as view has them */
     uint32_t kept[11];
     int i, k;
-    (void)off_x; (void)off_y; /* the software chip adds them itself */
     for (i = 0; i < 8; i++) { kept[i] = gte_read(from[i]); gte_write(from[i], (uint32_t)s->view[i]); }
     for (i = 0; i < 3; i++) { kept[8 + i] = gte_read(37 + i); gte_write(37 + i, 0); }
     for (i = s->first; i < end; i++) {
-        const SceneRecord *r = &scene_hooks.records[(s->items[i] & ~7u) / sizeof(SceneRecord)];
+        const SceneRecord *r = &scene_hooks.records[(s->items[i] & 0xFFFFC0) / sizeof(SceneRecord)];
         const int16_t *place = s->place[s->items[i] & 7];
         uint32_t words[12], xy[4], z, all = ~0u, some = 0;
         int n = r->quad ? 4 : 3;
@@ -43,7 +111,20 @@ static void ref_draw(Scene *s, int end, int off_x, int off_y)
     for (i = 0; i < 3; i++) gte_write(37 + i, kept[8 + i]);
 }
 
-static void scene_reference(void)
+static void ref_draw(Scene *s, int end, int slot, int off_x, int off_y)
+{
+    int i, first = s->slot + 1;
+    (void)off_x; (void)off_y; /* the software chip adds them itself */
+    if (s->objects) for (; first <= slot; first++) { /* in each place of the table, the objects before the scenery */
+        for (i = s->first; i < end && s->slots[i] < first; i++) {}
+        ref_scenery(s, i);
+        s->first = i;
+        for (i = ref_heads[s->turn & 1][first]; i >= 0; i = ref_faces[s->turn & 1][i].next) gpu_packet(ref_faces[s->turn & 1][i].words, ref_faces[s->turn & 1][i].n);
+    }
+    ref_scenery(s, end);
+}
+
+static void scene_reference(int objects)
 {
     scene_hooks.records = calloc(SCENE_RECORDS, sizeof(SceneRecord));
     if (!scene_hooks.records) fatal("no memory for the scenery's records");
@@ -51,4 +132,11 @@ static void scene_reference(void)
     scene_hooks.make = ref_make;
     scene_hooks.still = ref_still;
     scene_hooks.draw = ref_draw;
+    if (!objects) return;
+    object_hooks.memory = malloc(OBJECT_MEMORY);
+    if (!object_hooks.memory) fatal("no memory for the objects");
+    object_hooks.texture = ref_texture;
+    object_hooks.paint = ref_paint;
+    object_hooks.draw = ref_object;
+    atexit(ref_report);
 }

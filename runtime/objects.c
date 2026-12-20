@@ -25,6 +25,9 @@
 
 /* A word of a command or of the table: always main memory, so without mem_w32's questions. */
 #define PUT(a, v) ram_w32(MEM_AT(a), v)
+typedef uint32_t __attribute__((may_alias)) Word;
+/* Out of the way of the main loop, which has to fit in the N64's instruction cache. */
+#define RARE __attribute__((noinline))
 
 /* The routines the registers may point to, from the start of the loop. The same in every disc. */
 enum { ONE_POSE = 0x474, TWO_POSES = 0x1474, NORMAL = 0x3E30, TWO_BASES = 0x3E14, SILHOUETTE = 0x2F90, SHINY = 0xE14, SHINY_2 = 0x1C40 };
@@ -155,6 +158,218 @@ static uint32_t shine(uint32_t direction, int32_t side, uint32_t fog, uint32_t g
     return sum;
 }
 
+/* From here to draw: the objects for a platform that does the geometry itself (see ObjectCall in r64.h).
+ *
+ * Measured over 42 levels: each has 10 to 90 models, always the same, and nearly all the poses come back.
+ * So a model's list is walked once and its triangles kept, with their colours as the hardware wants them,
+ * and the same for the corners of each pose. For each picture: which model, which poses, where; and whether
+ * its textures are still where they were.
+ *
+ * All of it lives in one piece of memory that is given out round and round. Nothing is used when it is older
+ * than half a turn: it is made again at the front, so what the other processor has still to read is never
+ * written over while the pictures on their way hold less than the other half.
+ * ponytail: colours and textures that change from one picture to the next are the exception, painted in place;
+ * the picture before may get a few triangles of the new ones. Give them new memory if it ever shows. */
+typedef struct {
+    uint32_t list, colors, table, series, loads; /* where it comes from, and how many times the disc drive had written there */
+    uint32_t at, far, used;    /* at: object_given when it was made; used: the last picture */
+    uint32_t faces, textures, states;
+    uint32_t sum;              /* of its colours: some change by themselves (the sky, as the day goes by) */
+    uint16_t n_faces, n_corners, n_textures, n_colors;
+} Model;
+typedef struct { uint32_t at, packing, first, loads, n, given, place, last; } KeptPose; /* first, last: the corner before its first one and its last */
+typedef struct { uint32_t id, tint; } State; /* of a texture: which one it is now, and how it colours its triangles */
+static Model models[256];
+static KeptPose poses[512];
+uint32_t object_given;
+static unsigned long n_handed, n_walked, n_unpacked, n_painted, n_refused;
+#define KEPT(type, at) ((type *)(void *)(object_hooks.memory + (at)))
+#define FRESH(given) (object_given - (given) < OBJECT_MEMORY / 2)
+
+uint32_t object_memory(uint32_t bytes)
+{
+    uint32_t at = object_given % OBJECT_MEMORY;
+    bytes = (bytes + 15) & ~15u;
+    if (at + bytes > OBJECT_MEMORY) { object_given += OBJECT_MEMORY - at; at = 0; }
+    object_given += bytes;
+    return at;
+}
+
+static uint32_t loads_at(uint32_t a, uint32_t b, uint32_t c) { return cd_loaded[a >> 16 & 31] | (uint32_t)cd_loaded[b >> 16 & 31] << 8 | (uint32_t)cd_loaded[c >> 16 & 31] << 16; }
+
+static uint16_t order[512]; /* the textures a model asks for, as walk found them */
+
+/* Walks a model's list as draw does. Writes its triangles if there is somewhere to; counts them, its corners and its textures. */
+static RARE int walk(Model *m, uint32_t word, int two_bases)
+{
+    static uint16_t number[512], place[128]; /* of each texture a word may ask for (from 1), and of each corner kept */
+    uint32_t list = m->list, color_1 = 0, color_2 = 0, color_3 = 0, a = 0, b = 0, c = 0, corners = 0, faces = 0, textures = 0, most = 0;
+    ObjectFace *out = m->faces != ~0u ? KEPT(ObjectFace, m->faces) : 0;
+    memset(number, 0, sizeof number);
+#define CORNER(w) ((w) & 0x04000000 ? place[(w) >> 16 & 0x7F] : (place[(w) >> 16 & 0x7F] = (uint16_t)corners++))
+#define COLOR(w, shift) (most = ((w) >> (shift) & 0x7F) > most ? (w) >> (shift) & 0x7F : most, mem_r32(m->colors + 4 * ((w) >> (shift) & 0x7F)))
+    for (;;) {
+        uint32_t k, tex = word & 0x1FF;
+        if (word & 0x80000000) {
+            if (word == 0xFFFFFFFF) break;
+            a = CORNER(word);                              color_1 = COLOR(word, 9);
+            k = mem_r32(list);     b = CORNER(k);          color_2 = COLOR(k, 9);
+            k = mem_r32(list + 4); c = CORNER(k);          color_3 = COLOR(k, 9);
+            list += 8;
+        } else if (word >> 16) {
+            if (!(word & 0x40000000)) { a = b; color_1 = color_2; }
+            b = c; color_2 = color_3;
+            c = CORNER(word); color_3 = COLOR(word, 9);
+        } else {
+            color_1 = color_2 = COLOR(word, 9);
+            color_3 = COLOR(word, 2);
+            goto next;
+        }
+        if (!number[tex]) {
+            order[textures] = (uint16_t)tex;
+            number[tex] = (uint16_t)++textures;
+        }
+        if (out) {
+            const ObjectTexture *t = &KEPT(ObjectTexture, m->textures)[number[tex] - 1];
+            uint32_t colors[3], id = KEPT(State, m->states)[number[tex] - 1].id & 0xFFFF, uv[3] = { 0, 0, 0 };
+            ObjectFace f;
+            colors[0] = color_1; colors[1] = color_2; colors[2] = color_3;
+            f.corner[0] = (uint16_t)(a * 4); f.corner[1] = (uint16_t)(b * 4); f.corner[2] = (uint16_t)(c * 4);
+            f.how = (uint16_t)((number[tex] - 1) << 5 | (word >> 28 & 1) | (word >> 28 & 2) | (word >> 22 & 4) | (two_bases && (int32_t)(word << 6) <= 0 ? FACE_BASE_2 : 0));
+            if (id) for (k = 0; k < 3; k++) uv[k] = mem_r32(m->table + 12 * id - 12 + 4 * k);
+            object_hooks.paint(f.rgba, colors, !id ? 0x30 : (uv[1] & 0x600000) == 0x600000 ? 0x34 : 0x36, uv, t);
+            for (k = 0; k < sizeof f / 4; k++) ((Word *)&out[faces])[k] = ((const Word *)&f)[k];
+        }
+        faces++;
+    next:
+        word = mem_r32(list);
+        list += 4;
+        if (faces > 2047 || textures > 2047) break;
+    }
+    m->n_faces = (uint16_t)faces; m->n_corners = (uint16_t)(corners > 0xFFFF ? 0xFFFF : corners); m->n_textures = (uint16_t)textures; m->n_colors = (uint16_t)(most + 1);
+    return corners <= OBJECT_CORNERS && faces <= OBJECT_DRAWN && corners;
+}
+
+/* The corners of a pose, kept or unpacked now. last: what the packing needs to know of the corner before, and then of its last one. */
+static RARE uint32_t unpacked(int i, uint32_t packing, uint32_t n)
+{
+    uint32_t at = pose[i].at, loads = loads_at(at, packing, at + 3 * n), k, j;
+    KeptPose *e = &poses[(at * 2654435761u >> 24) * 2];
+    if (e->at != at || e->n != n || e->packing != packing) if (e[1].at == at || e[1].given < e->given) e++;
+    if (e->at == at && e->packing == packing && e->n == n && e->loads == loads && e->given && FRESH(e->given) && (!packing || e->first == pose[i].last)) {
+        pose[i].last = e->last;
+        return e->place;
+    }
+    n_unpacked++;
+    e->at = at; e->packing = packing; e->n = n; e->loads = loads; e->first = pose[i].last;
+    e->place = object_memory((n + 7) / 8 * 24);
+    e->given = object_given;
+    model.packing = packing;
+    for (k = 0; k < n; k += 8) {
+        union { uint8_t b[24]; uint64_t d[3]; } eight;
+        for (j = 0; j < 8; j++) {
+            uint32_t how = 0, v = 0;
+            if (k + j < n) {
+                if (model.packing) { how = mem_r32(model.packing); model.packing += 4; }
+                v = next_corner(&pose[i], how);
+            }
+            eight.b[j] = (uint8_t)v; eight.b[8 + j] = (uint8_t)(v >> 16); eight.b[16 + j] = (uint8_t)(v >> 8);
+        }
+        for (j = 0; j < 3; j++) KEPT(uint64_t, e->place)[k / 8 * 3 + j] = eight.d[j];
+    }
+    e->last = pose[i].last;
+    return e->place;
+}
+
+static RARE uint32_t copied(uint32_t from, uint32_t bytes)
+{
+    uint32_t to = object_memory(bytes), k;
+    for (k = 0; k < bytes / 4; k++) KEPT(Word, to)[k] = KEPT(Word, from)[k];
+    return to;
+}
+
+/* Returns 0, having changed nothing that matters, if this object has to go as commands. */
+static RARE int hand_object(int two_bases, uint32_t average, uint32_t screen)
+{
+    const uint32_t *r = cpu.r;
+    Scene *s = scene_now(r[FP] + 0x20);
+    uint32_t loads = loads_at(r[S2], r[S6], r[S1]), time = ram_r32(PAD(P_TIME)), flags = ram_r32(PAD(P_FLAGS)), far = 0, sum = 0, k;
+    Model *m = &models[(r[S2] * 2654435761u >> 25) * 2];
+    Pose as_they_were[2];
+    ObjectCall o;
+    int again = 0, taken;
+
+    if (!s || model.mask != (model.poses == 1 ? 0x1FE01FE0u : 0x00FF00FFu)) { n_refused++; return 0; }
+#define THAT_ONE(m) ((m)->list == r[S2] && (m)->colors == r[S6] && (m)->table == r[S1] && (m)->series == r[S0])
+    if (!THAT_ONE(m) && (THAT_ONE(&m[1]) || m[1].used < m->used)) m++;
+    if (!THAT_ONE(m) || m->loads != loads || (m->n_faces && !FRESH(m->at))) {
+        m->list = r[S2]; m->colors = r[S6]; m->table = r[S1]; m->series = r[S0]; m->loads = loads;
+        m->faces = ~0u;
+        if (!walk(m, r[T0], two_bases)) m->n_faces = 0; /* too big, or empty */
+        else again = 1;
+    }
+    taken = m->used == s->turn && !again; /* already in this picture, perhaps with other textures (two kinds of crate): what was handed over then may still have to be read */
+    m->used = s->turn;
+    if (!m->n_faces || s->faces + m->n_faces > 2 * OBJECT_DRAWN || object_given - scene_since() > OBJECT_MEMORY / 4) { n_refused++; return 0; }
+    s->faces += m->n_faces;
+
+    for (k = 0; k < 3; k++) { uint32_t c = gte_read(32 + 21 + (int)k); far |= ((int32_t)c < 0 ? 0 : c > 0xFF0 ? 255 : c >> 4) << (8 * k); }
+    if (again) {
+        m->textures = object_memory(m->n_textures * (uint32_t)sizeof(ObjectTexture));
+        m->states = object_memory(m->n_textures * (uint32_t)sizeof(State));
+        m->faces = object_memory(m->n_faces * (uint32_t)sizeof(ObjectFace));
+        m->at = object_given;
+        for (k = 0; k < m->n_textures; k++) KEPT(State, m->states)[k].id = (uint32_t)order[k] << 16 | 0xFFFF;
+        n_walked++;
+    }
+    for (k = 0; k < m->n_textures; k++) { /* what each shows now, and whether the platform still has it */
+        State *st = &KEPT(State, m->states)[k];
+        ObjectTexture *t = &KEPT(ObjectTexture, m->textures)[k];
+        uint32_t id = st->id, tex = texture(id >> 16, m->series, time), uv[3] = { 0, 0, 0 }, tint, i;
+        if ((id & 0xFFFF) == tex && far == m->far && scene_hooks.still(t->what)) continue;
+        if (taken == 1) {
+            m->textures = copied(m->textures, m->n_textures * (uint32_t)sizeof *t);
+            t = &KEPT(ObjectTexture, m->textures)[k];
+            taken = 2;
+        }
+        if (tex) for (i = 0; i < 3; i++) uv[i] = mem_r32(m->table + 12 * tex - 12 + 4 * i);
+        object_hooks.texture(t, !tex ? 0x30 : (uv[1] & 0x600000) == 0x600000 ? 0x34 : 0x36, uv, far, &tint);
+        if ((id & 0xFFFF) == 0xFFFF || tint != st->tint) again = 1;
+        st->id = (id & 0xFFFF0000) | tex;
+        st->tint = tint;
+    }
+    m->far = far;
+    for (k = 0; k < m->n_colors; k++) sum = (sum << 5 | sum >> 27) ^ mem_r32(m->colors + 4 * k);
+    if (sum != m->sum) again = 1;
+    m->sum = sum;
+    if (again) {
+        if (taken) m->faces = object_memory(m->n_faces * (uint32_t)sizeof(ObjectFace));
+        walk(m, r[T0], two_bases);
+        n_painted++;
+    }
+
+    memcpy(as_they_were, pose, sizeof pose);
+    for (k = 0; k < (uint32_t)model.poses; k++) o.pose[k] = unpacked((int)k, r[GP], m->n_corners);
+    if (model.poses == 1) o.pose[1] = o.pose[0];
+    o.faces = m->faces; o.textures = m->textures;
+    o.n_faces = m->n_faces; o.n_corners = m->n_corners;
+    o.origin[0] = (int16_t)model.origin_xy; o.origin[1] = (int16_t)(model.origin_xy >> 16) & ~1; o.origin[2] = (int16_t)model.origin_z;
+    o.base[0] = (int32_t)ram_r32(PAD(two_bases ? P_BASE_2 : P_BASE)); o.base[1] = (int32_t)ram_r32(PAD(P_BASE_3));
+    o.average = (int32_t)average;
+    o.side = flags & 0x80000000; o.fog = flags & 0xFFFF; o.screen = screen;
+    if (!object_hooks.draw(s, &o)) {
+        memcpy(pose, as_they_were, sizeof pose);
+        model.packing = r[GP];
+        n_refused++;
+        return 0;
+    }
+    s->objects++;
+    n_handed++;
+    if (r[GP]) for (k = 0; k < (uint32_t)model.poses; k++) ram_w32(PAD(P_LAST + 4 * k), pose[k].last);
+    cpu.r[RA] = ram_r32(PAD(P_RETURN));
+    return 1;
+}
+
 /* Returns 0, having changed nothing, if this call is not one it knows how to do. */
 static int draw(uint32_t start)
 {
@@ -191,6 +406,7 @@ static int draw(uint32_t start)
         uint32_t at = start + (emit == SHINY ? 0xEE8 : 0x1D14);
         glints = (mem_r32(at) << 16) + (uint32_t)(int16_t)mem_r32(at + 4);
     }
+    if (object_hooks.draw && (emit == NORMAL || emit == TWO_BASES) && hand_object(emit == TWO_BASES, (uint32_t)average, edge)) return 1;
     if (!++now) { memset(kept_in, 0, sizeof kept_in); now = 1; }
 
     if (r[T9]) for (;;) {
@@ -359,5 +575,6 @@ void native_objects_report(void)
     printf("native objects: %lu calls, %lu left to the translated loop (%lu another way to fetch corners, %lu another command, %lu other), %s%lu different\n",
            n_calls, n_left[LEFT_FETCH] + n_left[LEFT_EMIT] + n_left[LEFT_OTHER], n_left[LEFT_FETCH], n_left[LEFT_EMIT], n_left[LEFT_OTHER], native_check ? "" : "not compared, ", n_wrong);
     printf("native objects: %lu triangles, %lu drawn; %lu corners, %lu projected\n", n_triangles, n_drawn, n_corners, n_projected);
+    if (n_handed + n_refused) printf("native objects: %lu handed over, %lu could not be; %lu models prepared, %lu painted, %lu poses unpacked, %lu KB of memory given out\n", n_handed, n_refused, n_walked, n_painted, n_unpacked, (unsigned long)(object_given >> 10));
     for (i = 0; i < 8 && unknown[i].n; i++) printf("native objects: command routine at %+d left %lu times\n", (int)(int32_t)unknown[i].at, unknown[i].n);
 }

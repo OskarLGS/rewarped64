@@ -240,26 +240,52 @@ enum { SCENE_MAX = 2048 };     /* items in a list: the game's has 11 bits for th
 typedef struct {
     uint32_t table;            /* the ordering table it belongs to, as a place in main memory */
     int first, end;            /* what is left to draw of the arrays below */
-    uint32_t *items;           /* where the record is, plus the number of its piece of scenery (0 to 7): SCENE_MAX of them */
+    uint32_t *items;           /* where the record is (a multiple of 64, 24 bits), plus the number of its piece of scenery (0 to 7), plus its slot: the low 3 bits times 8, the other 8 at the top. SCENE_MAX of them */
     uint16_t slots[SCENE_MAX]; /* its place in the table: 0 is the farthest */
-    uint8_t modes[SCENE_MAX];  /* as make gave it */
     int16_t place[8][4];       /* of each piece of scenery: x, y, z */
     int32_t view[8];           /* the coprocessor's rotation (5 words), distance to the screen, and the screen's centre */
     uint32_t screen;           /* its far corner: y, x */
     int begun;
+    int slot;                  /* drawn up to this place of the table, -1 at first */
+    int objects, faces;        /* handed over for this picture (below): how many, and their triangles */
+    uint32_t turn, since;      /* counts pictures; how much object_hooks.memory had been given out when it began */
 } Scene;
 extern struct SceneHooks {     /* all zero: this platform takes commands */
     SceneRecord *records;      /* SCENE_RECORDS of them, and as the platform wants them in its lists, the first one's address */
     uint32_t records_at;
-    /* words: the command as the original would have it, but for the places. Returns a number for still, and the mode */
-    uint32_t (*make)(SceneRecord *r, const uint32_t *words, int corners, uint8_t *mode);
+    /* words: the command as the original would have it, but for the places. Returns a number for still */
+    uint32_t (*make)(SceneRecord *r, const uint32_t *words, int corners);
     int (*still)(uint32_t what); /* is what make prepared still good? It will be used in this picture */
-    void (*draw)(Scene *s, int end, int off_x, int off_y);
+    void (*draw)(Scene *s, int end, int slot, int off_x, int off_y);
 } scene_hooks;
 enum { SCENE_KEPT = 4096, SCENE_PASSING = 2048, SCENE_RECORDS = SCENE_KEPT + SCENE_PASSING };
 Scene *scene_at(uint32_t addr); /* the list still to be drawn whose table has that place in it, or 0 */
 void scene_done(void);         /* the last one found is drawn */
-void gpu_scene(Scene *s, int end); /* draws it up to there (not included) */
+void gpu_scene(Scene *s, int end, int slot); /* draws it up to there (not included), and its objects up to that place of the table */
+Scene *scene_now(uint32_t table); /* the one being made, if it is for that table, or 0 */
+
+/* The objects, the same way (docs/09, "The objects too"). What does not change from one picture to the next is kept
+ * in a piece of memory that the platform reads by itself: the triangles of each model, its textures, and the
+ * corners of each pose. An object of a picture is then a few numbers and the places of those three. */
+typedef struct { uint16_t corner[3], how; uint32_t rgba[3]; } ObjectFace; /* how: these, plus 32 times the number of its texture. corner: 4 times its number */
+enum { FACE_ONE_SIDED = 1, FACE_TURNED = 2, FACE_NO_FOG = 4, FACE_BASE_2 = 8 };
+typedef struct { uint32_t st[3], tile, far[2]; uint16_t tag, how; uint32_t what; } ObjectTexture; /* as SceneRecord's; far: the fog's colour, twice; what: for still */
+typedef struct {               /* one object of one picture. Its matrix and the rest are in the coprocessor */
+    uint32_t faces, textures, pose[2]; /* places in the memory. A pose: for every eight corners, 8 x, 8 y and 8 z; a corner is the sum of both, times 16, plus origin */
+    int n_faces, n_corners;
+    int32_t origin[3], base[2], average; /* the place in the table: base less a third of the sum of the depths, as average says */
+    uint32_t side, fog, screen; /* side: the top bit turns all its triangles round; fog: how much, of 4,096; the screen's far corner */
+} ObjectCall;
+enum { OBJECT_CORNERS = 448, OBJECT_DRAWN = 1536, OBJECT_MEMORY = 0x30000 }; /* at most: corners in an object, triangles drawn of all the objects in a picture */
+extern struct ObjectHooks {    /* all zero: this platform takes commands */
+    uint8_t *memory;           /* OBJECT_MEMORY bytes */
+    void (*texture)(ObjectTexture *t, uint32_t code, const uint32_t *uv, uint32_t far, uint32_t *tint); /* fills it in; tint: whatever it is about the texture that its triangles' colours depend on */
+    void (*paint)(uint32_t *rgba, const uint32_t *colors, uint32_t code, const uint32_t *uv, const ObjectTexture *t);
+    int (*draw)(Scene *s, const ObjectCall *o); /* 0: not one it can do */
+} object_hooks;
+uint32_t object_memory(uint32_t bytes); /* a place in that memory, for now: it goes round and round */
+extern uint32_t object_given;  /* how much of it has been given out, all in all */
+uint32_t scene_since(void);    /* the same when the oldest picture not drawn yet began */
 extern uint8_t cd_loaded[32];  /* for each 64 KB of main memory, how many times the CD drive has written there (it wraps) */
 
 static inline void gpu_ready(uint32_t *words, int corners) { if (gpu_prepare && (words[0] >> 24 & 0xF7) == 0x34) gpu_prepare(words, corners); }

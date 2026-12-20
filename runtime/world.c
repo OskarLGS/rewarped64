@@ -246,7 +246,7 @@ typedef struct {
     uint32_t info;      /* SIZES: the texture's entry; FIXED: what make answered */
     uint32_t used;      /* the last picture it was in */
     int16_t x, y, z;    /* its middle */
-    uint8_t kind, mode;
+    uint8_t kind;
 } Known;
 static Known known[SCENE_KEPT];
 static struct { uint32_t tables[6], loads, name, used; } pieces[16];
@@ -264,6 +264,12 @@ Scene *scene_at(uint32_t addr)
     return 0;
 }
 void scene_done(void) { scenes_out++; }
+Scene *scene_now(uint32_t table)
+{
+    Scene *s = scenes_in > scenes_out ? &scenes[(scenes_in - 1) % 3] : 0;
+    return s && !s->begun && s->table == (table & (RAM_SIZE - 1)) ? s : 0;
+}
+uint32_t scene_since(void) { return scenes_in > scenes_out ? scenes[scenes_out % 3].since : object_given; }
 
 /* A name for a piece of scenery that lasts while its tables are the same and nothing is loaded over them. */
 static uint32_t name_of(const Section *s)
@@ -315,7 +321,7 @@ static void dress(uint32_t *w, const uint32_t *colors, uint32_t t, uint32_t shap
 }
 
 /* Writes a polygon's record. moving: with the water where it is now. Returns what make does. */
-static RARE uint32_t record(SceneRecord *out, const Section *s, uint32_t shape, const uint32_t *v, uint32_t t, int moving, uint8_t *mode)
+static RARE uint32_t record(SceneRecord *out, const Section *s, uint32_t shape, const uint32_t *v, uint32_t t, int moving)
 {
     uint32_t words[12], colors[4], n = shape == 3 ? 4 : 3, k, xy, z;
     SceneRecord r;
@@ -338,7 +344,7 @@ static RARE uint32_t record(SceneRecord *out, const Section *s, uint32_t shape, 
         colors[k] = color;
     }
     dress(words, colors, t, shape);
-    k = scene_hooks.make(&r, words, (int)n, mode);
+    k = scene_hooks.make(&r, words, (int)n);
     for (n = 0; n < sizeof r / 8; n++) ((uint64_t __attribute__((may_alias)) *)out)[n] = ((const uint64_t __attribute__((may_alias)) *)&r)[n];
     return k;
 }
@@ -372,7 +378,10 @@ static RARE int hand_over(const Section *sec, uint32_t list, int32_t n, uint32_t
     picture++;
     sc->table = table & (RAM_SIZE - 1);
     sc->screen = screen;
-    sc->begun = 0;
+    sc->begun = sc->objects = sc->faces = 0;
+    sc->slot = -1;
+    sc->turn = picture;
+    sc->since = object_given;
     for (i = 0; i < 5; i++) sc->view[i] = (int32_t)gte_read(32 + (int)i);
     sc->view[5] = (int32_t)gte_read(32 + 26); sc->view[6] = (int32_t)gte_read(32 + 24); sc->view[7] = (int32_t)gte_read(32 + 25);
     for (i = 0; i < 8; i++) {
@@ -386,7 +395,6 @@ static RARE int hand_over(const Section *sec, uint32_t list, int32_t n, uint32_t
         uint32_t item = mem_r16(list + 2 + 2 * (uint32_t)n), number = item >> 13, key, depth, at, v[4], where;
         const Section *s = &sec[number];
         Known *e;
-        uint8_t mode;
         int32_t z;
 
         if (!names_now[number]) names_now[number] = name_of(s) << 16;
@@ -413,7 +421,7 @@ static RARE int hand_over(const Section *sec, uint32_t list, int32_t n, uint32_t
             e->key = e == &once ? 0 : key;
             if (e->kind == FIXED) {
                 if (e == &once) e->kind = MOVING; /* no place to keep it */
-                else e->info = record(&scene_hooks.records[e - known], s, item >> 11 & 3, v, t, 0, &e->mode);
+                else e->info = record(&scene_hooks.records[e - known], s, item >> 11 & 3, v, t, 0);
             }
         }
         e->used = picture;
@@ -433,7 +441,7 @@ static RARE int hand_over(const Section *sec, uint32_t list, int32_t n, uint32_t
                 take_apart(s, item >> 11 & 3, item & 0x7FF, v);
                 e->key = key | (size + 1) << 13;
                 e->kind = FIXED;
-                e->info = record(&scene_hooks.records[e - known], s, item >> 11 & 3, v, s->coords + 12 * ((info & 0x7FF) + size) - 12, 0, &e->mode);
+                e->info = record(&scene_hooks.records[e - known], s, item >> 11 & 3, v, s->coords + 12 * ((info & 0x7FF) + size) - 12, 0);
             }
             e->used = picture;
         }
@@ -443,20 +451,18 @@ static RARE int hand_over(const Section *sec, uint32_t list, int32_t n, uint32_t
             tex = take_apart(s, item >> 11 & 3, item & 0x7FF, v);
             where = SCENE_KEPT + passing;
             passing = (passing + 1) % SCENE_PASSING;
-            record(&scene_hooks.records[where], s, item >> 11 & 3, v, tex ? texture(s, tex, depth, detail, time) : 0, waving, &mode);
+            record(&scene_hooks.records[where], s, item >> 11 & 3, v, tex ? texture(s, tex, depth, detail, time) : 0, waving);
         } else {
             where = (uint32_t)(e - known);
             if (!scene_hooks.still(e->info)) { /* its texture has lost its place: again */
                 uint32_t size = e->key >> 13 & 7, tex = take_apart(s, item >> 11 & 3, item & 0x7FF, v), t = tex ? s->coords + 12 * tex - 12 : 0;
                 if (size) t = s->coords + 12 * ((mem_r32(s->info + 4 * (tex & 0x7FF)) & 0x7FF) + size - 1) - 12;
-                e->info = record(&scene_hooks.records[where], s, item >> 11 & 3, v, t, 0, &e->mode);
+                e->info = record(&scene_hooks.records[where], s, item >> 11 & 3, v, t, 0);
             }
-            mode = e->mode;
         }
         pos--;
-        sc->items[pos] = (scene_hooks.records_at + where * (uint32_t)sizeof(SceneRecord)) | number;
+        sc->items[pos] = (scene_hooks.records_at + where * (uint32_t)sizeof(SceneRecord)) | number | (slot & 7) << 3 | slot >> 3 << 24;
         sc->slots[pos] = (uint16_t)slot;
-        sc->modes[pos] = mode;
     }
     sc->first = pos;
     sc->end = SCENE_MAX;
