@@ -15,6 +15,8 @@ Decided by the author on 20-12-2026: work and test on the USA disc only. Europe 
 
 Measured for that question (20-12-2026): the European pack is 79.7 million bytes, and some 65.1 fit (the program around it takes 2). Speech is 29.5 of it, 5.9 per language, so two languages fit today with nothing lost and all five need speech at half its size: from 3.5 bits a sample to 1.8. No lossless road gives that. It takes a compressor made for voices, undone when the game asks for the page and written again in the sound chip's own format, so that the game notices nothing. Not tried: how it sounds, and how long the console takes to undo a page.
 
+**The choice goes to whoever makes the ROM** (the author's idea, 20-12-2026): an option of the packer, and later of the web interface, between one language at full quality (exists: `only=`), and all five with smaller voices and the game's own language menu. Two languages at full quality would fit as well. Done when: both ROMs are under 67,108,864 bytes, the author has listened to the smaller voices, and loading a level takes no noticeably longer.
+
 ## The rules that do not change
 
 1. **PC "vanilla" is the reference.** It must keep giving the same state as the interpreter: `make check IMAGE=<image> REC=build/level1b.rec` prints `D7EDB7AB1F403068` twice. Any change to shared code (`runtime/`, `tools/recomp*.py`) is checked with that, `make test`, and `python -I tools/sweep.py ... fast=1` before it is trusted.
