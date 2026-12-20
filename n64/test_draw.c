@@ -2,7 +2,7 @@
  * console against what rdpq's own functions would have sent for the same primitive. Here
  * rdpq is replaced by stand-ins that take notes. From the repo's root:
  *   mkdir -p build/test && : > build/test/libdragon.h
- *   gcc -O1 -Wall -o build/test/draw.exe -Ibuild/test -Iruntime n64/test_draw.c runtime/gte.c && build/test/draw.exe
+ *   gcc -O1 -Wall -o build/test/draw.exe -Ibuild/test -Iruntime n64/test_draw.c runtime/gte.c -lm && build/test/draw.exe
  *
  * Checked: every triangle, word by word; the texels and palette of its tile, against video
  * memory read in the plainest way; what adding light gives over every background, against the

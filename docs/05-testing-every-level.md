@@ -95,12 +95,14 @@ After both, the interpreter has nothing left to run in any of the 42 files.
 
 The sweep needs one fact about a disc: where its level-loading function is. The four executables are the same program built four times, so the function was found in the other three by looking for the American one's instructions with everything that moves between builds (addresses, offsets) masked out. In the European executable the function starts differently, and the best partial match had to be taken.
 
-| Disc | Level files | Final states agree | Left to the interpreter |
+| Disc | Level files | Final states agree | Left to the interpreter (at the time) |
 |---|---|---|---|
 | SCUS-94244 | 42 | all 42 | nothing |
 | SCES-01420 | 46 | all 46 | nothing |
 | SCPS-10073 | 42 | all 42 | nothing |
 | PAPX-90070 (demo) | 14 | all 14 | nothing |
+
+*(Since level-file code switched to grouped runs, see "Making the tests quicker" below for why some instructions are handed back to the interpreter while states still match.)*
 
 Every file ends in a different state from every other on the same disc, which is the cheap proof that the swap really happened each time. That check exists because the first Japanese sweep had "passed" with 42 identical states: it had been run with a program built before the swap existed, and was comparing the same title screen with itself 42 times. A test that cannot fail is not a test; looking at the numbers it produces, not only at its verdict, is what caught it.
 

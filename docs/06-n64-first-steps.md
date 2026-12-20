@@ -28,6 +28,27 @@ Two things went wrong in step 2, both for the same reason: the PC compiler here 
 
 Neither touches what runs on the console.
 
+## Installing on Linux
+
+Everything can live in one folder without touching the system (`~/n64` below):
+
+1. Download the prebuilt toolchain (`gcc-toolchain-mips64-amd64.deb` from libdragon's `toolchain-continuous-prerelease` release) and unpack it with `dpkg-deb -x`, then move `opt/libdragon` to `~/n64/toolchain`. That folder is `N64_INST`.
+2. Clone libdragon (`git clone --depth 1 https://github.com/DragonMinded/libdragon.git ~/n64/libdragon`), then build and install the library and host tools:
+   ```sh
+   export N64_INST="$HOME/n64/toolchain"
+   make -C ~/n64/libdragon -j"$(nproc)" libdragon tools
+   make -C ~/n64/libdragon install tools-install
+   ```
+   On Ubuntu with GCC 15 no patches are needed (GCC 16 needs the two fixes of the Windows section).
+3. For ares without installing system packages, download the Linux AppImage (e.g. from `pkgforge-dev/ares-emu-appimage`) and unpack it with `./ares.AppImage --appimage-extract`; run `squashfs-root/AppRun <rom.z64>`.
+4. Build and run the game-free sound check:
+   ```sh
+   export N64_INST="$HOME/n64/toolchain"
+   make -C n64 test_sound.z64
+   ~/n64/ares/squashfs-root/AppRun n64/test_sound.z64
+   ```
+   `n64/test_draw.c` runs on the PC itself, with the command in its header.
+
 ## The smallest ROM
 
 `n64/main.c` is the whole program: start the text console, print the project's name and how much memory the machine has, and stop. `n64/Makefile` is six lines, because libdragon's `n64.mk` knows the rest: compile, link against the library, and wrap the result with a boot header into a `.z64` file.

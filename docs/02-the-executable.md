@@ -60,7 +60,7 @@ A `switch` statement compiles to a table of addresses and a `jr` through a regis
 - **Tables found at run time.** The table address comes from memory, not from the code.
 - **Thunks.** Two tiny routines jump through pointers that the game fills in while it starts.
 
-A translator that works function by function needs to know every place a jump can land. Here it cannot. The project's answer is in the next chapter: those functions are not translated but *interpreted*.
+A translator that works function by function needs to know every place a jump can land. Here it cannot. Chapter 4 shows how the project handles that: those functions are still translated, and any jump whose target is unknown before running returns to the interpreter loop.
 
 ## How the program uses the machine
 

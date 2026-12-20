@@ -101,7 +101,7 @@ The same new situations then found a real mistake in the first change. The share
 
 4.0 MB of code plus the game's 2 MB fits in 8, with little to spare. Two things remain, and neither is squeezing harder:
 
-- Level-file code is 58 separate pieces and a level uses a few of them. On a cartridge, which unlike a CD answers at once, the pieces a level needs can be loaded when it starts.
+- Level-file code is 58 separate pieces (57 from level files plus the extra code file) and a level uses a few of them. On a cartridge, which unlike a CD answers at once, the pieces a level needs can be loaded when it starts.
 - A translator that writes the console's own machine language instead of C. Both processors belong to the same family, so most instructions could be copied nearly as they are.
 
 ## The cartridge is not a CD

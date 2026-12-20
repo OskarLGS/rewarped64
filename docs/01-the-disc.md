@@ -9,7 +9,7 @@ A `.bin` file is a copy of the disc sector by sector. Every sector is **2352 byt
 | Bytes | Content |
 |---|---|
 | 0–11 | Sync pattern (`00 FF FF FF FF FF FF FF FF FF FF 00`) |
-| 12–15 | Header: minute, second, frame (in BCD) and the mode |
+| 12–15 | Header: minute, second, frame (in BCD: binary-coded decimal, one digit per four bits) and the mode |
 | 16–23 | Subheader, twice (file, channel, submode, coding) |
 | 24–2071 | **2048 bytes of user data** (Mode 2 Form 1) |
 | 2072–2351 | Error detection and correction |
@@ -22,7 +22,7 @@ The `.cue` file next to the `.bin` only says "one track, Mode 2, 2352 bytes per 
 
 ### `.ecm` files
 
-Some images come as `.bin.ecm`. ECM removes the sync, header and error-correction bytes, because they can be computed from the data, and stores the rest. `tools/unecm.py` puts the layout back. It does **not** recompute the error-correction bytes (it writes zeros): nothing in this project reads them. The result is fine for reading data but is not a bit-exact copy of the disc.
+Some images come as `.bin.ecm`. ECM removes the sync, header and error-correction bytes, because they can be computed from the data, and stores the rest. `tools/unecm.py` puts the layout back, recomputes the error-detection and error-correction bytes, and checks the result against the checksum stored at the end of the file, rebuilding the `.bin` bit for bit.
 
 ## The file system
 
@@ -67,7 +67,7 @@ A normal page holds a small table of offsets followed by entries. An entry has i
 
 Two findings matter for the rest of the project:
 
-1. **The cartridge budget.** A N64 cartridge of the largest size actually released holds 64 MB. The page-level figure with general compression (zlib) is 79 MB, too much. Repacking at entry level (68 MB before compression) plus textures and audio should fit, but this has not been done yet.
+1. **The cartridge budget.** A N64 cartridge of the largest size actually released holds 64 MB. The page-level figure with general compression (zlib) is 79 MB, too much. Repacking at entry level (68 MB before compression) plus textures and audio fits ([chapter 8](08-fitting-the-cartridge.md)).
 2. **Code lives in the levels too.** 54 of the 118 object-code entries contain what looks like native machine code, not only the game's own scripting bytecode. A recompiler that only looks at the executable would miss it.
 
 The European disc is larger almost only because of speech: 40.9 MB against 8.7 MB, for five languages.

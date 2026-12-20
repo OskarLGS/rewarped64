@@ -6,7 +6,7 @@ This chapter describes the runtime in `runtime/`: the part that stands in for th
 
 The plan is a hybrid:
 
-- **Recompiled C** for the bulk of the program: each original function becomes a C function. This is fast and portable. *(Not written yet.)*
+- **Recompiled C** for the bulk of the program: each original function becomes a C function. This is fast and portable ([chapter 4](04-translating-to-c.md)).
 - **An interpreter**: the exact reference everything else is checked against, and the fallback for any code the translator did not find. Chapter 4 ends with it having nothing left to run in the recorded sessions.
 
 The interpreter is needed anyway, so it was written first. It has two more uses: it shows how far the game boots with each piece we add, and later it will be the reference the recompiled code is compared against, function by function.
@@ -44,9 +44,9 @@ The replacement does the same three steps:
 ## Hardware registers (`hw.c`)
 
 - **Interrupt controller.** A status word with one bit per device and a mask. `hw_raise(bit)` sets a status bit; if the mask allows it, the interpreter delivers an interrupt.
-- **Time.** There is no real clock yet: a "frame" is a fixed number of instructions, after which the vertical-blank interrupt is raised. Timer 2, which the game uses as its own clock, is scaled the same way.
+- **Time.** Inside the emulated machine, time is not a real clock: a "frame" is a fixed number of instructions, after which the vertical-blank interrupt is raised. Timer 2, which the game uses as its own clock, is scaled the same way. (The window front end paces those frames against real time.)
 - **DMA.** Block transfers between memory and a device. Two are implemented: reading from the CD, and building an empty *ordering table*, the linked list the graphics chip walks to draw a frame. A finished transfer raises its own interrupt.
-- **Sound chip.** A placeholder that remembers what is written and answers "ready". Uploads of sound data are accepted and thrown away.
+- **Sound chip.** Early on this was a placeholder that remembered writes and answered "ready"; it is now replaced by `spu.c` (see *The sound chip* below).
 
 ## The controller port (`pad.c`)
 

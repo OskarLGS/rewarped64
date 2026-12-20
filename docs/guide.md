@@ -1,0 +1,160 @@
+# Player guide: from your disc to PC or N64
+
+This short guide walks you through building and running the game from **your own copy of the disc**, without the technical chapters. For how it works inside, start with [1. The disc](01-the-disc.md).
+
+## What you need
+
+- A raw dump of one of the supported PSX discs (single-track `.bin`, 2,352 bytes per sector, or `.bin.ecm`). Put it in the repository root; git ignores it.
+  - **USA (`SCUS-94244`):** recommended; the only disc whose whole game currently fits inside a 64 MB N64 cartridge.
+  - **Europe (`SCES-01420`):** playable on PC (`REGION=eur`, 50 Hz); on N64 you must keep one language with `only=`.
+  - **Japan (`SCPS-10073`) and Japan shop demo (`PAPX-90070`):** build and pass automatic tests on PC; not yet played by a person.
+  - Check your SHA-1 against the table in the [README](../README.md#which-discs).
+- **For the N64 ROM:** an **Expansion Pak** (8 MB RAM). With only 4 MB the ROM stops on the start-up screen and tells you so.
+
+## 1. Install the tools
+
+### Windows (MSYS2 UCRT64)
+1. Install [MSYS2](https://www.msys2.org/) and open the **MSYS2 UCRT64** shell (not plain Git Bash or Command Prompt).
+2. Install the PC build tools:
+   ```sh
+   pacman -S mingw-w64-ucrt-x86_64-gcc make mingw-w64-ucrt-x86_64-SDL2 mingw-w64-ucrt-x86_64-pkgconf
+   ```
+   You also need Python 3 (either installed on Windows under `C:\Python3*` or via `pacman -S mingw-w64-ucrt-x86_64-python`).
+3. **Only for N64:** unpack `gcc-toolchain-mips64-win64.zip` from libdragon's `toolchain-continuous-prerelease` release (for example to `C:\n64\toolchain`), clone and build [libdragon](https://github.com/DragonMinded/libdragon) with `N64_INST=/c/n64/toolchain` (if your host compiler is GCC 16, see the two fixes in [chapter 6](06-n64-first-steps.md#installing-on-windows)), and unpack [ares](https://ares-emu.net).
+
+### Linux
+1. Install `gcc`, `make`, `python3`, `pkg-config` and SDL2 development headers (for example on Ubuntu/Debian: `gcc make python3 pkg-config libsdl2-dev`).
+2. **Only for N64** (keeps everything inside `~/n64`, no system packages needed):
+   - Download `gcc-toolchain-mips64-amd64.deb` from libdragon's `toolchain-continuous-prerelease` release, unpack it with `dpkg-deb -x`, and move `opt/libdragon` to `~/n64/toolchain`.
+   - Clone libdragon and install it into `N64_INST`:
+     ```sh
+     git clone --depth 1 https://github.com/DragonMinded/libdragon.git ~/n64/libdragon
+     export N64_INST="$HOME/n64/toolchain"
+     make -C ~/n64/libdragon -j"$(nproc)" libdragon tools
+     make -C ~/n64/libdragon install tools-install
+     ```
+     On Ubuntu with GCC 15 no patches are needed.
+   - For `ares`, download a Linux AppImage (for example from `pkgforge-dev/ares-emu-appimage`), unpack it with `./ares.AppImage --appimage-extract`, and run `squashfs-root/AppRun`.
+
+## 2. Extract your disc
+
+Run from the repository root (on Windows the command is usually `python`, not `python3`):
+
+```sh
+# Only if your image ends in .ecm (takes a few minutes, rebuilds bit for bit and checks the checksum):
+python3 -I tools/unecm.py "<image>.bin.ecm" "<image>.bin"
+
+# List and extract the disc files (use extracted/eur for Europe, extracted/jpn for Japan):
+python3 -I tools/isols.py "<image>.bin" extracted/usa
+```
+
+- **Expected result:** `extracted/usa/` contains the executable named after the product code (e.g. `SCUS_942.44`), `SYSTEM.CNF`, and the level folders (`.NSF`/`.NSD` files).
+
+## 3. Build and play on PC
+
+```sh
+make              # USA (use make REGION=eur for Europe)
+```
+
+*(Note: translating `recomp_levels.c` and compiling it takes a couple of minutes the first time.)*
+
+- **Expected result:**
+  - Windows: `build/pc/rewarped.exe` and `build/pc/trace.exe` (with `SDL2.dll` copied next to them).
+  - Linux: `build/pc/rewarped` and `build/pc/trace` (no `.exe`).
+  - For Europe (`REGION=eur`), the folder is `build/pc-eur/`.
+
+Start the game:
+
+```sh
+# Linux (use .exe on Windows):
+build/pc/rewarped extracted/usa/SCUS_942.44 "<image>.bin"
+```
+
+- **Expected result:** a resizable 960 × 720 window titled `Rewarped 64` opens with sound and runs at 60 FPS (50 FPS for Europe). Saves are kept in `card1.mcd` in your current working directory.
+
+Optional sanity check (no disc needed):
+```sh
+make test
+```
+Expected: `GTE checks passed`, `reverb/extras/quick road/chance checks passed`, `graphics checks passed`, `controller port: every answer as written`.
+
+## 4. Build and run on N64 (64 MB ROM)
+
+1. **Pack the disc image** so it fits a 64 MB cartridge (a few minutes, pure Python):
+   ```sh
+   # USA (closes the hidden entry to the bundled demo of another game):
+   python3 -I tools/pack.py "<image>.bin" build/usa/nodemo.pack nodemo
+
+   # Europe, keeping one language (en, es, fr, de or it; also closes the hidden demo entry):
+   python3 -I tools/pack.py "<image>.bin" build/eur/es.pack only=es
+   ```
+   - **Expected result:** `tools/pack.py` finishes only after rebuilding every sector and verifying it matches the source image (USA: about 52.6 MB; Europe single language: about 55.4 MB in Spanish).
+   - *(Tip: `nodemo.pack` is recommended over `disc.pack` for the N64 ROM, because the bundled demo files are removed and `nodemo` closes the hidden title-screen shortcut into it.)*
+
+2. **Build the ROM:**
+   ```sh
+   export N64_INST="$HOME/n64/toolchain"   # Windows MSYS2: /c/n64/toolchain
+   make -C n64 IMAGE=../build/usa/nodemo.pack
+   ```
+   - **Expected result:** `n64/rewarped64.z64` (~54.5 MB for USA; Europe single language stays under the 67,108,864-byte cartridge limit).
+   - For SummerCart64 / flashcarts with 128 KB SRAM saving enabled, the ROM must not exceed **66,977,792 bytes** (the last 128 KB of the 64 MB SDRAM hold the save memory).
+
+3. **Run in ares:**
+   ```sh
+   # Linux:
+   ~/n64/ares/squashfs-root/AppRun n64/rewarped64.z64
+   # Windows:
+   /c/n64/ares/ares-v148/ares.exe n64/rewarped64.z64
+   ```
+   - **Expected result:** a 3-second start-up screen shows the logo, build version, disc, options, `Expansion Pak: found (8 MB)`, and detected controller accessory. Press **A** to skip or **B** to pause reading it.
+   - To check the ROM saves, close `ares`'s window normally (killing it forcefully discards the `.ram` save file).
+
+## Controls
+
+### PC keyboard
+| Action | Key |
+|---|---|
+| D-pad | Arrow keys |
+| Cross / Square / Circle / Triangle | `Z` / `A` / `X` / `S` |
+| L1 / R1 | `Q` / `W` |
+| L2 / R2 | `1` / `2` |
+| Start / Select | `Enter` / `Backspace` |
+| Quit | `Esc` |
+
+A plugged-in SDL game controller works too, with its sticks and vibration mapped automatically.
+
+### N64 controller
+| PSX controller | N64 controller |
+|---|---|
+| Left stick | Analog stick |
+| D-pad | D-pad |
+| Cross / Square | `A` / `B` |
+| Circle | `Z` or `C-Down` |
+| Triangle | `C-Up` |
+| L1 / R1 | `L` / `R` |
+| L2 / R2 | `C-Left` / `C-Right` |
+| Start | `Start` |
+| Select | *(unmapped)* |
+| Vibration | Rumble Pak (approximated) |
+
+## Common errors and fixes
+
+| Symptom | Cause and fix |
+|---|---|
+| Program refuses to start / checksum mismatch | The executable does not match the one `recomp.c` was translated from. Check `extracted/<region>/` and rebuild with `make` (matching `REGION=`). |
+| `make -C n64` prints no warnings but ROM is 10–15% slower | You passed `N64_CFLAGS+=...` on the command line, which overrides libdragon's flags. Always use `EXTRA="-D..."`. |
+| `display_init` assertion / stops right at boot on N64 | Out of RAM (8 MB limit exceeded). Make sure you did not compile all translated code at `-O2` or enable extra big buffers. |
+| Start-up screen says `Expansion Pak: NOT FOUND (4 MB)` | Enable the Expansion Pak in your emulator (`ares` enables it by default; `--setting Nintendo64/ExpansionPak=false` disables it) or plug one into your console. |
+| `ares` freezes silently during a long run | Known `ares` v148 issue under heavy load (not a loop in our code). Close and run it again. |
+| `ares` does not write the save (`.ram`) file | `ares` flushes saves when its window closes cleanly, not when killed forcefully. |
+| Build fails on N64 after changing `REC=` | `n64/Makefile` does not track changes to `REC=`; delete `build/n64/rewarped64.dfs` and rebuild. |
+| `libdragon/tools` fails to build on GCC 16 | Remove `-Werror` from `libdragon/tools/Makefile` and cast `memchr` in `tools/common/polyfill.h` (line 236). |
+
+## Known limitations
+
+- **N64 speed (in `ares`):** opening runs at full speed (28–30 FPS), the self-playing demo at 10–15 FPS, and **inside level 1 around 12 FPS** (about 2.5 s per 60 video frames, 20-12-2026). 30 FPS is the goal; work is ongoing.
+- **Not yet tested on real hardware or Project64:** the N64 port (including its TLB memory mapping and RSP microcode) has only been run in `ares`.
+- **Not yet tried by a person:** playing a full level on N64, listening to N64 sound, or feeling gamepad / Rumble Pak vibration.
+- **Graphics gaps on N64:** bright modulation and texture windows are missing; semi-transparency is approximated.
+- **Disc size:** Europe (full 5 languages) and Japan do not yet fit inside a 64 MB cartridge. Europe fits with one language (`only=`).
+- **Save memory:** PC supports slot 1 (`card1.mcd`); N64 stores that same 128 KB card in cartridge SRAM (`sram1m`). Controller Pak saving is not implemented yet.

@@ -37,9 +37,9 @@ It follows that execution can leave translated code at any block start and come 
 
 An earlier plan (see `decisions.md`) kept the 25 functions with unresolvable jumps away from the translator entirely. With this rule that is not needed: such a jump just returns its target to the top loop.
 
-## Two tricks of hand-written code
+## Three tricks of hand-written code
 
-The first version refused 77 functions. Most turned out to be data mistaken for code, but 18 were real, and among them the hand-written drawing routines, the most expensive code in the game. They do two things a compiler never does:
+The first version refused 77 functions. Most turned out to be data mistaken for code, but 18 were real, and among them the hand-written drawing routines, the most expensive code in the game. They do three things a compiler never does:
 
 - **Jumping into a delay slot.** A branch elsewhere targets the slot of another branch, using that one instruction both as "the thing after the branch" and as an ordinary instruction. The translator emits such an instruction twice: once with its branch, once as a tiny block of its own.
 - **Jumping into the middle of another routine.** A block is entered at its first instruction, and 19 places in the American executable are not the first of anything, yet some other routine jumps there. At first the interpreter took over at such a place until the next block began: right, and slow. Counting what the interpreter still ran inside a level showed that one of those places, the heart of the game's script language, was 70% of it. Starting a block there would change when time is charged, and with it every recording (see "The rule" below). So the translated function has a side door there: a way in that charges nothing, which is what the interpreter does.
@@ -116,7 +116,7 @@ Identical pieces are translated once: 149 object files with machine code boil do
 
 After all three, the trace reports for both recorded sessions, American and European: **interpreted: 0.00%, of 8,000 million and 4,200 million instructions, not one**; and the final states are the same as before. The interpreter is still in every build, as the reference and as a safety net: other levels may hold a jump the translator could not follow, and then it simply takes over for that stretch. Chapter 5 goes looking for exactly that, in every level of the disc.
 
-One caveat for later: recognising memory compares bytes, which assumes the host stores numbers the way the original console does (low byte first). A PC does; the N64 does not, so there the tables will be written in the other order.
+One caveat for later: recognising memory compares bytes, which assumes the host stores numbers the way the original console does (low byte first). A PC does; the N64 does not (chapters 6 and 7 explain how that is handled).
 
 ## Speed
 

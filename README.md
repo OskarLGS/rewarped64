@@ -39,6 +39,8 @@ Other pressings (reprints, budget re-releases) have not been tried. A program re
 
 The documentation is the main product of this project: it is written so that someone who has never done this can follow how a console game is taken apart and made to run elsewhere.
 
+Just want to play? The [player guide](docs/guide.md) goes from your disc to a PC program or a ROM. New to all this? Start with the [overview](docs/overview.md), one page with two diagrams, and keep the [glossary](docs/glossary.md) at hand.
+
 1. [The disc](docs/01-the-disc.md): how a PSX disc image is laid out, what is on it and how big it is.
 2. [The executable](docs/02-the-executable.md): the program format, how functions are found, and what cannot be known ahead of time.
 3. [Running it](docs/03-running-it.md): the interpreter, the BIOS and hardware replacements, and what the boot trace shows.

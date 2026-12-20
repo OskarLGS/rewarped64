@@ -1,0 +1,96 @@
+# Overview
+
+This page shows the whole project in two diagrams: how your disc image becomes a PC program or an N64 ROM, and which part of the N64 does each job while the game runs.
+
+For short definitions of terms, see the [glossary](glossary.md). For step-by-step commands, see the [guide](guide.md).
+
+## From disc to PC or N64
+
+Nothing from the game is stored in this repository. Everything inside the "Generated locally" group is created on your own machine from your own copy of the disc and ignored by git.
+
+```mermaid
+flowchart LR
+    Disc["Your PSX disc image (.bin or .bin.ecm)"] --> Unecm["tools/unecm.py (only if .ecm)"]
+    Unecm --> Raw["Raw .bin image (2,352 B/sector)"]
+    Disc --> Raw
+
+    Raw --> Isols["tools/isols.py (ISO 9660)"]
+    Raw --> Pack["tools/pack.py (LZMA by entry and recording)"]
+
+    subgraph Local["Generated locally (never committed)"]
+        Exe["PS-X EXE + level files (.NSF/.NSD)"]
+        RecompC["recomp.c and recomp_levels.c (translated C)"]
+        Packed["disc.pack / nodemo.pack"]
+    end
+
+    Isols --> Exe
+    Pack --> Packed
+
+    Exe --> Analyze["tools/analyze.py (find functions)"]
+    Analyze --> Recomp["tools/recomp.py and recomp_levels.py"]
+    Recomp --> RecompC
+
+    RecompC --> PC["PC build (Makefile + runtime/ + SDL2)"]
+    Raw --> PC
+    Packed --> PC
+
+    RecompC --> N64["N64 ROM .z64 (n64/Makefile + libdragon)"]
+    Packed --> N64
+    Exe --> N64
+```
+
+On the PC, the same runtime builds two programs: `rewarped` (interactive window with SDL2 video, audio and gamepad) and `trace` (headless verification and benchmarking against the reference interpreter). On the N64, `n64/Makefile` embeds the executable, the packed disc and only the small extra code module (`recomp_module.c`); the rest of level-file code falls back to the interpreter.
+
+## Inside the N64
+
+The N64 splits the work between its main CPU, its two graphics/media coprocessors (RSP and RDP) and the cartridge.
+
+```mermaid
+flowchart TD
+    subgraph Cart["Cartridge (64 MB max)"]
+        ROM["ROM: code + DFS (game.exe, disc.pack, logo.bin)"]
+        SRAM["128 KB SRAM (sram1m = PSX memory card)"]
+    end
+
+    subgraph CPU["Main CPU (VR4300, 8 MB with Expansion Pak)"]
+        Game["Translated game C + interpreter fallback"]
+        Runtime["Shared runtime (BIOS, CD, pad, SPU state, native world/objects)"]
+        TLB["TLB fast path (n64/guest.c)"]
+        Draw["n64/draw.c (tile cache + command lists)"]
+    end
+
+    subgraph RSP["RSP (vector coprocessor via rspq)"]
+        Scene["rsp_scene.S (scenery geometry and ordering)"]
+        Obj["rsp_object.S (object poses, culling and chains)"]
+        Sound["rsp_sound.S (unpacking recordings, mixing voices)"]
+        Tri["rdpq triangle setup"]
+    end
+
+    subgraph RDP["RDP (graphics hardware)"]
+        Raster["Rasteriser, texture cache (4 KB TMEM) and blender"]
+    end
+
+    Out["TV (512x240) + Audio (22,050 Hz)"]
+    Pad["Controller + Rumble Pak"]
+
+    ROM -->|"PI DMA: unpack pages on demand"| Runtime
+    SRAM <-->|"PI DMA: sector reads/writes"| Runtime
+    Pad <-->|"Stick, buttons, rumble"| CPU
+    Game <--> TLB
+    Game --> Runtime
+    Runtime --> Draw
+    Draw -->|"rspq command queue"| Scene
+    Draw -->|"rspq command queue"| Obj
+    Runtime -->|"Voice stretch lists"| Sound
+    Obj -->|"Ready triangles by depth"| Scene
+    Scene --> Tri
+    Tri --> Raster
+    Raster --> Out
+    Sound -->|"Mixed PCM samples"| Out
+```
+
+## Where to read next
+
+- **Want to follow the story in order?** Start at [1. The disc](01-the-disc.md) and continue through [9. Drawing with our own code](09-drawing-natively.md).
+- **Want to know what is shared across platforms?** Read [7. A map for porting](07-porting-map.md).
+- **Want to know what is left to do?** Read the [roadmap](roadmap.md) and [decisions](decisions.md).
