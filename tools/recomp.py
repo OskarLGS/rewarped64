@@ -93,7 +93,7 @@ def plain(w, pc, late=False):
         if rs == 0:
             return assign(rt, f"cpu.cop0[{rd}]")
         if rs == 4:
-            return f"cpu.cop0[{rd}] = {T};"
+            return f"cop0_write({rd}, {T});"
         if rs == 0x10:
             return "cpu.cop0[12] = (cpu.cop0[12] & ~0xFu) | ((cpu.cop0[12] >> 2) & 0xF);"
     if op == 0x12:

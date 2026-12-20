@@ -9,7 +9,7 @@ include $(N64_INST)/include/n64.mk
 # Extra compiler options go in EXTRA (make -C n64 EXTRA="-DPROFILE=900"). Never N64_CFLAGS+=... on the
 # command line: that replaces the SDK's own options (processor, optimisation, a section per function)
 # instead of adding to them, and the program comes out slower with no warning.
-N64_CFLAGS += $(EXTRA)
+N64_CFLAGS += -DR64_NEVER_ISOLATED $(EXTRA)
 
 EXE := $(firstword $(wildcard ../extracted/$(REGION)/S[CL][UEP][SM]_*.* ../extracted/$(REGION)/PAPX_*.*))
 RUNTIME = interp bios hw cdrom pack gte gpu pad cardfs spu world objects log

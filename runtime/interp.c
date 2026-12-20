@@ -69,8 +69,6 @@ uint32_t mem_r8_slow(uint32_t a) { if (SCRATCH_OK(a, 1)) return *SCRATCH_AT(a ^ 
 uint32_t mem_r16_slow(uint32_t a) { if (SCRATCH_OK(a, 2)) return ram_r16(SCRATCH_AT(a ^ HX)); uint8_t *p = mem_ptr(a & ~3u); return !p ? hw_read(a, 2) : MEM_FLIP && (a & 1) ? bytes_r(a, 2) : ram_r16(p + ((a & 3) ^ HX)); }
 uint32_t mem_r32_slow(uint32_t a) { if (SCRATCH_OK(a, 4)) return ram_r32(SCRATCH_AT(a)); uint8_t *p = mem_ptr(a & ~3u); return !p ? hw_read(a, 4) : MEM_FLIP && (a & 3) ? bytes_r(a, 4) : ram_r32(p + (a & 3)); }
 
-#define CACHE_ISOLATED (cpu.cop0[12] & 0x10000) /* writes go to the cache, not to memory */
-
 void mem_w8_slow(uint32_t a, uint32_t v) { if (SCRATCH_OK(a, 1)) { if (!CACHE_ISOLATED) *SCRATCH_AT(a ^ BX) = (uint8_t)v; return; } uint8_t *p = mem_byte(a); if (!p) hw_write(a, v, 1); else if (!CACHE_ISOLATED) *p = (uint8_t)v; }
 void mem_w16_slow(uint32_t a, uint32_t v)
 {
@@ -460,7 +458,7 @@ uint64_t interp_run(uint32_t pc, uint64_t budget)
         case 0x0F: r[rt] = imm << 16; break;
         case 0x10:
             if (rs == 0) LOAD(cpu.cop0[rd]);
-            else if (rs == 4) cpu.cop0[rd] = t;
+            else if (rs == 4) cop0_write((int)rd, t);
             else if (rs == 0x10) cpu.cop0[12] = (cpu.cop0[12] & ~0xFu) | ((cpu.cop0[12] >> 2) & 0xF); /* rfe */
             else fatal("unknown COP0 instruction %08X at %08X", w, cur);
             break;
