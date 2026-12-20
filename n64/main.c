@@ -105,13 +105,14 @@ static void open_saves(void)
  * Printed once; tools/n64prof.py names the functions.
  * Build with EXTRA="-DPROFILE=1200" to watch the 60 frames from frame 1200. */
 enum { PROF_N = 0x10000 }; /* 2 MB of program; the last one counts everything above */
-static uint16_t prof[PROF_N];
+static uint8_t *prof;               /* a byte each, and taken from the heap (a variable this size would push the game's memory up a 64 KB step): memory is short. One that fills up goes on counting in prof_more */
+static struct { uint16_t at, n; } prof_more[512];
 static volatile int prof_on;
 /* And the other two: whether the drawing hardware has work, whether the RSP is running, and where in which of its
  * programs (they take turns at the same addresses: told apart by their first instruction, at 0x288). Only an
  * emulator's word for it: a real RSP does not let its place be read while it runs, and ares does not take
  * the time a real one takes to fill pixels. */
-static uint16_t prof_rsp[6][1024];
+static uint16_t (*prof_rsp)[1024];
 static uint32_t prof_first[6], prof_n, prof_rdp_n, prof_rsp_n, prof_wait_n, prof_wait_idle;
 static void prof_tick(int ovfl)
 {
@@ -119,7 +120,9 @@ static void prof_tick(int ovfl)
     uint32_t i = ((uint32_t)C0_EPC() - 0x80000400u) >> 5, first;
     (void)ovfl;
     if (!prof_on) return;
-    prof[i < PROF_N ? i : PROF_N - 1]++;
+    if (i >= PROF_N) i = PROF_N - 1;
+    if (prof[i] < 255) prof[i]++;
+    else { int k; for (k = 0; k < 511 && prof_more[k].n && prof_more[k].at != i; k++) ; prof_more[k].at = (uint16_t)i; prof_more[k].n++; }
     prof_n++;
     { /* waiting for room in the queue of commands? (with -DPROFILE_WAITS the RSP is looked at only then) */
         extern void rspq_next_buffer(void), __rsp_check_assert(const char *, int, const char *);
@@ -281,8 +284,8 @@ int main(void)
                    (unsigned long)(t_run / 46875), (unsigned long)(draw_stat[0] / 46875), (unsigned long)(t_sound / 46875), (unsigned long)(t_show / 46875),
                    (unsigned long)draw_stat[1], (unsigned long)draw_stat[2], (unsigned long)draw_stat[3], (unsigned long)draw_stat[4]);
 #ifdef PROFILE
-            if (hw_frames == PROFILE) { timer_init(); new_timer(TIMER_TICKS(397), TF_CONTINUOUS, prof_tick); prof_on = 1; } /* only now: the timer costs speed */
-            if (hw_frames == PROFILE + 60) { int i; prof_on = 0; for (i = 0; i < PROF_N; i++) if (prof[i]) debugf("prof %08lX %u\n", 0x80000400ul + (unsigned long)i * 32, prof[i]); 
+            if (hw_frames == PROFILE) { prof = calloc(PROF_N, 1); prof_rsp = calloc(6, sizeof *prof_rsp); if (!prof || !prof_rsp) fatal("no memory for the profile"); timer_init(); new_timer(TIMER_TICKS(397), TF_CONTINUOUS, prof_tick); prof_on = 1; } /* only now: the timer costs speed */
+            if (hw_frames == PROFILE + 60) { int i; prof_on = 0; for (i = 0; i < 512; i++) if (prof_more[i].n) debugf("prof %08lX %u\n", 0x80000400ul + (unsigned long)prof_more[i].at * 32, prof_more[i].n + 255); for (i = 0; i < PROF_N; i++) if (prof[i] && prof[i] < 255) debugf("prof %08lX %u\n", 0x80000400ul + (unsigned long)i * 32, prof[i]); 
                 int k; debugf("prof: %lu looks, the RSP running in %lu, the RDP in %lu\n", (unsigned long)prof_n, (unsigned long)prof_rsp_n, (unsigned long)prof_rdp_n);
                 debugf("prof: waiting for the queue in %lu, the RSP stopped in %lu of those\n", (unsigned long)prof_wait_n, (unsigned long)prof_wait_idle);
                 for (k = 0; k < 6; k++) for (i = 0; i < 1024; i++) if (prof_rsp[k][i]) debugf("rsp %08lX %03X %u\n", (unsigned long)prof_first[k], i * 4, prof_rsp[k][i]); }
