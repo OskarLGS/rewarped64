@@ -21,6 +21,9 @@
 #include <string.h>
 #include "r64.h"
 
+/* The effects stay out of the main loop, which has to fit in the N64's 16 KB instruction cache. */
+#define RARE __attribute__((noinline))
+
 int native_on, native_check;
 static unsigned long n_calls, n_left, n_wrong;
 
@@ -79,7 +82,7 @@ static int32_t move(uint32_t *xy, uint32_t *z)
 /* A colour taken towards another: t = 0 leaves it as it is, 4,096 gives the other one. It is
  * the coprocessor's "depth cue" command, with its rounding, and t may go past the end: the
  * original lets it. The other colour has 4 more bits per component. */
-static uint32_t blend(uint32_t color, uint32_t r, uint32_t g, uint32_t b, int32_t t)
+static RARE uint32_t blend(uint32_t color, uint32_t r, uint32_t g, uint32_t b, int32_t t)
 {
     uint32_t other[3], out = color & 0xFF000000;
     int i;
@@ -129,7 +132,7 @@ static const Corner *corner(const Section *s, uint32_t section, uint32_t i)
  * time. If a polygon has none, and its first corner has the second mark, it fades with
  * distance, the near side being the dark one: black up to 150, full colour from 332 on.
  * Returns 0 if that leaves nothing to see. */
-static int in_the_dark(const Section *s, const uint32_t *v, Corner *c, unsigned n)
+static RARE int in_the_dark(const Section *s, const uint32_t *v, Corner *c, unsigned n)
 {
     uint32_t marks[4], any = 0;
     unsigned k;
@@ -151,7 +154,7 @@ static int in_the_dark(const Section *s, const uint32_t *v, Corner *c, unsigned 
  * reach the polygon's first corner count for the rest. The second mark adds some light of its
  * own; the first alone is a corner always lit. Returns 0 if no lamp reaches it and no corner
  * is marked: then the original draws a black patch with no texture. */
-static int by_lamplight(const Section *s, const uint32_t *v, Corner *c, unsigned n)
+static RARE int by_lamplight(const Section *s, const uint32_t *v, Corner *c, unsigned n)
 {
     uint32_t marks[4], any = 0;
     int near[2] = { 0, 0 };
@@ -181,7 +184,7 @@ static int by_lamplight(const Section *s, const uint32_t *v, Corner *c, unsigned
 
 /* What each effect gets ready once per picture, left also where the original leaves it: the
  * scratchpad and the coprocessor's far colour. */
-static void set_up(int effect, uint32_t start, uint32_t par, uint32_t time)
+static RARE void set_up(int effect, uint32_t start, uint32_t par, uint32_t time)
 {
     uint32_t i, a;
     ripple.on = effect == RIPPLE || effect == GLITTER ? effect : 0;
