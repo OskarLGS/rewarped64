@@ -249,7 +249,8 @@ extern int interp_skip_wait;                /* 0 = run that loop turn by turn, a
 extern int native_on;                       /* 0 = the game's own code everywhere (the reference) */
 extern int native_check;                    /* run both and compare what they leave */
 int native_world(uint32_t start);           /* the scenery; 1 = done */
-void native_report(void);
+int native_objects(uint32_t start);         /* an object (objects.c); 1 = done */
+void native_report(void), native_objects_report(void);
 uint64_t state_hash(void);                  /* memory, processor and video memory in one number, the same on any host */
 uint32_t recomp_bad(uint32_t pc);           /* translated code entered where no block starts: stops the program */
 
