@@ -5,7 +5,7 @@ What is left, in the order it should be done, written so that someone (or an age
 ## Where we are
 
 - **PC:** playable with sound. All code translated to C and checked against the interpreter on four discs (recorded sessions, a sweep of every level, a test of every function).
-- **N64 (ares):** boots, draws with the console's graphics chip, plays sound, reads the controller. Opening at full speed; self-playing demo 10 to 15 pictures a second; **inside level 1 about 2** (14 s per 60 video frames). Picture inside level 1 correct by eye.
+- **N64 (ares):** boots, draws with the console's graphics chip, plays sound, reads the controller. Opening at full speed; self-playing demo 10 to 15 pictures a second; **inside level 1 about 5** (6.1 s per 60 video frames; 15.4 at first). Picture inside level 1 correct by eye. Saves and loads games.
 - **Cartridge:** the whole USA game in a ROM of 63.1 million bytes (`tools/pack.py`).
 - **Nobody has yet:** played a level on the N64, heard its sound, used a real gamepad.
 
@@ -32,8 +32,9 @@ How to measure, always the same way: `make -C n64 IMAGE=../build/usa/disc.pack R
    - **The 3D coprocessor's work on the console's second processor (RSP)**, or at least in native floating point instead of imitated fixed-point registers.
    - **Depth kept**, so the graphics chip can correct perspective (the enhancement the author asked for) and use its depth buffer.
    - ~~The draw order lists~~: they hold order **and** visibility (chapter 9). They stay.
-   - **Scenery**: written, same commands word for word (`runtime/world.c`, chapter 9). Left: the effects of level files `0E`, `1C`, `24`, `25`, the other discs, and drawing it without going through the original's commands.
-   - **Objects**: not started. The biggest part of the instructions inside level 1.
+   - ~~Scenery~~: written, same commands word for word, every effect, on all four discs (`runtime/world.c`, chapter 9).
+   - ~~Objects~~: the same (`runtime/objects.c`). Left: three kinds of command (one call in 200) and the loops for reflections and cut models.
+   - Left for both: drawing without going through the original's commands.
    Done when: level 1 looks the same at frame 5,000 and the routines are gone from the profile.
 4. **Sound mixed by the RSP** instead of the main processor (8% in the demo profile). Done when: the samples it makes are the same as `spu.c`'s quick road for a recorded stretch, within rounding that is stated.
 5. **A better translator for what stays translated** (game logic, 6% of instructions): registers in C locals inside a function, direct calls between translated functions, fewer block checks. Checked like any translator change (rule 1). Only if the profile still shows translated code near the top after 2 and 3.

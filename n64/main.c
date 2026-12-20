@@ -10,6 +10,7 @@
 void draw_begin(surface_t *fb);
 void draw_command(const uint32_t *words, int n, int off_x, int off_y, int clip_x, int clip_y);
 void draw_written(int x, int y, int w, int h);
+void draw_wait(void);
 
 static int to_debug(char *buf, unsigned int len) { fwrite(buf, 1, len, stderr); return (int)len; } /* what the runtime prints */
 
@@ -148,7 +149,8 @@ int main(void)
             if (flips % 30 == 0) { /* now and then, look at what was drawn: lit pixels, for a script that cannot see the screen */
                 const uint16_t *px = fb->buffer;
                 unsigned lit = 0, i;
-                rdpq_detach_wait();
+                rdpq_detach();
+                draw_wait();
                 for (i = 0; i < (unsigned)(fb->stride / 2 * fb->height); i++) lit += (px[i] & 0xFFFE) != 0;
                 debugf("picture %lu: %u of %u pixels lit\n", flips, lit, (unsigned)(fb->width * fb->height));
 #ifdef DUMP_PICTURE /* that picture as text on the debug channel, for a script to turn into an image: -DDUMP_PICTURE=420 */
@@ -163,7 +165,8 @@ int main(void)
 #endif
                 display_show(fb);
             } else rdpq_detach_show();
-            draw_begin(fb = display_get());
+            while (!(fb = display_try_get())) rspq_flush(); /* not display_get: it wakes the second processor once, and that can be missed (see draw_wait) */
+            draw_begin(fb);
         }
         t_show += C0_COUNT() - t;
         if (hw_frames % 60 == 0) { /* how fast, and a state number to compare with the PC (trace with R64_NODRAW=1) */

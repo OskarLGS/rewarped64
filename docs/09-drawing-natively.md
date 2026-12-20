@@ -125,6 +125,20 @@ A sixth less. It was a third of the game's instructions there, so why not a thir
 
 And the shadow now has the hero's shape.
 
+Then the objects, on top of two other pieces of work that the profile asked for (a cheaper 3D coprocessor, chapter 3, and small savings in the clock, the sound and the way drawing lists are read). Same recording, same stretch of level 1, each row with all the ones above it:
+
+| | Seconds per 60 video frames |
+|---|---|
+| Everything translated | 15.4 |
+| Scenery by our code | 12.9 |
+| Quick coprocessor | 11.1 |
+| Small savings | 9.8 |
+| Objects by our code | 8.7 |
+| Our own commands for the console's chip (chapter 6) | 6.1 |
+| Needed | 1.0 |
+
+The first try at the objects' row showed exactly the same times as the row before, to the millisecond. No change is worth exactly nothing: the ROM had been built with the translated code from before the change. The emulator repeats itself so well that two equal measurements mean two equal programs.
+
 ## What comes next
 
 The commands are still made only to be taken apart again: `n64/draw.c` reads each one back and turns it into the N64's own. The next step is to skip that for the scenery: keep a short list of polygons in our own form, with the depth of every corner, which the original throws away and which correct perspective needs. Then the same treatment for objects.

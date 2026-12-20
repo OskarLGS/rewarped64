@@ -139,7 +139,7 @@ The original keeps its textures in video memory: 256x256 "pages" in three depths
 `n64/draw.c` bridges the two with a cache of small tiles (2 KB each: 64x64 at 4 bits, 64x32 at 8, 32x32 at 15):
 
 - For a primitive, take the rectangle its texture coordinates cover. Snap its corner to half a tile, so that neighbouring primitives land on the same tile.
-- If the rectangle does not fit a tile, shrink: take every 2nd texel, or every 4th. (The exact alternative is written and switched off, `TEX_CUTS`: cut the triangle in two until each piece fits. Two cuts cost a third of the speed of a close-up.)
+- If the rectangle does not fit a tile, shrink: take every 2nd texel, or every 4th. (The exact alternative, cutting the triangle in two until each piece fits, was written, measured and later removed: two cuts cost a third of the speed of a close-up.)
 - Convert that piece of video memory (texels and palette) into the console's layout, once, and keep it. A tile may sit in any of four slots in a row, starting at a hash of what it holds; when all four are taken, the one unused for longest goes. (The first version had one slot per hash: two tiles of the same picture could keep throwing each other out, 70 conversions a picture.)
 - When the game writes to video memory (`gpu_written`), tiles made from that area, or using a palette there, are forgotten.
 - The hardware is told to load a tile only when it differs from the one it holds.
@@ -246,7 +246,7 @@ The original saves on a memory card; `pad.c` and `cardfs.c` already imitate one,
 
 `n64/main.c` does two things. At start it reads the save memory; if it begins with a card's signature, that is the card, and if not, it writes a freshly formatted one and reads its first sector back to see whether it stayed. After that, every sector the game writes is written to the save memory at once (`card_written`, a hook in `pad.c`), so there is no moment when switching off loses a save that the game has called finished. The ROM's header says which kind of memory it wants (`N64_ROM_SAVETYPE = sram1m` in the Makefile): emulators and flashcarts read it there.
 
-Checked in ares, with recordings instead of hands: one ROM walks to the save screen and saves, and the save memory then holds the game's file in the card's directory; another starts from a card written on the PC and finds its file. One trap: the emulator writes the save memory to disk when its window is closed, not when it is killed.
+Checked in ares, with recordings instead of hands: one ROM walks to the save screen and saves, and the save memory then holds the game's file in the card's directory; another starts from a card written on the PC and loads it: the pause menu shows its name. One trap: the emulator writes the save memory to disk when its window is closed, not when it is killed.
 
 Not tried: Project64, a real cartridge, and the other ways of saving this console has (a Controller Pak).
 
@@ -288,4 +288,25 @@ And the speed is not the demo's. Sixty video frames take about 14 seconds: two p
 | Sound | 3 |
 | Everything else | 20 |
 
-Thirty pictures a second need seven times this speed. No tuning gives that. The drawing routines, the coprocessor they drive and the commands they emit are 57% together, and they exist only to feed a graphics chip this console does not have: that block has to be understood and rewritten for the chip it does have. The plan is in [the roadmap](roadmap.md).
+### The drawing, written again
+
+That second row was then taken apart. A picture is over a thousand primitives, nearly every one with a tile of its own, so what each costs the processor is what counts. The library's calls for triangles, textures and modes take floating point numbers and work everything out every time. `n64/draw.c` now writes the same commands itself:
+
+- **Triangles in whole numbers.** The second processor (RSP) works out the edges; it only wants three corners. A four-sided polygon is two triangles sharing two corners, so the fourth corner is sent alone: 30 words instead of 44. Each corner already has room for its distance, for correct perspective later.
+- **Modes worked out once**, then sent as they are.
+- **A bigger cache with two sizes of tile**, 192 small and 96 big. Most patches fit in 32x32. Inside level 1, conversions went from about 1,000 per 60 frames to about 50.
+
+`n64/test_draw.c` runs on the PC, with stand-ins for the library that take notes, and compares the words of 464,880 random triangles with what the library's own formula gives.
+
+Turning commands into the console's went from 3.4 to 0.8 seconds of every 60 video frames.
+
+Looking for differences between the old pictures and the new ones explained two oddities of the first picture from level 1:
+
+- **A gap in a stone wall.** The graphics hardware runs behind the processor. A tile was being given to a new texture while a triangle that used the old one was still waiting to be drawn, so the wall came out as grass. A tile used in this picture or in the last one is now left alone.
+- **A striped object at the bottom.** Polygons that stick out of the game's window. The original cuts them there; we did not, and the whole picture was also 12 lines too high.
+
+Still wrong: primitives that *add* light are approximated by mixing, and over a bright background a faint one darkens it, so dust looks like a stain.
+
+### What is left
+
+Thirty pictures a second need seven times the speed first measured. No tuning gives that. The drawing routines, the coprocessor they drive and the commands they emit are 57% together, and they exist only to feed a graphics chip this console does not have: that block has to be understood and rewritten for the chip it does have. The plan is in [the roadmap](roadmap.md).
