@@ -77,6 +77,20 @@ The hero's shadow is made in two steps. First the game draws him again as a flat
 
 `gpu.c` now looks at where the game has told the chip to draw. If it is below the picture on display, the drawing is a texture in the making: the software version of the chip draws it into our copy of video memory, and the tiles made from that area are forgotten. The software drawing of triangles also got cheaper, since now it runs on the console: the test of which side of each edge a pixel lies on is carried along the row by additions instead of being worked out afresh. On the PC, video memory at five points of the reference session is identical before and after.
 
+## What it gained
+
+Two ROMs from the same code, one built with the switch off (`EXTRA=-DNATIVE=0`), playing the same recording in the emulator. Time for 60 video frames, in milliseconds, standing in level 1:
+
+| Video frame | The game's routine | Ours |
+|---|---|---|
+| 5,160 | 15,397 | 12,904 |
+| 5,220 | 15,526 | 12,987 |
+| 5,280 | 15,398 | 12,888 |
+
+A sixth less. It was a third of the game's instructions there, so why not a third of the time? Because most of the time was never the game's: it is what we do with its commands afterwards, and that has not changed yet. (The emulator's clock can be trusted for this: the same ROM run alone and next to another emulator printed the same times to the millisecond.)
+
+And the shadow now has the hero's shape.
+
 ## What comes next
 
 The commands are still made only to be taken apart again: `n64/draw.c` reads each one back and turns it into the N64's own. The next step is to skip that for the scenery: keep a short list of polygons in our own form, with the depth of every corner, which the original throws away and which correct perspective needs. Then the same treatment for objects.

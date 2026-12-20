@@ -72,7 +72,10 @@ int main(void)
     display_init(RESOLUTION_512x240, DEPTH_16_BPP, 2, GAMMA_NONE, FILTERS_DISABLED);
     rdpq_init();
 
-    native_on = 1; /* our own drawing routines instead of the game's, where there are any */
+#ifndef NATIVE
+#define NATIVE 1 /* -DNATIVE=0: the game's own routines, to measure what ours gain */
+#endif
+    native_on = NATIVE; /* our own drawing routines instead of the game's, where there are any */
     gpu_draw = draw_command;
     gpu_written = draw_written;
     joypad_init();
