@@ -135,7 +135,7 @@ int main(int argc, char **argv)
     gte_report();
     pad_report();
     spu_report();
-    native_report();
+    native_report(); native_objects_report();
     printf("interpreted: %.2f%% of %llu instructions (kernel area %llu, executable %llu, level files %llu)\n",
            100.0 * (double)(interp_slow[0] + interp_slow[1] + interp_slow[2]) / (double)(interp_count ? interp_count : 1), (unsigned long long)interp_count,
            (unsigned long long)interp_slow[0], (unsigned long long)interp_slow[1], (unsigned long long)interp_slow[2]);
