@@ -23,13 +23,14 @@
 enum { VW = 1024 };
 
 /* The kinds of tile: 0-2 the biggest that fit, by depth; 3 and 4 for a patch inside one
- * 32x32 square, as most are (a quarter or half of the texels to convert and to load).
+ * 32x32 square, as most are (a quarter or half of the texels to convert and to load); 5 as 2,
+ * for a primitive that adds (its texels say how much: see pixel).
  * The hardware has eight tile descriptors: each kind keeps its own (same number) set up for
  * the whole picture. The last two are for loading, texels and palettes. */
-enum { KINDS = 5, LOAD_TEXELS = 6, LOAD_PALETTE = 7 };
+enum { KINDS = 6, LOAD_TEXELS = 6, LOAD_PALETTE = 7 };
 static const struct { uint8_t w, h, depth, pitch; uint16_t bytes, format; } kinds[KINDS] = {
     { 64, 64, 0, 32, 2048, FMT_CI4 }, { 64, 32, 1, 64, 2048, FMT_CI8 }, { 32, 32, 2, 64, 2048, FMT_RGBA16 },
-    { 32, 32, 0, 16, 512, FMT_CI4 }, { 32, 32, 1, 32, 1024, FMT_CI8 },
+    { 32, 32, 0, 16, 512, FMT_CI4 }, { 32, 32, 1, 32, 1024, FMT_CI8 }, { 32, 32, 2, 64, 2048, FMT_IA16 },
 };
 /* The cache has small places, for kind 3 (the most common by far), and big ones for all others: texels, then palette. */
 enum { SMALL = 192, TILES = SMALL + 96, SMALL_TEXELS = 512, SMALL_BYTES = 512 + 32, BIG_TEXELS = 2048, BIG_BYTES = 2048 + 512 };
@@ -42,6 +43,7 @@ typedef struct {
     uint32_t used;                  /* when it was last needed: see now */
     uint8_t kind, live, hash;
     uint8_t solid;                  /* most of its colours carry no see-through mark: drawn solid even by a see-through primitive */
+    uint8_t twice, hue[3];          /* for a primitive that adds: its amounts are doubled, and the colour of its light (see light_of) */
     uint8_t *texels;                /* where the graphics hardware reads them: never through the processor's cache */
     uint64_t *palette;
 } Tile;
@@ -106,13 +108,16 @@ static int sx11(uint32_t v) { return ((int)(v & 0x7FF) ^ 0x400) - 0x400; }
 /* A pixel of the original (5 bits each of red, green, blue from the low end) as this hardware wants it. All zeros is see-through.
  * dark 1: for a primitive that adds to the picture, a black texel changes nothing: leave it out.
  * dark 2: for one that takes from the picture, what matters is how much: the texel becomes
- * black with that much alpha (the palette is then read as intensity and alpha, 8 bits each). */
+ * black with that much alpha (the palette is then read as intensity and alpha, 8 bits each).
+ * dark 3: for one that adds, the same amount over white, so that the corners' colour is what shows; 4: twice the amount. */
 static uint16_t pixel(uint32_t p, int dark)
 {
     if (!p || (dark && !(p & 0x7FFF))) return 0;
-    if (dark == 2) {
+    if (dark >= 2) {
         uint32_t r = p & 31, g = (p >> 5) & 31, b = (p >> 10) & 31, m = r > g ? (r > b ? r : b) : (g > b ? g : b);
-        return (uint16_t)(m << 3 | m >> 2);
+        m = m << 3 | m >> 2;
+        if (dark == 4) m = m > 127 ? 255 : m * 2;
+        return (uint16_t)((dark > 2 ? 0xFF00 : 0) | m);
     }
     return (uint16_t)((p << 11 & 0xF800) | (p << 1 & 0x7C0) | (p >> 9 & 0x3E) | 1);
 }
@@ -132,7 +137,7 @@ static void convert(Tile *t, int tx, int ty, int cu, int cv, int s, int cx, int 
             if (c & 0x8000) marked++; else if (c) plain++;
         }
         t->solid = plain > marked;
-        if (t->solid && dark) dark = 1; /* it will be drawn in its own colours */
+        if (t->solid && dark) { dark = 1; t->twice = 0; } /* it will be drawn in its own colours */
         for (i = 0; i < n; i++) {
             v = v << 16 | pixel(colours[(cx + i) & (VW - 1)], dark);
             if ((i & 3) == 3) t->palette[i >> 2] = v;
@@ -158,6 +163,33 @@ static void convert(Tile *t, int tx, int ty, int cu, int cv, int s, int cx, int 
             if (((i + 1) << (2 + depth) & 63) == 0) *out++ = v;
         }
     }
+}
+
+/* What light a texture gives: a tile for a primitive that adds keeps only how much each texel
+ * adds (there is room for one number per texel, not for a colour besides), so its colour is
+ * the average of the texels the primitive uses; not of the whole tile, where a neighbour's may be.
+ * If they are all dim, the amounts are kept doubled: then a corner's colour can brighten them
+ * up to twice, as the original does, where otherwise it stops at "as it is".
+ * ponytail: the first primitive to need the tile decides, and 64 or so texels of it are looked at. */
+static void light_of(Tile *t, int depth, int tx, int ty, int cx, int cy, int u0, int v0, int u1, int v1)
+{
+    const uint16_t *vram = gpu_vram();
+    uint32_t sum[3] = { 0, 0, 0 }, most = 0, brightest = 0;
+    int u, v, i, du = ((u1 - u0) >> 3) + 1, dv = ((v1 - v0) >> 3) + 1;
+    for (v = v0; v <= v1; v += dv) for (u = u0; u <= u1; u += du) {
+        uint32_t c = vram[(ty + v) * VW + ((tx + (u >> (2 - depth))) & (VW - 1))];
+        if (depth == 0) c = vram[cy * VW + ((cx + ((c >> ((u & 3) * 4)) & 15)) & (VW - 1))];
+        else if (depth == 1) c = vram[cy * VW + ((cx + ((c >> ((u & 1) * 8)) & 255)) & (VW - 1))];
+        if (!(c & 0x8000)) continue; /* this one does not add */
+        for (i = 0; i < 3; i++) {
+            uint32_t k = (c >> (5 * i)) & 31;
+            sum[i] += k;
+            if (k > brightest) brightest = k;
+        }
+    }
+    for (i = 0; i < 3; i++) if (sum[i] > most) most = sum[i];
+    for (i = 0; i < 3; i++) t->hue[i] = (uint8_t)(most ? sum[i] * 255 / most : 255);
+    t->twice = brightest <= 16;
 }
 
 /* Wait until everything sent so far is drawn. Not rspq_wait: it wakes the second processor once, and a wake-up that comes
@@ -198,14 +230,14 @@ static Tile *place(int small)
 static const Tile *tile_for(uint32_t page, uint32_t clut, int u0, int v0, int u1, int v1)
 {
     int depth = (int)((page >> 7) & 3), kind, s = 0, i, cu, cv, tx, ty;
-    int dark = !bl ? 0 : ((page >> 5) & 3) == 2 && depth < 2 ? 2 : (page & 0x60) ? 1 : 0;
+    int dark = !bl ? 0 : (page & 0x20) ? 3 : !(page & 0x40) ? 0 : depth < 2 ? 2 : 1;
     uint32_t key, patch, hash;
     Tile *t;
 
     if (depth > 2) depth = 2;
     if (depth < 2 && ((u0 ^ u1) | (v0 ^ v1)) < 32) { kind = 3 + depth; cu = u0 & ~31; cv = v0 & ~31; }
     else {
-        kind = depth;
+        kind = depth == 2 && dark == 3 ? 5 : depth;
         for (;; s++) { /* the corner snaps to half a tile, so neighbours share tiles */
             int w = kinds[kind].w << s, h = kinds[kind].h << s;
             cu = u0 & ~(w / 2 - 1); cv = v0 & ~(h / 2 - 1);
@@ -230,7 +262,9 @@ static const Tile *tile_for(uint32_t page, uint32_t clut, int u0, int v0, int u1
     t->x0 = (uint16_t)(tx + (cu >> (2 - depth))); t->x1 = (uint16_t)(tx + ((cu + (kinds[kind].w << s)) >> (2 - depth)) + 1);
     if (t->x1 > VW + 1) { t->x0 = 0; t->x1 = VW; } /* off the right edge of video memory: it goes on from the left one */
     t->y0 = (uint16_t)(ty + cv); t->y1 = (uint16_t)(ty + cv + (kinds[kind].h << s));
-    convert(t, tx, ty, cu, cv, s, t->px0, t->py, dark);
+    t->twice = 0;
+    if (dark == 3) light_of(t, depth, tx, ty, t->px0, t->py, u0, v0, u1, v1);
+    convert(t, tx, ty, cu, cv, s, t->px0, t->py, dark + t->twice);
     return t;
 }
 
@@ -265,7 +299,7 @@ static void use(const Tile *t)
     uint32_t bytes = kinds[t->kind].bytes;
     if (t == loaded) return;
     draw_stat[3]++;
-    if (t->kind != 2 && !(loaded && ((loaded->page ^ t->page) & ~0x7Fu) == 0)) /* the palette too, unless the last tile had the same one */
+    if (kinds[t->kind].depth < 2 && !(loaded && ((loaded->page ^ t->page) & ~0x7Fu) == 0 && loaded->twice == t->twice)) /* the palette too, unless the last tile had the same one */
         rspq_write(RDPQ_OVL_ID, RDPQ_CMD_SYNC_LOAD, 0, 0, CMD(RDPQ_CMD_SYNC_PIPE), 0,
                    CMD(RDPQ_CMD_SET_TEXTURE_IMAGE) | FMT_RGBA16 << 19 | 255, PhysicalAddr(t->palette),
                    CMD(RDPQ_CMD_LOAD_TLUT), LOAD_PALETTE << 24 | (kinds[t->kind].depth ? 255 : 15) << 14,
@@ -311,35 +345,58 @@ enum { SHADED = 0xC000 | (RDPQ_CMD_TRI | 4) << 8, TEXTURED = SHADED | 2 << 8 }; 
  * The original chip has four ways of mixing a see-through primitive with the picture behind
  * it; this console's blender has one that works: front * a + back * (1 - a).
  *   half of each           -> a = 1/2: exact
- *   back + front           -> a = the front's brightness, at most 0.6: dim things add little, bright ones cover
+ *   back + front           -> a = the front's brightness, the front as bright as that colour can be
  *   back - front           -> black, a = how much is taken (the vertex colour, times the texel's brightness)
  *   back + front / 4       -> as adding, a quarter of it
- * (Adding for real wraps around when it overflows.) A shadow is a mesh that takes more in the
- * middle and nothing at its rim, so the amount has to follow the colours, not be a constant.
- * ponytail: approximations, compared by eye with the exact picture in one place of one level;
- * two-pass drawing (solid texels, then marked ones) if they show. */
-static uint32_t paint(uint32_t c, int tint)
+ * Adding for real (the blender can) wraps around to black when it passes white. What is done
+ * here instead gives front + back * (1 - a): the same over black, less the brighter the back, never
+ * past white. White light never darkens anything. Coloured light over something bright can take
+ * from the colours it lacks: no mixing with a single "a" for red, green and blue can have both
+ * the right colour over black and never darken. So a quarter of white goes into the light
+ * (WHITER, out of 4: 0 gives truer colours in the dark, 4 never darkens and has no colour).
+ * A shadow is a mesh that takes more in the middle and nothing at its rim, so the amount has
+ * to follow the colours, not be a constant.
+ * ponytail: two-pass drawing (solid texels, then marked ones) if it shows. */
+enum { WHITER = 1 };
+static uint32_t paint(uint32_t c, int tint, const Tile *t)
 {
     uint32_t r = c & 255, g = (c >> 8) & 255, b = (c >> 16) & 255, a = 255;
+    int how = bl ? (int)(texpage >> 5) & 3 : -1;
     if (tint & 4) {
-        if (tint & 1) r = g = b = 255; /* "raw": the texture alone */
-        else { r = r > 127 ? 255 : r * 2; g = g > 127 ? 255 : g * 2; b = b > 127 ? 255 : b * 2; }
+        if (tint & 1) r = g = b = 128; /* "raw": the texture alone */
+        if (!(bl && t->twice)) { r = r > 127 ? 255 : r * 2; g = g > 127 ? 255 : g * 2; b = b > 127 ? 255 : b * 2; }
+        if (how == 1 || how == 3) { r = r * t->hue[0] / 255; g = g * t->hue[1] / 255; b = b * t->hue[2] / 255; }
     }
-    if (bl) {
-        int how = (int)(texpage >> 5) & 3;
-        uint32_t m = r > g ? (r > b ? r : b) : (g > b ? g : b); /* how much of itself the primitive adds or takes */
-        if (how == 0) a = 127;
-        else if (how == 2) { r = g = b = 0; a = !(tint & 4) ? m : m > 127 ? 255 : m * 2; } /* with a texture, its texels carry the rest of the amount */
-        else { a = m > 153 ? 153 : m; if (how == 3) a >>= 2; } /* a glow must not hide what is behind it */
+    if (how == 0) a = 127;
+    else if (how > 0) {
+        a = r > g ? (r > b ? r : b) : (g > b ? g : b); /* how much the primitive adds or takes; with a texture, its texels carry the rest of the amount */
+        if (how == 2) { r = g = b = 0; if (tint & 4) a = a > 127 ? 255 : a * 2; }
+        else if (a) {
+            uint32_t k = 65280 / a; /* so that the strongest of the three becomes 255 */
+            r = r * k >> 8; g = g * k >> 8; b = b * k >> 8;
+            r += (255 - r) * WHITER / 4; g += (255 - g) * WHITER / 4; b += (255 - b) * WHITER / 4;
+            if (how == 3) a >>= 2;
+        }
     }
     return r << 24 | g << 16 | b << 8 | a;
+}
+
+/* In a primitive that adds, a black corner is light of no colour: it takes the brightest
+ * corner's, or the light would darken on its way there as well as fade. */
+static void same_light(Corner *p, int corners)
+{
+    int k, best = 0;
+    if (!bl || !(texpage & 0x20)) return;
+    for (k = 1; k < corners; k++) if ((p[k].rgba & 255) > (p[best].rgba & 255)) best = k;
+    for (k = 0; k < corners; k++) if (!(p[k].rgba & 255)) p[k].rgba = p[best].rgba & ~255u;
 }
 
 /* The mode for primitives textured with that tile */
 static int tex_mode(const Tile *t, int base)
 {
-    if (t->kind == 2) base |= 4;
-    if (bl) base |= 8 | (t->kind != 2 && ((texpage >> 5) & 3) == 2 ? 16 : 0);
+    int own = kinds[t->kind].depth == 2; /* no palette */
+    if (own) base |= 4;
+    if (bl) base |= 8 | (!own && (texpage & 0x60) ? 16 : 0);
     return base;
 }
 
@@ -388,12 +445,13 @@ static void command(const uint32_t *f, int n, int off_x, int off_y, int clip_x, 
         } else set_mode(bl ? 8 : 0);
         for (k = 0; k < corners; k++, q += step) {
             p[k].xy = pair((sx11(q[0]) + off_x) * 4, (sx11(q[0] >> 16) + off_y) * 4);
-            p[k].rgba = k && !(op & 0x10) ? p[0].rgba : paint(q[-1], op & 5);
+            p[k].rgba = k && !(op & 0x10) ? p[0].rgba : paint(q[-1], op & 5, t);
             if (textured) {
                 p[k].st = pair(((int)(q[1] & 255) - cu) * 32 >> s, ((int)(q[1] >> 8 & 255) - cv) * 32 >> s);
                 p[k].w = p[k].inv_w = 0x10000;
             } else p[k].st = p[k].w = p[k].inv_w = 0;
         }
+        same_light(p, corners);
         polygon(textured ? TEXTURED | t->kind : SHADED, p, corners);
     } else if (op == 0xE1) texpage = f[0] & 0x1FF;
     else if (op == 0x02) { /* fill: its coordinates are places in video memory, not on the screen */
@@ -419,23 +477,24 @@ static void command(const uint32_t *f, int n, int off_x, int off_y, int clip_x, 
             if (t->solid) bl = 0;
             set_mode(tex_mode(t, 3));
             use(t);
-            rdpq_set_prim_color(color_from_packed32(paint(f[0], op & 5)));
+            rdpq_set_prim_color(color_from_packed32(paint(f[0], op & 5, t)));
             rdpq_texture_rectangle_scaled((rdpq_tile_t)t->kind, x, y, x + w, y + h, s, r, s + (float)w * k, r + (float)h * k);
             busy = 1;
         } else if (bl) {
             Corner p[4];
-            for (i = 0; i < 4; i++) p[i] = (Corner){ pair((x + (i & 1) * w) * 4, (y + (i >> 1) * h) * 4), paint(f[0], 0), 0, 0, 0 };
+            for (i = 0; i < 4; i++) p[i] = (Corner){ pair((x + (i & 1) * w) * 4, (y + (i >> 1) * h) * 4), paint(f[0], 0, 0), 0, 0, 0 };
             set_mode(8);
             polygon(SHADED, p, 4);
         } else box(x, y, w, h, f[0] & 0xFFFFFF);
     } else if (op >= 0x40 && op < 0x60) { /* lines, perhaps a chain of them: each a strip one pixel thick */
         int step = (op & 0x10) ? 2 : 1, i;
         for (i = 1; i + step < n && (f[i + step] & 0xF000F000) != 0x50005000; i += step) {
-            uint32_t c0 = paint((op & 0x10) && i > 1 ? f[i - 1] : f[0], 0), c1 = paint((op & 0x10) ? f[i + 1] : f[0], 0);
+            uint32_t c0 = paint((op & 0x10) && i > 1 ? f[i - 1] : f[0], 0, 0), c1 = paint((op & 0x10) ? f[i + 1] : f[0], 0, 0);
             int x0 = sx11(f[i]) + off_x, y0 = sx11(f[i] >> 16) + off_y, x1 = sx11(f[i + step]) + off_x, y1 = sx11(f[i + step] >> 16) + off_y;
             int flat = abs(x1 - x0) >= abs(y1 - y0); /* nearer to lying down than to standing */
             Corner p[4] = { { pair(x0 * 4, y0 * 4), c0, 0, 0, 0 }, { pair((x0 + !flat) * 4, (y0 + flat) * 4), c0, 0, 0, 0 },
                             { pair(x1 * 4, y1 * 4), c1, 0, 0, 0 }, { pair((x1 + !flat) * 4, (y1 + flat) * 4), c1, 0, 0, 0 } };
+            same_light(p, 4);
             set_mode(bl ? 8 : 0);
             polygon(SHADED, p, 4);
         }
