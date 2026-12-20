@@ -123,6 +123,7 @@ static void project(int v)
     n = divide(c[H] & 0xFFFF, d[SZ3]);
     sx = (int64_t)n * (int16_t)d[IR1] + (int32_t)c[OFX];
     sy = (int64_t)n * (int16_t)d[IR2] + (int32_t)c[OFY];
+    set_mac0(sx);
     set_mac0(sy);
     d[SXY0] = d[SXY1]; d[SXY1] = d[SXY2];
     d[SXY2] = (uint32_t)(clamp(sx >> 16, -0x400, 0x3FF, 1u << 14) & 0xFFFF)

@@ -171,6 +171,7 @@ SLOW int32_t rotate_slow(uint32_t odd, const uint32_t *vertex)
 
 SLOW uint32_t screen_slow(int64_t sx, int64_t sy)
 {
+    check_mac0(sx);
     check_mac0(sy);
     return (uint32_t)(clamp(sx >> 16, -0x400, 0x3FF, 1u << 14) & 0xFFFF)
          | (uint32_t)clamp(sy >> 16, -0x400, 0x3FF, 1u << 13) << 16;

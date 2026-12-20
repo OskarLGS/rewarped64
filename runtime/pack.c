@@ -191,10 +191,11 @@ static void unpack(uint8_t *out, uint32_t size, uint32_t packed, uint32_t settin
 
 int pack_open(FILE *file)
 {
+    uint8_t magic[4];
     uint32_t i, sectors;
     f = file;
     at(0);
-    if (word() != 0x50343652) return 0; /* "R64P" */
+    if (fread(magic, 1, 4, f) != 4 || memcmp(magic, "R64P", 4) != 0) return 0; /* not a packed disc */
     sectors = word(); n_extents = word(); n_pages = word(); n_entries = word();
     extents = malloc(16 * (size_t)n_extents);
     if (!extents) fatal("packed disc: no memory");

@@ -56,7 +56,7 @@ uint32_t load_exe(const char *path)
 
     interp_find_wait();
     cpu.r[GP] = gp;
-    cpu.r[SP] = cpu.r[FP] = sp;
+    cpu.r[SP] = cpu.r[FP] = sp ? sp : 0x801FFF00u; /* what the PSX BIOS does when a header leaves SP at 0 */
     cpu.r[RA] = RETURN_TO_HOST;
     return pc;
 }
