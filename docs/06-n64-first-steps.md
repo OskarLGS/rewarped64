@@ -232,6 +232,26 @@ Put side by side they are 7 KB: they fit, with room for the stack. `n64/data.ld`
 
 Nearly a tenth of the time without touching the program. The code's share is luck, not a plan, so only the data was kept. `tools/n64layout.py` checks both lists.
 
+### Smaller code is faster code
+
+If more optimisation made the translated code slower because it grew, making it smaller should do the opposite. It did. Four changes, each measured on top of the one before (bytes of the translated executable, tables included; seconds for 60 video frames inside level 1):
+
+| | Bytes | Seconds |
+|---|---|---|
+| Before | 2,280,634 | 4.21 |
+| The program's registers among the small variables | 2,157,022 | 4.14 |
+| One question at the start of a block (chapter 4) | 1,600,070 | 4.08 |
+| Memory reached through hand-written routines | 1,528,046 | 4.04 |
+| The countdown kept in a register | 1,438,106 | 3.96 |
+
+- **Small variables.** One register of this processor always points at a 64 KB area, and what is in there is reached with one instruction instead of three. The compiler puts small variables there by itself; the game's registers are an array, so it has to be told (`GP_AREA` in `r64.h`).
+- **Memory.** One of every four instructions of the game reads or writes memory, and each is a call to a small function. An ordinary C function is allowed to spoil fifteen registers and to change any variable, so the compiler has to save and reload everything around it. The routines in `n64/mem.S` promise to touch four registers and nothing else, and `r64.h` tells the compiler so.
+- **The countdown.** Every block changes it, so translated code keeps it in a register of its own (`s8`) instead of in memory. The price is a rule: whatever C function the translated code calls and may look at the countdown has to be wrapped (`OUT` in `r64.h`), so that it is put back in memory before and fetched after.
+
+Together with the cheaper projection of chapter 9, which was made at the same time, 3.69 seconds. And the program takes 840 KB less of a memory that was nearly full.
+
+Two of these four had been given up as useless: measured before the data was placed by hand, one had come out 17% slower. It was the data moving, not the idea.
+
 **A mistake worth telling.** For a while the numbers in this chapter made no sense: a build with one more debugging option was 15% slower although the option did nothing during the measured frames, and I blamed the cache for that too. The real cause: the option was passed as `make N64_CFLAGS+="-D..."`. On make's command line, `+=` does not add to what the makefiles set: it replaces it. Those builds had lost the SDK's own options (the processor, the optimisation level, a section per function) and said nothing. Options now go in `EXTRA=`, which the Makefile adds itself, and the objects are rebuilt when it changes. The shift experiment above was run that way too, with all three builds equally handicapped: it shows that placement matters, and its exact figures should not be trusted. When a measurement surprises you, check how the thing was built before explaining it.
 
 ## Sound, by a quicker road

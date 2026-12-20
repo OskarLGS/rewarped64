@@ -17,8 +17,16 @@ enum { V0 = 2, V1, A0, A1, A2, A3, T0, T1, T2, GP = 28, SP, FP, RA };
 #define RAM_SIZE 0x200000
 #define RETURN_TO_HOST 0xFFFFFFF0u /* fake return address: running into it ends interp_run */
 
-extern Cpu cpu;
-extern uint8_t ram[RAM_SIZE], scratch[0x400];
+/* On the N64 one register always points at a 64 KB area of "small" variables, and what is in there is
+ * reached with one instruction. Anywhere else the address has to be made first, with two more. Nearly
+ * every statement of translated code touches the program's registers, so they live in that area. */
+#ifdef N64
+#define GP_AREA __attribute__((section(".sbss")))
+#else
+#define GP_AREA
+#endif
+extern Cpu cpu GP_AREA;
+extern uint8_t ram[RAM_SIZE], scratch[0x400] GP_AREA;
 
 /* Guest memory. Addresses are PSX addresses in any segment. */
 uint8_t *mem_ptr(uint32_t addr);  /* where the words at an address (a multiple of 4) are kept; NULL for hardware */
@@ -99,13 +107,15 @@ static inline void ram_w32(uint8_t *p, uint32_t v) { *(mem_u32 *)p = MEMW(v); }
 #define MEM_FAST(a) (((a) & 0x1FFFFFFF) < 0x800000) /* main memory, in any of its mirrors */
 #define MEM_AT(a) (ram + ((a) & (RAM_SIZE - 1)))
 void fatal(const char *fmt, ...);
+void interp_attend(void); /* below */
 #ifdef R64_NEVER_ISOLATED /* the N64: the question costs as much as the write, and no disc known ever isolates the cache (docs/06) */
 #define CACHE_ISOLATED 0
-static inline void cop0_write(int r, uint32_t v) { if (r == 12 && (v & 0x10000)) fatal("the program isolates the cache, and this build does not know how"); cpu.cop0[r] = v; }
+static inline void cop0_write(int r, uint32_t v) { if (r == 12 && (v & 0x10000)) fatal("the program isolates the cache, and this build does not know how"); cpu.cop0[r] = v; interp_attend(); }
 #else
 #define CACHE_ISOLATED (cpu.cop0[12] & 0x10000) /* writes go to the cache, not to memory */
-static inline void cop0_write(int r, uint32_t v) { cpu.cop0[r] = v; }
+static inline void cop0_write(int r, uint32_t v) { cpu.cop0[r] = v; interp_attend(); }
 #endif
+static inline void cop0_restore(void) { cpu.cop0[12] = (cpu.cop0[12] & ~0xFu) | ((cpu.cop0[12] >> 2) & 0xF); interp_attend(); } /* rfe: interrupts as they were */
 #define MEM_WRITABLE (!CACHE_ISOLATED)
 
 /* Before writing all of p..p+n: the N64's data cache would first read from memory the lines it is
@@ -127,14 +137,45 @@ static inline void mem_w8(uint32_t a, uint32_t v) { if (MEM_FAST(a) && MEM_WRITA
 static inline void mem_w16(uint32_t a, uint32_t v) { if (MEM_OK(a, 2) && MEM_WRITABLE) ram_w16(MEM_AT(a ^ HX), v); else mem_w16_slow(a, v); }
 static inline void mem_w32(uint32_t a, uint32_t v) { if (MEM_OK(a, 4) && MEM_WRITABLE) ram_w32(MEM_AT(a), v); else mem_w32_slow(a, v); }
 
+#if defined N64 && defined TRANSLATED
+register int32_t countdown __asm__("$30");
+#else
+#define countdown interp_until_tick
+#endif
+
+/* Translated code says GUEST(register, offset) for an address, because on the N64 it has its own way to
+ * memory: the routines in n64/mem.S, called so that the compiler knows how little they change. Of
+ * the variables of this program only those listed here may be different afterwards (a hardware register
+ * may have been written); in particular not cpu, so the program's registers can stay in real ones. */
+#if defined N64 && defined TRANSLATED
+#define GUEST(base, off) base, off
+#define MEM_STATE "+r"(countdown), "+m"(interp_held), "+m"(interp_event)
+#define MEM_CALL(name) ".set push; .set noreorder; jal " name "; addiu $4, %z[base], %[off]; .set pop"
+#define MEM_READ(name, b, o) ({ register uint32_t v_ __asm__("$2"); \
+    __asm__ volatile(MEM_CALL(name) : "=r"(v_), MEM_STATE : [base]"dJ"(b), [off]"I"((int32_t)(o)) : "$1", "$4", "$31", "hi", "lo"); v_; })
+#define MEM_WRITE(name, b, o, v) ({ uint32_t b_ = (b), t_ = (v); register uint32_t v_ __asm__("$5") = t_; \
+    __asm__ volatile(MEM_CALL(name) : MEM_STATE : [base]"dJ"(b_), [off]"I"((int32_t)(o)), "r"(v_) : "$1", "$2", "$4", "$31", "hi", "lo"); })
+#define mem_r8(...) MEM_READ("near_r8", __VA_ARGS__)
+#define mem_r16(...) MEM_READ("near_r16", __VA_ARGS__)
+#define mem_r32(...) MEM_READ("near_r32", __VA_ARGS__)
+#define mem_w8(...) MEM_WRITE("near_w8", __VA_ARGS__)
+#define mem_w16(...) MEM_WRITE("near_w16", __VA_ARGS__)
+#define mem_w32(...) MEM_WRITE("near_w32", __VA_ARGS__)
+#else
+#define GUEST(base, off) ((base) + (off))
+#endif
+
 /* Runs guest code at pc until it returns to RETURN_TO_HOST or the budget runs out.
  * Returns the number of instructions executed. */
 uint64_t interp_run(uint32_t pc, uint64_t budget);
 extern uint32_t interp_pc; /* where the interpreter stopped */
 
-/* The three things that can break the flow at the start of a block, kept side by side so
- * that translated code asks about all of them with one read (`any`). They are rare; the
- * common case must be short, because it is repeated at every block. */
+/* The three things that can break the flow at the start of a block. They are rare, and the
+ * common case must be short because it is repeated at every block: so translated code asks only
+ * one question, whether the countdown to the next clock tick ran out. Whoever makes one of the
+ * three happen calls interp_attend, which takes a huge number (interp_held) off the countdown
+ * while there is something to see to; the true countdown is interp_left. Calling it late only
+ * costs time when the thing has gone away, but is an error when it has just come. */
 extern union interp_event {
     struct { uint8_t stop, load_reg, irq, unused; } b;
     uint32_t any;
@@ -142,7 +183,11 @@ extern union interp_event {
 #define interp_stop interp_event.b.stop         /* set at every vertical blank: the run returns to the host */
 #define interp_load_reg interp_event.b.load_reg /* register a loaded value is on its way to; 0 = none */
 #define hw_irq interp_event.b.irq               /* non-zero while an enabled interrupt is waiting */
-int block_slow(uint32_t addr, unsigned n, uint32_t reads); /* a block start that needs attention; 1 = leave, for interp_leave */
+extern int interp_held;
+#define interp_left (interp_until_tick + interp_held)
+void load_waits(int reg, uint32_t v);                       /* a load whose value must not reach its register yet */
+int block_slow(uint32_t addr); /* a block, already charged, that needs attention; 1 = leave, for interp_leave */
+int block_enter(uint32_t addr); /* coming into translated code from outside: the whole rule, charge included; the same answer */
 extern uint32_t interp_leave;                              /* (not the return value: any address is possible, 0 too) */
 int run_slow(unsigned k, uint32_t reads);                       /* the same for a run of level-file code; 1 = leave */
 
@@ -268,7 +313,7 @@ void sys_call(void);
 #define GTE_ODD_READ(reg) ((reg) == 28 || (reg) == 29)
 #define GTE_ODD_WRITE(reg) ((reg) == 15 || ((reg) >= 28 && (reg) <= 31) || (reg) == 63)
 #define GTE_INLINE static inline __attribute__((always_inline))
-extern uint32_t gte_reg[64];
+extern uint32_t gte_reg[64] GP_AREA;
 uint32_t gte_read_any(int reg);
 void gte_write_any(int reg, uint32_t v);
 void gte_command_any(uint32_t op);
@@ -330,11 +375,12 @@ void log_once(uint32_t key, const char *fmt, ...);
 uint32_t load_exe(const char *path);
 
 /* The translated code (generated by tools/recomp.py) and what it shares with the interpreter. */
-typedef uint32_t (*RecompFn)(uint32_t pc);  /* runs from a block start; returns where to go on */
+typedef uint32_t (*RecompFn)(uint32_t pc);  /* runs from a block start (0: the function's first); returns where to go on */
 extern const uint32_t recomp_base, recomp_words, recomp_sum;
 extern const uint8_t recomp_map[];          /* per instruction: 0 not translated, 255 inside a block, 254 (MIDDLE) the same but with a way in, else block length */
 enum { RECOMP_MIDDLE = 254 };
-extern const uint16_t recomp_index[];       /* per block start: which function */
+extern const uint16_t recomp_index[];       /* per block start: which function, and RECOMP_START if it is the function's first */
+enum { RECOMP_START = 0x8000 };
 extern const RecompFn recomp_fns[];
 /* The same for the machine code inside level files (tools/recomp_levels.py). It has no fixed
  * address, so each piece carries its own words and is recognised in memory by them. */
@@ -359,7 +405,7 @@ void interp_delay_report(void);
 /* Instructions charged so far. Not a counter of its own: translated code would have to
  * update two numbers at every block. It is told from the countdown to the next clock tick. */
 extern uint64_t interp_count_base;
-#define interp_count (interp_count_base - (uint64_t)(int64_t)interp_until_tick)
+#define interp_count (interp_count_base - (uint64_t)(int64_t)interp_left)
 void interp_tick(void);                     /* the countdown ran out: the clock advances 256 instructions */
 int interp_touched(unsigned left);          /* translated level code, after a memory access that left an interrupt waiting */
 void interp_wait_turns(uint64_t room);      /* at the head of that loop: takes the turns in which nothing can happen */
@@ -385,10 +431,44 @@ static inline unsigned recomp_code(uint32_t pc)
     return (i < recomp_words && !(pc & 3)) ? recomp_map[i] : 0;
 }
 
-static inline RecompFn recomp_lookup(uint32_t pc)
+/* Translated code asks for the countdown to the next clock tick at every block, so on the N64 it keeps
+ * it in a register of its own, s8, from the moment it is entered (enter_translated, n64/mem.S) to the
+ * moment it returns. Everybody else finds it in interp_until_tick: what translated code calls and may
+ * touch it is wrapped here to put it there and fetch it again. */
+#ifdef N64
+uint32_t enter_translated(uint32_t pc, uint32_t base, void *fn);
+#define ENTER(fn, pc, base) enter_translated(pc, base, (void *)(fn))
+#ifdef TRANSLATED
+#define ENTER_HERE(fn, pc) (fn)(pc)
+#define OUT(call) ({ interp_until_tick = countdown; __auto_type r_ = (call); countdown = interp_until_tick; r_; })
+#define OUT_VOID(call) ({ interp_until_tick = countdown; call; countdown = interp_until_tick; })
+#define block_enter(a) OUT(block_enter(a))
+#define block_slow(a) OUT(block_slow(a))
+#define run_slow(k, reads) OUT(run_slow(k, reads))
+#define interp_touched(left) OUT(interp_touched(left))
+#define bios_call(t) OUT(bios_call(t))
+#define native_world(a) OUT(native_world(a))
+#define native_objects(a) OUT(native_objects(a))
+#define interp_tick() OUT_VOID(interp_tick())
+#define interp_wait_turns(room) OUT_VOID(interp_wait_turns(room))
+#define load_waits(reg, v) ({ uint32_t w_ = (v); OUT_VOID(load_waits(reg, w_)); })
+#define sys_call() OUT_VOID(sys_call())
+#define cop0_write(r, v) OUT_VOID(cop0_write(r, v))
+#define cop0_restore() OUT_VOID(cop0_restore())
+#endif
+#else
+#define ENTER(fn, pc, base) (fn)(pc, base)
+#define ENTER_HERE(fn, pc) (fn)(pc)
+#endif
+#ifndef ENTER_HERE
+#define ENTER_HERE(fn, pc) ENTER(fn, pc, 0)
+#endif
+
+/* Runs the translated code at pc, where recomp_code says there is a way in. */
+static inline uint32_t recomp_run(uint32_t pc)
 {
-    unsigned code = recomp_code(pc);
-    return (code && code != 255) ? recomp_fns[recomp_index[(pc - recomp_base) >> 2]] : 0;
+    unsigned i = recomp_index[(pc - recomp_base) >> 2];
+    return ENTER_HERE(recomp_fns[i & (RECOMP_START - 1)], i & RECOMP_START ? 0 : pc);
 } /* loads a PS-X EXE, sets up the registers, returns the entry point */
 
 #endif

@@ -13,6 +13,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # the tools run 
 from analyze import Exe, discover, reads, simm  # noqa: E402
 
 MAX_BLOCK = 200  # instructions; the map stores a block's length in one byte
+NEAR = 2500      # instructions; in a function shorter than this, two places are never 32 KB apart on the N64
 MIDDLE = 254     # in the map: a place inside a block where other functions jump to (see middles)
 
 
@@ -58,7 +59,7 @@ def plain(w, pc, late=False):
         text = plain(w, pc)
         rt = (w >> 16) & 31
         assert text.startswith(f"R[{rt}] = ")
-        return f"interp_load_reg = {rt}; interp_load_val = {text[len(f'R[{rt}] = '):]}"
+        return f"load_waits({rt}, {text[len(f'R[{rt}] = '):-1]});"
     op, rs, rt, rd, sa, fn = w >> 26, (w >> 21) & 31, (w >> 16) & 31, (w >> 11) & 31, (w >> 6) & 31, w & 63
     S, T, imm = reg(rs), reg(rt), w & 0xFFFF
     sx = f"0x{simm(w) & 0xFFFFFFFF:X}u"
@@ -95,7 +96,7 @@ def plain(w, pc, late=False):
         if rs == 4:
             return f"cop0_write({rd}, {T});"
         if rs == 0x10:
-            return "cpu.cop0[12] = (cpu.cop0[12] & ~0xFu) | ((cpu.cop0[12] >> 2) & 0xF);"
+            return "cop0_restore();"
     if op == 0x12:
         if w & (1 << 25):
             return f"gte_command(0x{w:08X}u);"
@@ -103,14 +104,15 @@ def plain(w, pc, late=False):
             return assign(rt, f"gte_read({rd + (32 if rs == 2 else 0)})")
         if rs in (4, 6):
             return f"gte_write({rd + (32 if rs == 6 else 0)}, {T});"
+    sum_, ea = ea, f"GUEST({S}, {sx})"
     loads = {0x20: f"(uint32_t)(int8_t)mem_r8({ea})", 0x21: f"(uint32_t)(int16_t)mem_r16({ea})",
-             0x22: f"op_lwl({T}, {ea})", 0x23: f"mem_r32({ea})", 0x24: f"mem_r8({ea})",
-             0x25: f"mem_r16({ea})", 0x26: f"op_lwr({T}, {ea})"}
+             0x22: f"op_lwl({T}, {sum_})", 0x23: f"mem_r32({ea})", 0x24: f"mem_r8({ea})",
+             0x25: f"mem_r16({ea})", 0x26: f"op_lwr({T}, {sum_})"}
     if op in loads:
         return assign(rt, loads[op])
     stores = {0x28: "mem_w8", 0x29: "mem_w16", 0x2A: "op_swl", 0x2B: "mem_w32", 0x2E: "op_swr"}
     if op in stores:
-        return f"{stores[op]}({ea}, {T});"
+        return f"{stores[op]}({sum_ if op in (0x2A, 0x2E) else ea}, {T});"
     if op == 0x32:
         return f"gte_write({rt}, mem_r32({ea}));"
     if op == 0x3A:
@@ -207,26 +209,39 @@ class Function:
         """compiled: address -> start of the compiled function that has a block there."""
         exe, name = self.exe, f"f_{self.start:08X}"
 
+        def call(t):  # 0 stands for the function's first block, the usual way in: shorter to pass, and no need to look it up
+            return f"f_{compiled[t]:08X}({'0' if compiled[t] == t else f'0x{t:08X}u'})"
+
         def go(t):  # leave this function for address t
             if t in (0xA0, 0xB0, 0xC0):
                 return f"return bios_call(0x{t:X}u);"
             if t in compiled:
-                return f"return f_{compiled[t]:08X}(0x{t:08X}u);"
+                return f"return {call(t)};"
             return f"return 0x{t:08X}u;"
 
         def jump(t):
             return f"goto L_{t:08X};" if t in self.leaders else go(t)
 
+        # A block has two labels: L_ where it starts and is charged, B_ right after, for when that is done.
+        # Coming in anywhere but at the first block is rare, so it goes through a table of places (data, which
+        # does not take up room in the processor's instruction cache) and the general rule in block_enter.
+        doors = {a: f"B_{a:08X}" for a in self.leaders} | {a: f"M_{a:08X}" for a in self.middles}
+        first, last = min(doors), max(doors)
         out.append(f"static uint32_t {name}(uint32_t pc)\n{{")
-        out.append("    switch (pc) {")
+        if len(doors) > 1:
+            kind = "NEAR_LABEL" if len(self.addrs) < NEAR else "int"
+            out.append(f"    static const {kind} at[] DOORS = {{" + ",".join(f"&&{doors[a]}-&&go" if a in doors else "0" for a in range(first, last + 4, 4)) + "};")
         for a in sorted(self.leaders):
             # runtime/objects.c can do the object loop's work. Asked on the way in and not at the label,
             # because the loop itself goes back to the same address for every strip of triangles.
-            native = "if (native_on && native_objects(pc)) return R[31]; " if is_objects(exe, a) else ""
-            out.append(f"    case 0x{a:08X}u: {native}goto L_{a:08X};")
-        for a in sorted(self.middles):
-            out.append(f"    case 0x{a:08X}u: if (middle_waits(0x{read_mask(exe.word(a)):08X}u)) return pc; goto M_{a:08X};")
-        out.append(f'    default: return recomp_bad(pc);\n    }}')
+            if is_objects(exe, a):
+                out.append(f"    if (native_on && (pc == 0x{a:08X}u{' || !pc' if a == self.start else ''}) && native_objects(0x{a:08X}u)) return R[31];")
+        out.append(f"    if (!pc) goto L_{self.start:08X};")
+        if any(self.tables.get(pc) for pc in self.addrs):
+            out.append(f"in: if (pc - 0x{first:08X}u > 0x{last - first:X}u || (pc & 3) || !at[(pc - 0x{first:08X}u) >> 2]) return recomp_jump(pc);")
+        out.append("    if (block_enter(pc)) return interp_leave;")
+        out.append(f"go: goto *(&&go + at[(pc - 0x{first:08X}u) >> 2]);" if len(doors) > 1 else f"go: goto {doors[first]};")
+        out.append(f"slow: pc = 0x{first:08X}u + pc * 4; if (block_slow(pc)) return interp_leave; goto go;")
         falls = False
         prev = None
         for pc in self.addrs:
@@ -236,7 +251,7 @@ class Function:
                 out.append("    " + go(prev + 4))
             if pc in self.leaders:
                 wait = "interp_wait_turns(~0ull); " if is_wait_loop(exe, pc) else ""  # see interp.c: the wait-for-frame loop
-                out.append(f"L_{pc:08X}: {wait}BLOCK(0x{pc:08X}u, {self.block_length(pc)}, 0x{read_mask(exe.word(pc)):08X}u);")
+                out.append(f"L_{pc:08X}: {wait}BLOCK({(pc - first) // 4}, {self.block_length(pc)}); B_{pc:08X}:;")
                 if is_scenery(exe, pc):  # runtime/world.c can do this routine's work itself
                     out.append(f"    if (native_on && native_world(0x{pc:08X}u)) return R[31];")
             if pc in self.middles:
@@ -255,11 +270,10 @@ class Function:
             # another register) is passed up until someone can deal with it.
             check = f"if (p != 0x{ret:08X}u) return p;"
             if op == 0 and fn == 8:  # jr
-                cases = [c for c in dict.fromkeys(self.tables.get(pc, ())) if c in self.leaders]
-                body = f"uint32_t t = {reg(rs)}; {slot} "
-                if cases:
-                    body += "switch (t) { " + " ".join(f"case 0x{c:08X}u: goto L_{c:08X};" for c in cases) + " } "
-                out.append(f"    {{ {body}return {'t' if rs == 31 else 'recomp_jump(t)'}; }}")
+                if self.tables.get(pc):  # most likely to somewhere in this same function
+                    out.append(f"    pc = {reg(rs)}; {slot} goto in;")
+                else:
+                    out.append(f"    {{ uint32_t t = {reg(rs)}; {slot} return {'t' if rs == 31 else 'recomp_jump(t)'}; }}")
                 falls = False
             elif op == 0 and fn == 9:  # jalr
                 out.append(f"    {{ uint32_t t = {reg(rs)}, p; {assign(rd, f'0x{ret:08X}u')} {slot} p = recomp_call(t); {check} }}")
@@ -268,8 +282,7 @@ class Function:
                 falls = False
             elif op == 3:  # jal
                 t = (pc & 0xF0000000) | ((w & 0x3FFFFFF) << 2)
-                call = f"f_{compiled[t]:08X}(0x{t:08X}u)" if t in compiled else f"0x{t:08X}u"
-                out.append(f"    {{ uint32_t p; R[31] = 0x{ret:08X}u; {slot} p = {call}; {check} }}")
+                out.append(f"    {{ uint32_t p; R[31] = 0x{ret:08X}u; {slot} p = {call(t) if t in compiled else f'0x{t:08X}u'}; {check} }}")
             else:  # conditional branches
                 S, T = reg(rs), reg(rt)
                 cond = {4: f"{S} == {T}", 5: f"{S} != {T}", 6: f"(int32_t){S} <= 0", 7: f"(int32_t){S} > 0",
@@ -343,18 +356,26 @@ def middles(good, owner):
 
 
 HEADER = """/* Generated by tools/recomp.py from the game's executable. Do not edit, do not publish. */
+#define TRANSLATED
 #include "r64.h"
 
 #define R cpu.r
 
 /* Start of a block. Time is charged here for the whole block, and this is the only place
  * where compiled code can be left for an interrupt or because the host wants control back.
- * The interpreter follows the same rule at the same addresses, so both keep the same time. */
-#define BLOCK(addr, n, reads) do { \\
-    if (interp_event.any | (uint32_t)(interp_until_tick <= (int)(n))) { /* rare: the whole rule is in block_slow */ \\
-        if (block_slow(addr, n, reads)) return interp_leave; \\
-    } else interp_until_tick -= n; \\
-} while (0)
+ * The interpreter follows the same rule at the same addresses, so both keep the same time.
+ * There is one of these for every five instructions of the game, so each byte counts: all that
+ * is kept here is the countdown, and the block's number for the rare times it runs out. */
+#define BLOCK(k, n) do { if (__builtin_expect((countdown -= (n)) <= 0, 0)) { pc = k; goto slow; } } while (0)
+
+/* The distance between two places in a function. */
+#ifdef N64
+typedef short NEAR_LABEL;
+#define DOORS __attribute__((section(".rodata.doors"))) /* or the shortest lists end among the busy small variables */
+#else
+typedef int NEAR_LABEL;
+#define DOORS
+#endif
 
 static inline void op_mult(uint32_t s, uint32_t t) { int64_t x = (int64_t)(int32_t)s * (int32_t)t; cpu.lo = (uint32_t)x; cpu.hi = (uint32_t)(x >> 32); }
 static inline void op_multu(uint32_t s, uint32_t t) { uint64_t x = (uint64_t)s * t; cpu.lo = (uint32_t)x; cpu.hi = (uint32_t)(x >> 32); }
@@ -369,27 +390,16 @@ static inline void op_divu(uint32_t s, uint32_t t)
     if (t == 0) { cpu.lo = 0xFFFFFFFF; cpu.hi = s; }
     else { cpu.lo = s / t; cpu.hi = s % t; }
 }
-static inline uint32_t op_lwl(uint32_t t, uint32_t ea) { uint32_t sh = (ea & 3) * 8; return (t & (0x00FFFFFFu >> sh)) | (mem_r32(ea & ~3u) << (24 - sh)); }
-static inline uint32_t op_lwr(uint32_t t, uint32_t ea) { uint32_t sh = (ea & 3) * 8, m = mem_r32(ea & ~3u); return sh ? (t & (0xFFFFFF00u << (24 - sh))) | (m >> sh) : m; }
-static inline void op_swl(uint32_t ea, uint32_t t) { uint32_t sh = (ea & 3) * 8, m = mem_r32(ea & ~3u); mem_w32(ea & ~3u, sh == 24 ? t : (m & (0xFFFFFF00u << sh)) | (t >> (24 - sh))); }
-static inline void op_swr(uint32_t ea, uint32_t t) { uint32_t sh = (ea & 3) * 8, m = mem_r32(ea & ~3u); mem_w32(ea & ~3u, sh ? (m & (0x00FFFFFFu >> (24 - sh))) | (t << sh) : t); }
-
-/* On the way into the middle of a block: a value still on its way to a register lands now, unless
- * the first instruction has to see the old one. Then the interpreter takes it: 1 = leave. */
-static inline int middle_waits(uint32_t reads)
-{
-    if (!interp_load_reg) return 0;
-    if ((reads >> interp_load_reg) & 1) { interp_force = 1; return 1; }
-    R[interp_load_reg] = interp_load_val;
-    interp_load_reg = 0;
-    return 0;
-}
+static inline uint32_t op_lwl(uint32_t t, uint32_t ea) { uint32_t sh = (ea & 3) * 8; return (t & (0x00FFFFFFu >> sh)) | (mem_r32(GUEST(ea & ~3u, 0)) << (24 - sh)); }
+static inline uint32_t op_lwr(uint32_t t, uint32_t ea) { uint32_t sh = (ea & 3) * 8, m = mem_r32(GUEST(ea & ~3u, 0)); return sh ? (t & (0xFFFFFF00u << (24 - sh))) | (m >> sh) : m; }
+static inline void op_swl(uint32_t ea, uint32_t t) { uint32_t sh = (ea & 3) * 8, m = mem_r32(GUEST(ea & ~3u, 0)); mem_w32(GUEST(ea & ~3u, 0), sh == 24 ? t : (m & (0xFFFFFF00u << sh)) | (t >> (24 - sh))); }
+static inline void op_swr(uint32_t ea, uint32_t t) { uint32_t sh = (ea & 3) * 8, m = mem_r32(GUEST(ea & ~3u, 0)); mem_w32(GUEST(ea & ~3u, 0), sh ? (m & (0x00FFFFFFu >> (24 - sh))) | (t << sh) : t); }
 
 /* A call through a register: straight into compiled code if there is any at that address. */
 static inline uint32_t recomp_call(uint32_t t)
 {
-    RecompFn f = recomp_lookup(t);
-    return f ? f(t) : t;
+    unsigned code = recomp_code(t);
+    return code && code != 255 ? recomp_run(t) : t;
 }
 
 /* A jump through a register that is not a plain return: the BIOS is entered this way. */
@@ -442,7 +452,7 @@ def main():
             codes[(a - exe.base) // 4] = 255
         for a in f.leaders:
             codes[(a - exe.base) // 4] = f.block_length(a)
-            index[(a - exe.base) // 4] = n
+            index[(a - exe.base) // 4] = n | (0x8000 if a == f.start else 0)
         for a in f.middles:
             codes[(a - exe.base) // 4] = MIDDLE
             index[(a - exe.base) // 4] = n

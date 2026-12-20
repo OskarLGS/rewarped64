@@ -209,8 +209,8 @@ EXTRA = """
  * run (checked here) and no interrupt becomes due (checked after each access to memory, the
  * only way one can). Otherwise the interpreter takes the run, one instruction at a time. */
 #define RUN(addr, k, reads) do { \\
-    if (interp_event.any | (uint32_t)(interp_until_tick <= (int)(k))) { if (run_slow(k, reads)) return addr; } \\
-    else interp_until_tick -= k; \\
+    if (countdown <= (int)(k)) { if (run_slow(k, reads)) return addr; } \\
+    else countdown -= k; \\
 } while (0)
 /* After a memory access inside a run: if it made an interrupt due, give back the time of the
  * instructions not yet run and leave, so that it is taken exactly here. */
@@ -219,7 +219,7 @@ EXTRA = """
 } while (0)
 
 /* A delay slot: it costs time like any instruction, but nothing can stop the program here. */
-#define SLOT() do { if (--interp_until_tick <= 0) interp_tick(); } while (0)
+#define SLOT() do { if (--countdown <= 0 && countdown + interp_held <= 0) interp_tick(); } while (0)
 """
 
 

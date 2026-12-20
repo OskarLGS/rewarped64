@@ -137,6 +137,7 @@ Then the objects, on top of two other pieces of work that the profile asked for 
 | Our own commands for the console's chip (chapter 6) | 6.1 |
 | Code and data placed by hand, no useless questions or waits (chapter 6), the short cut below | 4.2 |
 | Corners projected with no extras (below) | 4.0 |
+| Smaller translated code (chapter 6) | 3.7 |
 | Needed | 1.0 |
 
 The first try at the objects' row showed exactly the same times as the row before, to the millisecond. No change is worth exactly nothing: the ROM had been built with the translated code from before the change. The emulator repeats itself so well that two equal measurements mean two equal programs.

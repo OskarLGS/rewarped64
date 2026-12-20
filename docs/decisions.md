@@ -58,5 +58,7 @@
 - **Busy data is placed by hand too (`n64/data.ld`).** Why: where it happened to fall changed the speed by up to 10%.
 - **Our own polygons go to the N64's chip ready made, in the same number of words as the original command.** Why: the game's buffer for commands is not ours to enlarge.
 - **The code inside level files stays interpreted on the N64.** Why: measured, linking the busiest part costs 200 KB, most of the memory left, and gives under 2%.
+- **The start of a translated block asks one question only; whatever else needs attention is made to look like the clock being due.** Why: there are fifteen thousand of them, and their size was most of the translated program.
+- **Memory access from translated code is in assembly on the N64 (`n64/mem.S`).** Why: C has no way to promise the compiler that a function spoils almost nothing.
 - **Three pictures in memory on the N64.** Why: with two the processor stood still 4% of the time waiting for the screen. What paid for the memory is checks that only serve on the PC.
 - **Light that adds to the picture is drawn a little paler than the original's instead of darkening bright backgrounds.** Why: the console's mixing cannot do both; by numbers the average error is less than half of what it was. Waiting for the author's judgement by eye.

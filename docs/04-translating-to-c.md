@@ -11,9 +11,9 @@ The translation is deliberately dumb. Each MIPS instruction becomes one C statem
 To make the idea concrete, this is the kind of code that comes out for an invented three-instruction fragment (add two registers, store the result, loop while it is not zero):
 
 ```c
-L_80012340: BLOCK(0x80012340u, 4);
+L_80012340: BLOCK(16, 4); B_80012340:;
     R[2] = R[4] + R[5];
-    mem_w32(R[29] + 0x10u, R[2]);
+    mem_w32(GUEST(R[29], 0x10u), R[2]);
     { int c = R[2] != 0u; R[4] = R[4] + 0xFFFFFFFFu; if (c) goto L_80012340; }
 ```
 
@@ -29,7 +29,7 @@ Every guest function becomes one C function, and a call in the game becomes a C 
 
 **A translated function keeps nothing of the game's state in C variables.** Registers live in the shared register array, the game's stack lives in the game's memory. The only thing a C function "knows" is where in the code it is.
 
-It follows that execution can leave translated code at any block start and come back later, at any block start, possibly through a different path, and nothing is lost. Each C function therefore takes the address to start at (a `switch` at its top jumps to the right label) and returns the address where execution should go on. Three things rely on this:
+It follows that execution can leave translated code at any block start and come back later, at any block start, possibly through a different path, and nothing is lost. Each C function therefore takes the address to start at (0 means its first block, the usual way in; for any other, a table at its top says which label to jump to) and returns the address where execution should go on. Three things rely on this:
 
 - **Calls that do not come back where expected.** After a call, the caller checks that the callee returned to the instruction after the call. Normally it did, and execution continues. If it did not, because the BIOS did a long jump, or the hand-written code keeps return addresses in odd registers, the caller simply returns that address to *its* caller, and so on up to the top, where a small loop looks at the address and decides who runs it. The C stack is only a prediction of how the game will return; when the prediction fails, it is thrown away and nothing breaks.
 - **Interrupts.** A real interrupt can stop the program between any two instructions. In translated code we only allow it at block starts: the block's first act is to ask "is an interrupt waiting?", and if so the function returns the address of the interrupt handler. When the handler finishes, execution re-enters the function at that same block.
@@ -58,7 +58,7 @@ Translated code should not pay for this on every load, and almost never has to. 
 - If the next instruction does not read the loaded register, writing the register at once gives the same result. This is nearly every load, and it is translated as a plain assignment.
 - If the next instruction does read it, or cannot be known (the load sits in the delay slot of a jump through a register, such as a function return), the translated code puts the value in the same waiting place the interpreter uses.
 
-A value left waiting is dealt with at the next block start, the one place translated code already stops to think. Each block knows which registers its first instruction reads. If the waiting register is not among them, the value simply lands. If it is, the block hands that one block over to the interpreter, which does it exactly.
+A value left waiting is dealt with at the next block start, the one place translated code already stops to think. There the block's first instruction is looked at. If it does not read the waiting register, the value simply lands. If it is, the block hands that one block over to the interpreter, which does it exactly.
 
 In the American executable 42 loads are translated the careful way, all of them in delay slots; not a single load is followed, in a straight line, by an instruction that reads its register.
 
@@ -69,6 +69,14 @@ The interpreter is not thrown away: it is the **reference** the translated code 
 Counting every instruction in translated code would waste most of the speed gained. So both sides follow one rule: **time is charged per block, at its first instruction, for the whole block.** The translator writes each block's length into a table (one byte per instruction of the executable), the interpreter reads the same table, and both add the same number at the same address. Interrupts are taken, and runs are paused, only at those addresses. Code the translator does not know is charged per instruction, by the interpreter, in both modes.
 
 With that, a run with translated code and a run with the interpreter alone are not "similar": they are **identical**, instruction count included.
+
+### One question per block
+
+There is a block for every five instructions of the game, so whatever is written at its start is written fifteen thousand times. It used to be most of the translated program: take the block's length off the countdown to the next clock tick, and ask whether the tick is due, an interrupt waits, the host wants control back or a loaded value is still on its way. On the N64 that was 15 to 18 machine instructions each time.
+
+Now it is three: subtract, compare, and a jump that is hardly ever taken. The trick is to make the other three questions look like the first. Whoever makes one of those things happen calls `interp_attend`, which takes a huge number off the countdown. The next block finds it below zero and goes to `block_slow`, which puts the number back and applies the whole rule. The true countdown is always `interp_left`. What the rule needs to know about the block, its length and what its first instruction reads, is looked up there instead of being written down at every block.
+
+The danger of such a trick is forgetting to call `interp_attend` somewhere. The comparison with the interpreter is what catches that, and it was run again whole: every level of three discs, every entry point of the level files' code and every block of the European and Japanese executables in made-up situations, with no difference.
 
 ## Checking it
 
