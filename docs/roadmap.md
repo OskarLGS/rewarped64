@@ -7,7 +7,7 @@ What is left, in the order it should be done, written so that someone (or an age
 - **PC:** playable with sound. All code translated to C and checked against the interpreter on four discs (recorded sessions, a sweep of every level, a test of every function).
 - **N64 (ares):** boots, draws with the console's graphics chip, plays sound, reads the controller. Opening at full speed; self-playing demo 10 to 15 pictures a second; **inside level 1 about 2** (14 s per 60 video frames). Picture inside level 1 correct by eye.
 - **Cartridge:** the whole USA game in a ROM of 63.1 million bytes (`tools/pack.py`).
-- **Nobody has yet:** played a level on the N64, heard its sound, saved and loaded on PC, used a real gamepad.
+- **Nobody has yet:** played a level on the N64, heard its sound, used a real gamepad.
 
 ## The rules that do not change
 
@@ -58,7 +58,7 @@ How to measure, always the same way: `make -C n64 IMAGE=../build/usa/disc.pack R
 
 ## Phase 4: PC and elsewhere
 
-1. The author tries saving and loading, and a real gamepad.
+1. The author tries a real gamepad. (Saving and loading: work by script since 20-12-2026, after a fix; chapter 3.)
 2. macOS and Linux builds (the Makefile is what is tied to Windows).
 3. Coverage: a better automatic player for the functions never entered.
 4. "Enhanced" flavour on PC: resolution, perspective, sub-pixel precision, in the graphics layer only.

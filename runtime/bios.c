@@ -326,7 +326,8 @@ uint32_t bios_call(uint32_t table)
             char e[0x28] = { 0 };
             strcpy(e, name);
             mem_put(entry, e, sizeof e);
-            mem_w32(entry + 0x14, 0x50); mem_w32(entry + 0x18, size); mem_w32(entry + 0x20, (uint32_t)block);
+            mem_w32(entry + 0x14, 0); /* attributes: none. They sit right behind the name, and a name of all 20 letters has no other end */
+            mem_w32(entry + 0x18, size); mem_w32(entry + 0x20, (uint32_t)block);
             *v0 = entry;
         }
         break;

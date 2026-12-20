@@ -15,7 +15,7 @@ Common rules and knowledge: `~/cerebro/AGENTS.md` (do not repeat here what is al
 - **Familia:** personal
 - **Publicado:** not released
 - **En curso:** N64: boots and draws opening and self-playing demo in ares with textures (10 to 29 pictures a second) sound and controller (neither tried by a person); whole USA game in a 63.1 MB ROM, since 19-12-2026. PC: playable with sound; all code translated to C (executable 1,228 of 1,296 functions, level files, the extra code file), interpreter kept as reference and fallback, since 19-12-2026
-- **Siguiente:** the author tries saving and loading and a real gamepad; raise coverage (better automatic player, the never-entered list); then the N64 layer (libdragon, ares)
+- **Siguiente:** the author tries a real gamepad; raise coverage (better automatic player, the never-entered list); then the N64 layer (libdragon, ares)
 
 ## Goals
 **The plan, in order, with what "done" means for each step, is `docs/roadmap.md`: keep it current.** The list below is the goals as asked, with dates.
@@ -79,7 +79,7 @@ python -I tools/dis.py extracted/usa/SCUS_942.44 800489F8 40                   #
 - USA, 600 million instructions, no fatal errors: boots, loads the start-up level, uploads textures (15 loads) and sound (20 uploads, discarded), then renders the self-playing demo: about 1.65 million polygons and 387,000 rectangles. Both display buffers (512x240 at x=0 and x=512) show a complete textured scene.
 - The black screen was timer 2: the game attaches a function to the kernel's timer-2 event and uses it as its clock. Fixed with a scaled timer in `hw.c` and event delivery in `exception_enter`.
 - Checked by eye on one dumped frame only. No automatic check of the picture exists.
-- Memory card (19-12-2026): the game reaches it through the kernel's file calls, made by a module it loads above the executable (so `analyze.py` never saw those calls). The "load game" screen lists four empty slots on a fresh card; saving and loading a real save have not been tried. The window keeps the card in `card1.mcd` in the working directory (git-ignored); the trace uses a fresh card unless `R64_CARD=<file>`.
+- Memory card (19-12-2026): the game reaches it through the kernel's file calls, made by a module it loads above the executable (so `analyze.py` never saw those calls). Saving and loading work by script since 20-12-2026 (the directory entry's attributes had to be 0: the name uses all 20 bytes before them). From `level1b.rec` cut at frame 3,200 (the hub), `tools/padscript.py` with `10:down:190 205:left:15 225:up:120` walks to the load/save screen; then `400:x 500:x 600:x 640:down 670:down 700:down 730:down 760:x` saves. The window keeps the card in `card1.mcd` in the working directory (git-ignored); the trace uses a fresh card unless `R64_CARD=<file>`.
 - Scripted input: `tools/padscript.py out.rec <frames> frame:button[:hold] ...`; `700:start 1000:start 1300:start 1900:down 1960:x` reaches the load screen.
 - `build/level1b.rec` (21,157 frames) is the current reference session: it replays the same game and both engines end in state `D7EDB7AB1F403068`.
 - Measured 19-12-2026 over `build/level1b.rec` (USA) and `build/eur-level1.rec` (Europe, 11,050 frames; both engines end in `F78A7E2D1FDDFA20`): no executed instruction depends on the load delay (`R64_INTERPRET=1 R64_LOADDELAY=1`); the interpreter runs 0.08% (USA) and 0.13% (Europe) of all instructions, nearly all of it code from level files; the game never enables reverb. The author wants all three done anyway (no surprises later).

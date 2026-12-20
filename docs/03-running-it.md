@@ -66,6 +66,8 @@ The real kernel does card work in the background, a little on each interrupt, an
 
 The card is kept in a file, `card1.mcd`, in the plain 128 KB format other emulators use, so saves can be moved in and out. It starts as an empty formatted card.
 
+**One byte too many.** The first time a script walked the hero to the save screen and saved, everything was written and the game answered that an error had occurred while writing. The log of card calls showed why: it wrote a file and then, to check it, opened one with the same name plus a letter P. When the kernel lists a file it hands over 20 bytes of name and, right behind them, a number with the file's attributes. This game's names use all 20, so the only thing that ends the name is a zero in that number. We had put 0x50 there, which is the letter P. With a zero, the same script saves, and a fresh start with that card loads the game back: the pause menu shows the name it was saved under.
+
 How the missing piece was found is the usual method: a scripted run pressed its way to the "load game" screen, which said no card was inserted, and the trace listed the kernel call nobody had answered.
 
 ## The sound chip (`spu.c`)
@@ -195,4 +197,4 @@ The lesson in all of them: the program depends on behaviour that is written down
 - **Overflow traps.** Three instructions trap on the console when a signed addition or subtraction overflows. Neither engine does that. With `R64_LOADDELAY` set the interpreter also counts those overflows: none in two complete recorded sessions.
 - **Code in level files.** Chapter 1 found native code inside the object files. It is loaded at run time, at no fixed address; chapter 4 explains how it is translated all the same.
 - **Coprocessor commands.** Only the ones seen so far are implemented; others are logged when they appear.
-- **Memory cards.** Slot 1 only, and saving has not been exercised by the automatic checks: only the empty "load game" screen has.
+- **Memory cards.** Slot 1 only. Saving, and loading in a fresh start, work in a scripted run (an empty game, 0%, on the USA disc); deleting and a game with progress have not been tried, and it is not part of the automatic checks.
