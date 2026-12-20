@@ -119,15 +119,12 @@ The same tool packs the European disc into 79.7 MB and the Japanese one into 76.
 
 Not needed any more for the USA disc, but the European one has 32 MB more speech:
 
-- Sound and speech at a lower rate. The console plays at 22,050 Hz, so whatever the game plays faster than that carries detail nobody can hear. How much is there? A temporary probe in the sound chip noted, for every recording heard in a sweep of the 42 levels plus the reference session, its size and the fastest it was ever played (USA disc, automatic player, so not every sound of the game):
+- ~~Sound and speech at a lower rate.~~ Studied, and not worth it. The console plays at 22,050 Hz, so detail that only shows above that could go. This page once said 2.2 MB could be saved, from a probe that noted the fastest speed at which each recording was heard. It was wrong twice:
 
-  | Fastest it is played | Recordings | MB | Saved by storing at 22,050 Hz, MB |
-  |---|---|---|---|
-  | up to 22,050 Hz | 356 | 2.8 | 0 |
-  | 22,050 to 33,075 Hz | 60 | 0.8 | 0.2 |
-  | above 33,075 Hz | 168 | 3.4 | 2.0 |
+  - The probe also counted what nobody hears: the chip being reset, and the last moments of a note already at the speed of the next one. Without those, what is heard above 22,050 Hz is 0.58 MB of recordings, not 2.58.
+  - The speed that matters is the *slowest*, not the fastest. An instrument plays the same recording for many notes, and in the low ones all its detail is heard. Of the 112 instrument recordings that ever go above 22,050 Hz, 81 play at more than one speed.
 
-  So 2.2 MB of the 6.9 heard, before compression: worth having, not a solution by itself. Two thirds of the recordings are played at more than one speed (instruments, mostly), so each has to be judged by its fastest use. Nothing has been resampled yet. It is also the first step that would lose something: the sound has to be encoded again.
+  Reading the speeds from the game's own scores, instrument tables and scripts instead of listening, 35 recordings of 885 always play faster. Storing them lower would save 0.10 MB after compression, and they would have to be encoded again. Every line of speech is already stored at 22,050 Hz or just under. (For a few sound effects the speed foretold from the scripts was exceeded in test runs; none of them is among the 35.)
 - A compressor made for this sound format, instead of a general one. A model written to measure it gave 18.0 MB where LZMA gave 19.3, counting whole entries. Not built.
 - Not the draw order lists (15.9 MB before compression). They also say which polygons can be seen from each point of the camera's path ([chapter 9](09-drawing-natively.md)), and nothing on the console replaces that.
 - Shipping one language.
