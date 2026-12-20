@@ -75,6 +75,7 @@ $(BUILD_DIR)/placed_%.o: $(BUILD_DIR)/%.o Makefile
 	$(N64_OBJCOPY) $(HOT:%=--rename-section .text.%=.text) $< $@
 $(BUILD_DIR)/rewarped64.elf: $(LINKED)
 rewarped64.z64: N64_ROM_TITLE = "Rewarped 64"
+rewarped64.z64: N64_ROM_SAVETYPE = sram1m
 rewarped64.z64: $(BUILD_DIR)/rewarped64.dfs
 
 clean:

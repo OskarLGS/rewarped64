@@ -66,12 +66,15 @@ void card_open(const char *path) /* 0 = a fresh card that is never saved */
     if (f) fclose(f);
 }
 
+void (*card_written)(unsigned sector, const uint8_t *data); /* for a platform that keeps the card somewhere other than a file */
+
 void card_write_sector(unsigned sector, const uint8_t *data)
 {
     FILE *f;
     memcpy(card + (sector & 0x3FF) * SECTOR, data, SECTOR);
     card_flag = 0;
     card_writes++;
+    if (card_written) card_written(sector & 0x3FF, data);
     if (card_path && (f = fopen(card_path, "wb"))) { /* ponytail: the whole file each time; it is 128 KB */
         fwrite(card, 1, CARD_SIZE, f);
         fclose(f);

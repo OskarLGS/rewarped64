@@ -39,6 +39,43 @@ static uint16_t read_pad(void)
     return (uint16_t)~b;
 }
 
+/* Saved games. The cartridge has 128 KB of memory that keeps its contents without power (declared
+ * in the Makefile, N64_ROM_SAVETYPE), exactly the size of one of the original's memory cards: so
+ * it holds the card as it is, sector by sector. */
+enum { SAVE_MEMORY = 0x08000000, CARD_SECTOR = 128, CARD_SECTORS = 1024 };
+static uint8_t sector_buf[CARD_SECTOR] __attribute__((aligned(16))); /* the cartridge's port copies whole cache lines */
+static void save_sector(unsigned sector, const uint8_t *data)
+{
+    memcpy(sector_buf, data, CARD_SECTOR);
+    data_cache_hit_writeback(sector_buf, CARD_SECTOR);
+    dma_write_raw_async(sector_buf, SAVE_MEMORY + sector * CARD_SECTOR, CARD_SECTOR);
+    dma_wait();
+}
+static void load_sector(unsigned sector)
+{
+    data_cache_hit_writeback_invalidate(sector_buf, CARD_SECTOR);
+    dma_read_raw_async(sector_buf, SAVE_MEMORY + sector * CARD_SECTOR, CARD_SECTOR);
+    dma_wait();
+}
+static void open_saves(void)
+{
+    volatile uint32_t *pi = (volatile uint32_t *)0xA4600000;
+    unsigned i, used = 0;
+    pi[9] = 5; pi[10] = 12; pi[11] = 13; pi[12] = 2; /* how slow that memory is, against the rest of the cartridge */
+    card_open(0); /* an empty card */
+    load_sector(0);
+    if (sector_buf[0] == 'M' && sector_buf[1] == 'C') {
+        for (i = 0; i < CARD_SECTORS; i++) { load_sector(i); card_write_sector(i, sector_buf); }
+        for (i = 1; i <= 15; i++) used += card_sector_ptr(i)[0] == 0x51;
+        debugf("save memory: a card with %u files\n", used);
+    } else {
+        for (i = 0; i < CARD_SECTORS; i++) save_sector(i, card_sector_ptr(i));
+        load_sector(0);
+        debugf("save memory: new card, %s\n", sector_buf[0] == 'M' ? "written" : "NOT KEPT: this cartridge has no such memory");
+    }
+    card_written = save_sector;
+}
+
 #ifdef PROFILE
 /* Where the console's time goes: a timer looks, 2,500 times a second, at which instruction was
  * running, and counts per 32 bytes of program (the compiler starts functions at multiples of 32:
@@ -83,7 +120,7 @@ int main(void)
     spu_half = 1; /* every second sample: half the mixing, and the console's output is no finer than that anyway */
     cd_open("rom:/disc.bin");
     rec = fopen("rom:/pad.rec", "rb"); /* empty unless the ROM was built with REC= */
-    card_open(0);
+    open_saves();
     kernel_init();
     spu_init();
     interp_pc = load_exe("rom:/game.exe");
