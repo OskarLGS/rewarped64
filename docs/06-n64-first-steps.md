@@ -240,6 +240,16 @@ The two pads do not have the same buttons, so the mapping goes by where the hand
 
 The program prints the 16 bits whenever they change. Not tried by a person yet: a script cannot press buttons on someone's desktop.
 
+## Saving
+
+The original saves on a memory card; `pad.c` and `cardfs.c` already imitate one, as 1,024 sectors of 128 bytes (chapter 3). A cartridge of this console can carry a battery-backed memory of its own, and the largest common kind holds exactly the same 128 KB. So there is nothing to convert: the whole card lives there, in the format other PSX emulators use.
+
+`n64/main.c` does two things. At start it reads the save memory; if it begins with a card's signature, that is the card, and if not, it writes a freshly formatted one and reads its first sector back to see whether it stayed. After that, every sector the game writes is written to the save memory at once (`card_written`, a hook in `pad.c`), so there is no moment when switching off loses a save that the game has called finished. The ROM's header says which kind of memory it wants (`N64_ROM_SAVETYPE = sram1m` in the Makefile): emulators and flashcarts read it there.
+
+Checked in ares, with recordings instead of hands: one ROM walks to the save screen and saves, and the save memory then holds the game's file in the card's directory; another starts from a card written on the PC and finds its file. One trap: the emulator writes the save memory to disk when its window is closed, not when it is killed.
+
+Not tried: Project64, a real cartridge, and the other ways of saving this console has (a Controller Pak).
+
 ## See-through things, and lines
 
 The original graphics chip can mix a primitive with the picture behind it in four ways: half of each, back plus front, back minus front, and back plus a quarter of the front. This console's blender does one thing reliably: front times *a* plus back times one minus *a*. (It can add, on paper, but a sum that overflows wraps around to dark instead of stopping at white.) So `n64/draw.c` translates, choosing *a* per corner of each primitive:

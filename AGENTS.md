@@ -154,6 +154,8 @@ python -I tools/dis.py extracted/usa/SCUS_942.44 800489F8 40                   #
 
 - Other demo's hidden way in (20-12-2026): `python -I tools/pack.py <image> build/<disc>/nodemo.pack nodemo` closes it (one number in the title screen's script, level file `3C`, USA and Europe; not present in Japan). Use that pack for the ROM; `disc.pack` stays the exact one. Sequence for tests: `700:start 1000:start`, then up up down down left right left right square from frame 2,300, 12 frames apart.
 - The game's scripts: the script interpreter keeps its place in register s5 (next instruction) and the instruction in a1; `R64_INTERPRET=1 R64_STORES=<address>` finds who writes a word.
+- Saving on the N64 (20-12-2026, chapter 6): the whole card in the cartridge's 128 KB save memory (`sram1m`), `open_saves` in `n64/main.c`, hook `card_written` in `pad.c`. Checked in ares by script: saving leaves the game's file in `<rom>.ram` (same format as `card1.mcd`), and a card from the PC is found at start. ares writes that file only when its window is closed (`taskkill` without `/F`), not when killed. Not tried in Project64 or on hardware.
+- European languages (20-12-2026): word `80069304` = 0 English, 1 Spanish, 2 French, 3 German, 4 Italian, times 256. By script (`tools/padscript.py`, no other buttons) the menu line is reached with `2400:down 2440:down`, then right (next) or left (previous). Endings: files `28`, `2D`-`30`. Speech entries: first letter of the name. Details in the roadmap, step 3.2.
 
 ## Decisions
 In `docs/decisions.md`, with their reasons.
