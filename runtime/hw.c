@@ -132,8 +132,16 @@ static void dma_run(int ch)
         /* The frame's drawing list: a chain of packets, each with a word count and the address of the next. */
         int guard;
         for (guard = 0; guard < 0x100000; guard++) {
-            uint32_t header = mem_r32(addr), n = header >> 24, i;
-            for (i = 0; i < n; i++) gpu_gp0(mem_r32(addr + 4 + i * 4));
+            uint32_t header = ram_r32(ram + addr), n = header >> 24, i; /* more than half the entries are empty: keep their turn short */
+            if (n && addr + 4 + n * 4 <= RAM_SIZE) {
+#ifdef R64_FLIP /* a PC imitating the N64's memory: its numbers are not its own */
+                uint32_t copy[255];
+                for (i = 0; i < n; i++) copy[i] = ram_r32(ram + addr + 4 + i * 4);
+                gpu_packet(copy, (int)n);
+#else
+                gpu_packet((const uint32_t *)(const void *)(ram + addr + 4), (int)n); /* numbers in memory are kept as this machine keeps its own */
+#endif
+            } else for (i = 0; i < n; i++) gpu_gp0(mem_r32(addr + 4 + i * 4)); /* goes round the end of memory */
             if (header & 0x800000) break;
             addr = header & 0x1FFFFC;
         }

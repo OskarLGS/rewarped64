@@ -153,6 +153,7 @@ extern void (*gpu_draw)(const uint32_t *words, int n, int off_x, int off_y, int 
 extern void (*gpu_written)(int x, int y, int w, int h); /* that rectangle of video memory is about to change: textures made from it are stale */
 extern int gpu_nodraw;       /* drawing commands are read and dropped: faster, for tests that compare the two engines */
 void gpu_gp0(uint32_t word); /* drawing commands and pixel data */
+void gpu_packet(const uint32_t *words, int n); /* the same for many words that sit together */
 void gpu_gp1(uint32_t word); /* display control */
 uint32_t gpu_read(void), gpu_status(void);
 void gpu_report(void);
