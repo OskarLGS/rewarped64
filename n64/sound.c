@@ -22,6 +22,7 @@ static struct {
     rspq_syncpoint_t sent;
 } turn[2] __attribute__((aligned(16)));
 static int now;            /* the one being written */
+static int16_t pcm[24][32] __attribute__((aligned(16))); /* the second processor's own: the block every voice is in, expanded */
 static uint32_t overlay;
 unsigned sound_made, sound_taken;
 int sound_peak;
@@ -40,12 +41,13 @@ void sound_mix(const SoundList *l, int n, int16_t *out)
 {
     static int open;
     if (!open++) overlay = rspq_overlay_register(&rsp_sound);
-    rspq_write(overlay, 0, PhysicalAddr(l->stretch), n, PhysicalAddr(l->pcm), PhysicalAddr(out));
+    rspq_write(overlay, 0, PhysicalAddr(l->stretch), n, PhysicalAddr(pcm), PhysicalAddr(out));
 }
 
 void sound_open(void)
 {
     data_cache_hit_writeback_invalidate(turn, sizeof turn);
+    data_cache_hit_writeback_invalidate(pcm, sizeof pcm);
     begin();
 }
 

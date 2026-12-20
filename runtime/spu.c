@@ -23,6 +23,7 @@
  *
  * ponytail: no chip interrupt, and samples are joined by straight lines where the chip
  * uses a smoother curve. Add them when something audibly needs them. */
+#include <stddef.h>
 #include <stdio.h>
 #include "r64.h"
 
@@ -39,7 +40,6 @@ static struct {
     int old, older;                /* the filter's memory */
     int phase, level, wait;        /* envelope: phase, level 0-0x7FFF, samples until the next step */
     int vol[2], vol_wait[2];       /* left and right volume while it sweeps */
-    int given;                     /* where the list has a copy of this block, -1 if nowhere */
     int out;                       /* what the voice last played, for the next voice's pitch modulation */
 } voice[24];
 static int main_vol[2], main_wait[2];
@@ -69,15 +69,13 @@ void spu_report(void)
 }
 
 static SoundList *list;
-int spu_list_n, spu_list_blocks;
+int spu_list_n;
 unsigned long spu_list_lost;
 
 void spu_list_start(SoundList *l)
 {
-    int i;
     list = l;
-    spu_list_n = spu_list_blocks = 0;
-    for (i = 0; i < 24; i++) voice[i].given = -1;
+    spu_list_n = 0;
 }
 
 /* Written in one go: on the N64 the list is memory the cache does not cover, where every write counts. */
@@ -93,15 +91,26 @@ static int clamp16(int v) { return v < -32768 ? -32768 : v > 32767 ? 32767 : v; 
  * notice still happens (envelopes, voices running to their end), but nothing is mixed. */
 int spu_mute;
 
-static void load_block(int i)
+static int sample_by_sample; /* on the slow road, which mixes here even with a list in place */
+
+static void load_block(int i, int starts)
 {
     static const int f0[8] = { 0, 60, 115, 98, 122, 0, 0, 0 }, f1[8] = { 0, 0, -52, -55, -60, 0, 0, 0 };
     const uint8_t *b = sram + (voice[i].addr & (SPU_RAM - 16));
     int shift = b[0] & 15, filter = (b[0] >> 4) & 7, k;
 
     if (shift > 12) shift = 9;
-    voice[i].given = -1;
     if (b[1] & 4) voice[i].loop = voice[i].addr;
+    if (list) { /* whoever mixes unpacks too */
+        Stretch d;
+        memset(&d, 0, sizeof d);
+        d.pcm = (uint32_t)i * 64; d.at = (uint32_t)starts; d.n = LIST_UNPACK;
+        memcpy((uint8_t *)&d + offsetof(Stretch, vol), b, 16); /* a copy: the program may write over it before it is mixed */
+        list_add(&d, 64);
+        /* ponytail: coming back from a list to the slow road, what came before the block is not known here, and a voice
+         * may click once. This game never takes the slow road. */
+        if (!sample_by_sample) return;
+    }
     for (k = 0; k < 28; k++) {
         int nibble = (b[2 + k / 2] >> ((k & 1) * 4)) & 15;
         int s = (int16_t)(nibble << 12) >> shift;
@@ -250,7 +259,7 @@ static void step(int i, uint32_t pitch)
             voice[i].addr = voice[i].loop;
             if (!(flags & 2)) { voice[i].phase = OFF; voice[i].level = 0; n_ended++; }
         }
-        load_block(i);
+        load_block(i, 0);
     }
 }
 
@@ -296,6 +305,7 @@ static void quick(int n)
     int first = (spu_out_n / 2) & 1; /* in a list, the number of the first sum: output then always starts at a multiple of 8 bytes, as the N64 wants */
 
     spu_quick_n += (unsigned long)n;
+    sample_by_sample = 0;
     if (!spu_mute && !list) memset(sum, 0, (size_t)((n + sh) >> sh) * 2 * sizeof sum[0]);
     for (i = 0; i < 24; i++) {
         uint32_t pitch = reg[i * 8 + 2] > 0x4000 ? 0x4000 : reg[i * 8 + 2];
@@ -332,12 +342,7 @@ static void quick(int n)
                 if (list) {
                     Stretch d;
                     if (to == end) goto mixed;
-                    if (voice[i].given < 0) { /* a copy: by the time it is mixed the voice will be elsewhere */
-                        if (spu_list_blocks == LIST_BLOCKS) { spu_list_lost++; goto mixed; }
-                        voice[i].given = spu_list_blocks * (int)sizeof list->pcm[0];
-                        memcpy(list->pcm[spu_list_blocks++], pcm, sizeof voice[i].pcm);
-                    }
-                    d.pcm = (uint32_t)voice[i].given; d.at = at; d.stride = (uint16_t)stride;
+                    d.pcm = (uint32_t)i * 64; d.at = at; d.stride = (uint16_t)stride;
                     d.to = (uint8_t)((to - sum) / 2 + first); d.n = (uint8_t)((end - to) / 2);
                     d.level = (uint16_t)level; d.slow = 15; d.down = 0; d.gone = 0; d.turn = 0; /* a level that stays */
                     if (every && !held) { d.slow = (uint8_t)slow; d.down = (uint8_t)down; d.gone = (uint16_t)t; d.turn = (uint16_t)(1 << sh); }
@@ -399,7 +404,7 @@ void spu_tick(int samples) /* 44100 samples make a second */
         quick(n);
         samples -= n;
     }
-    spu_slow_n += (unsigned long)(samples > 0 ? samples : 0);
+    if (samples > 0) spu_slow_n += (unsigned long)samples, sample_by_sample = 1;
     for (; samples > 0; samples--) {
         static int echo_l, echo_r, half;
         uint32_t echo_on = reg[0x198 / 2] | (uint32_t)reg[0x19A / 2] << 16; /* which voices are heard in the room */
@@ -466,7 +471,7 @@ static void key(uint32_t bits, int on)
         voice[i].phase = ATTACK;
         voice[i].level = 0;
         voice[i].wait = 0;
-        load_block(i);
+        load_block(i, 1);
         endx &= ~(1u << i);
         n_keyon++;
     }

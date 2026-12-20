@@ -134,7 +134,7 @@ static uint32_t lot(int16_t *out, int *n, int how, uint32_t seed)
         if (!roll(3)) spu_write(v < 16 ? 0x18C : 0x18E, 1u << v % 16);
         for (left = roll(2) ? 1 + (int)roll(12) : 1 + (int)roll(735); left > 0; left -= 13) { /* in small bites: voices as wild as these fill a list quickly */
             spu_tick(left < 13 ? left : 13);
-            if (spu_list_n > LIST_STRETCHES / 3 || spu_list_blocks > LIST_BLOCKS / 2 || spu_out_n > 4000) take(out, n, how);
+            if (spu_list_n > LIST_STRETCHES / 3 || spu_out_n > spu_out_max / 4) take(out, n, how);
         }
         for (k = 0; k < 24; k++) seen = seen * 31 + spu_read((uint32_t)k * 16 + 0xC);
         seen = seen * 31 + (spu_read(0x19C) | spu_read(0x19E) << 16);

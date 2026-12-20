@@ -684,7 +684,10 @@ static uint8_t *ready;
 
 static void scene_draw(Scene *s, int end, int slot, int off_x, int off_y)
 {
-    static View views[3] __attribute__((aligned(16))); /* one for each list on its way */
+    /* One for each list on its way. Nobody asks whether the second processor has read the oldest, and nobody needs to: there are
+     * three pictures in memory, and the one this list is for was only free once an older one was on the screen, so all of
+     * that one's list had been read. True as long as a picture has one list of scenery; the lists in world.c count on it too. */
+    static View views[3] __attribute__((aligned(16)));
     static int turn;
     uint32_t t = C0_COUNT();
     if (!s->begun) {

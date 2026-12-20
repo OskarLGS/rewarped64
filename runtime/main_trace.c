@@ -35,7 +35,7 @@ int main(int argc, char **argv)
 {
     uint64_t budget, n = 0;
     SoundList *list = 0;
-    int list_most = 0, blocks_most = 0;
+    int list_most = 0;
     FILE *rec = 0, *sticks = 0, *wav = getenv("R64_WAV") ? fopen(getenv("R64_WAV"), "wb") : 0; /* raw 44100 Hz stereo, 16 bits */
     uint32_t pc;
 
@@ -133,7 +133,6 @@ int main(int argc, char **argv)
         }
         if (list) {
             if (spu_list_n > list_most) list_most = spu_list_n;
-            if (spu_list_blocks > blocks_most) blocks_most = spu_list_blocks;
             spu_list_mix(list, spu_list_n, spu_out);
             spu_list_start(list);
         }
@@ -151,7 +150,7 @@ int main(int argc, char **argv)
     gte_report();
     pad_report();
     spu_report();
-    if (list) printf("sound lists: at most %d stretches and %d blocks in a frame; %lu did not fit\n", list_most, blocks_most, spu_list_lost);
+    if (list) printf("sound lists: at most %d entries in a frame; %lu did not fit\n", list_most, spu_list_lost);
     native_report(); native_objects_report();
     printf("interpreted: %.2f%% of %llu instructions (kernel area %llu, executable %llu, level files %llu)\n",
            100.0 * (double)(interp_slow[0] + interp_slow[1] + interp_slow[2]) / (double)(interp_count ? interp_count : 1), (unsigned long long)interp_count,

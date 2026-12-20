@@ -329,7 +329,25 @@ How we know it gives the same sound: `runtime/spu_list.h` does in C what a list 
 
 The memory it takes came from the copy of the memory card that used to be kept there ("Saving", below). So now the RSP mixes, and `EXTRA=-DSOUND_CPU` is the old way. The lesson is the usual one here: a measurement says which is faster *today*, and the answer is worth asking again when the rest has changed.
 
-What stays on the main processor is the unpacking of the recordings and the writing of the list. Games made for this console had the RSP unpack them too; that is the next step.
+### And unpacked by it
+
+The recordings are packed: sixteen bytes for 28 samples, four bits each, and every sample is those four bits, scaled, plus a guess made from the two samples before it. The main processor still undid that, and it was as dear as keeping all the envelopes. Games written for this console had the RSP do it.
+
+Now an entry of the list can also say "this voice goes on to its next block", and carries the sixteen bytes as they are. The RSP keeps for each voice the block it is in, expanded: 1.5 KB in all, where the lists used to carry every expanded block of two frames. So the lists are 33 KB smaller as well.
+
+One sample needs the two before it, so eight at a time is out of the question. But this processor's multiplier adds up products as it goes and cuts the result to 16 bits by itself, which is the whole formula, rounding included, in four instructions. `Unpack` in `n64/rsp_sound.S` explains which numbers go in how.
+
+Seconds per 60 video frames:
+
+| | All on the main processor | RSP mixes | RSP unpacks too |
+|---|---|---|---|
+| Opening (frames 600 to 1,560) | 1.79 | 1.65 | 1.54 |
+| Inside level 1 (4,800 to 5,400) | 2.72 | 2.60 | 2.47 |
+| The whole session up to 5,400 | 2.65 | 2.60 | 2.49 |
+
+Part of those differences may be luck with the caches: two ROMs that do the same can differ by 2%. The samples are the same to the last bit: `make test`, `R64_LIST=1` over the whole session, `test_sound.z64`, and 2,645,266 values inside the game with `-DSOUND_CHECK`.
+
+**Tried, and worth nothing: a longer queue.** The profile shows the main processor waiting for the RSP to make room in its queue of commands, 8% of the time inside level 1. With a queue 8, 16 and 32 times as long the whole session takes the same, and level 1 a little more. The wait was never about room: there the RSP has more to do than it can.
 
 The comparison also found an old mistake of ours: many loud voices together passed what 32 bits hold, and the sum came out with the wrong sign. The reference session never gets that loud.
 

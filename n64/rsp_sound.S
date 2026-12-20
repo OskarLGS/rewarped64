@@ -30,12 +30,14 @@
 	RSPQ_EmptySavedState
 
 	.align 4
-ONES:    .half 1, 0xFFFF, 0, 0, 0, 0, 0, 0
+ONES:    .half 1, 0xFFFF, 2, 32, 0xF000, 16, 0, 0
+	# the sound chip's five ways of guessing a sample from the two before it, in 64ths: << 8 and << 9 (see Unpack)
+FILTERS: .half 0, 0,  60 << 8, 0,  115 << 8, -52 << 9,  98 << 8, -55 << 9,  122 << 8, -60 << 9,  0, 0,  0, 0,  0, 0
 
 	.bss
 	.align 4
 ENTRIES: .ds.b STRETCH * FETCHED
-BLOCK:   .ds.b 64
+BLOCK:   .ds.b 80                 # 64, and what Unpack writes past the end
 	# what the first pass finds for each sample, and the second reads as vectors
 BEFORE:  .ds.b PLACES * 2         # the sample of the recording before the place we are at
 AFTER:   .ds.b PLACES * 2         # the one after it
@@ -72,8 +74,16 @@ OUT:     .ds.b PLACES * 4
 #define v_vol       $v15
 #define v_ones      $v16
 #define v_vol2      $v17
+#define v_f0        $v18
+#define v_f1        $v19
+#define v_scale     $v20
+#define v_even      $v21
+#define v_odd       $v22
+#define v_s         $v23
+#define v_one       $v24
+#define v_other     $v25
 
-	# a0: list   a1: entries in it   a2: its blocks   a3: where the output goes
+	# a0: list   a1: entries in it   a2: the voices' blocks   a3: where the output goes
 	.func Sound_Mix
 Sound_Mix:
 	li t0, %lo(ONES)
@@ -109,6 +119,9 @@ Have:
 	lw t4, 4(entry)                 # where in the block
 	beqz t3, Complete
 	lbu t6, 10(entry)               # number of the first one
+	li t0, 0xFF
+	beq t3, t0, Unpack
+	nop
 
 	beq s1, block, Fetch
 	nop
@@ -189,6 +202,89 @@ Fetch:
 	sltu t0, s1, t3
 	bnez t0, 1b
 	addiu s3, 64
+	j Next
+	addiu entry, STRETCH
+
+	# A voice goes on to its next block. Every sample is four bits, scaled, plus a guess made from the two
+	# samples before it, so they can only be made one after the other; but each takes four instructions:
+	#     (older * f1 + old * f0 + 32) / 64 + bits * scale, cut to 16 bits
+	# in the accumulator, where the results count from bit 16 up. vmulf and vmacf double, and vmulf adds the
+	# half that rounds: so f1 goes in << 9. f0 would not fit like that: it goes in << 8, twice.
+	.macro Sample to, e, older, old, bits
+	vmulf v_s, v_f1, \older
+	vmacf v_s, v_f0, \old
+	vmacf v_s, v_f0, \old
+	vmadh v_s, v_scale, \bits
+	vmov \to\().e\e, v_s.e\e
+	.endm
+	.macro Eight to, before, b0, b1, b2, b3   # two from each byte, the low half first
+	Sample \to, 0, \before\().e6, \before\().e7, v_even.e\b0
+	Sample \to, 1, \before\().e7, \to\().e0, v_odd.e\b0
+	Sample \to, 2, \to\().e0, \to\().e1, v_even.e\b1
+	Sample \to, 3, \to\().e1, \to\().e2, v_odd.e\b1
+	Sample \to, 4, \to\().e2, \to\().e3, v_even.e\b2
+	Sample \to, 5, \to\().e3, \to\().e4, v_odd.e\b2
+	Sample \to, 6, \to\().e4, \to\().e5, v_even.e\b3
+	Sample \to, 7, \to\().e5, \to\().e6, v_odd.e\b3
+	.endm
+Unpack:
+	beq s1, block, 1f               # the block before this one, for its last two samples
+	addu s0, pool, s1
+	move block, s1
+	li t0, DMA_SIZE(64, 1)
+	jal DMAIn
+	li s4, %lo(BLOCK)
+1:	li s3, %lo(BLOCK)
+	lsv v_other.e6, 54,s3
+	lsv v_other.e7, 56,s3
+	lh t5, 56(s3)
+	beqz t4, 2f
+	lbu t6, 16(entry)               # how the block is packed: scale, filter
+	vxor v_other, v_other, v_other  # a voice that starts: nothing before
+	move t5, zero
+2:	sh t5, 0(s3)
+	andi t7, t6, 15
+	sltiu t0, t7, 13
+	bnez t0, 3f
+	srl t6, 4
+	li t7, 9                        # what the chip does with a scale that does not exist
+3:	andi t6, 7
+	sll t6, 2
+	lh t8, %lo(FILTERS)(t6)
+	lh t9, %lo(FILTERS)+2(t6)
+	li t0, 12
+	subu t0, t7
+	li t1, 1
+	sllv t0, t1, t0
+	mtc2 t8, v_f0.e0
+	mtc2 t9, v_f1.e0
+	mtc2 t0, v_scale.e0
+	addiu s2, entry, 18
+	vor v_f0, vzero, v_f0.e0
+	vor v_f1, vzero, v_f1.e0
+	vor v_scale, vzero, v_scale.e0
+	addiu s3, 2
+	li t3, 2                        # twice sixteen samples; the last four of them mean nothing
+4:	luv v_odd, 0x00,s2              # eight bytes, each << 7
+	vmudn v_even, v_odd, v_ones.e3  # the low four bits to the top
+	vmudn v_odd, v_odd, v_ones.e2
+	vand v_odd, v_odd, v_ones.e4    # and the high four
+	vmudm v_even, v_even, v_ones.e5 # with their sign, -8 to 7
+	vmudm v_odd, v_odd, v_ones.e5
+	Eight v_one, v_other, 0, 1, 2, 3
+	Eight v_other, v_one, 4, 5, 6, 7
+	addiu t3, -1
+	sqv v_one, 0x00,s3
+	srv v_one, 0x10,s3
+	sqv v_other, 0x10,s3
+	srv v_other, 0x20,s3
+	addiu s3, 32
+	bnez t3, 4b
+	addiu s2, 8
+	addu s0, pool, s1
+	li t0, DMA_SIZE(64, 1)
+	jal DMAOut
+	li s4, %lo(BLOCK)
 	j Next
 	addiu entry, STRETCH
 

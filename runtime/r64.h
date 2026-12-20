@@ -376,7 +376,7 @@ extern int spu_out_n;       /* how many values; the platform sets it back to 0 *
  * samples out of the same block of a recording. spu_list.h does what a list says, in C, as the reference;
  * the N64 has its second processor do it (n64/rsp_sound.S, which knows this layout by heart). */
 typedef struct {
-    uint32_t pcm;              /* the block's 29 samples: bytes from the list's pcm */
+    uint32_t pcm;              /* the block's 29 samples: bytes from the mixer's store, 64 for each voice */
     uint32_t at;               /* where in it the first sample is (20.12) */
     uint16_t stride;           /* and how far apart they are */
     uint8_t to, n;             /* they are added to sums to, to + 1... n of them */
@@ -388,10 +388,13 @@ typedef struct {
 } __attribute__((aligned(8))) Stretch;
 /* With n = 0: the sums so far are complete. Those from `to` (0 or 1) up to, not including, `at` are put out,
  * under the main volumes vol[0] and vol[1], to the place for number 0: `pcm` bytes into the output. */
-enum { LIST_STRETCHES = 1280, LIST_BLOCKS = 448 };
-typedef struct { Stretch stretch[LIST_STRETCHES]; int16_t pcm[LIST_BLOCKS][32]; } SoundList;
+/* With n = LIST_UNPACK: the voice whose place is `pcm` goes on to another block of its recording, and the
+ * sixteen bytes from vol on are that block, still packed. The mixer expands it where the one before was:
+ * an entry speaks of the block its voice is in at that point of the list. at = 1: a voice that starts. */
+enum { LIST_STRETCHES = 1664, LIST_UNPACK = 255 };
+typedef struct { Stretch stretch[LIST_STRETCHES]; } SoundList;
 void spu_list_start(SoundList *list); /* a new, empty list from now on; NULL: mix here again */
-extern int spu_list_n, spu_list_blocks; /* what is in it so far */
+extern int spu_list_n;                  /* what is in it so far */
 extern unsigned long spu_list_lost;     /* stretches there was no room for: not heard */
 void pad_report(void);
 void card_open(const char *path);                           /* the memory card file; 0 = a fresh card, never saved */
