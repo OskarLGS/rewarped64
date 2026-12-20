@@ -9,7 +9,8 @@ What goes in: the game's own files only (the demo of another game and the paddin
 out: reading them gives zeros). Level files are not stored as files. The game reads them as
 64 KB pages; a page is a small table followed by entries, and the same entry sits in the
 pages of several levels. The pack keeps each distinct entry once, compressed (LZMA, 64 KB
-window), and a recipe per page: its table and which entries follow. runtime/pack.c rebuilds
+window), and a recipe per page: its table and which entries follow. Sound is cut finer, into
+recordings: the same one sits in many entries that differ in the rest. runtime/pack.c rebuilds
 a page when one of its sectors is asked for. Nothing the game reads changes: before it
 finishes, this script rebuilds every sector from the pack and compares it with the image
 (with an option: the image with the changes that option makes).
@@ -18,20 +19,23 @@ Layout (little-endian words): "R64P", sectors on the disc, extents, pages, entri
   extents: first sector, sectors, kind (0 plain, 1 pages), where (byte offset / first page)
   pages:   byte offset of the recipe: table length, entry count, the table, entry numbers
   entries: byte offset, unpacked length (packed length = distance to the next offset;
-           equal lengths mean it is stored as it is)
+           equal lengths mean it is stored as it is) with the compressor's settings in the
+           top byte: lc + 9 * (lp + 5 * pb), 0 for the usual 3, 0, 2
 """
-import hashlib
+import concurrent.futures
 import lzma
 import os
 import struct
 import sys
 
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # the tools run with python -I
+sys.path.append(os.path.dirname(os.path.abspath(__file__)))  # the tools run with python -I. Last: our dis.py is not Python's
 import isols  # noqa: E402
 from trimdisc import GAME  # noqa: E402
 
 PAGE = 0x10000
-FILTERS = [{"id": lzma.FILTER_LZMA1, "dict_size": PAGE, "lc": 3, "lp": 0, "pb": 2, "preset": 9}]
+# What a byte is guessed from: lc bits of the one before, and its place in groups of 2^lp and 2^pb bytes.
+# The first is the usual one; the second suits tables of 4-byte words, the third the 16-byte blocks of sound.
+SETTINGS = [(3, 0, 2), (0, 2, 2), (0, 4, 4), (1, 1, 1)]
 
 
 def parts(page):
@@ -45,8 +49,38 @@ def parts(page):
     return b"", [page.rstrip(b"\0")]
 
 
-def unpack(blob, size):
-    return blob if len(blob) == size else lzma.decompress(blob, lzma.FORMAT_RAW, filters=FILTERS)[:size]
+def filters(lc, lp, pb):
+    return [{"id": lzma.FILTER_LZMA1, "dict_size": PAGE, "lc": lc, "lp": lp, "pb": pb, "preset": 9}]
+
+
+def squeeze(e):
+    """The smallest of what each setting gives, and its length word."""
+    tries = [(lzma.compress(e, lzma.FORMAT_RAW, filters=filters(*s)), s) for s in SETTINGS]
+    z, (lc, lp, pb) = min(tries, key=lambda t: len(t[0]))
+    if len(z) >= len(e):
+        return e, len(e)
+    return z, len(e) | (0 if (lc, lp, pb) == SETTINGS[0] else lc + 9 * (lp + 5 * pb)) << 24
+
+
+def unpack(blob, word):
+    size, p = word & 0xFFFFFF, word >> 24
+    if len(blob) == size:
+        return blob
+    return lzma.decompress(blob, lzma.FORMAT_RAW, filters=filters(*((p % 9, p // 9 % 5, p // 45) if p else SETTINGS[0])))[:size]
+
+
+SOUND = (3, 4, 5)  # kinds of page: effects, instruments, speech
+
+
+def recordings(e):
+    """An entry of a sound page cut after the last block of each recording. Sound comes in blocks of 16
+    bytes: how to expand it, flags (1: the last block), and the sound. The blocks may start anywhere in
+    the entry: where most look like one. A wrong cut would do no harm, the pieces always add up."""
+    def blocks(start):
+        return range(start, len(e) - 15, 16)
+    start = max(range(16), key=lambda s: sum(e[i + 1] < 8 and e[i] < 0x50 for i in blocks(s)))
+    cuts = [0] + [i + 16 for i in blocks(start) if e[i + 1] & 1 and e[i + 1] < 8 and e[i] < 0x50] + [len(e)]
+    return [e[a:b] for a, b in zip(cuts, cuts[1:]) if b > a]
 
 
 def seal(page):
@@ -185,7 +219,7 @@ def main():
             change(lba, kept)
         for lba, n in levels:
             change(lba, one_language(read_pages(lba, n), lang))
-    extents, plain, recipes, blobs, sizes, known = [], bytearray(), [], [], [], {}
+    extents, plain, recipes, known = [], bytearray(), [], {}
     at = 0
     for lba, n in levels + [(end, 0)]:
         run = []  # plain sectors before this level file, runs of zeros left out
@@ -202,18 +236,14 @@ def main():
             for p in range(n // 32):
                 page = b"".join(sector(lba + p * 32 + i) for i in range(32))
                 table, es = parts(page)
-                ids = []
-                for e in es:
-                    key = hashlib.md5(e).digest()
-                    if key not in known:
-                        known[key] = len(blobs)
-                        z = lzma.compress(e, lzma.FORMAT_RAW, filters=FILTERS)
-                        blobs.append(z if len(z) < len(e) else e)
-                        sizes.append(len(e))
-                    ids.append(known[key])
+                if page[2] in SOUND:
+                    es = [r for e in es for r in recordings(e)]
+                ids = [known.setdefault(e, len(known)) for e in es]
                 recipes.append(struct.pack("<HH", len(table), len(ids)) + table + struct.pack(f"<{len(ids)}I", *ids))
         at = lba + n
 
+    with concurrent.futures.ThreadPoolExecutor(max(1, (os.cpu_count() or 2) // 2)) as pool:
+        blobs, sizes = zip(*pool.map(squeeze, known))
     head = 20 + 16 * len(extents) + 4 * len(recipes) + 8 * (len(blobs) + 1)
     out = bytearray(struct.pack("<4s4I", b"R64P", disc_sectors, len(extents), len(recipes), len(blobs)))
     pos = head
@@ -223,7 +253,7 @@ def main():
     for r in recipes:
         out += struct.pack("<I", pos)
         pos += len(r)
-    for z, size in zip(blobs + [b""], sizes + [0]):
+    for z, size in zip(blobs + (b"",), sizes + (0,)):
         out += struct.pack("<II", pos, size)
         pos += len(z)
     out += plain + b"".join(recipes) + b"".join(blobs)
@@ -249,7 +279,7 @@ def main():
     with open(sys.argv[2], "wb") as o:
         o.write(out)
     print(f"{len(out) / 1e6:.1f} MB: {len(plain) / 1e6:.1f} plain, {len(recipes)} pages as {sum(map(len, recipes)) / 1e6:.1f} of recipes "
-          f"and {len(blobs)} entries in {sum(map(len, blobs)) / 1e6:.1f} (unpacked {sum(sizes) / 1e6:.1f}); every sector checked")
+          f"and {len(blobs)} entries in {sum(map(len, blobs)) / 1e6:.1f} (unpacked {sum(map(len, known)) / 1e6:.1f}); every sector checked")
 
 
 if __name__ == "__main__":

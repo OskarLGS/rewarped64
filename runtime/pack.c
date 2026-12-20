@@ -21,12 +21,12 @@ static uint32_t word(void)
     return b[0] | (uint32_t)b[1] << 8 | (uint32_t)b[2] << 16 | (uint32_t)b[3] << 24;
 }
 
-/* ---- LZMA (lc 3, lp 0, pb 2), the decoder alone: bits come out of an arithmetic coder,
+/* ---- LZMA, the decoder alone: bits come out of an arithmetic coder,
  * each guessed with a probability that learns; the bits spell literals and "copy n bytes
  * from d bytes back". The output so far is the only history a stream may point into. ---- */
 static uint8_t in_buf[2048];
 static uint32_t in_pos, in_len, in_left, rc_range, rc_code;
-static uint16_t probs[1846 + 0x300 * 8];
+static uint16_t probs[1846 + (0x300 << 4)]; /* settings with lc + lp up to 4 */
 enum { IS_MATCH = 0, IS_REP = 192, IS_REP_G0 = 204, IS_REP_G1 = 216, IS_REP_G2 = 228, IS_REP0_LONG = 240,
        POS_SLOT = 432, POS_SPEC = 688, ALIGN = 802, LEN = 818, REP_LEN = 1332, LIT = 1846,
        L_CHOICE = 0, L_CHOICE2 = 1, L_LOW = 2, L_MID = 130, L_HIGH = 258 };
@@ -69,18 +69,21 @@ static uint32_t length(uint16_t *p, uint32_t ps)
     if (!bit(p + L_CHOICE2)) return 8 + tree(p + L_MID + ps * 8, 3);
     return 16 + tree(p + L_HIGH, 8);
 }
-static void unpack(uint8_t *out, uint32_t size, uint32_t packed)
+static void unpack(uint8_t *out, uint32_t size, uint32_t packed, uint32_t settings)
 {
+    /* what a byte is guessed from: lc bits of the one before, and its place in groups of 2^lp and 2^pb bytes */
+    uint32_t lc = settings ? settings % 9 : 3, lp = settings / 9 % 5, pb = settings ? settings / 45 : 2, n_probs = LIT + (0x300u << (lc + lp));
     uint32_t o = 0, state = 0, rep0 = 0, rep1 = 0, rep2 = 0, rep3 = 0, len, i;
     in_pos = in_len = 0; in_left = packed;
     if (packed == size) { if (fread(out, 1, size, f) != size) fatal("packed disc: short read"); return; }
-    for (i = 0; i < sizeof probs / sizeof probs[0]; i++) probs[i] = 1024;
+    if (lc + lp > 4 || pb > 4) fatal("packed disc: bad data");
+    for (i = 0; i < n_probs; i++) probs[i] = 1024;
     rc_range = 0xFFFFFFFF; rc_code = 0;
     for (i = 0; i < 5; i++) rc_code = rc_code << 8 | in();
     while (o < size) {
-        uint32_t ps = o & 3;
+        uint32_t ps = o & ((1u << pb) - 1);
         if (!bit(probs + IS_MATCH + (state << 4) + ps)) {
-            uint16_t *p = probs + LIT + 0x300 * (o ? out[o - 1] >> 5 : 0);
+            uint16_t *p = probs + LIT + 0x300 * (((o & ((1u << lp) - 1)) << lc) + (o ? out[o - 1] >> (8 - lc) : 0));
             uint32_t sym = 1;
             if (state >= 7) {
                 uint32_t mb = out[o - rep0 - 1];
@@ -170,15 +173,16 @@ static void build(uint32_t p)
     memset(page, 0, sizeof page);
     if (fread(page, 1, table, f) != table) fatal("packed disc: short read");
     for (i = 0, o = table; i < n; i++) {
-        uint32_t e, where, size, next;
+        uint32_t e, where, size, next, settings;
         at(recipe + 4 + table + 4 * i);
         e = word();
         if (e >= n_entries) fatal("packed disc: bad data");
         at(20 + 16 * n_extents + 4 * n_pages + 8 * e);
         where = word(); size = word(); next = word();
+        settings = size >> 24; size &= 0xFFFFFF;
         if (o + size > PAGE) fatal("packed disc: bad data");
         at(where);
-        unpack(page + o, size, next - where);
+        unpack(page + o, size, next - where, settings);
         o += size;
     }
     page_no = p;

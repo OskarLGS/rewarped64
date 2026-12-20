@@ -1,6 +1,6 @@
 # 8. Fitting the cartridge
 
-The largest cartridges this console ever got held 64 MB. The disc holds 650. This chapter is about the distance between the two, and it turns out to be short: the whole game, losing nothing, now sits in a ROM of 63.1 million bytes.
+The largest cartridges this console ever got held 64 MB. The disc holds 650. This chapter is about the distance between the two, and it turns out to be short: the whole game, losing nothing, now sits in a ROM of 54.5 million bytes (63.1 in the first version).
 
 ## What is on the disc
 
@@ -53,6 +53,22 @@ LZMA in one paragraph: the data becomes a sequence of decisions ("a new byte" or
 
 Each entry is compressed alone. Compressing a level in one piece would be smaller still, but then reading one page would mean unpacking everything before it.
 
+## Eight megabytes more, for nothing
+
+The figures above are those of the first version. Looking again at the sound, only to see whether it could be made smaller, showed two things that had been missed.
+
+**The same recordings, again and again.** A sound entry is a bag of recordings, and every level brings its own bag. Two bags are seldom equal, so as entries nothing repeats; but the recordings in them do. The instruments are 1,842 recordings of which 577 are distinct; the effects, 3,939 and 1,042. Only speech hardly repeats. The sound format marks the last block of every recording, so the packer can cut there without knowing anything else about the bag, and keep each recording once. If a cut is wrong nothing breaks: the pieces always add up to the entry, they are only less likely to be found again.
+
+| Compressed, MB | Whole entries | By recordings |
+|---|---|---|
+| Sound effects | 5.7 | 2.3 |
+| Instruments | 7.2 | 3.6 |
+| Speech | 6.4 | 6.2 |
+
+**One setting does not suit all.** LZMA guesses each byte from a few bits of the one before and from its place in a group of 2, 4, 8 or 16 bytes; how much of each is a setting. The usual one is made for text and programs. Most of the game's tables are words of 4 bytes, and its sound comes in blocks of 16. The packer now tries four settings on every piece, keeps the smallest, and writes which one it was next to the length. That is worth a little over one megabyte.
+
+Together: the USA pack goes from 60.6 to 52.6 million bytes, the European from 88.1 to 79.7, the Japanese from 88.4 to 76.6, and the European in Spanish from 63.3 to 55.4. Not one bit of the game is different. The same cut was tried on everything else, at places chosen by the content itself: there was little left to find (70.1 MB become 67.2).
+
 ## Is it the same disc?
 
 Three checks, in growing order of trust:
@@ -91,13 +107,13 @@ The European disc speaks five languages, and speech is 30 of its 88 MB. `pack.py
 - **The menu.** The title screen draws a third line, the language, once per language. Those instructions now jump over it.
 - **The opening scene** exists five times, with its own lip movements. All five places hold the chosen one.
 
-The packs take 63.1 to 63.3 million bytes, whatever the language, against 88.1. With the program around it the Spanish ROM takes 65,830,912, under the 67,108,864 of a 64 MB cartridge.
+The packs took 63.1 to 63.3 million bytes, whatever the language, against 88.1, and the Spanish ROM 65,830,912, just under the 67,108,864 of a 64 MB cartridge. With sound kept by recordings the Spanish pack takes 55.4 million.
 
 How we know it works: the titles of the five packs were looked at; the sound of the opening, in English, Spanish and German, is the same sample by sample as the original disc's set to that language by hand; every level file of the Spanish pack ends in the same state in both engines; and a pack made wrong on purpose, whose scripts ask for speech that is gone, does not hang. `tools/test_pack.py` checks the changes on made-up pages, with no disc. Nobody has listened to it or played it.
 
 ## The other discs
 
-The same tool packs the European disc into 88.1 MB and the Japanese one into 88.4 MB. Both pass the same checks: every sector equal through the C reader (92,245 and 88,702 of them), and a recording played from the pack ends in the state it gives from the image, in both engines. Neither fits a 64 MB cartridge. Speech is the reason: 30.2 MB of the European pack and 26.2 MB of the Japanese one.
+The same tool packs the European disc into 79.7 MB and the Japanese one into 76.6 MB (88.1 and 88.4 in the first version). Both pass the same checks: every sector equal through the C reader (92,245 and 88,702 of them), and a recording played from the pack ends in the state it gives from the image, in both engines. Neither fits a 64 MB cartridge. Speech is the reason: 30.2 MB of the European pack and 26.2 MB of the Japanese one.
 
 ## What is left to squeeze
 
@@ -111,6 +127,7 @@ Not needed any more for the USA disc, but the European one has 32 MB more speech
   | 22,050 to 33,075 Hz | 60 | 0.8 | 0.2 |
   | above 33,075 Hz | 168 | 3.4 | 2.0 |
 
-  So 2.2 MB of the 6.9 heard, before compression: worth having, not a solution by itself. Two thirds of the recordings are played at more than one speed (instruments, mostly), so each has to be judged by its fastest use. Nothing has been resampled yet.
+  So 2.2 MB of the 6.9 heard, before compression: worth having, not a solution by itself. Two thirds of the recordings are played at more than one speed (instruments, mostly), so each has to be judged by its fastest use. Nothing has been resampled yet. It is also the first step that would lose something: the sound has to be encoded again.
+- A compressor made for this sound format, instead of a general one. A model written to measure it gave 18.0 MB where LZMA gave 19.3, counting whole entries. Not built.
 - Not the draw order lists (15.9 MB before compression). They also say which polygons can be seen from each point of the camera's path ([chapter 9](09-drawing-natively.md)), and nothing on the console replaces that.
 - Shipping one language.

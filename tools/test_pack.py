@@ -6,7 +6,7 @@ import os
 import struct
 import sys
 
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # the tools run with python -I
+sys.path.append(os.path.dirname(os.path.abspath(__file__)))  # the tools run with python -I
 import pack  # noqa: E402
 
 ALPHABET = "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ_!"
@@ -51,3 +51,13 @@ for english in "EUT":  # the three letters the game uses for it
         assert new[2] == script.replace(words(1, ASK, 2, ASK), words(1, say, 2, say)), lang
         assert pack.seal(pack.seal(new[2])) == pack.seal(new[2]) != new[2]
 print("pack.py: one language kept, the rest silent, every size the same")
+
+# Cutting into recordings and the compressor's settings: nothing may be lost, whatever the entry holds.
+one, two = SOUND[:64], bytes([0x13, 2]) + b"\x77" * 14 + bytes([0x13, 3]) + b"\x66" * 14
+assert pack.recordings(b"head" + one + two) == [b"head" + one, two]
+assert pack.recordings(b"other" + two + one + b"end")[1:] == [one, b"end"]
+for e in (b"", b"x", bytes(range(256)) * 3, words(*range(0, 90000, 7)), one * 50):
+    assert b"".join(pack.recordings(e)) == e
+    assert pack.unpack(*pack.squeeze(e)) == e
+assert {pack.squeeze(words(*range(0, 90000, 7)))[1] >> 24} != {0}, "other settings than the usual ones are never used"
+print("pack.py: recordings cut and put back, every setting of the compressor undone")
