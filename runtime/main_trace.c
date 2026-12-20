@@ -60,6 +60,7 @@ int main(int argc, char **argv)
     interp_pc = pc;
     gpu_nodraw = getenv("R64_NODRAW") != NULL;
     spu_mute = getenv("R64_MUTE") != NULL;
+    spu_half = getenv("R64_HALF") != NULL; /* every second sample, as the N64 asks for */
     if (getenv("R64_CDDELAY")) cd_sector_delay = atoi(getenv("R64_CDDELAY"));
     spu_slow = getenv("R64_SPUSLOW") != NULL; /* sound sample by sample always: to compare its output with the quick road's */
     if (getenv("R64_NATIVE")) { native_on = 1; native_check = !strcmp(getenv("R64_NATIVE"), "check"); } /* our own drawing routines; "check" compares them with the game's at every call */

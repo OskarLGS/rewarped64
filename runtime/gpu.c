@@ -17,8 +17,10 @@ enum { TEXTURED = 4, SEMI = 2, RAW = 1 }; /* bits of the command byte */
 typedef struct { int x, y, u, v, r, g, b; } Vertex;
 
 static uint16_t vram[VW * VH];
-static uint32_t fifo[64];
+static uint32_t fifo[64];         /* words waiting for the rest of their command */
 static int fifo_len;
+static const uint32_t *cmd;       /* the command being carried out: in the fifo, or still where the program wrote it */
+static int cmd_len;
 static struct { int x, y, w, i, n, col, row; } load, readback; /* col, row: where pixel i falls (load only) */ /* transfers in progress, in pixels */
 static uint32_t read_latch;
 static int tex_x, tex_y, blend_mode, tex_depth;     /* texture page */
@@ -104,9 +106,11 @@ static void shade(int x, int y, int r, int g, int b, int u, int v, int flags, in
     }
 }
 
-static int64_t edge(const Vertex *a, const Vertex *b, int px, int py)
+/* (Coordinates are 11 bits plus an 11-bit offset, and a primitive is at most 1023 by 511: all
+ * of this fits in 32 bits, also multiplied by a colour further down.) */
+static int edge(const Vertex *a, const Vertex *b, int px, int py)
 {
-    return (int64_t)(b->x - a->x) * (py - a->y) - (int64_t)(b->y - a->y) * (px - a->x);
+    return (b->x - a->x) * (py - a->y) - (b->y - a->y) * (px - a->x);
 }
 
 /* Pixels exactly on an edge belong to the triangle only on its top and left sides,
@@ -117,10 +121,28 @@ static int bias(const Vertex *a, const Vertex *b)
     return (dy < 0 || (dy == 0 && dx > 0)) ? 0 : -1;
 }
 
+/* A triangle of one colour: nothing to work out per pixel. A row goes in from the left until it
+ * is inside all three sides, and is filled until it is outside one of them. w: how far inside
+ * each side the first pixel is (negative = outside); dx, dy: how that changes to the right and down. */
+static void flat_triangle(int x0, int y0, int x1, int y1, int *w, const int *dx, const int *dy, uint16_t c, int semi)
+{
+    int x, y;
+    for (y = y0; y <= y1; y++) {
+        uint16_t *row = vram + y * VW;
+        int w0 = w[0], w1 = w[1], w2 = w[2];
+        for (x = x0; x <= x1 && (w0 | w1 | w2) < 0; x++) { w0 += dx[0]; w1 += dx[1]; w2 += dx[2]; }
+        for (; x <= x1 && (w0 | w1 | w2) >= 0; x++) {
+            if (semi || check_mask) put(x, y, c, semi); else row[x] = c | set_mask;
+            w0 += dx[0]; w1 += dx[1]; w2 += dx[2];
+        }
+        w[0] += dy[0]; w[1] += dy[1]; w[2] += dy[2];
+    }
+}
+
 static void triangle(Vertex a, Vertex b, Vertex c, int flags, int clut)
 {
-    int64_t area = edge(&a, &b, c.x, c.y);
-    int x0, y0, x1, y1, x, y, b0, b1, b2, flat;
+    int area = edge(&a, &b, c.x, c.y);
+    int x0, y0, x1, y1, x, y, b0, b1, b2;
 
     if (area == 0) return;
     if (area < 0) { Vertex t = b; b = c; c = t; area = -area; }
@@ -135,18 +157,22 @@ static void triangle(Vertex a, Vertex b, Vertex c, int flags, int clut)
     if (y1 > clip_y1) y1 = clip_y1;
     b0 = bias(&b, &c); b1 = bias(&c, &a); b2 = bias(&a, &b);
 
-    flat = !(flags & TEXTURED) && a.r == b.r && a.r == c.r && a.g == b.g && a.g == c.g && a.b == b.b && a.b == c.b;
+    if (!(flags & TEXTURED) && a.r == b.r && a.r == c.r && a.g == b.g && a.g == c.g && a.b == b.b && a.b == c.b) {
+        int w[3] = { edge(&b, &c, x0, y0) + b0, edge(&c, &a, x0, y0) + b1, edge(&a, &b, x0, y0) + b2 };
+        int dx[3] = { b.y - c.y, c.y - a.y, a.y - b.y }, dy[3] = { c.x - b.x, a.x - c.x, b.x - a.x };
+        flat_triangle(x0, y0, x1, y1, w, dx, dy, (uint16_t)((a.r >> 3) | (a.g >> 3) << 5 | (a.b >> 3) << 10), flags & SEMI);
+        return;
+    }
 
     for (y = y0; y <= y1; y++) {
         /* how far inside each side; along a row each changes by a fixed step */
-        int64_t w0 = edge(&b, &c, x0, y), w1 = edge(&c, &a, x0, y), w2 = edge(&a, &b, x0, y);
+        int w0 = edge(&b, &c, x0, y), w1 = edge(&c, &a, x0, y), w2 = edge(&a, &b, x0, y);
         for (x = x0; x <= x1; x++, w0 -= c.y - b.y, w1 -= a.y - c.y, w2 -= b.y - a.y) {
             if (w0 + b0 < 0 || w1 + b1 < 0 || w2 + b2 < 0) continue;
-            if (flat) { shade(x, y, a.r, a.g, a.b, 0, 0, flags, 0); continue; } /* one colour: nothing to work out per pixel */
             shade(x, y,
-                  (int)((w0 * a.r + w1 * b.r + w2 * c.r) / area), (int)((w0 * a.g + w1 * b.g + w2 * c.g) / area),
-                  (int)((w0 * a.b + w1 * b.b + w2 * c.b) / area),
-                  (int)((w0 * a.u + w1 * b.u + w2 * c.u) / area), (int)((w0 * a.v + w1 * b.v + w2 * c.v) / area),
+                  (w0 * a.r + w1 * b.r + w2 * c.r) / area, (w0 * a.g + w1 * b.g + w2 * c.g) / area,
+                  (w0 * a.b + w1 * b.b + w2 * c.b) / area,
+                  (w0 * a.u + w1 * b.u + w2 * c.u) / area, (w0 * a.v + w1 * b.v + w2 * c.v) / area,
                   flags, clut);
         }
     }
@@ -182,15 +208,15 @@ static Vertex vertex(uint32_t color, uint32_t xy)
 
 static void polygon(void)
 {
-    int op = (int)(fifo[0] >> 24), n = (op & 8) ? 4 : 3, i = 0, k, clut = 0;
-    uint32_t color = fifo[0];
+    int op = (int)(cmd[0] >> 24), n = (op & 8) ? 4 : 3, i = 0, k, clut = 0;
+    uint32_t color = cmd[0];
     Vertex v[4];
 
     for (k = 0; k < n; k++) {
-        if (k == 0 || (op & 0x10)) color = fifo[i++];
-        v[k] = vertex(color, fifo[i++]);
+        if (k == 0 || (op & 0x10)) color = cmd[i++];
+        v[k] = vertex(color, cmd[i++]);
         if (op & TEXTURED) {
-            uint32_t uv = fifo[i++];
+            uint32_t uv = cmd[i++];
             v[k].u = (int)(uv & 255); v[k].v = (int)((uv >> 8) & 255);
             if (k == 0) clut = (int)(uv >> 16);
             if (k == 1) set_texpage(uv >> 16);
@@ -204,12 +230,12 @@ static void polygon(void)
 static void rectangle(void)
 {
     static const int sizes[4] = { 0, 1, 8, 16 };
-    int op = (int)(fifo[0] >> 24), i = 2, w, h, x, y, u = 0, v = 0, clut = 0;
-    Vertex p = vertex(fifo[0], fifo[1]);
+    int op = (int)(cmd[0] >> 24), i = 2, w, h, x, y, u = 0, v = 0, clut = 0;
+    Vertex p = vertex(cmd[0], cmd[1]);
 
-    if (op & TEXTURED) { u = (int)(fifo[i] & 255); v = (int)((fifo[i] >> 8) & 255); clut = (int)(fifo[i] >> 16); i++; }
+    if (op & TEXTURED) { u = (int)(cmd[i] & 255); v = (int)((cmd[i] >> 8) & 255); clut = (int)(cmd[i] >> 16); i++; }
     w = h = sizes[(op >> 3) & 3];
-    if (!w) { w = (int)(fifo[i] & 0x3FF); h = (int)((fifo[i] >> 16) & 0x1FF); }
+    if (!w) { w = (int)(cmd[i] & 0x3FF); h = (int)((cmd[i] >> 16) & 0x1FF); }
     for (y = 0; y < h; y++)
         for (x = 0; x < w; x++)
             shade(p.x + x, p.y + y, p.r, p.g, p.b, u + x, v + y, op, clut);
@@ -218,9 +244,9 @@ static void rectangle(void)
 
 static void fill(void)
 {
-    int x0 = (int)(fifo[1] & 0x3F0), y0 = (int)((fifo[1] >> 16) & 0x1FF);
-    int w = (int)(((fifo[2] & 0x3FF) + 15) & ~15u), h = (int)((fifo[2] >> 16) & 0x1FF), x, y;
-    uint16_t c = to15(fifo[0]);
+    int x0 = (int)(cmd[1] & 0x3F0), y0 = (int)((cmd[1] >> 16) & 0x1FF);
+    int w = (int)(((cmd[2] & 0x3FF) + 15) & ~15u), h = (int)((cmd[2] >> 16) & 0x1FF), x, y;
+    uint16_t c = to15(cmd[0]);
     for (y = 0; y < h; y++)
         for (x = 0; x < w; x++)
             vram[((y0 + y) & (VH - 1)) * VW + ((x0 + x) & (VW - 1))] = c;
@@ -229,8 +255,8 @@ static void fill(void)
 
 static void copy(void)
 {
-    int sx = (int)(fifo[1] & 0x3FF), sy = (int)((fifo[1] >> 16) & 0x1FF), dx = (int)(fifo[2] & 0x3FF), dy = (int)((fifo[2] >> 16) & 0x1FF);
-    int w = (int)(((fifo[3] - 1) & 0x3FF) + 1), h = (int)((((fifo[3] >> 16) - 1) & 0x1FF) + 1), x, y;
+    int sx = (int)(cmd[1] & 0x3FF), sy = (int)((cmd[1] >> 16) & 0x1FF), dx = (int)(cmd[2] & 0x3FF), dy = (int)((cmd[2] >> 16) & 0x1FF);
+    int w = (int)(((cmd[3] - 1) & 0x3FF) + 1), h = (int)((((cmd[3] >> 16) - 1) & 0x1FF) + 1), x, y;
     for (y = 0; y < h; y++)
         for (x = 0; x < w; x++)
             vram[((dy + y) & (VH - 1)) * VW + ((dx + x) & (VW - 1))] = vram[((sy + y) & (VH - 1)) * VW + ((sx + x) & (VW - 1))];
@@ -264,9 +290,9 @@ static int told; /* the platform knows that the area being drawn to is changing 
 static int for_texture(int op)
 {
     if (op == 0x02) {
-        int y = (int)((fifo[1] >> 16) & 0x1FF);
+        int y = (int)((cmd[1] >> 16) & 0x1FF);
         if (y < disp_y + disp_h) return 0;
-        if (gpu_written) gpu_written((int)(fifo[1] & 0x3F0), y, (int)(((fifo[2] & 0x3FF) + 15) & ~15u), (int)((fifo[2] >> 16) & 0x1FF));
+        if (gpu_written) gpu_written((int)(cmd[1] & 0x3F0), y, (int)(((cmd[2] & 0x3FF) + 15) & ~15u), (int)((cmd[2] >> 16) & 0x1FF));
         return 1;
     }
     if (clip_y0 < disp_y + disp_h) return 0;
@@ -277,32 +303,32 @@ static int for_texture(int op)
 
 static void execute(void)
 {
-    uint32_t w = fifo[0];
+    uint32_t w = cmd[0];
     int op = (int)(w >> 24);
 
     if (op == 0x02 || (op >= 0x20 && op < 0x80)) {
-        if (gpu_draw && !for_texture(op)) { gpu_draw(fifo, fifo_len, off_x, off_y, clip_x0, clip_y0); return; } /* the platform's own graphics hardware */
+        if (gpu_draw && !for_texture(op)) { gpu_draw(cmd, cmd_len, off_x, off_y, clip_x0, clip_y0); return; } /* the platform's own graphics hardware */
         if (gpu_nodraw) return;
     } /* tests of the game's code do not need the picture */
-    if (gpu_draw && op == 0xE1) gpu_draw(fifo, fifo_len, off_x, off_y, clip_x0, clip_y0); /* it needs to know the texture page too */
+    if (gpu_draw && op == 0xE1) gpu_draw(cmd, cmd_len, off_x, off_y, clip_x0, clip_y0); /* it needs to know the texture page too */
     if (gpu_written && op >= 0x80 && op < 0xC0) /* a copy inside video memory, or pixels about to arrive */
-        gpu_written((int)(fifo[op < 0xA0 ? 2 : 1] & 0x3FF), (int)((fifo[op < 0xA0 ? 2 : 1] >> 16) & 0x1FF),
-                    (int)(((fifo[op < 0xA0 ? 3 : 2] - 1) & 0x3FF) + 1), (int)((((fifo[op < 0xA0 ? 3 : 2] >> 16) - 1) & 0x1FF) + 1));
+        gpu_written((int)(cmd[op < 0xA0 ? 2 : 1] & 0x3FF), (int)((cmd[op < 0xA0 ? 2 : 1] >> 16) & 0x1FF),
+                    (int)(((cmd[op < 0xA0 ? 3 : 2] - 1) & 0x3FF) + 1), (int)((((cmd[op < 0xA0 ? 3 : 2] >> 16) - 1) & 0x1FF) + 1));
     if (op == 0x02) fill();
     else if (op >= 0x20 && op < 0x40) polygon();
     else if (op >= 0x40 && op < 0x60) {
         int step = (op & 0x10) ? 2 : 1, i; /* shaded lines carry a colour per point */
-        for (i = 1; i + step < fifo_len && (fifo[i + step] & 0xF000F000) != 0x50005000; i += step)
-            line(vertex((op & 0x10) && i > 1 ? fifo[i - 1] : fifo[0], fifo[i]),
-                 vertex((op & 0x10) ? fifo[i + 1] : fifo[0], fifo[i + step]), op);
+        for (i = 1; i + step < cmd_len && (cmd[i + step] & 0xF000F000) != 0x50005000; i += step)
+            line(vertex((op & 0x10) && i > 1 ? cmd[i - 1] : cmd[0], cmd[i]),
+                 vertex((op & 0x10) ? cmd[i + 1] : cmd[0], cmd[i + step]), op);
         n_lines++;
     }
     else if (op >= 0x60 && op < 0x80) rectangle();
     else if (op >= 0x80 && op < 0xA0) copy();
     else if (op >= 0xA0 && op < 0xE0) { /* pixel transfer to (A0) or from (C0) video memory */
-        int tw = (int)(((fifo[2] - 1) & 0x3FF) + 1), th = (int)((((fifo[2] >> 16) - 1) & 0x1FF) + 1);
-        if (op < 0xC0) { load.x = (int)(fifo[1] & 0x3FF); load.y = (int)((fifo[1] >> 16) & 0x1FF); load.w = tw; load.i = 0; load.col = load.row = 0; load.n = tw * th; n_loads++; }
-        else { readback.x = (int)(fifo[1] & 0x3FF); readback.y = (int)((fifo[1] >> 16) & 0x1FF); readback.w = tw; readback.i = 0; readback.n = tw * th; }
+        int tw = (int)(((cmd[2] - 1) & 0x3FF) + 1), th = (int)((((cmd[2] >> 16) - 1) & 0x1FF) + 1);
+        if (op < 0xC0) { load.x = (int)(cmd[1] & 0x3FF); load.y = (int)((cmd[1] >> 16) & 0x1FF); load.w = tw; load.i = 0; load.col = load.row = 0; load.n = tw * th; n_loads++; }
+        else { readback.x = (int)(cmd[1] & 0x3FF); readback.y = (int)((cmd[1] >> 16) & 0x1FF); readback.w = tw; readback.i = 0; readback.n = tw * th; }
     }
     else switch (op) {
     case 0x00: case 0x01: break;
@@ -335,8 +361,22 @@ void gpu_gp0(uint32_t w)
     fifo[fifo_len++] = w;
     need = command_length(fifo[0]);
     if (need ? fifo_len >= need : (fifo_len >= 4 && (w & 0xF000F000) == 0x50005000)) {
+        cmd = fifo; cmd_len = fifo_len;
         execute();
         fifo_len = 0;
+    }
+}
+
+/* A packet of a drawing list. Nearly always it holds whole commands, which can be carried out
+ * from where they are. Anything else (a command begun in another packet or not finished in
+ * this one, pixels, polylines) goes word by word, as it would reach the chip. */
+void gpu_packet(const uint32_t *w, int n)
+{
+    while (n > 0) {
+        int need = fifo_len || load.i < load.n ? 0 : command_length(w[0]);
+        if (need && need <= n) { cmd = w; cmd_len = need; execute(); }
+        else { gpu_gp0(w[0]); need = 1; }
+        w += need; n -= need;
     }
 }
 

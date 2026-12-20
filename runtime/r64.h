@@ -141,6 +141,7 @@ extern int cd_sector_delay;
 int pack_open(FILE *file);                      /* pack.c: sectors on the disc, 0 if the file is not a packed disc */
 void pack_sector(uint32_t lba, uint8_t *out);
 void cd_tick(int cycles);
+int cd_next(void);          /* cycles until the drive has something to say, if nobody touches it */
 uint32_t cd_read(int reg);
 void cd_write(int reg, uint32_t v);
 void cd_dma(uint32_t addr, uint32_t bytes);
@@ -153,6 +154,7 @@ extern void (*gpu_draw)(const uint32_t *words, int n, int off_x, int off_y, int 
 extern void (*gpu_written)(int x, int y, int w, int h); /* that rectangle of video memory is about to change: textures made from it are stale */
 extern int gpu_nodraw;       /* drawing commands are read and dropped: faster, for tests that compare the two engines */
 void gpu_gp0(uint32_t word); /* drawing commands and pixel data */
+void gpu_packet(const uint32_t *words, int n); /* the same for many words that sit together */
 void gpu_gp1(uint32_t word); /* display control */
 uint32_t gpu_read(void), gpu_status(void);
 void gpu_report(void);
@@ -166,6 +168,7 @@ extern unsigned long gpu_flips;                     /* times the program changed
 uint32_t sio_read(uint32_t reg);
 void sio_write(uint32_t reg, uint32_t v);
 void sio_tick(int cycles);
+int sio_next(void);          /* cycles until the port acts by itself */
 uint32_t spu_read(uint32_t off);            /* sound chip registers, offset from 0x1F801C00 */
 void spu_write(uint32_t off, uint32_t v);
 void spu_dma(uint32_t addr, uint32_t bytes, int to_chip);

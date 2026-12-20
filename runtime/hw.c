@@ -16,7 +16,14 @@ static uint8_t io[0x2000]; /* 0x1F801000-0x1F802FFF */
 static uint32_t i_stat, i_mask, dicr;
 static uint64_t now, next_vblank = FRAME;
 
-void hw_first_vblank(uint64_t at) { next_vblank = at; } /* for the tests: a short first frame */
+/* Most ticks of the clock find nothing to do. So after a tick that did look at everything, it is
+ * known how long until the next event, and until then ticks are only counted. The devices
+ * count their own time down, and are told of the time gone by when it matters: at the next
+ * event, or before the program touches one of them (which can also bring an event forward). */
+static int owed;  /* cycles the devices have not been told of */
+static int quiet; /* how many of those can pass before something happens */
+
+void hw_first_vblank(uint64_t at) { next_vblank = at; quiet = 0; } /* for the tests: a short first frame */
 unsigned long hw_frames;
 
 /* Timer 2 counts the system clock (optionally divided by 8) and can interrupt every
@@ -56,19 +63,34 @@ void hw_raise(int bit)
 
 static uint64_t spu_clock;
 
+static void settle(void)
+{
+    if (!owed) return;
+    spu_clock += (uint64_t)owed * FRAME_SAMPLES; /* 44100 samples a second */
+    cd_tick(owed); /* (nothing comes of it: an event would not have waited) */
+    sio_tick(owed);
+    quiet -= owed;
+    owed = 0;
+}
+
 /* The sound chip is not run at every tick of the clock: its samples are owed, and made in
  * one go when somebody could notice (the program touches the chip, or the frame ends).
  * Same samples, same answers; far fewer visits to its data, which is what costs on a
  * machine with a small cache. */
 static void spu_catch_up(void)
 {
+    settle();
     if (spu_clock >= FRAME) { spu_tick((int)(spu_clock / FRAME)); spu_clock %= FRAME; }
 }
 
 void hw_tick(int cycles)
 {
+    uint64_t next;
+
     now += (uint64_t)cycles;
-    spu_clock += (uint64_t)cycles * FRAME_SAMPLES; /* 44100 samples a second */
+    if (owed + cycles < quiet) { owed += cycles; return; }
+    settle();
+    spu_clock += (uint64_t)cycles * FRAME_SAMPLES;
     if (now >= next_vblank) {
         spu_catch_up(); /* the platform takes the frame's samples after this */
         next_vblank += FRAME;
@@ -84,6 +106,12 @@ void hw_tick(int cycles)
     }
     cd_tick(cycles);
     sio_tick(cycles);
+
+    next = next_vblank - now;
+    if (t2_next && t2_next - now < next) next = t2_next - now;
+    if ((uint32_t)cd_next() < next) next = (uint32_t)cd_next();
+    if ((uint32_t)sio_next() < next) next = (uint32_t)sio_next();
+    quiet = (int)next;
 }
 
 /* How often each register is touched: shows what the program is polling while it waits. */
@@ -132,8 +160,16 @@ static void dma_run(int ch)
         /* The frame's drawing list: a chain of packets, each with a word count and the address of the next. */
         int guard;
         for (guard = 0; guard < 0x100000; guard++) {
-            uint32_t header = mem_r32(addr), n = header >> 24, i;
-            for (i = 0; i < n; i++) gpu_gp0(mem_r32(addr + 4 + i * 4));
+            uint32_t header = ram_r32(ram + addr), n = header >> 24, i; /* more than half the entries are empty: keep their turn short */
+            if (n && addr + 4 + n * 4 <= RAM_SIZE) {
+#ifdef R64_FLIP /* a PC imitating the N64's memory: its numbers are not its own */
+                uint32_t copy[255];
+                for (i = 0; i < n; i++) copy[i] = ram_r32(ram + addr + 4 + i * 4);
+                gpu_packet(copy, (int)n);
+#else
+                gpu_packet((const uint32_t *)(const void *)(ram + addr + 4), (int)n); /* numbers in memory are kept as this machine keeps its own */
+#endif
+            } else for (i = 0; i < n; i++) gpu_gp0(mem_r32(addr + 4 + i * 4)); /* goes round the end of memory */
             if (header & 0x800000) break;
             addr = header & 0x1FFFFC;
         }
@@ -199,6 +235,7 @@ void hw_write(uint32_t addr, uint32_t v, int size)
     uint32_t p = addr & 0x1FFFFFFF;
     int i;
 
+    settle(); quiet = 0; /* whatever this sets going counts from now: the next tick looks at everything again */
     if (p >= 0x1F801000 && p < 0x1F803000) n_writes[p - 0x1F801000]++;
     switch (p) {
     case 0x1F801070: i_stat &= v; hw_irq = (i_stat & i_mask) != 0; return;

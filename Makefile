@@ -58,12 +58,14 @@ $(OUT)/recomp_levels.o: $(LEVELS) runtime/r64.h
 	mkdir -p $(OUT)
 	$(CC) $(CFLAGS) -O1 -Wno-unused-label -Wno-unused-function -Iruntime -c -o $@ $(LEVELS)   # -O1: huge functions, and almost no time is spent in them
 
-test: runtime/gte.c runtime/test_gte.c runtime/spu.c runtime/test_spu.c runtime/r64.h
+test: runtime/gte.c runtime/test_gte.c runtime/spu.c runtime/test_spu.c runtime/gpu.c runtime/test_gpu.c runtime/r64.h
 	mkdir -p build/pc
 	$(CC) $(CFLAGS) -o build/pc/test_gte.exe runtime/gte.c runtime/test_gte.c
 	build/pc/test_gte.exe
 	$(CC) $(CFLAGS) -o build/pc/test_spu.exe runtime/spu.c runtime/test_spu.c
 	build/pc/test_spu.exe
+	$(CC) $(CFLAGS) -o build/pc/test_gpu.exe runtime/gpu.c runtime/test_gpu.c
+	build/pc/test_gpu.exe
 
 # A packed disc (tools/pack.py) against the image it came from, sector by sector.
 packcheck: runtime/pack.c runtime/test_pack.c runtime/r64.h

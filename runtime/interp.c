@@ -60,15 +60,21 @@ static void bytes_w(uint32_t a, uint32_t v, int n)
     for (i = 0; i < n; i++) { uint8_t *p = mem_byte(a + (uint32_t)i); if (p) *p = (uint8_t)(v >> (8 * i)); }
 }
 
-uint32_t mem_r8_slow(uint32_t a) { uint8_t *p = mem_byte(a); return p ? *p : hw_read(a, 1); }
-uint32_t mem_r16_slow(uint32_t a) { uint8_t *p = mem_ptr(a & ~3u); return !p ? hw_read(a, 2) : MEM_FLIP && (a & 1) ? bytes_r(a, 2) : ram_r16(p + ((a & 3) ^ HX)); }
-uint32_t mem_r32_slow(uint32_t a) { uint8_t *p = mem_ptr(a & ~3u); return !p ? hw_read(a, 4) : MEM_FLIP && (a & 3) ? bytes_r(a, 4) : ram_r32(p + (a & 3)); }
+/* Of what is not main memory, nearly all is the scratchpad: the hand-written drawing code keeps
+ * its tables and its variables there. So that is asked first, in one test. */
+#define SCRATCH_OK(a, n) (((a) & (0x1FFFFC00u | ((n) - 1u))) == 0x1F800000u) /* scratchpad, and a multiple of n */
+#define SCRATCH_AT(a) (scratch + ((a) & 0x3FF))
+
+uint32_t mem_r8_slow(uint32_t a) { if (SCRATCH_OK(a, 1)) return *SCRATCH_AT(a ^ BX); uint8_t *p = mem_byte(a); return p ? *p : hw_read(a, 1); }
+uint32_t mem_r16_slow(uint32_t a) { if (SCRATCH_OK(a, 2)) return ram_r16(SCRATCH_AT(a ^ HX)); uint8_t *p = mem_ptr(a & ~3u); return !p ? hw_read(a, 2) : MEM_FLIP && (a & 1) ? bytes_r(a, 2) : ram_r16(p + ((a & 3) ^ HX)); }
+uint32_t mem_r32_slow(uint32_t a) { if (SCRATCH_OK(a, 4)) return ram_r32(SCRATCH_AT(a)); uint8_t *p = mem_ptr(a & ~3u); return !p ? hw_read(a, 4) : MEM_FLIP && (a & 3) ? bytes_r(a, 4) : ram_r32(p + (a & 3)); }
 
 #define CACHE_ISOLATED (cpu.cop0[12] & 0x10000) /* writes go to the cache, not to memory */
 
-void mem_w8_slow(uint32_t a, uint32_t v) { uint8_t *p = mem_byte(a); if (!p) hw_write(a, v, 1); else if (!CACHE_ISOLATED) *p = (uint8_t)v; }
+void mem_w8_slow(uint32_t a, uint32_t v) { if (SCRATCH_OK(a, 1)) { if (!CACHE_ISOLATED) *SCRATCH_AT(a ^ BX) = (uint8_t)v; return; } uint8_t *p = mem_byte(a); if (!p) hw_write(a, v, 1); else if (!CACHE_ISOLATED) *p = (uint8_t)v; }
 void mem_w16_slow(uint32_t a, uint32_t v)
 {
+    if (SCRATCH_OK(a, 2)) { if (!CACHE_ISOLATED) ram_w16(SCRATCH_AT(a ^ HX), v); return; }
     uint8_t *p = mem_ptr(a & ~3u);
     if (!p) hw_write(a, v, 2);
     else if (CACHE_ISOLATED) return;
@@ -77,6 +83,7 @@ void mem_w16_slow(uint32_t a, uint32_t v)
 }
 void mem_w32_slow(uint32_t a, uint32_t v)
 {
+    if (SCRATCH_OK(a, 4)) { if (!CACHE_ISOLATED) ram_w32(SCRATCH_AT(a), v); return; }
     uint8_t *p = mem_ptr(a & ~3u);
     if (!p) hw_write(a, v, 4);
     else if (CACHE_ISOLATED) return;

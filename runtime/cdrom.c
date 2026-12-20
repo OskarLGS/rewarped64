@@ -157,6 +157,11 @@ void cd_tick(int cycles)
     }
 }
 
+int cd_next(void)
+{
+    return int_flag ? 0x7FFFFFFF : qcount ? queue[qhead].delay : reading ? read_delay : 0x7FFFFFFF;
+}
+
 uint32_t cd_read(int reg)
 {
     switch (reg) {
