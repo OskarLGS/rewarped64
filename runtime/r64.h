@@ -17,7 +17,15 @@ enum { V0 = 2, V1, A0, A1, A2, A3, T0, T1, T2, GP = 28, SP, FP, RA };
 #define RAM_SIZE 0x200000
 #define RETURN_TO_HOST 0xFFFFFFF0u /* fake return address: running into it ends interp_run */
 
-extern Cpu cpu;
+/* On the N64 one register always points at a 64 KB area of "small" variables, and what is in there is
+ * reached with one instruction. Anywhere else the address has to be made first, with two more. Nearly
+ * every statement of translated code touches the program's registers, so they live in that area. */
+#ifdef N64
+#define GP_AREA __attribute__((section(".sbss")))
+#else
+#define GP_AREA
+#endif
+extern Cpu cpu GP_AREA;
 extern uint8_t ram[RAM_SIZE], scratch[0x400];
 
 /* Guest memory. Addresses are PSX addresses in any segment. */
@@ -245,7 +253,7 @@ void sys_call(void);
 #define GTE_ODD_READ(reg) ((reg) == 28 || (reg) == 29)
 #define GTE_ODD_WRITE(reg) ((reg) == 15 || ((reg) >= 28 && (reg) <= 31) || (reg) == 63)
 #define GTE_INLINE static inline __attribute__((always_inline))
-extern uint32_t gte_reg[64];
+extern uint32_t gte_reg[64] GP_AREA;
 uint32_t gte_read_any(int reg);
 void gte_write_any(int reg, uint32_t v);
 void gte_command_any(uint32_t op);
