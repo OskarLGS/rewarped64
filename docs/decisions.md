@@ -49,3 +49,11 @@
 - **On the N64 the save memory holds the whole original memory card, byte for byte.** Why: the sizes are the same (128 KB), so nothing has to be converted, and a save can be moved between the console, our PC build and other emulators by copying a file. The smaller kinds of save memory would need a format of our own.
 - **Each sector is written to the save memory as the game writes it.** Why: no moment to save "at the end" exists on a console that is simply switched off.
 - **Closing the way into the other demo is an option of the packer, not of the runtime, and off by default.** Why: it changes the game's data, so the exact pack must stay exact; and data changed once on the user's computer costs nothing while playing.
+
+## 20-12-2026
+- **One language is also an option of the packer, and fixes the language from the start.** Why: the same reasons; and a game with one voice has nothing to choose from.
+- **The N64's main processor mixes the sound, although the second one can.** Why: measured, the second processor is busy with triangles and the game came out 3% slower, with 147 KB less memory. The other way stays behind `-DSOUND_RSP`, for when drawing leaves it free.
+- **Which functions share the N64's instruction cache is written by hand (`n64/code.ld`).** Why: left to the linker, any unrelated change moved the speed by up to 8%, and no measurement could be trusted.
+- **The N64 build does not know the isolated cache, and stops with a message if a program asks for it.** Why: asking at every write cost 6% of the time, for a mode never seen in use. The PC build, the reference, still knows it.
+- **Three pictures in memory on the N64.** Why: with two the processor stood still 4% of the time waiting for the screen. What paid for the memory is checks that only serve on the PC.
+- **Light that adds to the picture is drawn a little paler than the original's instead of darkening bright backgrounds.** Why: the console's mixing cannot do both; by numbers the average error is less than half of what it was. Waiting for the author's judgement by eye.
