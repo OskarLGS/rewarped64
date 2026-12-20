@@ -20,7 +20,7 @@
         *rt_spu.o(.text.spu_tick)
 
         . = ALIGN(. - 0x1400, 0x4000) + 0x1400;
-        *rt_objects.o(.text.draw .text.corner .text.next_corner .text.take .text.texture .text.color .text.native_objects)
+        *rt_objects.o(.text.corner .text.next_corner .text.take .text.texture .text.color .text.native_objects)
         *rt_hw.o(.text.hw_write)
 
         . = ALIGN(. - 0x1400, 0x4000) + 0x1400;

@@ -107,6 +107,19 @@ static inline void cop0_write(int r, uint32_t v) { if (r == 12 && (v & 0x10000))
 static inline void cop0_write(int r, uint32_t v) { cpu.cop0[r] = v; }
 #endif
 #define MEM_WRITABLE (!CACHE_ISOLATED)
+
+/* Before writing all of p..p+n: the N64's data cache would first read from memory the lines it is
+ * about to lose, and that wait is most of what a write to new memory costs. This tells it not to,
+ * for the 16-byte lines that lie wholly inside. */
+static inline void about_to_fill(uint8_t *p, uint32_t n)
+{
+#if defined __mips__ && !defined NO_FILL_HINT
+    uint8_t *line = (uint8_t *)(((uintptr_t)p + 15) & ~(uintptr_t)15), *end = p + n;
+    for (; line + 16 <= end; line += 16) __asm__ volatile ("cache 0x0D, 0(%0)" : : "r" (line) : "memory"); /* create dirty exclusive */
+#else
+    (void)p; (void)n;
+#endif
+}
 static inline uint32_t mem_r8(uint32_t a) { return MEM_FAST(a) ? *MEM_AT(a ^ BX) : mem_r8_slow(a); }
 static inline uint32_t mem_r16(uint32_t a) { return MEM_OK(a, 2) ? ram_r16(MEM_AT(a ^ HX)) : mem_r16_slow(a); }
 static inline uint32_t mem_r32(uint32_t a) { return MEM_OK(a, 4) ? ram_r32(MEM_AT(a)) : mem_r32_slow(a); }
@@ -343,7 +356,12 @@ void interp_find_wait(void);                /* after loading the executable: loo
 extern int interp_skip_wait;                /* 0 = run that loop turn by turn, as the console does (same result, slower) */
 /* Our own versions of game routines (world.c), called by the translated code in their place. */
 extern int native_on;                       /* 0 = the game's own code everywhere (the reference) */
-extern int native_check;                    /* run both and compare what they leave */
+#ifdef R64_SMALL /* the N64: no memory to spare for the checks */
+#define native_check 0
+#else
+extern int native_check;
+#endif
+                                           /* run both and compare what they leave */
 int native_world(uint32_t start);           /* the scenery; 1 = done */
 int native_objects(uint32_t start);         /* an object (objects.c); 1 = done */
 void native_report(void), native_objects_report(void);

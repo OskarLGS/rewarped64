@@ -27,7 +27,10 @@
 /* The effects stay out of the main loop, which has to fit in the N64's 16 KB instruction cache. */
 #define RARE __attribute__((noinline))
 
-int native_on, native_check;
+int native_on;
+#ifndef R64_SMALL
+int native_check;
+#endif
 static unsigned long n_calls, n_left, n_wrong;
 
 /* Places inside the routine, from its start. The parameters hold pointers to them: that is
@@ -321,6 +324,7 @@ static int draw(uint32_t start)
         len = (uint32_t)(w - words);
 
         /* into the table */
+        about_to_fill(MEM_AT(out), 4 + 4 * len);
         if (link == LINK_SORTED) { /* the list's order rules: never nearer than the one before. The table is made as we go */
             while (slot > at) { head = slot & 0xFFFFFF; slot -= 4; if (slot != at) PUT(slot, head); }
             PUT(out, head | len << 24);

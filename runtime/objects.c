@@ -275,6 +275,7 @@ static int draw(uint32_t start)
             len = (uint32_t)(w - words);
         }
     link:
+        about_to_fill(MEM_AT(out), 4 + 4 * len);
         PUT(out, mem_r32(slot) | len << 24);
         PUT(slot, out & 0xFFFFFF);
         for (k = 0; k < len; k++) PUT(out + 4 + 4 * k, words[k]);

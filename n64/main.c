@@ -106,7 +106,10 @@ int main(void)
     hook_stdio_calls(&out);
     debugf("rewarped64: %d MB\n", get_memory_size() >> 20);
     if (dfs_init(DFS_DEFAULT_LOCATION) != DFS_ESUCCESS) { debugf("no files in the ROM\n"); for (;;) {} }
-    display_init(RESOLUTION_512x240, DEPTH_16_BPP, 2, GAMMA_NONE, FILTERS_DISABLED);
+#ifndef BUFFERS
+#define BUFFERS 3 /* one on screen, one waiting for the screen's next turn, one to draw in: with two, every picture waited for that turn */
+#endif
+    display_init(RESOLUTION_512x240, DEPTH_16_BPP, BUFFERS, GAMMA_NONE, FILTERS_DISABLED);
     rdpq_init();
 
 #ifndef NATIVE

@@ -114,9 +114,14 @@ void hw_tick(int cycles)
     quiet = (int)next;
 }
 
-/* How often each register is touched: shows what the program is polling while it waits. */
-static uint32_t n_reads[0x2000], n_writes[0x2000];
 static unsigned long dma_runs[7];
+
+/* How often each register is touched: shows what the program is polling while it waits. */
+#ifdef R64_SMALL /* no counting: 64 KB, and a place in the cache at every access */
+#define COUNT(n, p) ((void)0)
+#else
+static uint32_t n_reads[0x2000], n_writes[0x2000];
+#define COUNT(n, p) ((p) >= 0x1F801000 && (p) < 0x1F803000 ? (void)n[(p) - 0x1F801000]++ : (void)0)
 
 void hw_profile_reset(void)
 {
@@ -141,6 +146,7 @@ void hw_profile_report(void)
         printf("\n");
     }
 }
+#endif
 
 void hw_report(void)
 {
@@ -201,7 +207,7 @@ uint32_t hw_read(uint32_t addr, int size)
     uint32_t p = addr & 0x1FFFFFFF, v = 0;
     int i;
 
-    if (p >= 0x1F801000 && p < 0x1F803000) n_reads[p - 0x1F801000]++;
+    COUNT(n_reads, p);
     switch (p) {
     case 0x1F801070: return i_stat;
     case 0x1F801074: return i_mask;
@@ -236,7 +242,7 @@ void hw_write(uint32_t addr, uint32_t v, int size)
     int i;
 
     settle(); quiet = 0; /* whatever this sets going counts from now: the next tick looks at everything again */
-    if (p >= 0x1F801000 && p < 0x1F803000) n_writes[p - 0x1F801000]++;
+    COUNT(n_writes, p);
     switch (p) {
     case 0x1F801070: i_stat &= v; hw_irq = (i_stat & i_mask) != 0; return;
     case 0x1F801074: i_mask = v; hw_irq = (i_stat & i_mask) != 0; return;
