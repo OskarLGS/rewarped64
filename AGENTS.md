@@ -17,6 +17,8 @@ Common rules and knowledge: `~/cerebro/AGENTS.md` (do not repeat here what is al
 - **En curso:** N64: boots and draws opening and self-playing demo in ares with textures (10 to 29 pictures a second) sound and controller (neither tried by a person); whole USA game in a 54.5 MB ROM, since 19-12-2026. PC: playable with sound; all code translated to C (executable 1,228 of 1,296 functions, level files, the extra code file), interpreter kept as reference and fallback, since 19-12-2026
 - **Siguiente:** the author tries a real gamepad; raise coverage (better automatic player, the never-entered list); then the N64 layer (libdragon, ares)
 
+**Work on the USA disc only (asked 20-12-2026):** Europe and Japan are tested at the end, not with every change. Of the European disc only one thing matters now: whether all its languages can be made to fit a cartridge.
+
 ## Goals
 **The plan, in order, with what "done" means for each step, is `docs/roadmap.md`: keep it current.** The list below is the goals as asked, with dates.
 - **Main:** the recompiled game running on PC, then on N64 (ares, then real hardware with Expansion Pak).

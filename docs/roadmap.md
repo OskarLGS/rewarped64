@@ -9,6 +9,12 @@ What is left, in the order it should be done, written so that someone (or an age
 - **Cartridge:** the whole USA game in a ROM of 54.5 million bytes (`tools/pack.py`).
 - **Nobody has yet:** played a level on the N64, heard its sound, used a real gamepad.
 
+## One disc first
+
+Decided by the author on 20-12-2026: work and test on the USA disc only. Europe and Japan are checked at the very end, all at once. The one open question about the European disc now is whether its five languages can be made to fit one cartridge.
+
+Measured for that question (20-12-2026): the European pack is 79.7 million bytes, and some 65.1 fit (the program around it takes 2). Speech is 29.5 of it, 5.9 per language, so two languages fit today with nothing lost and all five need speech at half its size: from 3.5 bits a sample to 1.8. No lossless road gives that. It takes a compressor made for voices, undone when the game asks for the page and written again in the sound chip's own format, so that the game notices nothing. Not tried: how it sounds, and how long the console takes to undo a page.
+
 ## The rules that do not change
 
 1. **PC "vanilla" is the reference.** It must keep giving the same state as the interpreter: `make check IMAGE=<image> REC=build/level1b.rec` prints `D7EDB7AB1F403068` twice. Any change to shared code (`runtime/`, `tools/recomp*.py`) is checked with that, `make test`, and `python -I tools/sweep.py ... fast=1` before it is trusted.
