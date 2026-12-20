@@ -14,7 +14,7 @@
 	.set at
 
 #define CORNERS     448           /* OBJECT_CORNERS and OBJECT_DRAWN in r64.h */
-#define DRAWN       1536
+#define DRAWN       1792
 #define RECORD      48            /* a triangle ready to be drawn */
 #define FACE        20            /* ObjectFace */
 #define FACES_HELD  16            /* brought in at a time */

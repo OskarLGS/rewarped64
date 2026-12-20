@@ -5,7 +5,7 @@ What is left, in the order it should be done, written so that someone (or an age
 ## Where we are
 
 - **PC:** playable with sound. All code translated to C and checked against the interpreter on four discs (recorded sessions, a sweep of every level, a test of every function).
-- **N64 (ares):** boots, draws with the console's graphics chip, plays sound, reads the controller. Opening at full speed; self-playing demo 10 to 15 pictures a second; **inside level 1 about 12** (2.35 s per 60 video frames; 15.4 at first). Picture inside level 1 correct by eye. Saves and loads games.
+- **N64 (ares):** boots, draws with the console's graphics chip, plays sound, reads the controller. Opening at full speed; self-playing demo 10 to 15 pictures a second; **inside level 1 about 13** (2.27 s per 60 video frames; 15.4 at first). Picture inside level 1 correct by eye. Saves and loads games.
 - **Cartridge:** the whole USA game in a ROM of 54.5 million bytes (`tools/pack.py`).
 - **Nobody has yet:** played a level on the N64, heard its sound, used a real gamepad.
 
@@ -44,7 +44,7 @@ How to measure, always the same way: `make -C n64 IMAGE=../build/usa/disc.pack R
    - ~~The draw order lists~~: they hold order **and** visibility (chapter 9). They stay.
    - ~~Scenery~~: written, same commands word for word, every effect, on all four discs (`runtime/world.c`, chapter 9).
    - ~~Scenery's geometry on the RSP~~: `n64/rsp_scene.S`, chapter 9; 12% inside level 1.
-   - ~~Objects' geometry on the RSP~~: `n64/rsp_object.S`, chapter 9; 18% inside level 1. Left: the flat shadow, the polished kinds, models of more than 448 corners.
+   - ~~Objects' geometry on the RSP~~: `n64/rsp_object.S`, chapter 9; 18% inside level 1; since that evening also where no scenery is handed over (opening 21% faster). Left: the scenery of 12 level files, whose effects still go as commands; the flat shadow, the polished kinds, models of more than 448 corners.
    - ~~Objects~~: the same (`runtime/objects.c`). Left: three kinds of command (one call in 200) and the loops for reflections and cut models.
    - ~~Drawing without going through the original's commands~~: opaque textured polygons go ready made (`gpu_prepare`, chapter 9); worth 1.4%. Left: see-through ones, and packets of fewer words for the RSP: 36 words go for each four-sided polygon, and the queue they fill has to be cleared every time it is reused (some 4% of the time, not counting the writing). A longer queue to the RSP is in since 20-12-2026, without changing the SDK (chapter 6, "Waiting for nothing").
    Done when: level 1 looks the same at frame 5,000 and the routines are gone from the profile.

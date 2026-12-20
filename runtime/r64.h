@@ -298,6 +298,7 @@ typedef struct {
     uint32_t screen;           /* its far corner: y, x */
     int begun;
     int slot;                  /* drawn up to this place of the table, -1 at first */
+    uint32_t ahead;            /* the command that was first in the farthest place when the last object was handed over: that one and those behind it are drawn after the objects there */
     int objects, faces;        /* handed over for this picture (below): how many, and their triangles */
     uint32_t turn, since;      /* counts pictures; how much object_hooks.memory had been given out when it began */
 } Scene;
@@ -313,7 +314,7 @@ enum { SCENE_KEPT = 4096, SCENE_PASSING = 2048, SCENE_RECORDS = SCENE_KEPT + SCE
 Scene *scene_at(uint32_t addr); /* the list still to be drawn whose table has that place in it, or 0 */
 void scene_done(void);         /* the last one found is drawn */
 void gpu_scene(Scene *s, int end, int slot); /* draws it up to there (not included), and its objects up to that place of the table */
-Scene *scene_now(uint32_t table); /* the one being made, if it is for that table, or 0 */
+Scene *scene_now(uint32_t table, uint32_t screen); /* the one being made for that table, or a new one; 0: this platform takes commands */
 
 /* The objects, the same way (docs/09, "The objects too"). What does not change from one picture to the next is kept
  * in a piece of memory that the platform reads by itself: the triangles of each model, its textures, and the
@@ -327,7 +328,7 @@ typedef struct {               /* one object of one picture. Its matrix and the 
     int32_t origin[3], base[2], average; /* the place in the table: base less a third of the sum of the depths, as average says */
     uint32_t side, fog, screen; /* side: the top bit turns all its triangles round; fog: how much, of 4,096; the screen's far corner */
 } ObjectCall;
-enum { OBJECT_CORNERS = 448, OBJECT_DRAWN = 1536, OBJECT_MEMORY = 0x30000 }; /* at most: corners in an object, triangles drawn of all the objects in a picture */
+enum { OBJECT_CORNERS = 448, OBJECT_DRAWN = 1792, OBJECT_MEMORY = 0x30000 }; /* at most: corners in an object, triangles drawn of all the objects in a picture */
 extern struct ObjectHooks {    /* all zero: this platform takes commands */
     uint8_t *memory;           /* OBJECT_MEMORY bytes */
     void (*texture)(ObjectTexture *t, uint32_t code, const uint32_t *uv, uint32_t far, uint32_t *tint); /* fills it in; tint: whatever it is about the texture that its triangles' colours depend on */

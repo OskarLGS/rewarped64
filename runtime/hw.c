@@ -183,6 +183,7 @@ static void dma_run(int ch)
                     int end = scene->first;
                     while (end < scene->end && scene->slots[end] < place - 1) end++;
                     gpu_scene(scene, end, (int)place - 2); /* the objects handed over of this same place come after what is here: the order to clear the screen is in the first one, and so may the sky be */
+                    if (place == 1 && addr == scene->ahead) gpu_scene(scene, end, 0); /* ...but not after what was there before them: hills in front of that sky */
                 }
             }
             if (n && addr + 4 + n * 4 <= RAM_SIZE) {

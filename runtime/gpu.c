@@ -379,7 +379,7 @@ void gpu_scene(Scene *s, int end, int slot)
 {
     if (s->first < end || (s->objects && s->slot < slot)) scene_hooks.draw(s, end, slot, off_x - clip_x0, off_y - clip_y0);
     s->first = end;
-    s->slot = slot;
+    if (slot > s->slot) s->slot = slot; /* never back: the objects of a place would be drawn twice */
 }
 
 void gpu_packet(const uint32_t *w, int n)

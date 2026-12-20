@@ -227,7 +227,26 @@ A second pair of eyes built its own two ROMs, with one more line of code, and fo
 
 **What the PC could not see.** Level files `23`, `04` and `11` in the ROM showed lightning and glows at half their strength. A light, for this console, is a colour at its brightest plus a fourth value that says how much of it to add; fog was being mixed into both, so it dimmed every light twice. Now each texture says whether its fog may touch the colour. The PC's drawing does not split light that way, so no comparison made there could have found it: somebody had to look at the ROM in other levels.
 
-**Where it does nothing.** In 12 of the 42 level files no object goes the new way: their scenery uses effects that are not handed over, and the objects need the list that the scenery makes. And a picture can hold 1,536 triangles of objects; one level file (`2A`) passes that now and then and loses a few.
+**Where it did nothing, and why.** At first, in 12 of the 42 level files no object went the new way, nor in the scene where a huge head talks before a level: the objects need a list, the scenery made it, and there either the scenery uses effects that are not handed over or there is no scenery at all. Nothing in the idea asks for that. Now the first object of a picture that finds no list starts an empty one.
+
+That brought three things to light, all found by playing every level file on the PC with both ways of drawing:
+
+- **The sky over the hills.** In the levels with planes the far hills go as commands and the sky as an object, both in the farthest place of the table. The objects of a place were drawn after its commands (so that the order to clear the screen would not wipe the sky), and the sky covered the hills. Now each list remembers which command was first in that place when its last object was handed over: what came later is drawn before the objects, what was already there, after. That is the order the game asked for.
+- **A model half prepared.** A model seen for the first time in a picture with no room left was noted down as known, without its triangles. The next picture believed the note and read whatever there was. This one had been there from the start; it took pictures with many objects to show it.
+- **Too many triangles.** A picture could hold 1,536 triangles of objects, and the reference session needs 1,743 at one point, the most seen anywhere. Now 1,792 fit, for 24 KB more.
+
+Milliseconds per 60 video frames, before and after, in ares:
+
+| | Before | After |
+|---|---|---|
+| Opening and title (frames 600 to 1,560) | 1,517 | 1,191 |
+| The talking head (3,900 to 4,560) | 2,188 | 1,955 |
+| Level 1 (4,800 to 5,400) | 2,354 | 2,268 |
+| The whole session up to 5,400 | 2,450 | 2,271 |
+
+In two of those 12 level files, `0D` and `1C`, played by the automatic player, only 2.5%, and in some stretches of `0D` it is up to 3% slower: scenery as commands and objects as lists take turns, and each turn sets the drawing hardware up again (12,800 changes of mode per 60 frames instead of 2,900). Handing over the scenery of those levels is what is left there.
+
+After it, the last pictures of all 42 level files drawn both ways on the PC differ by 0.62% of the pixels at most. Two pictures out of ROMs with and without objects on the RSP (the talking head and `0D`): 0.56% and 0.30% of the pixels differ by more than 6 steps of 31, all of them on edges, where the RSP places corners to a quarter of a pixel.
 
 Not checked: a real console, and most levels in the ROM.
 

@@ -290,6 +290,7 @@ int main(void)
             /* sound, for a script that cannot hear: samples made, how many the output took, the loudest (of 32767) */
             debugf("  sound: %u samples made, %u taken, loudest %d\n", sound_made, sound_taken, sound_peak);
             debugf("  memory accesses done the long way: %lu\n", guest_faults); /* (guest.c) many: some function talks to the hardware and the translator did not see it */
+            { heap_stats_t h; sys_get_heap_stats(&h); debugf("  memory left: %d KB\n", (h.total - h.used) >> 10); }
             guest_faults = 0;
             sound_made = sound_taken = 0; sound_peak = 0;
 #ifdef SHOW_STATE /* to compare two builds: -DSHOW_STATE */

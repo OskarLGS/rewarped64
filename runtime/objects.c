@@ -292,7 +292,7 @@ static RARE uint32_t copied(uint32_t from, uint32_t bytes)
 static RARE int hand_object(int two_bases, uint32_t average, uint32_t screen)
 {
     const uint32_t *r = cpu.r;
-    Scene *s = scene_now(r[FP] + 0x20);
+    Scene *s = scene_now(r[FP] + 0x20, screen);
     uint32_t loads = loads_at(r[S2], r[S6], r[S1]), time = ram_r32(PAD(P_TIME)), flags = ram_r32(PAD(P_FLAGS)), far = 0, sum = 0, k;
     Model *m = &models[(r[S2] * 2654435761u >> 25) * 2];
     Pose as_they_were[2];
@@ -302,7 +302,7 @@ static RARE int hand_object(int two_bases, uint32_t average, uint32_t screen)
     if (!s || model.mask != (model.poses == 1 ? 0x1FE01FE0u : 0x00FF00FFu)) { n_refused++; return 0; }
 #define THAT_ONE(m) ((m)->list == r[S2] && (m)->colors == r[S6] && (m)->table == r[S1] && (m)->series == r[S0])
     if (!THAT_ONE(m) && (THAT_ONE(&m[1]) || m[1].used < m->used)) m++;
-    if (!THAT_ONE(m) || m->loads != loads || (m->n_faces && !FRESH(m->at))) {
+    if (!THAT_ONE(m) || m->loads != loads || (m->n_faces && (m->faces == ~0u || !FRESH(m->at)))) { /* ~0: seen, but there was no room left in that picture to prepare it */
         m->list = r[S2]; m->colors = r[S6]; m->table = r[S1]; m->series = r[S0]; m->loads = loads;
         m->faces = ~0u;
         if (!walk(m, r[T0], two_bases)) m->n_faces = 0; /* too big, or empty */
@@ -364,6 +364,7 @@ static RARE int hand_object(int two_bases, uint32_t average, uint32_t screen)
         return 0;
     }
     s->objects++;
+    s->ahead = ram_r32(ram + s->table) & 0x1FFFFC;
     n_handed++;
     if (r[GP]) for (k = 0; k < (uint32_t)model.poses; k++) ram_w32(PAD(P_LAST + 4 * k), pose[k].last);
     cpu.r[RA] = ram_r32(PAD(P_RETURN));

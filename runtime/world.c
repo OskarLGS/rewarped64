@@ -264,10 +264,35 @@ Scene *scene_at(uint32_t addr)
     return 0;
 }
 void scene_done(void) { scenes_out++; }
-Scene *scene_now(uint32_t table)
+/* A new list, empty. */
+static Scene *begin(uint32_t table, uint32_t screen)
+{
+    Scene *sc;
+    int i;
+    if (!scenes) {
+        scenes = calloc(3, sizeof *scenes);
+        if (!scenes) fatal("no memory for the scenery's lists");
+        for (i = 0; i < 3; i++) if (!(scenes[i].items = malloc(SCENE_MAX * 4))) fatal("no memory for the scenery's lists");
+    }
+    if (scenes_in - scenes_out == 2) scenes_out++; /* never drawn: the game changed its mind */
+    sc = &scenes[scenes_in++ % 3];
+    picture++;
+    sc->table = table & (RAM_SIZE - 1);
+    sc->screen = screen;
+    sc->first = sc->end = SCENE_MAX;
+    sc->begun = sc->objects = sc->faces = 0;
+    sc->slot = -1;
+    sc->turn = picture;
+    sc->since = object_given;
+    return sc;
+}
+/* For the objects. Where there is no scenery, or it goes as commands, they start the list themselves:
+ * the scenery, when there is any, always comes before them. */
+Scene *scene_now(uint32_t table, uint32_t screen)
 {
     Scene *s = scenes_in > scenes_out ? &scenes[(scenes_in - 1) % 3] : 0;
-    return s && !s->begun && s->table == (table & (RAM_SIZE - 1)) ? s : 0;
+    if (s && !s->begun && s->table == (table & (RAM_SIZE - 1))) return s;
+    return scene_hooks.make ? begin(table, screen) : 0;
 }
 uint32_t scene_since(void) { return scenes_in > scenes_out ? scenes[scenes_out % 3].since : object_given; }
 
@@ -368,20 +393,7 @@ static RARE int hand_over(const Section *sec, uint32_t list, int32_t n, uint32_t
     Scene *sc;
 
     if (n > SCENE_MAX) return 0;
-    if (!scenes) {
-        scenes = calloc(3, sizeof *scenes);
-        if (!scenes) fatal("no memory for the scenery's lists");
-        for (i = 0; i < 3; i++) if (!(scenes[i].items = malloc(SCENE_MAX * 4))) fatal("no memory for the scenery's lists");
-    }
-    if (scenes_in - scenes_out == 2) scenes_out++; /* never drawn: the game changed its mind */
-    sc = &scenes[scenes_in % 3];
-    picture++;
-    sc->table = table & (RAM_SIZE - 1);
-    sc->screen = screen;
-    sc->begun = sc->objects = sc->faces = 0;
-    sc->slot = -1;
-    sc->turn = picture;
-    sc->since = object_given;
+    sc = begin(table, screen);
     for (i = 0; i < 5; i++) sc->view[i] = (int32_t)gte_read(32 + (int)i);
     sc->view[5] = (int32_t)gte_read(32 + 26); sc->view[6] = (int32_t)gte_read(32 + 24); sc->view[7] = (int32_t)gte_read(32 + 25);
     for (i = 0; i < 8; i++) {
@@ -465,8 +477,6 @@ static RARE int hand_over(const Section *sec, uint32_t list, int32_t n, uint32_t
         sc->slots[pos] = (uint16_t)slot;
     }
     sc->first = pos;
-    sc->end = SCENE_MAX;
-    scenes_in++;
     /* the game's own table, empty, for the objects */
     for (i = 0; i < SLOTS; i++) PUT(table + 4 * i, i == SLOTS - 1 ? 0x00FFFFFF : (table + 4 * i + 4) & 0xFFFFFF);
     return 1;
