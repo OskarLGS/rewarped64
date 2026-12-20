@@ -67,6 +67,21 @@ Three checks, in growing order of trust:
 
 **The wait for the drive, measured before removing it.** Our drive hands over a sector every 15,000 instructions, like the original at double speed. A cartridge needs no such wait, so the delay became a number that can be lowered (`cd_sector_delay`; `R64_CDDELAY=<n>` in the trace). Over the first 4,300 frames of a scripted start, 2,706 sectors are read; with the delay fifteen times shorter the same point of the game arrives 14 frames earlier, a quarter of a second, and with a delay of 300 the game's driver cannot keep up and crashes. Loading is paced by the game's own work, not by the drive. The delay stays as it was: nothing worth the risk.
 
+## Closing the door to the other demo
+
+The pack leaves out the bundled demo of another game, but the game still had a way into it: a sequence of nine buttons on the title screen adds a third line to the menu, and choosing it starts the demo's program. With the files gone, that ended in a black screen for ever.
+
+Finding the place took four steps, all with tools that already existed:
+
+1. **Press it by script.** A recording with the sequence, played on the PC, shows the third line. (Pressed too early it does nothing: the title's letters are still falling.)
+2. **Compare two memories.** The same recording with a wrong last button, and both memories dumped a moment after. Among the differences, one word goes from 0 to 1.
+3. **Ask who wrote it.** The interpreter can report every write to an address. The writer was the interpreter *of the game*: much of its behaviour is not machine code but scripts, in a small language of its own, stored in the level files. Its registers at that moment point at the script instruction being run.
+4. **Read around it.** Just before comes the same block eight times, with a counter: "if the count is 1 and this direction is pressed, add one", and so on. Then: "if the count is 8 and this button is pressed, add the line".
+
+So one number is enough. `pack.py` with `nodemo` turns that 8 into a 15, which the count never reaches. The question appears exactly once on the USA disc and once on the European one, in the file of the title screen, and the script refuses to go on if that is not so. The Japanese discs do not have it.
+
+Checked on the USA disc: with the sequence, the plain pack shows the third line and the new one does not; loading and starting a game from that menu work; the reference session ends in its usual state in both engines. The European pack was made, not played.
+
 ## The other discs
 
 The same tool packs the European disc into 88.1 MB and the Japanese one into 88.4 MB. Both pass the same checks: every sector equal through the C reader (92,245 and 88,702 of them), and a recording played from the pack ends in the state it gives from the image, in both engines. Neither fits a 64 MB cartridge. Speech is the reason: 30.2 MB of the European pack and 26.2 MB of the Japanese one.

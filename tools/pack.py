@@ -1,6 +1,8 @@
 """Packs a disc image into a small file the programs can read in place of the image.
 
-Usage: python -I tools/pack.py <image>.bin <out>.pack
+Usage: python -I tools/pack.py <image>.bin <out>.pack [nodemo]
+
+nodemo also closes the hidden way into the other game's demo, whose files are left out anyway.
 
 What goes in: the game's own files only (the demo of another game and the padding are left
 out: reading them gives zeros). Level files are not stored as files. The game reads them as
@@ -8,7 +10,8 @@ out: reading them gives zeros). Level files are not stored as files. The game re
 pages of several levels. The pack keeps each distinct entry once, compressed (LZMA, 64 KB
 window), and a recipe per page: its table and which entries follow. runtime/pack.c rebuilds
 a page when one of its sectors is asked for. Nothing the game reads changes: before it
-finishes, this script rebuilds every sector from the pack and compares it with the image.
+finishes, this script rebuilds every sector from the pack and compares it with the image
+(with nodemo: the image with that one number changed).
 
 Layout (little-endian words): "R64P", sectors on the disc, extents, pages, entries; then
   extents: first sector, sectors, kind (0 plain, 1 pages), where (byte offset / first page)
@@ -45,8 +48,19 @@ def unpack(blob, size):
     return blob if len(blob) == size else lzma.decompress(blob, lzma.FORMAT_RAW, filters=FILTERS)[:size]
 
 
+# The title screen's script counts the buttons of a secret sequence: "if the count is 8 and this
+# button is pressed, add the line that starts the demo". These are the four instructions of that
+# question; the count never reaches 15.
+QUESTION = struct.pack("<4I", 0x04808B03, 0x3427C010, 0x1A081080, 0x3427C00D)
+NEVER = struct.pack("<I", 0x0480FB03) + QUESTION[4:]
+
+
 def main():
     f = open(sys.argv[1], "rb")
+    changed = {}
+
+    def sector(s):
+        return changed[s] if s in changed else isols.read_sector(f, s)[0]
     pvd, _ = isols.read_sector(f, 16)
     assert pvd[1:6] == b"CD001", "not an ISO9660 Mode 2 image"
     f.seek(0, 2)
@@ -58,12 +72,20 @@ def main():
     levels = sorted((lba, n) for name, lba, n in game if name.endswith(".NSF"))
     assert all(n % 32 == 0 for _, n in levels)
 
+    if sys.argv[3:] == ["nodemo"]:
+        title = b"".join(sector(lba + i) for name, lba, n in game if name.endswith("S000003C.NSF") for i in range(n))
+        lba = next(lba for name, lba, _ in game if name.endswith("S000003C.NSF"))
+        assert title.count(QUESTION) == 1, "the hidden way in is not where it was on the discs known"
+        at = title.index(QUESTION)
+        title = title.replace(QUESTION, NEVER)
+        for i in range(at // 2048, (at + 15) // 2048 + 1):
+            changed[lba + i] = title[i * 2048:(i + 1) * 2048]
     extents, plain, recipes, blobs, sizes, known = [], bytearray(), [], [], [], {}
     at = 0
     for lba, n in levels + [(end, 0)]:
         run = []  # plain sectors before this level file, runs of zeros left out
         for s in range(at, lba + 1):
-            d = isols.read_sector(f, s)[0] if s < lba else b""
+            d = sector(s) if s < lba else b""
             if d.strip(b"\0"):
                 run.append(d)
             elif run:
@@ -73,7 +95,7 @@ def main():
         if n:
             extents.append((lba, n, 1, len(recipes)))
             for p in range(n // 32):
-                page = b"".join(isols.read_sector(f, lba + p * 32 + i)[0] for i in range(32))
+                page = b"".join(sector(lba + p * 32 + i) for i in range(32))
                 table, es = parts(page)
                 ids = []
                 for e in es:
@@ -116,9 +138,9 @@ def main():
                     ids = struct.unpack_from(f"<{ne}I", recipes[p], 4 + tl)
                     cache[p] = (recipes[p][4:4 + tl] + b"".join(unpack(blobs[k], sizes[k]) for k in ids)).ljust(PAGE, b"\0")
                 got = cache[p][(i % 32) * 2048:(i % 32 + 1) * 2048]
-            assert got == isols.read_sector(f, first + i)[0], f"sector {first + i} differs"
+            assert got == sector(first + i), f"sector {first + i} differs"
     covered = set(s for first, n, _, _ in extents for s in range(first, first + n))
-    assert all(not isols.read_sector(f, s)[0].strip(b"\0") for s in range(end) if s not in covered)
+    assert all(not sector(s).strip(b"\0") for s in range(end) if s not in covered)
     with open(sys.argv[2], "wb") as o:
         o.write(out)
     print(f"{len(out) / 1e6:.1f} MB: {len(plain) / 1e6:.1f} plain, {len(recipes)} pages as {sum(map(len, recipes)) / 1e6:.1f} of recipes "

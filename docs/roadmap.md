@@ -44,7 +44,7 @@ How to measure, always the same way: `make -C n64 IMAGE=../build/usa/disc.pack R
 1. The author plays it: picture, sound, controller. Fix what is reported.
 2. Drawing features missing: bright modulation, texture window; transparency exact where the approximation shows (two-pass drawing).
 3. Saving: the memory card on the cartridge's save memory or a Controller Pak.
-4. The other game's bundled demo: find the hidden way into it from the title screen and remove it (its files are already left out of the pack).
+4. ~~The other game's bundled demo~~: the hidden way into it is closed by `pack.py ... nodemo` (chapter 8).
 5. Project64 runs the ROM. Then real hardware with a flashcart.
 6. Enhancements, each behind a switch: bilinear filter and anti-aliasing; perspective-correct textures (needs 1.3); higher resolution only if speed is left over.
 

@@ -46,3 +46,4 @@
 - **The scenery routine is replaced whole, keeping its output format.** Why: it is the largest single job inside a level, and producing the same commands in the same memory lets every call be compared with the original on the PC. Drawing without those commands comes after, from a version already proved right.
 - **Native routines answer "not mine" to effects they do not know.** Why: the translated routine is always there; effects can be added one at a time and nothing is drawn wrong meanwhile.
 - **The draw order lists stay.** Why: they carry visibility, worked out beforehand for each point of the camera's path; a depth buffer gives only order.
+- **Closing the way into the other demo is an option of the packer, not of the runtime, and off by default.** Why: it changes the game's data, so the exact pack must stay exact; and data changed once on the user's computer costs nothing while playing.
