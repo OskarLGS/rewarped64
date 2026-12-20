@@ -26,7 +26,12 @@ enum { V0 = 2, V1, A0, A1, A2, A3, T0, T1, T2, GP = 28, SP, FP, RA };
 #define GP_AREA
 #endif
 extern Cpu cpu GP_AREA;
-extern uint8_t ram[RAM_SIZE], scratch[0x400] GP_AREA;
+#ifdef N64 /* each where the address translation wants it (guest_map, n64/guest.c) */
+extern uint8_t ram[RAM_SIZE] __attribute__((section(".guest_ram"), aligned(0x10000)));
+extern uint8_t scratch[0x400] __attribute__((section(".sdata.first"), aligned(0x2000)));
+#else
+extern uint8_t ram[RAM_SIZE], scratch[0x400];
+#endif
 
 /* Guest memory. Addresses are PSX addresses in any segment. */
 uint8_t *mem_ptr(uint32_t addr);  /* where the words at an address (a multiple of 4) are kept; NULL for hardware */
@@ -143,8 +148,8 @@ register int32_t countdown __asm__("$30");
 #define countdown interp_until_tick
 #endif
 
-/* Translated code says GUEST(register, offset) for an address, because on the N64 it has its own way to
- * memory: the routines in n64/mem.S, called so that the compiler knows how little they change. Of
+/* Translated code says GUEST(register, offset) for an address, because on the N64 it has its own ways to
+ * memory. One is the routines in n64/mem.S, called so that the compiler knows how little they change. Of
  * the variables of this program only those listed here may be different afterwards (a hardware register
  * may have been written); in particular not cpu, so the program's registers can stay in real ones. */
 #if defined N64 && defined TRANSLATED
@@ -155,14 +160,60 @@ register int32_t countdown __asm__("$30");
     __asm__ volatile(MEM_CALL(name) : "=r"(v_), MEM_STATE : [base]"dJ"(b), [off]"I"((int32_t)(o)) : "$1", "$4", "$31", "hi", "lo"); v_; })
 #define MEM_WRITE(name, b, o, v) ({ uint32_t b_ = (b), t_ = (v); register uint32_t v_ __asm__("$5") = t_; \
     __asm__ volatile(MEM_CALL(name) : MEM_STATE : [base]"dJ"(b_), [off]"I"((int32_t)(o)), "r"(v_) : "$1", "$2", "$4", "$31", "hi", "lo"); })
-#define mem_r8(...) MEM_READ("near_r8", __VA_ARGS__)
-#define mem_r16(...) MEM_READ("near_r16", __VA_ARGS__)
-#define mem_r32(...) MEM_READ("near_r32", __VA_ARGS__)
-#define mem_w8(...) MEM_WRITE("near_w8", __VA_ARGS__)
-#define mem_w16(...) MEM_WRITE("near_w16", __VA_ARGS__)
-#define mem_w32(...) MEM_WRITE("near_w32", __VA_ARGS__)
+/* The functions that talk to the hardware (the translator knows them) use those routines. */
+#define any_r8(...) MEM_READ("near_r8", __VA_ARGS__)
+#define any_r16(...) MEM_READ("near_r16", __VA_ARGS__)
+#define any_r32(...) MEM_READ("near_r32", __VA_ARGS__)
+#define any_w8(...) MEM_WRITE("near_w8", __VA_ARGS__)
+#define any_w16(...) MEM_WRITE("near_w16", __VA_ARGS__)
+#define any_w32(...) MEM_WRITE("near_w32", __VA_ARGS__)
+/* All the others read and write memory with the processor's own instruction, with the game's address:
+ * its address translation (guest_map, n64/guest.c) finds the game's memory and the scratchpad there. An
+ * address with neither behind it, or an odd one, stops the instruction, and guest_access does it the long way.
+ * The translation does not look at addresses from 80000000 to BFFFFFFF, where the game's are, so all of them are
+ * moved first, by GUEST_HOME, kept in a register of its own: 80000000 is then 40000000, and the scratchpad DF800000. */
+register uint32_t guest_home __asm__("$23"); /* (s7: enter_translated) */
+#define GUEST_AT(b) ((b) + (__builtin_constant_p(b) ? GUEST_HOME : guest_home))
+/* noreorder: or the assembler may put it right after a jump, where an instruction cannot be stopped and taken up again */
+#define GUEST_ASM(text) ".set push; .set noreorder; " text "; .set pop"
+#define GUEST_LOAD(op, at, off) ({ uint32_t v_; __asm__ volatile(GUEST_ASM(op " %[v], %[o](%[b])") : [v]"=d"(v_), MEM_STATE : [b]"d"(at), [o]"I"(off)); v_; })
+#define GUEST_STORE(op, at, off, v) __asm__ volatile(GUEST_ASM(op " %z[x], %[o](%[b])") : MEM_STATE : [x]"dJ"(v), [b]"d"(at), [o]"I"(off))
+/* Smaller numbers are turned over inside their word (BX, HX); whole words of the offset do not change that. */
+#define GUEST_PART(b, o, flip) ((GUEST_AT(b) + ((o) & 3u)) ^ (flip))
+#define GUEST_REST(o) ((int32_t)(o) & ~3)
+#define mem_r8_(b, o) GUEST_LOAD("lbu", GUEST_PART(b, o, BX), GUEST_REST(o))
+#define mem_s8_(b, o) GUEST_LOAD("lb", GUEST_PART(b, o, BX), GUEST_REST(o))
+#define mem_r16_(b, o) GUEST_LOAD("lhu", GUEST_PART(b, o, HX), GUEST_REST(o))
+#define mem_s16_(b, o) GUEST_LOAD("lh", GUEST_PART(b, o, HX), GUEST_REST(o))
+#define mem_r32_(b, o) GUEST_LOAD("lw", GUEST_AT(b), (int32_t)(o))
+#define mem_w8_(b, o, v) ({ uint32_t x_ = (v); GUEST_STORE("sb", GUEST_PART(b, o, BX), GUEST_REST(o), x_); })
+#define mem_w16_(b, o, v) ({ uint32_t x_ = (v); GUEST_STORE("sh", GUEST_PART(b, o, HX), GUEST_REST(o), x_); })
+#define mem_w32_(b, o, v) ({ uint32_t x_ = (v); GUEST_STORE("sw", GUEST_AT(b), (int32_t)(o), x_); })
+#define mem_r8(...) mem_r8_(__VA_ARGS__)
+#define mem_s8(...) mem_s8_(__VA_ARGS__)
+#define mem_r16(...) mem_r16_(__VA_ARGS__)
+#define mem_s16(...) mem_s16_(__VA_ARGS__)
+#define mem_r32(...) mem_r32_(__VA_ARGS__)
+#define mem_w8(...) mem_w8_(__VA_ARGS__)
+#define mem_w16(...) mem_w16_(__VA_ARGS__)
+#define mem_w32(...) mem_w32_(__VA_ARGS__)
 #else
 #define GUEST(base, off) ((base) + (off))
+#define any_r8 mem_r8
+#define any_r16 mem_r16
+#define any_r32 mem_r32
+#define any_w8 mem_w8
+#define any_w16 mem_w16
+#define any_w32 mem_w32
+#define mem_s8(a) ((uint32_t)(int8_t)mem_r8(a))
+#define mem_s16(a) ((uint32_t)(int16_t)mem_r16(a))
+#endif
+#define any_s8(...) ((uint32_t)(int8_t)any_r8(__VA_ARGS__))
+#define any_s16(...) ((uint32_t)(int16_t)any_r16(__VA_ARGS__))
+#ifdef N64
+#define GUEST_HOME 0xC0000000u
+void guest_map(void);                  /* before any translated code runs */
+extern unsigned long guest_faults;     /* accesses done the long way so far */
 #endif
 
 /* Runs guest code at pc until it returns to RETURN_TO_HOST or the budget runs out.

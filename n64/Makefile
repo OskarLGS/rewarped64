@@ -13,7 +13,7 @@ N64_CFLAGS += -DR64_NEVER_ISOLATED -DR64_SMALL $(EXTRA)
 
 EXE := $(firstword $(wildcard ../extracted/$(REGION)/S[CL][UEP][SM]_*.* ../extracted/$(REGION)/PAPX_*.*))
 RUNTIME = interp bios hw cdrom pack gte gpu pad cardfs spu world objects log
-OBJS = $(BUILD_DIR)/main.o $(BUILD_DIR)/draw.o $(BUILD_DIR)/sound.o $(BUILD_DIR)/rsp_sound.o $(BUILD_DIR)/rsp_scene.o $(BUILD_DIR)/rsp_object.o $(BUILD_DIR)/mem.o $(RUNTIME:%=$(BUILD_DIR)/rt_%.o) $(BUILD_DIR)/recomp.o $(BUILD_DIR)/recomp_module.o
+OBJS = $(BUILD_DIR)/main.o $(BUILD_DIR)/draw.o $(BUILD_DIR)/sound.o $(BUILD_DIR)/rsp_sound.o $(BUILD_DIR)/rsp_scene.o $(BUILD_DIR)/rsp_object.o $(BUILD_DIR)/mem.o $(BUILD_DIR)/guest.o $(RUNTIME:%=$(BUILD_DIR)/rt_%.o) $(BUILD_DIR)/recomp.o $(BUILD_DIR)/recomp_module.o
 PYTHON ?= $(firstword $(wildcard /c/Python3*/python.exe) python3)
 # The runtime is small and hot: -O2. The translated code is big, and memory is what the console lacks: -Os
 # (all of it at -O2 does not fit in 8 MB).
@@ -31,7 +31,7 @@ $(OBJS): $(BUILD_DIR)/options
 # The ROM lands next to this file (libdragon's rules want it so); *.z64 is ignored by git.
 all: rewarped64.z64
 
-$(BUILD_DIR)/main.o $(BUILD_DIR)/draw.o: CFLAGS += -I../runtime
+$(BUILD_DIR)/main.o $(BUILD_DIR)/draw.o $(BUILD_DIR)/guest.o: CFLAGS += -I../runtime
 $(BUILD_DIR)/rt_%.o: ../runtime/%.c ../runtime/r64.h
 	@mkdir -p $(BUILD_DIR)
 	$(CC) -c $(R64_CFLAGS) -o $@ $<
@@ -65,9 +65,10 @@ $(BUILD_DIR)/rewarped64.dfs: $(EXE)
 
 # Where code sits matters on this console (docs/06): code.ld says what goes where, and is put inside the SDK's linker script.
 N64_LDFLAGS := $(subst -Tn64.ld,-T$(BUILD_DIR)/n64.ld,$(N64_LDFLAGS))
-$(BUILD_DIR)/n64.ld: $(N64_LIBDIR)/n64.ld code.ld data.ld
+$(BUILD_DIR)/n64.ld: $(N64_LIBDIR)/n64.ld code.ld data.ld Makefile
 	@mkdir -p $(BUILD_DIR)
-	sed -e '/\*(\.boot)/r code.ld' -e '/^ *\.bss : {/r data.ld' -e 's/^ *\.sdata : {/    . = ALIGN(0x2000);\n&/' $< > $@
+	sed -e '/\*(\.boot)/r code.ld' -e '/^ *\.bss : {/r data.ld' -e 's/^ *\.sdata : {/    . = ALIGN(0x2000);\n&/' -e 's/^ *_gp = .*/&\n        *(.sdata.first)/' \
+	  -e '/^ *__bss_end = \.;/d' -e 's/^ *end = \.;/    .guest_ram (NOLOAD) : { *(.guest_ram) } :main\n    __bss_end = .;\n&/' $< > $@
 $(BUILD_DIR)/rewarped64.elf: $(OBJS) $(BUILD_DIR)/n64.ld
 rewarped64.z64: N64_ROM_TITLE = "Rewarped 64"
 rewarped64.z64: N64_ROM_SAVETYPE = sram1m
@@ -80,7 +81,13 @@ $(BUILD_DIR)/test_sound.o: ../runtime/test_spu.c
 $(BUILD_DIR)/test_sound.elf: $(BUILD_DIR)/test_sound.o $(BUILD_DIR)/sound.o $(BUILD_DIR)/rsp_sound.o $(BUILD_DIR)/rt_spu.o $(BUILD_DIR)/n64.ld
 test_sound.z64: N64_ROM_TITLE = "Sound checks"
 
+# Translated code's way to memory against the C functions, also without the game (see test_memory.c): make -C n64 test_memory.z64
+$(BUILD_DIR)/test_memory.o: CFLAGS += -I../runtime -Os
+$(BUILD_DIR)/test_memory.o: ../runtime/r64.h
+$(BUILD_DIR)/test_memory.elf: $(BUILD_DIR)/test_memory.o $(filter-out $(BUILD_DIR)/main.o,$(OBJS)) $(BUILD_DIR)/n64.ld
+test_memory.z64: N64_ROM_TITLE = "Memory checks"
+
 clean:
-	rm -rf $(BUILD_DIR) rewarped64.z64 test_sound.z64
+	rm -rf $(BUILD_DIR) rewarped64.z64 test_sound.z64 test_memory.z64
 
 -include $(wildcard $(BUILD_DIR)/*.d)

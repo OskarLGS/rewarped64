@@ -1,9 +1,9 @@
-# Guest memory for translated code. The same rules as mem_r32 and its family in runtime/r64.h, which
+# Guest memory for translated code, in two ways. First, for the functions that talk to the hardware
+# (talks_to_hardware, tools/recomp.py): routines to call. The same rules as mem_r32 and its family in runtime/r64.h, which
 # everybody else uses; by hand because of what a call costs the caller. A C function may change fifteen
 # registers and look at any variable, so around each access the compiler would have to write the
 # program's registers back to memory and read them again. These promise to change only v0, a0, at (and
-# ra), and to look at nothing: r64.h tells the compiler so (MEM_CALL). Translated code makes one such
-# call for every four instructions of the game.
+# ra), and to look at nothing: r64.h tells the compiler so (MEM_CALL).
 #
 # In: a0 = address, a1 = value to write. Out: v0 = value read.
 
@@ -106,7 +106,75 @@ far:
     addiu sp, sp, 160
     .size far, . - far
 
-# From C into translated code: a2(a0, a1), with the countdown in s8 while it runs.
+# The other way to memory: the processor's own loads and stores, with the game's addresses, which the
+# address translation set up by guest_map (guest.c) finds. What it does not find, and numbers at odd
+# places, stop the instruction: an exception, which starts here. If the instruction belongs to
+# translated code, no work is done now: the place is noted and the exception ends by "returning" to
+# guest_fault, which is then like a call made by that instruction. Anything else is the SDK's affair.
+    .section .text.guest_vector, "ax", @progbits
+    .globl guest_vector
+    .type guest_vector, @function
+guest_vector:
+    mfc0 k0, $13                /* why */
+    bltz k0, 1f                 /* right after a jump: there is no going back there (the compiler never puts these there) */
+    andi k0, k0, 0x7C
+    addiu k0, k0, -8            /* translation (2, 3) or address (4, 5) */
+    sltiu k0, k0, 16
+    beqz k0, 1f
+    mfc0 k0, $14                /* where */
+    lui k1, %hi(guest_code)
+    addiu k1, k1, %lo(guest_code)
+    subu k1, k0, k1
+    srl k1, k1, 2
+    sw k0, %gprel(guest_pc)(gp)
+    lui k0, %hi(guest_code_words)
+    addiu k0, k0, %lo(guest_code_words)
+    sltu k1, k1, k0
+    beqz k1, 1f
+    mfc0 k0, $8                 /* what address */
+    sw k0, %gprel(guest_bad)(gp)
+    lui k0, %hi(guest_fault)
+    addiu k0, k0, %lo(guest_fault)
+    mtc0 k0, $14
+    nop
+    nop
+    eret
+    nop
+1:  j inthandler
+    nop
+    .size guest_vector, . - guest_vector
+
+# Every register is somebody's here. Only at is free: the compiler never keeps anything in it.
+    .section .text.guest_fault, "ax", @progbits
+    .type guest_fault, @function
+guest_fault:
+    addiu sp, sp, -304          /* 32 for the function called, 32 registers, hi, lo */
+    .irp n, 2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,30,31
+    sd $\n, 32+8*\n(sp)
+    .endr
+    sd zero, 32(sp)
+    mfhi v0
+    mflo v1
+    sd v0, 288(sp)
+    sd v1, 296(sp)
+    addiu a0, sp, 32
+    lw a1, %gprel(guest_pc)(gp)
+    jal guest_access            /* (registers, place, address); reads and changes the registers there */
+    lw a2, %gprel(guest_bad)(gp)
+    ld v0, 288(sp)
+    ld v1, 296(sp)
+    mthi v0
+    mtlo v1
+    lw AT, %gprel(guest_pc)(gp)
+    .irp n, 2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,30,31
+    ld $\n, 32+8*\n(sp)
+    .endr
+    addiu AT, AT, 4
+    jr AT
+    addiu sp, sp, 304
+    .size guest_fault, . - guest_fault
+
+# From C into translated code: a2(a0, a1), with the countdown in s8 while it runs, and GUEST_HOME in s7.
     .section .text.mem_near, "ax", @progbits
     .globl enter_translated
     .type enter_translated, @function
@@ -114,8 +182,11 @@ enter_translated:
     addiu sp, sp, -48
     sd ra, 40(sp)
     sd $30, 32(sp)
+    sd $23, 24(sp)
+    lui $23, 0xC000             /* GUEST_HOME */
     jalr a2
     lw $30, %gprel(interp_until_tick)(gp)
+    ld $23, 24(sp)
     ld ra, 40(sp)
     sw $30, %gprel(interp_until_tick)(gp)
     ld $30, 32(sp)

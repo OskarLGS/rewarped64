@@ -155,6 +155,7 @@ int main(void)
     cd_open("rom:/disc.bin");
     rec = fopen("rom:/pad.rec", "rb"); /* empty unless the ROM was built with REC= */
     open_saves();
+    guest_map();
     kernel_init();
     spu_init();
 #if defined SOUND_CHECK && !defined SOUND_RSP
@@ -235,7 +236,12 @@ int main(void)
 #endif
             /* sound, for a script that cannot hear: samples made, how many the output took, the loudest (of 32767) */
             debugf("  sound: %u samples made, %u taken, loudest %d\n", sound_made, sound_taken, sound_peak);
+            debugf("  memory accesses done the long way: %lu\n", guest_faults); /* (guest.c) many: some function talks to the hardware and the translator did not see it */
+            guest_faults = 0;
             sound_made = sound_taken = 0; sound_peak = 0;
+#ifdef SHOW_STATE /* to compare two builds: -DSHOW_STATE */
+            { uint64_t h = state_hash(); debugf("  state %08lX%08lX\n", (unsigned long)(h >> 32), (unsigned long)h); }
+#endif
             t_run = t_show = 0;
             memset(draw_stat, 0, sizeof draw_stat);
             then = now; frames_then = hw_frames;

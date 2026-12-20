@@ -105,7 +105,7 @@ def plain(w, pc, late=False):
         if rs in (4, 6):
             return f"gte_write({rd + (32 if rs == 6 else 0)}, {T});"
     sum_, ea = ea, f"GUEST({S}, {sx})"
-    loads = {0x20: f"(uint32_t)(int8_t)mem_r8({ea})", 0x21: f"(uint32_t)(int16_t)mem_r16({ea})",
+    loads = {0x20: f"mem_s8({ea})", 0x21: f"mem_s16({ea})",
              0x22: f"op_lwl({T}, {sum_})", 0x23: f"mem_r32({ea})", 0x24: f"mem_r8({ea})",
              0x25: f"mem_r16({ea})", 0x26: f"op_lwr({T}, {sum_})"}
     if op in loads:
@@ -120,10 +120,32 @@ def plain(w, pc, late=False):
     return f'fatal("unknown instruction %08X at %08X", 0x{w:08X}u, 0x{pc:08X}u);'
 
 
+def talks_to_hardware(exe, addrs):
+    """Does this function make the address of a hardware register, or take one from the libraries' tables
+    of them (a word of the executable, at a fixed address, that holds it)? On the N64 an ordinary access
+    to a hardware register is very slow (n64/mem.S), so such functions go to memory the other way."""
+    def is_register(v):
+        return 0x1F801000 <= v & 0x1FFFFFFF < 0x1F803000
+    high = {}  # register: its upper half, set by lui
+    for pc in addrs:
+        w = exe.word(pc)
+        op, rs, rt = w >> 26, (w >> 21) & 31, (w >> 16) & 31
+        if op == 0x0F:
+            high[rt] = (w & 0xFFFF) << 16
+        elif rs in high and op in (9, 0x0D, 0x23):
+            v = high[rs] | (w & 0xFFFF) if op == 0x0D else (high[rs] + simm(w)) & 0xFFFFFFFF
+            if is_register(exe.word(v) if op == 0x23 and exe.has(v) else v):
+                return True
+            if op == 0x23:
+                high.pop(rt, None)
+    return False
+
+
 class Function:
     def __init__(self, exe, start, addrs, owner, tables):
         self.exe, self.start, self.owner, self.tables = exe, start, owner, tables
         self.addrs = sorted(addrs)
+        self.hardware = talks_to_hardware(exe, self.addrs)
         self.own = set(addrs)
         self.ok = True
         self.slots = set()    # delay slots: emitted together with their branch
@@ -208,6 +230,10 @@ class Function:
     def emit(self, out, compiled):
         """compiled: address -> start of the compiled function that has a block there."""
         exe, name = self.exe, f"f_{self.start:08X}"
+
+        def plain(*what):
+            text = globals()["plain"](*what)
+            return text.replace("mem_", "any_") if self.hardware else text
 
         def call(t):  # 0 stands for the function's first block, the usual way in: shorter to pass, and no need to look it up
             return f"f_{compiled[t]:08X}({'0' if compiled[t] == t else f'0x{t:08X}u'})"

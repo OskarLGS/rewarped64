@@ -252,6 +252,32 @@ Together with the cheaper projection of chapter 9, which was made at the same ti
 
 Two of these four had been given up as useless: measured before the data was placed by hand, one had come out 17% slower. It was the data moving, not the idea.
 
+### Memory without a call
+
+A call that promises little is still a call. The profile of a level gave 8% of the time to the routines of `n64/mem.S`, all to find out, nearly a million times every 60 frames, that the address was in main memory after all. The processor can find that out by itself: it has a unit for translating addresses, meant for systems with many programs, that looks at every access and costs nothing while the address is one it knows. It holds 32 entries, each for a pair of pages of the size one likes. So it is told once where the game's 2 MB and the scratchpad are (`guest_map` in `n64/guest.c`, 17 entries), and from then on an access of the game is one instruction of ours, plus one to move the address, and that one is shared by all the accesses that go through the same register.
+
+The points that had to be solved:
+
+- **The unit does not look at the addresses the game uses.** From 80000000 to BFFFFFFF this processor goes straight to memory, and that is where the game's addresses are. So all of them are moved by a fixed amount, kept in a register (`s7`), to a part where they are looked at. (Another way was tried too: the same addresses as positive 64-bit numbers, which need no moving when they come from memory but two instructions when they do not. The same speed within 1%, and it depends on a mode that emulators may not imitate.)
+- **Hardware registers are not memory.** Their addresses are in no entry, so the instruction stops with an exception. `guest_vector` sees that it belongs to translated code and makes it look as if that instruction had been a call to `guest_fault`, which saves every register, has the usual C functions do the access, puts the result where the instruction wanted it and goes on after it. Numbers at odd places and the other names of main memory end there too, with the same result as always.
+- **Exceptions are slow, so they must be few.** I counted on the PC before writing anything: the game makes some 50,000 hardware accesses per 60 frames, too many. But no place in the program ever touches both hardware and memory, and those that touch hardware are in library functions that take the register's address from a table in the executable. The translator can see that (`talks_to_hardware` in `tools/recomp.py`, 87 functions), and leaves them with the old routines. That leaves 3,140 exceptions, and the console counted the same number as the PC.
+- **Two addresses for one byte.** Our own C code still reaches the game's memory by its usual address. The data cache chooses a byte's place by the low 13 bits of the address used, so if those differed there would be two copies of the same thing. The game's memory therefore starts at a multiple of 64 KB and the scratchpad at one of 8 KB.
+- **The smallest page is 4 KB and the scratchpad has 1.** The 3 KB after it would reach our own variables instead of nothing, and so would addresses from C0000000 on. Counted over every USA level: never, in ten thousand million accesses.
+- **No access right after a jump.** The instruction after a jump is executed before it, and cannot be taken up again by itself. The compiler never puts these there, but the assembler did it 4 times in 21,000; it is told not to.
+
+In milliseconds for 60 video frames, the original session replayed in ares:
+
+| Frame | 600 | 900 | 1500 | 2400 | 4200 | 4800 | 5160 | 5280 | 5400 |
+|---|---|---|---|---|---|---|---|---|---|
+| Calls | 863 | 2060 | 3333 | 947 | 2232 | 3748 | 3263 | 3244 | 3278 |
+| Address translation | 837 | 1951 | 3161 | 940 | 2219 | 3683 | 3098 | 3078 | 3096 |
+
+That is 5% inside the level and 2% over the whole session, with 52 KB less code. Less than the 8% of the profile, because part of what those routines were charged with was waiting for the memory itself, and that wait is still there: it has only moved to the functions that ask.
+
+The first version gained the same 5% inside the level and *lost* 7% in the room between levels. The profile told why: the code had moved, and the function that converts textures had landed on top of the one that calls it. The room the old routines left among the functions that are always at hand is now its (`n64/code.ld`).
+
+How we know it does the same: `make -C n64 test_memory.z64` builds a ROM that tries every kind of access at every kind of place against the C functions (1,609 checks, 962 of them by the exception), and with `EXTRA=-DSHOW_STATE` the game's ROM prints the state of the machine every 60 frames: the 90 states up to frame 5,400 are the same before and after. Not tried on a real console nor in Project64, which is where such a use of the processor is most likely to be imitated badly.
+
 **A mistake worth telling.** For a while the numbers in this chapter made no sense: a build with one more debugging option was 15% slower although the option did nothing during the measured frames, and I blamed the cache for that too. The real cause: the option was passed as `make N64_CFLAGS+="-D..."`. On make's command line, `+=` does not add to what the makefiles set: it replaces it. Those builds had lost the SDK's own options (the processor, the optimisation level, a section per function) and said nothing. Options now go in `EXTRA=`, which the Makefile adds itself, and the objects are rebuilt when it changes. The shift experiment above was run that way too, with all three builds equally handicapped: it shows that placement matters, and its exact figures should not be trusted. When a measurement surprises you, check how the thing was built before explaining it.
 
 ## Sound, by a quicker road
