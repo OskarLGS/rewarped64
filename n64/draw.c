@@ -5,41 +5,85 @@
  * Textures are the hard part. The original keeps them in its video memory, 256x256 "pages"
  * in three depths (4 or 8 bits through a palette, or 15 bits direct), and a primitive can
  * use any corner of a page. This hardware holds 4 KB of texture at a time. So each
- * primitive's patch of its page is converted into a small tile (2 KB), kept in a cache,
- * and loaded into the hardware when the tile changes. A patch too big for a tile is
- * shrunk (every 2nd or 4th texel); with TEX_CUTS, a triangle in a close-up is cut into
- * smaller triangles instead.
+ * primitive's patch of its page is converted into a small tile, kept in a cache, and
+ * loaded into the hardware when the tile changes. A patch too big for a tile is shrunk
+ * (every 2nd, 4th or 8th texel).
  *
- * ponytail: no transparency between primitives (only "this texel is see-through"), no
- * lines, no texture window, colours brighter than "as it is" are clamped. */
+ * A picture is a thousand primitives, nearly every one with a tile of its own, so what each
+ * costs the processor counts. rdpq's own calls for triangles, textures and modes take
+ * floating point numbers and work everything out each time; here the same commands are
+ * written directly, in whole numbers, with all that repeats worked out beforehand.
+ * n64/test_draw.c compares the triangles with what rdpq's formula gives.
+ *
+ * ponytail: mixing with the picture is approximate (see paint), no texture window, colours
+ * brighter than "as it is" are clamped. */
 #include <libdragon.h>
 #include "r64.h"
 
-enum { TILES = 128, TILE_BYTES = 2048, PAL_BYTES = 512, VW = 1024 };
+enum { VW = 1024 };
+
+/* The kinds of tile: 0-2 the biggest that fit, by depth; 3 and 4 for a patch inside one
+ * 32x32 square, as most are (a quarter or half of the texels to convert and to load).
+ * The hardware has eight tile descriptors: each kind keeps its own (same number) set up for
+ * the whole picture. The last two are for loading, texels and palettes. */
+enum { KINDS = 5, LOAD_TEXELS = 6, LOAD_PALETTE = 7 };
+static const struct { uint8_t w, h, depth, pitch; uint16_t bytes, format; } kinds[KINDS] = {
+    { 64, 64, 0, 32, 2048, FMT_CI4 }, { 64, 32, 1, 64, 2048, FMT_CI8 }, { 32, 32, 2, 64, 2048, FMT_RGBA16 },
+    { 32, 32, 0, 16, 512, FMT_CI4 }, { 32, 32, 1, 32, 1024, FMT_CI8 },
+};
+/* The cache has small places, for kind 3 (the most common by far), and big ones for all others: texels, then palette. */
+enum { SMALL = 192, TILES = SMALL + 96, SMALL_TEXELS = 512, SMALL_BYTES = 512 + 32, BIG_TEXELS = 2048, BIG_BYTES = 2048 + 512 };
+
 typedef struct {
-    uint32_t page, patch;           /* texture page and palette; corner of the patch and how much it is shrunk */
+    uint32_t page, patch;           /* texture page and palette; corner of the patch, how much it is shrunk and its kind */
     uint16_t x0, y0, x1, y1;        /* where it came from in video memory, to know when it goes stale */
     uint16_t px0, px1, py;          /* and its palette */
-    uint16_t used;                  /* the last picture that needed it */
-    uint8_t depth, live;
+    int16_t next;                   /* the next one with the same hash, -1: none */
+    uint32_t used;                  /* when it was last needed: see now */
+    uint8_t kind, live, hash;
     uint8_t solid;                  /* most of its colours carry no see-through mark: drawn solid even by a see-through primitive */
+    uint8_t *texels;                /* where the graphics hardware reads them: never through the processor's cache */
+    uint64_t *palette;
 } Tile;
 static Tile tiles[TILES];
-static uint8_t *pool;               /* texels and palettes, where the graphics hardware reads them: never through the cache */
+static int16_t first[256];          /* by hash */
+static uint8_t *pool;
 static const Tile *loaded;          /* the tile the hardware holds now */
-static uint16_t picture;            /* counts pictures, to tell old tiles from fresh ones */
+static uint32_t now = 2;            /* counts pictures. Tiles of this one and the one before may still be waiting to be drawn */
 static int mode = -1;               /* how the hardware is set up: see set_mode */
+static uint32_t filling;            /* in mode 1: with which colour */
+static int busy;                    /* primitives sent since the last wait for the hardware's pipeline: it must drain before its set-up changes */
 static uint32_t texpage;            /* the current texture page, as the game last set it */
+static int bl;                      /* the primitive being drawn is see-through */
+static int screen_w, screen_h;
+static int top, window_h;           /* the rows of the screen the game's picture takes; window_h 0: not known yet */
 uint32_t draw_stat[6]; /* for the speed report: processor ticks spent here, primitives, tiles converted, tiles loaded, mode changes */
-static const int tile_w[3] = { 64, 64, 32 }, tile_h[3] = { 64, 32, 32 };
 
 void draw_begin(surface_t *fb)
 {
-    if (!pool) pool = malloc_uncached(TILES * (TILE_BYTES + PAL_BYTES));
+    int i;
+    if (!pool) {
+        pool = malloc_uncached(SMALL * SMALL_BYTES + (TILES - SMALL) * BIG_BYTES);
+        for (i = 0; i < TILES; i++) {
+            tiles[i].texels = pool + (i < SMALL ? i * SMALL_BYTES : SMALL * SMALL_BYTES + (i - SMALL) * BIG_BYTES);
+            tiles[i].palette = (uint64_t *)(tiles[i].texels + (i < SMALL ? SMALL_TEXELS : BIG_TEXELS));
+            tiles[i].next = -1;
+        }
+        memset(first, -1, sizeof first);
+    }
     rdpq_attach(fb, NULL);
-    picture++;
+    screen_w = fb->width; screen_h = fb->height;
+    if (window_h) rdpq_set_scissor(0, top, screen_w, top + window_h);
+    for (i = 0; i < KINDS; i++) {
+        rdpq_set_tile((rdpq_tile_t)i, kinds[i].format, 0, kinds[i].pitch, NULL);
+        rdpq_set_tile_size((rdpq_tile_t)i, 0, 0, kinds[i].w, kinds[i].h);
+    }
+    rdpq_set_tile(LOAD_TEXELS, FMT_RGBA16, 0, 0, NULL); /* whatever they are, texels travel in 16-bit pieces */
+    rdpq_set_tile(LOAD_PALETTE, FMT_I4, 0x800, 256, NULL);
+    now++;
     mode = -1;
     loaded = 0;
+    busy = 0;
 }
 
 /* Video memory changes there: forget the tiles made from it. */
@@ -50,7 +94,7 @@ void draw_written(int x, int y, int w, int h)
         Tile *t = &tiles[i];
         if (!t->live) continue;
         if ((x < t->x1 && x + w > t->x0 && y < t->y1 && y + h > t->y0) ||
-            (t->depth < 2 && y <= t->py && y + h > t->py && x < t->px1 && x + w > t->px0)) {
+            (kinds[t->kind].depth < 2 && y <= t->py && y + h > t->py && x < t->px1 && x + w > t->px0)) {
             t->live = 0;
             if (loaded == t) loaded = 0;
         }
@@ -59,124 +103,213 @@ void draw_written(int x, int y, int w, int h)
 
 static int sx11(uint32_t v) { return ((int)(v & 0x7FF) ^ 0x400) - 0x400; }
 
-/* A pixel of the original (5 bits each of red, green, blue from the low end) as this hardware wants it. All zeros is see-through. */
-static int bl; /* 8 while the primitive being drawn is see-through (a bit of set_mode's number) */
-/* dark 1: for a primitive that adds to the picture, a black texel changes nothing: leave it out.
+/* A pixel of the original (5 bits each of red, green, blue from the low end) as this hardware wants it. All zeros is see-through.
+ * dark 1: for a primitive that adds to the picture, a black texel changes nothing: leave it out.
  * dark 2: for one that takes from the picture, what matters is how much: the texel becomes
  * black with that much alpha (the palette is then read as intensity and alpha, 8 bits each). */
-static uint16_t pixel(uint16_t p, int dark)
+static uint16_t pixel(uint32_t p, int dark)
 {
     if (!p || (dark && !(p & 0x7FFF))) return 0;
     if (dark == 2) {
-        int r = p & 31, g = (p >> 5) & 31, b = (p >> 10) & 31, m = r > g ? (r > b ? r : b) : (g > b ? g : b);
+        uint32_t r = p & 31, g = (p >> 5) & 31, b = (p >> 10) & 31, m = r > g ? (r > b ? r : b) : (g > b ? g : b);
         return (uint16_t)(m << 3 | m >> 2);
     }
-    return (uint16_t)((p & 31) << 11 | ((p >> 5) & 31) << 6 | ((p >> 10) & 31) << 1 | 1);
+    return (uint16_t)((p << 11 & 0xF800) | (p << 1 & 0x7C0) | (p >> 9 & 0x3E) | 1);
 }
 
-/* The tile holding the patch (u0..u1, v0..v1) of a page, made now if the cache does not have it.
- * Gives back the patch's corner and shrink, to turn the game's texture coordinates into the tile's. */
-static const Tile *tile_for(uint32_t page, uint32_t clut, int u0, int v0, int u1, int v1, int *cu, int *cv, int *shrink)
+/* Fills a tile from video memory. Memory outside the cache is slow to write whatever the size
+ * of the piece: always eight bytes at a time. */
+typedef uint64_t __attribute__((may_alias)) Eight;
+static void convert(Tile *t, int tx, int ty, int cu, int cv, int s, int cx, int cy, int dark)
 {
-    int depth = (int)((page >> 7) & 3), tw, th, s, i, j, slot, dark = !bl ? 0 : ((page >> 5) & 3) == 2 && depth < 2 ? 2 : (page & 0x60) ? 1 : 0, plain = 0, marked = 0;
-    int tx = (int)(page & 15) * 64, ty = (int)((page >> 4) & 1) * 256, cx = (int)(clut & 0x3F) * 16, cy = (int)((clut >> 6) & 0x1FF);
-    const uint16_t *vram = gpu_vram();
-    uint32_t key, patch;
-    uint8_t *tex;
-    uint16_t *pal;
-    Tile *t;
+    const uint16_t *vram = gpu_vram(), *colours = vram + cy * VW;
+    int depth = kinds[t->kind].depth, w = kinds[t->kind].w, h = kinds[t->kind].h, i, j, n = depth ? 256 : 16, marked = 0, plain = 0;
+    uint64_t *out = (uint64_t *)t->texels, v = 0;
 
-    if (depth > 2) depth = 2;
-    tw = tile_w[depth]; th = tile_h[depth];
-    for (s = 0; s < 3; s++) { /* the corner snaps to half a tile, so neighbours share tiles */
-        *cu = u0 & ~((tw << s) / 2 - 1); *cv = v0 & ~((th << s) / 2 - 1);
-        if (u1 < *cu + (tw << s) && v1 < *cv + (th << s)) break;
-    }
-    *shrink = s;
-    key = (page & 0x19F) | (depth < 2 ? clut << 9 : 0) | (uint32_t)dark << 30;
-    patch = (uint32_t)*cu | (uint32_t)*cv << 8 | (uint32_t)s << 16;
-    /* Four places where it may be, in a row from a hash of what it holds. If it is in none,
-     * it takes an empty one, or the one unused for longest: two tiles needed in the same
-     * picture must not keep throwing each other out. */
-    slot = (int)(((key * 2654435761u) ^ (patch * 40503u)) >> 7) % TILES;
-    for (i = 0, j = slot; i < 4; i++) {
-        t = &tiles[(slot + i) % TILES];
-        if (t->live && t->page == key && t->patch == patch) { t->used = picture; return t; }
-        if (!t->live || (tiles[j].live && (uint16_t)(picture - t->used) > (uint16_t)(picture - tiles[j].used))) j = (slot + i) % TILES;
-    }
-    t = &tiles[slot = j];
-    t->used = picture;
+    if (depth < 2) {
+        for (i = 0; i < n; i++) {
+            uint32_t c = colours[(cx + i) & (VW - 1)];
+            if (c & 0x8000) marked++; else if (c) plain++;
+        }
+        t->solid = plain > marked;
+        if (t->solid && dark) dark = 1; /* it will be drawn in its own colours */
+        for (i = 0; i < n; i++) {
+            v = v << 16 | pixel(colours[(cx + i) & (VW - 1)], dark);
+            if ((i & 3) == 3) t->palette[i >> 2] = v;
+        }
+    } else t->solid = 0;
 
-    draw_stat[2]++;
-    tex = pool + slot * (TILE_BYTES + PAL_BYTES);
-    pal = (uint16_t *)(tex + TILE_BYTES);
-    for (j = 0; j < th; j++) {
-        const uint16_t *row = vram + (ty + ((*cv + (j << s)) & 255)) * VW;
-        if (s == 0 && depth < 2 && *cu + tw <= 256) { /* the usual case, a word of video memory at a time (4 or 2 texels) */
-            const uint16_t *src = row + tx + (*cu >> (2 - depth));
-            uint8_t *dst = tex + j * (depth ? tw : tw / 2);
-            int words = tw >> (2 - depth);
-            for (i = 0; i < words; i++) {
-                uint16_t w = src[i]; /* its low byte comes first; at 4 bits, so does each byte's low half */
-                if (depth == 0) w = (uint16_t)((w & 0x0F0F) << 4 | (w & 0xF0F0) >> 4);
-                dst[i * 2] = (uint8_t)w; dst[i * 2 + 1] = (uint8_t)(w >> 8);
+    for (j = 0; j < h; j++) {
+        const uint16_t *row = vram + (ty + ((cv + (j << s)) & 255)) * VW;
+        if (s == 0 && depth < 2 && cu + w <= 256 && tx + ((cu + w) >> (2 - depth)) <= VW) { /* the usual case: 16 or 8 texels at a time */
+            const Eight *src = (const Eight *)(row + tx + (cu >> (2 - depth)));
+            for (i = w >> (4 - depth); i; i--) {
+                v = *src++; /* of every 16 bits the low byte comes first; at 4 bits, so does each byte's low half */
+                if (depth == 0) v = (v & 0x0F0F0F0F0F0F0F0F) << 4 | (v >> 4 & 0x0F0F0F0F0F0F0F0F);
+                *out++ = (v & 0x00FF00FF00FF00FF) << 8 | (v >> 8 & 0x00FF00FF00FF00FF);
             }
             continue;
         }
-        for (i = 0; i < tw; i++) {
-            int u = (*cu + (i << s)) & 255;
-            if (depth == 0) { /* 4 bits a texel: two to a byte, first one in the high half */
-                int k = (row[(tx + u / 4) & (VW - 1)] >> ((u & 3) * 4)) & 15;
-                uint8_t *b = &tex[j * (tw / 2) + i / 2];
-                *b = (i & 1) ? (uint8_t)(*b | k) : (uint8_t)(k << 4);
-            } else if (depth == 1) tex[j * tw + i] = (uint8_t)(row[(tx + u / 2) & (VW - 1)] >> ((u & 1) * 8));
-            else ((uint16_t *)tex)[j * tw + i] = pixel(row[(tx + u) & (VW - 1)], dark);
+        for (i = 0; i < w; i++) {
+            int u = (cu + (i << s)) & 255;
+            if (depth == 0) v = v << 4 | ((row[(tx + u / 4) & (VW - 1)] >> ((u & 3) * 4)) & 15);
+            else if (depth == 1) v = v << 8 | ((row[(tx + u / 2) & (VW - 1)] >> ((u & 1) * 8)) & 255);
+            else v = v << 16 | pixel(row[(tx + u) & (VW - 1)], dark);
+            if (((i + 1) << (2 + depth) & 63) == 0) *out++ = v;
         }
     }
-    if (depth < 2)
-        for (i = 0; i < (depth ? 256 : 16); i++) {
-            uint16_t c = vram[cy * VW + ((cx + i) & (VW - 1))];
-            pal[i] = pixel(c, dark);
-            if (c & 0x8000) marked++; else if (c) plain++;
+}
+
+/* Wait until everything sent so far is drawn. Not rspq_wait: it wakes the second processor once, and a wake-up that comes
+ * just as that one goes to sleep is lost (the library knows, and tries twice; in ares both can be). Here: until it is done. */
+static void wait_drawn(void)
+{
+    rspq_syncpoint_t s;
+    rdpq_fence();
+    s = rspq_syncpoint_new();
+    do rspq_flush(); while (!rspq_syncpoint_check(s));
+}
+
+/* A place for a new tile, small or big. The hardware runs behind the processor, so a tile of
+ * this picture or the last may not have been read yet, and writing over it would put the new
+ * texture where the old one belongs (a stretch of stone wall once came out as grass). Take the
+ * next one, round and round, that has not been needed since; if there is none, wait until
+ * everything sent has been drawn. */
+static Tile *place(int small)
+{
+    static int hand[2] = { SMALL, 0 };
+    int from = small ? 0 : SMALL, to = small ? SMALL : TILES, n = to - from;
+    for (;;) {
+        Tile *t = &tiles[hand[small]];
+        if (++hand[small] == to) hand[small] = from;
+        if (t->used + 1 < now) {
+            int16_t *p = &first[t->hash];
+            while (*p >= 0 && *p != t - tiles) p = &tiles[*p].next;
+            if (*p >= 0) *p = t->next;
+            if (loaded == t) loaded = 0;
+            return t;
         }
-    t->solid = (uint8_t)(plain > marked);
-    if (loaded == t) loaded = 0;
-    t->page = key; t->patch = patch; t->depth = (uint8_t)depth; t->live = 1;
-    t->x0 = (uint16_t)(tx + (*cu >> (2 - depth))); t->x1 = (uint16_t)(tx + ((*cu + (tw << s)) >> (2 - depth)) + 1);
-    t->y0 = (uint16_t)(ty + *cv); t->y1 = (uint16_t)(ty + *cv + (th << s));
-    t->px0 = (uint16_t)cx; t->px1 = (uint16_t)(cx + (depth ? 256 : 16)); t->py = (uint16_t)cy;
+        if (--n == 0) { wait_drawn(); now += 2; n = to - from; }
+    }
+}
+
+/* The tile holding the patch (u0..u1, v0..v1) of a page, made now if the cache does not have it.
+ * Its corner and shrink, to turn the game's texture coordinates into the tile's, are in its patch. */
+static const Tile *tile_for(uint32_t page, uint32_t clut, int u0, int v0, int u1, int v1)
+{
+    int depth = (int)((page >> 7) & 3), kind, s = 0, i, cu, cv, tx, ty;
+    int dark = !bl ? 0 : ((page >> 5) & 3) == 2 && depth < 2 ? 2 : (page & 0x60) ? 1 : 0;
+    uint32_t key, patch, hash;
+    Tile *t;
+
+    if (depth > 2) depth = 2;
+    if (depth < 2 && ((u0 ^ u1) | (v0 ^ v1)) < 32) { kind = 3 + depth; cu = u0 & ~31; cv = v0 & ~31; }
+    else {
+        kind = depth;
+        for (;; s++) { /* the corner snaps to half a tile, so neighbours share tiles */
+            int w = kinds[kind].w << s, h = kinds[kind].h << s;
+            cu = u0 & ~(w / 2 - 1); cv = v0 & ~(h / 2 - 1);
+            if (u1 < cu + w && v1 < cv + h) break;
+        }
+    }
+    key = (page & 0x19F) | (depth < 2 ? clut << 9 : 0) | (uint32_t)dark << 30;
+    patch = (uint32_t)cu | (uint32_t)cv << 8 | (uint32_t)s << 16 | (uint32_t)kind << 20;
+    if (loaded && loaded->page == key && loaded->patch == patch) return loaded;
+    hash = ((key * 2654435761u) ^ (patch * 2246822519u)) >> 24;
+    for (i = first[hash]; i >= 0; i = tiles[i].next) {
+        t = &tiles[i];
+        if (t->page == key && t->patch == patch && t->live) { t->used = now; return t; }
+    }
+
+    draw_stat[2]++;
+    t = place(kind == 3);
+    tx = (int)(page & 15) * 64; ty = (int)((page >> 4) & 1) * 256;
+    t->page = key; t->patch = patch; t->kind = (uint8_t)kind; t->live = 1; t->used = now;
+    t->hash = (uint8_t)hash; t->next = first[hash]; first[hash] = (int16_t)(t - tiles);
+    t->px0 = (uint16_t)((clut & 0x3F) * 16); t->px1 = (uint16_t)(t->px0 + (depth ? 256 : 16)); t->py = (uint16_t)((clut >> 6) & 0x1FF);
+    t->x0 = (uint16_t)(tx + (cu >> (2 - depth))); t->x1 = (uint16_t)(tx + ((cu + (kinds[kind].w << s)) >> (2 - depth)) + 1);
+    if (t->x1 > VW + 1) { t->x0 = 0; t->x1 = VW; } /* off the right edge of video memory: it goes on from the left one */
+    t->y0 = (uint16_t)(ty + cv); t->y1 = (uint16_t)(ty + cv + (kinds[kind].h << s));
+    convert(t, tx, ty, cu, cv, s, t->px0, t->py, dark);
     return t;
 }
 
-/* 0: shaded polygons, 1: fills, 2: textured polygons, 3: textured rectangles; +4 for 15-bit textures (no palette) */
+/* Commands are written as words into rspq's queue. One rspq_write can carry several, up to
+ * 12 words in all (it makes sure of 16 free ones beforehand, and its buffer's end takes the rest):
+ * this is how one after the first starts. */
+#define CMD(id) (RDPQ_OVL_ID + ((uint32_t)(id) << 24))
+
+/* 0: shaded polygons, 1: fills, 2: textured polygons, 3: textured rectangles; +4 for 15-bit
+ * textures (no palette); +8 mixed with what is already drawn; +16 the palette is intensity and alpha */
 static void set_mode(int m)
 {
+    static uint64_t ready[32]; /* what rdpq made of each mode, the first time it was needed */
+    rdpq_combiner_t colour = (m & 3) == 0 ? RDPQ_COMBINER_SHADE : (m & 3) == 2 ? RDPQ_COMBINER_TEX_SHADE : RDPQ_COMBINER_TEX_FLAT;
     if (m == mode) return;
     mode = m;
     draw_stat[4]++;
-    if (m == 1) return; /* fills set themselves up, with their colour */
+    if (busy) rdpq_sync_pipe();
+    if (ready[m]) { rdpq_set_combiner_raw(colour); rdpq_set_other_modes_raw(ready[m]); return; }
     rdpq_set_mode_standard();
-    if (m & 8) rdpq_mode_blender(RDPQ_BLENDER_MULTIPLY); /* see-through: mixed with what is already drawn */
-    if ((m & 7) == 0) { rdpq_mode_combiner(RDPQ_COMBINER_SHADE); return; }
-    rdpq_mode_combiner((m & 3) == 2 ? RDPQ_COMBINER_TEX_SHADE : RDPQ_COMBINER_TEX_FLAT);
-    rdpq_mode_alphacompare(1); /* see-through texels are not drawn */
-    rdpq_mode_tlut((m & 4) ? TLUT_NONE : (m & 16) ? TLUT_IA16 : TLUT_RGBA16);
+    if (m & 8) rdpq_mode_blender(RDPQ_BLENDER_MULTIPLY);
+    rdpq_mode_combiner(colour);
+    if (m & 3) {
+        rdpq_mode_alphacompare(1); /* see-through texels are not drawn (the threshold stays in the hardware: nobody else sets it) */
+        rdpq_mode_tlut((m & 4) ? TLUT_NONE : (m & 16) ? TLUT_IA16 : TLUT_RGBA16);
+    }
+    ready[m] = rdpq_get_other_modes_raw(); /* waits for everything sent so far: once per mode, never again */
 }
 
 static void use(const Tile *t)
 {
-    uint8_t *tex = pool + (t - tiles) * (TILE_BYTES + PAL_BYTES);
-    surface_t s;
+    uint32_t bytes = kinds[t->kind].bytes;
     if (t == loaded) return;
-    loaded = t;
     draw_stat[3]++;
-    if (t->depth < 2) rdpq_tex_upload_tlut((uint16_t *)(tex + TILE_BYTES), 0, t->depth ? 256 : 16);
-    s = surface_make_linear(tex, t->depth == 0 ? FMT_CI4 : t->depth == 1 ? FMT_CI8 : FMT_RGBA16, (uint16_t)tile_w[t->depth], (uint16_t)tile_h[t->depth]);
-    rdpq_tex_upload(TILE0, &s, NULL);
+    if (t->kind != 2 && !(loaded && ((loaded->page ^ t->page) & ~0x7Fu) == 0)) /* the palette too, unless the last tile had the same one */
+        rspq_write(RDPQ_OVL_ID, RDPQ_CMD_SYNC_LOAD, 0, 0, CMD(RDPQ_CMD_SYNC_PIPE), 0,
+                   CMD(RDPQ_CMD_SET_TEXTURE_IMAGE) | FMT_RGBA16 << 19 | 255, PhysicalAddr(t->palette),
+                   CMD(RDPQ_CMD_LOAD_TLUT), LOAD_PALETTE << 24 | (kinds[t->kind].depth ? 255 : 15) << 14,
+                   CMD(RDPQ_CMD_SET_TEXTURE_IMAGE) | FMT_RGBA16 << 19 | (bytes / 64 - 1) << 10 | 31, PhysicalAddr(t->texels),
+                   CMD(RDPQ_CMD_LOAD_BLOCK), LOAD_TEXELS << 24 | (bytes / 2 - 1) << 12 | 16384u / kinds[t->kind].pitch);
+    else
+        rspq_write(RDPQ_OVL_ID, RDPQ_CMD_SYNC_LOAD, 0, 0, CMD(RDPQ_CMD_SYNC_PIPE), 0,
+                   CMD(RDPQ_CMD_SET_TEXTURE_IMAGE) | FMT_RGBA16 << 19 | (bytes / 64 - 1) << 10 | 31, PhysicalAddr(t->texels),
+                   CMD(RDPQ_CMD_LOAD_BLOCK), LOAD_TEXELS << 24 | (bytes / 2 - 1) << 12 | 16384u / kinds[t->kind].pitch);
+    loaded = t;
 }
 
-/* See-through primitives. The original chip has four ways of mixing a primitive with the
- * picture behind it; this console's blender has one that works: front * a + back * (1 - a).
+/* A corner as the triangle program in the second processor wants it. The last two are the
+ * distance and its inverse, for perspective: the game's own packets do not say, so always 1;
+ * our own drawing routines will know. */
+typedef struct { uint32_t xy, rgba, st, w, inv_w; } Corner; /* xy in quarters of a pixel, st in 1/32 of a texel; w with 16 bits of fraction */
+static uint32_t pair(int hi, int lo) { return (uint32_t)hi << 16 | (lo & 0xFFFF); }
+
+/* The second processor keeps three corners, in places 0, 1 and 2, and is told to draw them. */
+static void triangle(uint32_t how, const Corner *a, const Corner *b, const Corner *c)
+{
+    rspq_write(RDPQ_OVL_ID, RDPQ_CMD_TRIANGLE_DATA, 0, a->xy, 0, a->rgba, a->st, a->w, a->inv_w);
+    rspq_write(RDPQ_OVL_ID, RDPQ_CMD_TRIANGLE_DATA, 32, b->xy, 0, b->rgba, b->st, b->w, b->inv_w);
+    rspq_write(RDPQ_OVL_ID, RDPQ_CMD_TRIANGLE_DATA, 64, c->xy, 0, c->rgba, c->st, c->w, c->inv_w,
+               CMD(RDPQ_CMD_TRIANGLE) | how);
+}
+/* Three or four corners, already set up for (see set_mode, use). The fourth makes a second
+ * triangle with the two before it, which are still there. */
+static void polygon(uint32_t how, const Corner *p, int corners)
+{
+    triangle(how, &p[0], &p[1], &p[2]);
+    if (corners == 4)
+        rspq_write(RDPQ_OVL_ID, RDPQ_CMD_TRIANGLE_DATA, 0, p[3].xy, 0, p[3].rgba, p[3].st, p[3].w, p[3].inv_w,
+                   CMD(RDPQ_CMD_TRIANGLE) | how);
+    busy = 1;
+}
+enum { SHADED = 0xC000 | (RDPQ_CMD_TRI | 4) << 8, TEXTURED = SHADED | 2 << 8 }; /* how; a textured one adds its tile descriptor */
+
+/* A colour of the game's, with how much of it goes over the picture behind. For a textured
+ * primitive (tint has bit 4) the colour multiplies its texture, with 0x80 meaning "as it is",
+ * or is ignored (bit 1).
+ *
+ * The original chip has four ways of mixing a see-through primitive with the picture behind
+ * it; this console's blender has one that works: front * a + back * (1 - a).
  *   half of each           -> a = 1/2: exact
  *   back + front           -> a = the front's brightness, at most 0.6: dim things add little, bright ones cover
  *   back - front           -> black, a = how much is taken (the vertex colour, times the texel's brightness)
@@ -185,114 +318,128 @@ static void use(const Tile *t)
  * middle and nothing at its rim, so the amount has to follow the colours, not be a constant.
  * ponytail: approximations, compared by eye with the exact picture in one place of one level;
  * two-pass drawing (solid texels, then marked ones) if they show. */
-static int tx; /* the primitive being drawn has a texture */
-static float see(uint32_t *c)
+static uint32_t paint(uint32_t c, int tint)
 {
-    int how = (int)(texpage >> 5) & 3, r = (int)(*c & 255), g = (int)((*c >> 8) & 255), b = (int)((*c >> 16) & 255);
-    float m = (float)(r > g ? (r > b ? r : b) : (g > b ? g : b)) / 255.0f; /* how much of itself the primitive adds or takes */
-    if (!bl) return 1.0f;
-    if (how == 0) return 0.5f;
-    if (how == 2) { *c = 0; return tx ? (m > 0.5f ? 1.0f : m * 2.0f) : m; } /* with a texture, its texels carry the rest of the amount */
-    if (m > 0.6f) m = 0.6f; /* a glow must not hide what is behind it */
-    return how == 3 ? m * 0.25f : m;
+    uint32_t r = c & 255, g = (c >> 8) & 255, b = (c >> 16) & 255, a = 255;
+    if (tint & 4) {
+        if (tint & 1) r = g = b = 255; /* "raw": the texture alone */
+        else { r = r > 127 ? 255 : r * 2; g = g > 127 ? 255 : g * 2; b = b > 127 ? 255 : b * 2; }
+    }
+    if (bl) {
+        int how = (int)(texpage >> 5) & 3;
+        uint32_t m = r > g ? (r > b ? r : b) : (g > b ? g : b); /* how much of itself the primitive adds or takes */
+        if (how == 0) a = 127;
+        else if (how == 2) { r = g = b = 0; a = !(tint & 4) ? m : m > 127 ? 255 : m * 2; } /* with a texture, its texels carry the rest of the amount */
+        else { a = m > 153 ? 153 : m; if (how == 3) a >>= 2; } /* a glow must not hide what is behind it */
+    }
+    return r << 24 | g << 16 | b << 8 | a;
 }
-/* How to set the hardware up for a textured primitive, and whether it is see-through after all:
- * the original mixes only the texels that carry a mark. A tile most of whose colours carry
- * none (a character's skin, drawn "see-through" for the sake of a few texels) is drawn solid. */
-static int tex_mode(const Tile *t, int base, float p[][9], int corners)
+
+/* The mode for primitives textured with that tile */
+static int tex_mode(const Tile *t, int base)
 {
-    int k, see_through = bl && !t->solid;
-    if (bl && t->solid) for (k = 0; k < corners; k++) p[k][5] = 1.0f;
-    return base | (t->depth == 2 ? 4 : 0) | (see_through ? 8 : 0) | (see_through && t->depth < 2 && ((texpage >> 5) & 3) == 2 ? 16 : 0);
+    if (t->kind == 2) base |= 4;
+    if (bl) base |= 8 | (t->kind != 2 && ((texpage >> 5) & 3) == 2 ? 16 : 0);
+    return base;
 }
-static void flat_quad(float p[4][9])
-{
-    set_mode(bl);
-    rdpq_triangle(&TRIFMT_SHADE, p[0], p[1], p[2]);
-    rdpq_triangle(&TRIFMT_SHADE, p[1], p[2], p[3]);
-}
-static void corner(float *q, float x, float y, uint32_t c)
-{
-    float a = see(&c);
-    q[0] = x; q[1] = y; q[5] = a;
-    q[2] = (float)(c & 255) / 255.0f; q[3] = (float)((c >> 8) & 255) / 255.0f; q[4] = (float)((c >> 16) & 255) / 255.0f;
-}
+
 static void box(int x, int y, int w, int h, uint32_t c)
 {
+    color_t colour = RGBA32(c & 255, (c >> 8) & 255, (c >> 16) & 255, 255);
     if (x < 0) { w += x; x = 0; }
     if (y < 0) { h += y; y = 0; }
     if (w <= 0 || h <= 0) return;
-    mode = 1;
-    rdpq_set_mode_fill(RGBA32(c & 255, (c >> 8) & 255, (c >> 16) & 255, 255));
+    if (mode != 1) {
+        if (busy) rdpq_sync_pipe();
+        mode = 1;
+        rdpq_set_mode_fill(colour);
+    } else if (filling != c) rdpq_set_fill_color(colour); /* stars and sparks come hundreds in a row */
+    filling = c;
     rdpq_fill_rectangle(x, y, x + w, y + h);
 }
 
-/* A textured primitive's colour multiplies its texture, with 0x80 meaning "as it is". */
-static uint32_t lit(uint32_t c, int op)
+static void command(const uint32_t *f, int n, int off_x, int off_y, int clip_x, int clip_y)
 {
-    uint32_t r = c & 255, g = (c >> 8) & 255, b = (c >> 16) & 255;
-    if (!(op & 4)) return c;
-    if (op & 1) return 0xFFFFFF; /* "raw": the texture alone */
-    r = r > 127 ? 255 : r * 2; g = g > 127 ? 255 : g * 2; b = b > 127 ? 255 : b * 2;
-    return r | g << 8 | b << 16;
-}
+    int op = (int)(f[0] >> 24), textured = op & 4;
 
-static void command(const uint32_t *f, int n, int off_x, int off_y, int clip_x, int clip_y);
+    bl = op >= 0x20 && op < 0x80 && (op & 2);
+    off_x -= clip_x; off_y += top - clip_y; /* from places in video memory to places on the screen */
 
-/* One textured triangle. Each corner: x, y, red, green, blue, alpha, then its place in the
- * texture page (in texels) and a 1. A triangle whose patch of texture is too big for a tile
- * is shrunk when it is small on the screen (nothing is lost: the screen has fewer pixels than
- * the patch has texels). In a close-up it is cut in two across its longest side (longest in
- * texels), and the halves again, up to TEX_CUTS times; a neighbour sharing that side cuts
- * it at the same point. Every cut costs: more triangles, and more tiles going in and out of
- * the hardware. Six cuts keep every texel of any patch and halve the speed of a close-up. */
-#ifndef TEX_CUTS
-#define TEX_CUTS 0 /* off: measured, two cuts take a third of the speed of a close-up */
-#endif
-static void tex_triangle(uint32_t page, uint32_t clut, const float *a, const float *b, const float *c, int cuts)
-{
-    const float *q[3] = { a, b, c };
-    int depth = (int)((page >> 7) & 3) > 2 ? 2 : (int)((page >> 7) & 3), tw = tile_w[depth], th = tile_h[depth];
-    int u0 = 255, v0 = 255, u1 = 0, v1 = 0, cu = 0, cv = 0, shrink = 0, k, i;
-    float p[3][9], size = 0.0f;
-    const Tile *t;
-
-    for (k = 0; k < 3; k++) {
-        int u = (int)q[k][6], v = (int)q[k][7];
-        if (u < u0) u0 = u;
-        if (u > u1) u1 = u;
-        if (v < v0) v0 = v;
-        if (v > v1) v1 = v;
-    }
-    for (k = 0; k < 3; k++) /* how much the patch would have to shrink to fit a tile */
-        if (u1 < (u0 & ~((tw << k) / 2 - 1)) + (tw << k) && v1 < (v0 & ~((th << k) / 2 - 1)) + (th << k)) break;
-    for (i = 0; i < 2; i++) { /* the triangle's size on the screen, in pixels */
-        float lo = a[i] < b[i] ? (a[i] < c[i] ? a[i] : c[i]) : (b[i] < c[i] ? b[i] : c[i]);
-        float hi = a[i] > b[i] ? (a[i] > c[i] ? a[i] : c[i]) : (b[i] > c[i] ? b[i] : c[i]);
-        if (hi - lo > size) size = hi - lo;
-    }
-    /* shrinking only shows when the screen has more pixels than the shrunk patch has texels */
-    if (k && cuts < TEX_CUTS && size > (float)(((u1 - u0 > v1 - v0 ? u1 - u0 : v1 - v0) + 1) >> k)) {
-        float m[9], best = -1.0f;
-        int from = 0;
-        for (k = 0; k < 3; k++) {
-            float du = q[k][6] - q[(k + 1) % 3][6], dv = q[k][7] - q[(k + 1) % 3][7];
-            if (du * du + dv * dv > best) { best = du * du + dv * dv; from = k; }
+    if (op >= 0x20 && op < 0x40) { /* polygon: 3 or 4 corners, each perhaps with a colour and a texture coordinate */
+        int corners = (op & 8) ? 4 : 3, step = 1 + (textured ? 1 : 0) + ((op & 0x10) ? 1 : 0), k, cu = 0, cv = 0, s = 0;
+        const uint32_t *q = f + 1; /* a corner: its place, its texture coordinate, the next one's colour */
+        const Tile *t = 0;
+        Corner p[4];
+        if (textured) {
+            int u0 = 255, v0 = 255, u1 = 0, v1 = 0;
+            for (k = 0; k < corners; k++) {
+                int u = (int)(q[k * step + 1] & 255), v = (int)((q[k * step + 1] >> 8) & 255);
+                if (u < u0) u0 = u;
+                if (u > u1) u1 = u;
+                if (v < v0) v0 = v;
+                if (v > v1) v1 = v;
+            }
+            texpage = (q[step + 1] >> 16) & 0x1FF;
+            t = tile_for(texpage, q[1] >> 16, u0, v0, u1, v1);
+            cu = (int)(t->patch & 255); cv = (int)(t->patch >> 8 & 255); s = (int)(t->patch >> 16 & 15);
+            if (t->solid) bl = 0; /* the original mixes only the marked texels: with few of them (a character's skin) better not at all */
+            set_mode(tex_mode(t, 2));
+            use(t);
+        } else set_mode(bl ? 8 : 0);
+        for (k = 0; k < corners; k++, q += step) {
+            p[k].xy = pair((sx11(q[0]) + off_x) * 4, (sx11(q[0] >> 16) + off_y) * 4);
+            p[k].rgba = k && !(op & 0x10) ? p[0].rgba : paint(q[-1], op & 5);
+            if (textured) {
+                p[k].st = pair(((int)(q[1] & 255) - cu) * 32 >> s, ((int)(q[1] >> 8 & 255) - cv) * 32 >> s);
+                p[k].w = p[k].inv_w = 0x10000;
+            } else p[k].st = p[k].w = p[k].inv_w = 0;
         }
-        for (i = 0; i < 9; i++) m[i] = (q[from][i] + q[(from + 1) % 3][i]) * 0.5f;
-        tex_triangle(page, clut, q[from], m, q[(from + 2) % 3], cuts + 1);
-        tex_triangle(page, clut, m, q[(from + 1) % 3], q[(from + 2) % 3], cuts + 1);
-        return;
+        polygon(textured ? TEXTURED | t->kind : SHADED, p, corners);
+    } else if (op == 0xE1) texpage = f[0] & 0x1FF;
+    else if (op == 0x02) { /* fill: its coordinates are places in video memory, not on the screen */
+        int x = (int)(f[1] & 0x3F0) - clip_x, y = (int)((f[1] >> 16) & 0x1FF) - clip_y;
+        int w = (int)(((f[2] & 0x3FF) + 15) & ~15u), h = (int)((f[2] >> 16) & 0x1FF);
+        if (!x && !y) { /* a picture starts with one of its whole window: that is how we know its height. Centred, as the
+                         * original shows it, and nothing drawn outside: the game counts on its window to cut what sticks out */
+            window_h = h < screen_h ? h : screen_h;
+            top = (screen_h - window_h) / 2;
+            rdpq_set_scissor(0, top, screen_w, top + window_h);
+        }
+        box(x, y + top, w, h, f[0]);
+    } else if (op >= 0x60 && op < 0x80) { /* rectangle: upright, one texel per pixel */
+        static const int sizes[4] = { 0, 1, 8, 16 };
+        int i = textured ? 3 : 2, w = sizes[(op >> 3) & 3], h = w, x = sx11(f[1]) + off_x, y = sx11(f[1] >> 16) + off_y;
+        if (!w) { w = (int)(f[i] & 0x3FF); h = (int)((f[i] >> 16) & 0x1FF); }
+        if (w <= 0 || h <= 0) return;
+        if (textured) { /* never seen in the parts played so far: left to rdpq */
+            int u = (int)(f[2] & 255), v = (int)((f[2] >> 8) & 255);
+            const Tile *t = tile_for(texpage, f[2] >> 16, u, v, u + w - 1 > 255 ? 255 : u + w - 1, v + h - 1 > 255 ? 255 : v + h - 1);
+            float k = 1.0f / (float)(1 << (t->patch >> 16 & 15));
+            float s = (float)(u - (int)(t->patch & 255)) * k, r = (float)(v - (int)(t->patch >> 8 & 255)) * k;
+            if (t->solid) bl = 0;
+            set_mode(tex_mode(t, 3));
+            use(t);
+            rdpq_set_prim_color(color_from_packed32(paint(f[0], op & 5)));
+            rdpq_texture_rectangle_scaled((rdpq_tile_t)t->kind, x, y, x + w, y + h, s, r, s + (float)w * k, r + (float)h * k);
+            busy = 1;
+        } else if (bl) {
+            Corner p[4];
+            for (i = 0; i < 4; i++) p[i] = (Corner){ pair((x + (i & 1) * w) * 4, (y + (i >> 1) * h) * 4), paint(f[0], 0), 0, 0, 0 };
+            set_mode(8);
+            polygon(SHADED, p, 4);
+        } else box(x, y, w, h, f[0] & 0xFFFFFF);
+    } else if (op >= 0x40 && op < 0x60) { /* lines, perhaps a chain of them: each a strip one pixel thick */
+        int step = (op & 0x10) ? 2 : 1, i;
+        for (i = 1; i + step < n && (f[i + step] & 0xF000F000) != 0x50005000; i += step) {
+            uint32_t c0 = paint((op & 0x10) && i > 1 ? f[i - 1] : f[0], 0), c1 = paint((op & 0x10) ? f[i + 1] : f[0], 0);
+            int x0 = sx11(f[i]) + off_x, y0 = sx11(f[i] >> 16) + off_y, x1 = sx11(f[i + step]) + off_x, y1 = sx11(f[i + step] >> 16) + off_y;
+            int flat = abs(x1 - x0) >= abs(y1 - y0); /* nearer to lying down than to standing */
+            Corner p[4] = { { pair(x0 * 4, y0 * 4), c0, 0, 0, 0 }, { pair((x0 + !flat) * 4, (y0 + flat) * 4), c0, 0, 0, 0 },
+                            { pair(x1 * 4, y1 * 4), c1, 0, 0, 0 }, { pair((x1 + !flat) * 4, (y1 + flat) * 4), c1, 0, 0, 0 } };
+            set_mode(bl ? 8 : 0);
+            polygon(SHADED, p, 4);
+        }
     }
-    t = tile_for(page, clut, u0, v0, u1, v1, &cu, &cv, &shrink);
-    for (k = 0; k < 3; k++) {
-        memcpy(p[k], q[k], sizeof p[k]);
-        p[k][6] = (q[k][6] - (float)cu) / (float)(1 << shrink);
-        p[k][7] = (q[k][7] - (float)cv) / (float)(1 << shrink);
-    }
-    set_mode(tex_mode(t, 2, p, 3));
-    use(t);
-    rdpq_triangle(&TRIFMT_SHADE_TEX, p[0], p[1], p[2]);
 }
 
 void draw_command(const uint32_t *f, int n, int off_x, int off_y, int clip_x, int clip_y)
@@ -301,102 +448,4 @@ void draw_command(const uint32_t *f, int n, int off_x, int off_y, int clip_x, in
     command(f, n, off_x, off_y, clip_x, clip_y);
     draw_stat[0] += C0_COUNT() - t;
     draw_stat[1]++;
-}
-
-static void command(const uint32_t *f, int n, int off_x, int off_y, int clip_x, int clip_y)
-{
-    int op = (int)(f[0] >> 24), textured = op & 4;
-
-    bl = (op >= 0x20 && op < 0x80 && (op & 2)) ? 8 : 0;
-    tx = textured && op >= 0x20 && op < 0x80;
-
-    if (op == 0xE1) texpage = f[0] & 0x1FF;
-    else if (op == 0x02) { /* fill: its coordinates are places in video memory, not on the screen */
-        box((int)(f[1] & 0x3F0) - clip_x, (int)((f[1] >> 16) & 0x1FF) - clip_y,
-            (int)(((f[2] & 0x3FF) + 15) & ~15u), (int)((f[2] >> 16) & 0x1FF), f[0]);
-    } else if (op >= 0x20 && op < 0x40) { /* polygon: 3 or 4 corners, each perhaps with a colour and a texture coordinate */
-        int corners = (op & 8) ? 4 : 3, i = 0, k, u[4], v[4], u0 = 255, v0 = 255, u1 = 0, v1 = 0;
-        uint32_t color = f[0], clut = 0;
-        float p[4][9];
-        for (k = 0; k < corners; k++) {
-            uint32_t c;
-            if (k == 0 || (op & 0x10)) color = f[i++];
-            c = lit(color, op);
-            corner(p[k], (float)(sx11(f[i]) + off_x - clip_x), (float)(sx11(f[i] >> 16) + off_y - clip_y), c);
-            i++;
-            if (textured) {
-                u[k] = (int)(f[i] & 255); v[k] = (int)((f[i] >> 8) & 255);
-                if (k == 0) clut = f[i] >> 16;
-                if (k == 1) texpage = (f[i] >> 16) & 0x1FF;
-                if (u[k] < u0) u0 = u[k];
-                if (u[k] > u1) u1 = u[k];
-                if (v[k] < v0) v0 = v[k];
-                if (v[k] > v1) v1 = v[k];
-                i++;
-            }
-        }
-        if (!textured) {
-            set_mode(bl);
-            rdpq_triangle(&TRIFMT_SHADE, p[0], p[1], p[2]);
-            if (corners == 4) rdpq_triangle(&TRIFMT_SHADE, p[1], p[2], p[3]);
-            return;
-        }
-        {
-            int depth = (int)((texpage >> 7) & 3) > 2 ? 2 : (int)((texpage >> 7) & 3), tw = tile_w[depth], th = tile_h[depth];
-            int cu = 0, cv = 0, shrink = 0;
-            if (TEX_CUTS == 0 || (u1 < (u0 & ~(tw / 2 - 1)) + tw && v1 < (v0 & ~(th / 2 - 1)) + th)) {
-                /* nearly always: the whole primitive's patch fits one tile */
-                const Tile *t = tile_for(texpage, clut, u0, v0, u1, v1, &cu, &cv, &shrink);
-                for (k = 0; k < corners; k++) {
-                    p[k][6] = (float)(u[k] - cu) / (float)(1 << shrink);
-                    p[k][7] = (float)(v[k] - cv) / (float)(1 << shrink);
-                    p[k][8] = 1.0f;
-                }
-                set_mode(tex_mode(t, 2, p, corners));
-                use(t);
-                rdpq_triangle(&TRIFMT_SHADE_TEX, p[0], p[1], p[2]);
-                if (corners == 4) rdpq_triangle(&TRIFMT_SHADE_TEX, p[1], p[2], p[3]);
-                return;
-            }
-            for (k = 0; k < corners; k++) { p[k][6] = (float)u[k]; p[k][7] = (float)v[k]; p[k][8] = 1.0f; }
-            tex_triangle(texpage, clut, p[0], p[1], p[2], 0);
-            if (corners == 4) tex_triangle(texpage, clut, p[1], p[2], p[3], 0);
-        }
-    } else if (op >= 0x60 && op < 0x80) { /* rectangle: upright, one texel per pixel */
-        static const int sizes[4] = { 0, 1, 8, 16 };
-        int i = textured ? 3 : 2, w = sizes[(op >> 3) & 3], h = w, x = sx11(f[1]) + off_x - clip_x, y = sx11(f[1] >> 16) + off_y - clip_y;
-        uint32_t c = lit(f[0], op);
-        float a = see(&c);
-        if (!w) { w = (int)(f[i] & 0x3FF); h = (int)((f[i] >> 16) & 0x1FF); }
-        if (!textured && bl) {
-            float p[4][9];
-            for (i = 0; i < 4; i++) corner(p[i], (float)(x + (i & 1) * w), (float)(y + (i >> 1) * h), c);
-            flat_quad(p);
-            return;
-        }
-        if (!textured) { box(x, y, w, h, c); return; }
-        if (w <= 0 || h <= 0) return;
-        {
-            int tu = (int)(f[2] & 255), tv = (int)((f[2] >> 8) & 255), cu = 0, cv = 0, shrink = 0;
-            const Tile *t = tile_for(texpage, f[2] >> 16, tu, tv, tu + w - 1 > 255 ? 255 : tu + w - 1, tv + h - 1 > 255 ? 255 : tv + h - 1, &cu, &cv, &shrink);
-            float k = 1.0f / (float)(1 << shrink);
-            if (bl && t->solid) a = 1.0f;
-            set_mode(tex_mode(t, 3, 0, 0));
-            use(t);
-            rdpq_set_prim_color(RGBA32(c & 255, (c >> 8) & 255, (c >> 16) & 255, (int)(a * 255.0f)));
-            rdpq_texture_rectangle_scaled(TILE0, x, y, x + w, y + h, (float)(tu - cu) * k, (float)(tv - cv) * k, (float)(tu + w - cu) * k, (float)(tv + h - cv) * k);
-        }
-    } else if (op >= 0x40 && op < 0x60) { /* lines, perhaps a chain of them: each a strip one pixel thick */
-        int step = (op & 0x10) ? 2 : 1, i;
-        for (i = 1; i + step < n && (f[i + step] & 0xF000F000) != 0x50005000; i += step) {
-            uint32_t c0 = (op & 0x10) && i > 1 ? f[i - 1] : f[0], c1 = (op & 0x10) ? f[i + 1] : f[0];
-            float x0 = (float)(sx11(f[i]) + off_x - clip_x), y0 = (float)(sx11(f[i] >> 16) + off_y - clip_y);
-            float x1 = (float)(sx11(f[i + step]) + off_x - clip_x), y1 = (float)(sx11(f[i + step] >> 16) + off_y - clip_y);
-            int flat = (x1 > x0 ? x1 - x0 : x0 - x1) >= (y1 > y0 ? y1 - y0 : y0 - y1); /* nearer to lying down than to standing */
-            float p[4][9];
-            corner(p[0], x0, y0, c0); corner(p[1], x0 + (float)!flat, y0 + (float)flat, c0);
-            corner(p[2], x1, y1, c1); corner(p[3], x1 + (float)!flat, y1 + (float)flat, c1);
-            flat_quad(p);
-        }
-    }
 }
