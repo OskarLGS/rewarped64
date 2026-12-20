@@ -13,22 +13,34 @@
  * projects each corner once (neighbouring polygons share them; the original projects each
  * 2.4 times) and because it is written for the host and not translated.
  *
- * It knows the two ways of drawing seen in play: plain, and with a ripple (water). For the
- * others it answers "not mine" and the translated routine runs. */
+ * It knows the five ways of drawing the game sets up: plain, with a ripple (water), dark, lit
+ * by two lamps, and glittering water. For anything else, and for an empty list, it answers
+ * "not mine" and the translated routine runs. */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include "r64.h"
+
+/* The effects stay out of the main loop, which has to fit in the N64's 16 KB instruction cache. */
+#define RARE __attribute__((noinline))
 
 int native_on, native_check;
 static unsigned long n_calls, n_left, n_wrong;
 
 /* Places inside the routine, from its start. The parameters hold pointers to them: that is
  * how the game chooses an effect. The same in every disc, wherever the routine is. */
-enum { LINK_SORTED = 0x678, LINK_BACKDROP = 0x6CC, LINK_FREE = 0x740, TRI = 0x770, TRI_COLOR = 0x890, QUAD = 0x9EC, QUAD_2 = 0x9F4,
-       QUAD_COLOR = 0xB64, RIPPLE_TRI = 0xD8C, RIPPLE_TRI_COLOR = 0xE18, RIPPLE_QUAD = 0xE50, RIPPLE_QUAD_COLOR = 0xF00, RIPPLE_SETUP = 0xF44 };
+enum { LINK_SORTED = 0x678, LINK_BACKDROP = 0x6CC, LINK_FREE = 0x740 };
+enum { PLAIN, RIPPLE, GLITTER, DARK, LAMPS, EFFECTS };
+static const struct { uint32_t setup, tri, quad, tri_color, quad_color; } effects[EFFECTS] = {
+    { 0, 0x770, 0x9F4, 0x890, 0xB64 }, /* its setup does nothing */
+    { 0xF44, 0xD8C, 0xE50, 0xE18, 0xF00 },
+    { 0x212C, 0x19F8, 0x1B0C, 0x1ABC, 0x1C04 },
+    { 0xF80, 0x770, 0x9F4, 0x1770, 0x188C },
+    { 0xFB0, 0x770, 0x9EC, 0x2020, 0x2098 },
+};
 enum { PAD = 0x1F800000, SLOTS = 0x800 };
-enum { GTE_TR = 32 + 5, GTE_ZSF3 = 32 + 29, GTE_ZSF4 = 32 + 30 };
+enum { GTE_TR = 32 + 5, GTE_FAR = 32 + 21, GTE_ZSF3 = 32 + 29, GTE_ZSF4 = 32 + 30 };
+enum { MARK_A = 0x40000, MARK_B = 0x80000 }; /* two bits of a corner, whose meaning depends on the effect */
 
 typedef struct { uint32_t xy, z, tris, quads, verts, colors, info, coords; } Section; /* a piece of scenery: where it is, and its tables */
 typedef struct { uint32_t key, xy, color; uint32_t z; } Corner;                         /* a projected corner */
@@ -36,51 +48,171 @@ enum { CORNERS = 1024 };
 static Corner corners[CORNERS];
 static uint32_t stamp; /* the call number, in the upper half of the key: corners of earlier pictures do not count */
 
-static struct { int on; uint32_t time, phase, amount, color, sine; } ripple;
+static struct { int on; uint32_t time, phase, amount, color, sine; } ripple; /* on: RIPPLE, GLITTER or 0 */
+static int32_t darkness;                                                    /* of the marked corners, 0 to 4,096 */
+static struct { uint32_t xy; int32_t z; } lamps[2];
 
-/* An address in two consecutive instructions (lui, addiu). */
+/* An address, or any other 32-bit constant, in two consecutive instructions (lui, addiu). */
 static uint32_t address_at(uint32_t a) { return (mem_r32(a) << 16) + (uint32_t)(int16_t)mem_r32(a + 4); }
 
 /* A corner of the water moves up and down and back and forth along a sine table; which
- * part of the wave it is in depends on where it stands and on the time. */
-static void move(uint32_t *xy, uint32_t *z)
+ * part of the wave it is in depends on where it stands and on the time. Returns the height
+ * of the wave there, before scaling. */
+static int32_t move(uint32_t *xy, uint32_t *z)
 {
     int32_t t = (int32_t)(*z + ripple.phase + *xy) >> 2;
     uint32_t o;
-    int up, deep;
+    int up, deep, high;
     t = (t & 0x20) ? -(int32_t)((uint32_t)t + ripple.time) : (int32_t)((uint32_t)t + ripple.time);
     o = (uint32_t)(t & 31) << 7;
     if (!(t & 16)) {
         deep = (int32_t)(mem_r16(ripple.sine - o + 0x800) << 16) >> ripple.amount;
-        up = (int32_t)(mem_r16(ripple.sine + o) << 16) >> ripple.amount;
+        high = (int16_t)mem_r16(ripple.sine + o);
     } else {
         deep = -((int32_t)(mem_r16(ripple.sine + o - 0x800) << 16) >> ripple.amount);
-        up = (int32_t)(mem_r16(ripple.sine - o + 0x1000) << 16) >> ripple.amount;
+        high = (int16_t)mem_r16(ripple.sine - o + 0x1000);
     }
+    up = (int32_t)((uint32_t)high << 16) >> ripple.amount;
     if (t & 32) { deep = -deep; up = -up; }
     *xy += (uint32_t)up;
     *z += (uint32_t)deep;
+    return high;
 }
+
+/* A colour taken towards another: t = 0 leaves it as it is, 4,096 gives the other one. It is
+ * the coprocessor's "depth cue" command, with its rounding, and t may go past the end: the
+ * original lets it. The other colour has 4 more bits per component. */
+static RARE uint32_t blend(uint32_t color, uint32_t r, uint32_t g, uint32_t b, int32_t t)
+{
+    uint32_t other[3], out = color & 0xFF000000;
+    int i;
+    other[0] = r; other[1] = g; other[2] = b;
+    for (i = 0; i < 3; i++) {
+        int32_t c = (int32_t)(color >> (8 * i) & 0xFF);
+        c = (c * 65536 + ((int32_t)other[i] - 16 * c) * t) >> 16;
+        out |= (uint32_t)(c < 0 ? 0 : c > 255 ? 255 : c) << (8 * i);
+    }
+    return out;
+}
+
+/* Where a corner is: its packed words plus the place of its piece of scenery. */
+static uint32_t corner_xy(const Section *s, uint32_t a) { return (((a & 0xFFF0FFF0u) >> 2) + s->xy) & 0xFFFEFFFFu; } /* x and y added in one go, carry and all */
+static uint32_t corner_z(const Section *s, uint32_t b) { return (uint32_t)(int16_t)(((b & 0xFFF0) >> 2) + s->z); }
 
 static const Corner *corner(const Section *s, uint32_t section, uint32_t i)
 {
-    uint32_t key = stamp | section << 12 | i, a, b, xy, z;
+    uint32_t key = stamp | section << 12 | i, a, b, xy, z, color;
     Corner *c = &corners[(i ^ section << 7) & (CORNERS - 1)];
     if (c->key == key) return c;
     a = mem_r32(s->verts - 4 - 4 * i);  /* y, effects, x, colour: 12 + 4 + 12 + 4 bits */
     b = mem_r16(s->verts + 2 * i);      /* z, colour: 12 + 4 bits */
-    xy = (((a & 0xFFF0FFF0u) >> 2) + s->xy) & 0xFFFEFFFFu; /* x and y added in one go, carry and all */
-    z = (uint32_t)(int16_t)(((b & 0xFFF0) >> 2) + s->z);
-    if (ripple.on && (a & 0x40000)) move(&xy, &z);
+    xy = corner_xy(s, a);
+    z = corner_z(s, b);
+    color = mem_r32(s->colors + ((b & 15) << 2 | (a >> 6 & 0xC00) | (a << 6 & 0x3C0)));
+    if (ripple.on == RIPPLE) {
+        if (a & MARK_A) move(&xy, &z);
+        if ((a & MARK_B) && ripple.color) color = ripple.color;
+    } else if (ripple.on && (a & (MARK_A | MARK_B)) != MARK_B) { /* glitter: the crest of the wave shines, also in water that stays still */
+        uint32_t moved_xy = xy, moved_z = z;
+        int32_t high = move(&moved_xy, &moved_z);
+        if (a & MARK_A) { xy = moved_xy; z = moved_z; }
+        if (!(a & MARK_B)) color = blend(color, ripple.color >> 16 & 0xFF0, ripple.color >> 8 & 0xFF0, ripple.color & 0xFF0, high);
+    }
     gte_write(0, xy);
     gte_write(1, z);
     gte_command(0x4A180001); /* RTPS */
     c->key = key;
     c->xy = gte_read(14);
     c->z = gte_read(19);
-    c->color = ripple.on && ripple.color && (a & 0x80000) ? ripple.color
-             : mem_r32(s->colors + ((b & 15) << 2 | (a >> 6 & 0xC00) | (a << 6 & 0x3C0)));
+    c->color = color;
     return c;
+}
+
+/* A dark place. Corners with the first mark lose light by an amount that comes and goes with
+ * time. If a polygon has none, and its first corner has the second mark, it fades with
+ * distance, the near side being the dark one: black up to 150, full colour from 332 on.
+ * Returns 0 if that leaves nothing to see. */
+static RARE int in_the_dark(const Section *s, const uint32_t *v, Corner *c, unsigned n)
+{
+    uint32_t marks[4], any = 0;
+    unsigned k;
+    for (k = 0; k < n; k++) any |= marks[k] = mem_r32(s->verts - 4 - 4 * v[k]);
+    if (any & MARK_A) {
+        for (k = 0; k < n; k++) if (marks[k] & MARK_A) c[k].color = blend(c[k].color, 0, 0, 0, darkness);
+        return 1;
+    }
+    if (!(marks[0] & MARK_B)) return 1;
+    for (any = k = 0; k < n; k++) {
+        if (c[k].z <= 150) c[k].color = 0;
+        else if (c[k].z <= 332) c[k].color = blend(c[k].color, 0, 0, 0, (int32_t)(332 - c[k].z) << 5);
+        any |= c[k].color;
+    }
+    return any != 0;
+}
+
+/* Two lamps in the dark: a corner is as bright as it is near to them. Only the lamps that
+ * reach the polygon's first corner count for the rest. The second mark adds some light of its
+ * own; the first alone is a corner always lit. Returns 0 if no lamp reaches it and no corner
+ * is marked: then the original draws a black patch with no texture. */
+static RARE int by_lamplight(const Section *s, const uint32_t *v, Corner *c, unsigned n)
+{
+    uint32_t marks[4], any = 0;
+    int near[2] = { 0, 0 };
+    unsigned k, l;
+    for (k = 0; k < n; k++) any |= marks[k] = mem_r32(s->verts - 4 - 4 * v[k]);
+    /* The original keeps the last colour in its work memory on top of a piece of the table of
+     * texture sizes, and then reads the table. */
+    mem_w32(PAD + 0xDC, c[n - 1].color);
+    for (k = 0; k < n; k++) {
+        uint32_t xy = corner_xy(s, marks[k]);
+        int32_t z = (int32_t)corner_z(s, mem_r16(s->verts + 2 * v[k])), light = 0;
+        for (l = 0; l < 2; l++) {
+            uint32_t d = xy - lamps[l].xy; /* again both in one go */
+            int32_t far = abs(z - lamps[l].z) + abs((int32_t)d >> 16) + abs((int16_t)d);
+            if (!k) near[l] = far <= 2100;
+            if (near[l] && far < 1300) light += 1300 - far;
+        }
+        if (!k && !near[0] && !near[1] && !(any & (MARK_A | MARK_B))) return 0;
+        light *= 4;
+        if (marks[k] & MARK_B) light += 0x4CB;
+        else if (marks[k] & MARK_A) continue;
+        if (!light) c[k].color = 0;
+        else if (light < 0x1000) c[k].color = blend(c[k].color, 0, 0, 0, 0x1000 - light);
+    }
+    return 1;
+}
+
+/* What each effect gets ready once per picture, left also where the original leaves it: the
+ * scratchpad and the coprocessor's far colour. */
+static RARE void set_up(int effect, uint32_t start, uint32_t par, uint32_t time)
+{
+    uint32_t i, a;
+    ripple.on = effect == RIPPLE || effect == GLITTER ? effect : 0;
+    if (ripple.on) {
+        int32_t x = (int32_t)mem_r32(PAD + 0xC0), z = (int32_t)mem_r32(PAD + 0xC8);
+        ripple.phase = effect == RIPPLE ? (uint32_t)(x >> 2) + (uint32_t)(z >> 2) : (uint32_t)((int32_t)((uint32_t)x + (uint32_t)z) >> 2);
+        mem_w32(PAD + 0xCC, ripple.phase);
+        ripple.color = mem_r32(par + 0x360);
+        if (effect == RIPPLE) mem_w32(PAD + 0x1A8, ripple.color &= 0xFFFFFF);
+        mem_w32(PAD + 0xF0, i = mem_r32(par + 0x40));
+        mem_w32(PAD + 0x60, ripple.amount = mem_r32(par + 0x44));
+        ripple.amount &= 31;
+        ripple.time = (uint32_t)((int32_t)time >> (i & 31));
+        ripple.sine = address_at(start + 0xCBC);
+    }
+    if (effect >= GLITTER) for (i = 0; i < 3; i++) gte_write(GTE_FAR + (int)i, effect == GLITTER ? ripple.color >> (16 - 8 * i) & 0xFF0 : 0);
+    if (effect == DARK) {
+        darkness = (int32_t)(time << 7 & 0xFFF);
+        if (darkness > 0x800) darkness = 0x1000 - darkness;
+        mem_w32(PAD + 0x84, (uint32_t)darkness);
+    }
+    if (effect == LAMPS) for (i = 0; i < 2; i++) {
+        a = mem_r32(par + 0x50 + 8 * i);
+        lamps[i].xy = ((uint32_t)((int32_t)a >> 2) & 0xFFFF3FFF) | (a & 0x8000 ? 0xC000 : 0); /* both halves divided by four */
+        lamps[i].z = (int32_t)mem_r32(par + 0x54 + 8 * i) >> 2;
+        mem_w32(PAD + 0x7C + 12 * i, lamps[i].xy);
+        mem_w32(PAD + 0x80 + 12 * i, (uint32_t)lamps[i].z);
+    }
 }
 
 /* Where a polygon's texture is, for how far it is: its place in the table of texture coordinates. */
@@ -104,16 +236,20 @@ static uint32_t texture(const Section *s, uint32_t tex, uint32_t depth, uint32_t
 static int draw(uint32_t start)
 {
     uint32_t list = cpu.r[A0], ctx = cpu.r[A1], par = cpu.r[A2], time = cpu.r[A3];
-    uint32_t table = ctx + 0x20, slot = table + 4 * (SLOTS - 1), out, head = 0x00FFFFFF, link, detail, a, i;
+    uint32_t table = ctx + 0x20, slot = table + 4 * (SLOTS - 1), out, head = 0x00FFFFFF, link, detail, screen, a, i;
     int32_t n = (int16_t)mem_r16(list);
-    uint32_t tri = mem_r32(par + 0x18) - start, quad = mem_r32(par + 0x1C) - start, tri_color = mem_r32(par + 0x20) - start, quad_color = mem_r32(par + 0x24) - start;
+    uint32_t setup = mem_r32(par + 0x14) - start, tri = mem_r32(par + 0x18) - start, quad = mem_r32(par + 0x1C) - start;
+    uint32_t tri_color = mem_r32(par + 0x20) - start, quad_color = mem_r32(par + 0x24) - start;
+    int effect;
     Section sec[8];
 
     link = mem_r32(par + 0x28) - start;
     if (n < 2 || (link != LINK_SORTED && link != LINK_BACKDROP && link != LINK_FREE)) return 0;
-    if (tri == TRI && (quad == QUAD || quad == QUAD_2) && tri_color == TRI_COLOR && quad_color == QUAD_COLOR) ripple.on = 0;
-    else if (tri == RIPPLE_TRI && quad == RIPPLE_QUAD && tri_color == RIPPLE_TRI_COLOR && quad_color == RIPPLE_QUAD_COLOR && mem_r32(par + 0x14) - start == RIPPLE_SETUP) ripple.on = 1;
-    else return 0;
+    for (effect = 0; ; effect++) {
+        if (effect == EFFECTS) return 0;
+        if (tri == effects[effect].tri && quad == effects[effect].quad && tri_color == effects[effect].tri_color &&
+            quad_color == effects[effect].quad_color && (effect == PLAIN || setup == effects[effect].setup)) break;
+    }
 
     for (i = 0; i < 64; i++) ((uint32_t *)sec)[i] = mem_r32(PAD + 0x280 + 4 * i);
     /* What later code may expect the routine to have set: no translation, the two depth scales, its tables in the scratchpad. */
@@ -124,25 +260,18 @@ static int draw(uint32_t start)
     for (i = 0; i < 3; i++) mem_w32(PAD + 0xC0 + 4 * i, (uint32_t)((int32_t)mem_r32(a + 4 * i) >> 8));
     mem_w32(PAD + 0x1C, time);
     mem_w32(PAD + 0x22C, detail = mem_r32(par + 0x30));
-    if (ripple.on) {
-        mem_w32(PAD + 0xCC, ripple.phase = (uint32_t)((int32_t)mem_r32(PAD + 0xC0) >> 2) + (uint32_t)((int32_t)mem_r32(PAD + 0xC8) >> 2));
-        mem_w32(PAD + 0x1A8, ripple.color = mem_r32(par + 0x360) & 0xFFFFFF);
-        mem_w32(PAD + 0xF0, i = mem_r32(par + 0x40));
-        mem_w32(PAD + 0x60, ripple.amount = mem_r32(par + 0x44));
-        ripple.amount &= 31;
-        ripple.time = (uint32_t)((int32_t)time >> (i & 31));
-        ripple.sine = address_at(start + 0xCBC);
-    }
+    set_up(effect, start, par, time);
     a = address_at(start + 0x100);
     for (i = 0; i < 8; i++) mem_w32(PAD + 0xD0 + 4 * i, mem_r32(a + 4 * i));
     if (!(stamp += 1u << 15)) { memset(corners, 0, sizeof corners); stamp = 1u << 15; }
 
+    screen = address_at(start + 0x164); /* its far corner, y and x: the European picture is taller */
     out = mem_r32(ctx + 8);
     mem_w32(slot, head);
     for (; n > 0; n--) { /* from the nearest to the farthest */
         uint32_t item = mem_r16(list + 2 + 2 * (uint32_t)n), number = item >> 13, shape = item >> 11 & 3, v[4], tex, p, q, all, some, depth, at, len, *w, words[12];
+        static Corner c[4]; /* copied: a later corner may take the place of an earlier one in the cache */
         const Section *s = &sec[number];
-        const Corner *c[4];
         unsigned k, corners_n = shape == 3 ? 4 : 3;
 
         i = item & 0x7FF;
@@ -156,13 +285,10 @@ static int draw(uint32_t start)
 
         all = 0xFFFFFFFF; some = 0; depth = 0;
         for (k = 0; k < corners_n; k++) {
-            /* copied: a later corner may take this one's place in the cache */
-            static Corner mine[4];
-            mine[k] = *corner(s, number, v[k]);
-            c[k] = &mine[k];
-            all &= c[k]->xy;
-            some |= c[k]->xy - 0x00D90200u; /* the screen's far corner, both coordinates in one subtraction */
-            depth += c[k]->z;
+            c[k] = *corner(s, number, v[k]);
+            all &= c[k].xy;
+            some |= c[k].xy - screen; /* both coordinates in one subtraction */
+            depth += c[k].z;
         }
         /* outside: every corner left of, above, right of or below the screen */
         if (((all | ~some) & 0x80008000u)) continue;
@@ -171,8 +297,12 @@ static int draw(uint32_t start)
 
         /* the command: colour, place and, if textured, texture coordinates of each corner */
         w = words;
-        if (!tex) {
-            for (k = 0; k < corners_n; k++) { *w++ = c[k]->color; *w++ = c[k]->xy; }
+        if (effect == DARK && !in_the_dark(s, v, c, corners_n)) continue;
+        if (effect == LAMPS && !by_lamplight(s, v, c, corners_n)) {
+            *w++ = corners_n == 4 ? 0x28000000u : 0x20000000u;
+            for (k = 0; k < corners_n; k++) *w++ = c[k].xy;
+        } else if (!tex) {
+            for (k = 0; k < corners_n; k++) { *w++ = c[k].color; *w++ = c[k].xy; }
             words[0] |= corners_n == 4 ? 0x38000000u : 0x30000000u;
         } else {
             uint32_t uv[4], t = texture(s, tex, depth, detail, time);
@@ -182,7 +312,7 @@ static int draw(uint32_t start)
                 uv[1] = (uv[1] & 0xFFFF0000u) | (uv[2] & 0xFFFF);
                 uv[2] = uv[3];
             }
-            for (k = 0; k < corners_n; k++) { *w++ = c[k]->color; *w++ = c[k]->xy; *w++ = uv[k]; }
+            for (k = 0; k < corners_n; k++) { *w++ = c[k].color; *w++ = c[k].xy; *w++ = uv[k]; }
             words[0] |= (corners_n == 4 ? 0x3C000000u : 0x34000000u) | ((uv[1] & 0x600000) == 0x600000 ? 0 : 0x02000000u);
         }
         len = (uint32_t)(w - words);
