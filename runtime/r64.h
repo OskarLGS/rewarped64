@@ -26,7 +26,7 @@ enum { V0 = 2, V1, A0, A1, A2, A3, T0, T1, T2, GP = 28, SP, FP, RA };
 #define GP_AREA
 #endif
 extern Cpu cpu GP_AREA;
-extern uint8_t ram[RAM_SIZE], scratch[0x400];
+extern uint8_t ram[RAM_SIZE], scratch[0x400] GP_AREA;
 
 /* Guest memory. Addresses are PSX addresses in any segment. */
 uint8_t *mem_ptr(uint32_t addr);  /* where the words at an address (a multiple of 4) are kept; NULL for hardware */
@@ -123,6 +123,28 @@ static inline uint32_t mem_r32(uint32_t a) { return MEM_OK(a, 4) ? ram_r32(MEM_A
 static inline void mem_w8(uint32_t a, uint32_t v) { if (MEM_FAST(a) && MEM_WRITABLE) *MEM_AT(a ^ BX) = (uint8_t)v; else mem_w8_slow(a, v); }
 static inline void mem_w16(uint32_t a, uint32_t v) { if (MEM_OK(a, 2) && MEM_WRITABLE) ram_w16(MEM_AT(a ^ HX), v); else mem_w16_slow(a, v); }
 static inline void mem_w32(uint32_t a, uint32_t v) { if (MEM_OK(a, 4) && MEM_WRITABLE) ram_w32(MEM_AT(a), v); else mem_w32_slow(a, v); }
+
+/* Translated code says AT(register, offset) for an address, because on the N64 it has its own way to
+ * memory: the routines in n64/mem.S, called so that the compiler knows how little they change. Of
+ * the variables of this program only those listed here may be different afterwards (a hardware register
+ * may have been written); in particular not cpu, so the program's registers can stay in real ones. */
+#if defined N64 && defined TRANSLATED
+#define AT(base, off) base, off
+#define MEM_STATE "+m"(interp_until_tick), "+m"(interp_held), "+m"(interp_event)
+#define MEM_CALL(name) ".set push; .set noreorder; jal " name "; addiu $4, %z[base], %[off]; .set pop"
+#define MEM_READ(name, b, o) ({ register uint32_t v_ __asm__("$2"); \
+    __asm__ volatile(MEM_CALL(name) : "=r"(v_), MEM_STATE : [base]"dJ"(b), [off]"I"((int32_t)(o)) : "$1", "$4", "$31", "hi", "lo"); v_; })
+#define MEM_WRITE(name, b, o, v) ({ uint32_t b_ = (b), t_ = (v); register uint32_t v_ __asm__("$5") = t_; \
+    __asm__ volatile(MEM_CALL(name) : MEM_STATE : [base]"dJ"(b_), [off]"I"((int32_t)(o)), "r"(v_) : "$1", "$2", "$4", "$31", "hi", "lo"); })
+#define mem_r8(...) MEM_READ("near_r8", __VA_ARGS__)
+#define mem_r16(...) MEM_READ("near_r16", __VA_ARGS__)
+#define mem_r32(...) MEM_READ("near_r32", __VA_ARGS__)
+#define mem_w8(...) MEM_WRITE("near_w8", __VA_ARGS__)
+#define mem_w16(...) MEM_WRITE("near_w16", __VA_ARGS__)
+#define mem_w32(...) MEM_WRITE("near_w32", __VA_ARGS__)
+#else
+#define AT(base, off) ((base) + (off))
+#endif
 
 /* Runs guest code at pc until it returns to RETURN_TO_HOST or the budget runs out.
  * Returns the number of instructions executed. */

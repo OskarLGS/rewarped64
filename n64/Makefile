@@ -13,7 +13,7 @@ N64_CFLAGS += -DR64_NEVER_ISOLATED $(EXTRA)
 
 EXE := $(firstword $(wildcard ../extracted/$(REGION)/S[CL][UEP][SM]_*.* ../extracted/$(REGION)/PAPX_*.*))
 RUNTIME = interp bios hw cdrom pack gte gpu pad cardfs spu world objects log
-OBJS = $(BUILD_DIR)/main.o $(BUILD_DIR)/draw.o $(BUILD_DIR)/sound.o $(BUILD_DIR)/rsp_sound.o $(RUNTIME:%=$(BUILD_DIR)/rt_%.o) $(BUILD_DIR)/recomp.o $(BUILD_DIR)/recomp_module.o
+OBJS = $(BUILD_DIR)/main.o $(BUILD_DIR)/draw.o $(BUILD_DIR)/sound.o $(BUILD_DIR)/rsp_sound.o $(BUILD_DIR)/mem.o $(RUNTIME:%=$(BUILD_DIR)/rt_%.o) $(BUILD_DIR)/recomp.o $(BUILD_DIR)/recomp_module.o
 PYTHON ?= $(firstword $(wildcard /c/Python3*/python.exe) python3)
 # The runtime is small and hot: -O2. The translated code is big, and memory is what the console lacks: -Os
 # (all of it at -O2 does not fit in 8 MB).
@@ -65,9 +65,9 @@ $(BUILD_DIR)/rewarped64.dfs: $(EXE)
 
 # Where code sits matters on this console (docs/06): code.ld says what goes where, and is put inside the SDK's linker script.
 N64_LDFLAGS := $(subst -Tn64.ld,-T$(BUILD_DIR)/n64.ld,$(N64_LDFLAGS))
-$(BUILD_DIR)/n64.ld: $(N64_LIBDIR)/n64.ld code.ld
+$(BUILD_DIR)/n64.ld: $(N64_LIBDIR)/n64.ld code.ld Makefile
 	@mkdir -p $(BUILD_DIR)
-	sed '/\*(\.boot)/r code.ld' $< > $@
+	sed -e '/\*(\.boot)/r code.ld' -e 's/\.sbss : {/.sbss ALIGN(0x2000) : {/' -e 's/\.bss : {/.bss ALIGN(0x2000) : {\n        . = 0xCD0; *rt_interp.o(.bss.ram)/' $< > $@
 $(BUILD_DIR)/rewarped64.elf: $(OBJS) $(BUILD_DIR)/n64.ld
 rewarped64.z64: N64_ROM_TITLE = "Rewarped 64"
 rewarped64.z64: N64_ROM_SAVETYPE = sram1m
