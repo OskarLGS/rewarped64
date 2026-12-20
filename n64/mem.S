@@ -83,8 +83,10 @@ far:
     sd $14, 112(sp)
     sd $15, 120(sp)
     sd $24, 128(sp)
-    jalr v0
     sd $25, 136(sp)
+    jalr v0                     /* with the countdown where C looks for it (ENTER in r64.h) */
+    sw $30, %gprel(interp_until_tick)(gp)
+    lw $30, %gprel(interp_until_tick)(gp)
     ld ra, 152(sp)
     ld v1, 32(sp)
     ld a1, 40(sp)
@@ -103,3 +105,20 @@ far:
     jr ra
     addiu sp, sp, 160
     .size far, . - far
+
+# From C into translated code: a2(a0, a1), with the countdown in s8 while it runs.
+    .section .text.mem_near, "ax", @progbits
+    .globl enter_translated
+    .type enter_translated, @function
+enter_translated:
+    addiu sp, sp, -48
+    sd ra, 40(sp)
+    sd $30, 32(sp)
+    jalr a2
+    lw $30, %gprel(interp_until_tick)(gp)
+    ld ra, 40(sp)
+    sw $30, %gprel(interp_until_tick)(gp)
+    ld $30, 32(sp)
+    jr ra
+    addiu sp, sp, 48
+    .size enter_translated, . - enter_translated

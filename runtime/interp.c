@@ -373,7 +373,7 @@ uint64_t interp_run(uint32_t pc, uint64_t budget)
         code = recomp_code(pc);
         if (code == RECOMP_MIDDLE) { /* inside a block: nothing to charge or to stop for, whoever runs it */
             if (interp_compiled && !interp_force && !in_slot) {
-                pc = recomp_fns[recomp_index[(pc - recomp_base) >> 2]](pc);
+                pc = recomp_run(pc);
                 npc = pc + 4;
                 continue;
             }
@@ -388,7 +388,7 @@ uint64_t interp_run(uint32_t pc, uint64_t budget)
                 break;
             if (interp_load_reg) interp_attend(); /* translated code may be next, and would not know */
             if (code && interp_compiled && !interp_force) {
-                pc = recomp_fns[recomp_index[(pc - recomp_base) >> 2]](pc);
+                pc = recomp_run(pc);
                 npc = pc + 4;
                 continue;
             }
@@ -396,7 +396,7 @@ uint64_t interp_run(uint32_t pc, uint64_t budget)
                 uint32_t base; /* above the executable: perhaps code from a level file */
                 const struct level_unit *u = level_find(pc, &base);
                 if (u) {
-                    pc = u->fn(pc, base);
+                    pc = ENTER(u->fn, pc, base);
                     npc = pc + 4;
                     continue;
                 }
