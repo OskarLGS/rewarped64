@@ -62,6 +62,10 @@ How to measure, always the same way: `make -C n64 IMAGE=../build/usa/disc.pack R
 6. **Saving on a Controller Pak too** (asked 20-12-2026, later): more games than the cartridge's one card holds. It has 32 KB and each saved game of the original takes a block of 8 KB, so about three fit in one; it shares the controller's slot with the Rumble Pak, so it is one or the other.
 7. ~~Vibration with a Rumble Pak, and the analog stick~~ (asked 20-12-2026): the controller with two motors and sticks is imitated (chapter 3); Rumble Pak and stick on the N64 (chapter 6), the gamepad's own on the PC. Left: somebody has to feel it, on both, and say whether the strengths are right (`vibrate` in `n64/main.c`, the call to SDL in `runtime/main_pc.c`).
 8. Enhancements, each behind a switch: bilinear filter and anti-aliasing; perspective-correct textures (needs 1.3); higher resolution only if speed is left over.
+9. **A settings screen on the console, with two looks to choose from** (asked by the author on 20-12-2026, for later):
+   - *As on the PSX*: the original resolution, corners on whole pixels (they tremble), textures stretched without regard to depth (they warp), no filter. Nearly free: textures are drawn that way today, and only the corners that go through the RSP, now placed to a quarter of a pixel, have to be rounded.
+   - *The most of the N64*: the enhancements of step 8, resolution included.
+   Each thing can also be switched by itself, and the choice is kept in the cartridge's save memory, without touching the game's own saves. Done when: both looks can be chosen without building another ROM. How fast each one is has to be measured; the resolution also has to fit in memory.
 
 ## Phase 3: the cartridge, all discs
 
