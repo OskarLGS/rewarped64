@@ -26,6 +26,7 @@ enum { RDPQ_CMD_TRI = 8, RDPQ_CMD_TRIANGLE = 0x1E, RDPQ_CMD_TRIANGLE_DATA = 0x1F
 #define RDPQ_COMBINER_SHADE 1
 #define RDPQ_COMBINER_TEX_SHADE 2
 #define RDPQ_COMBINER_TEX_FLAT 3
+#define RDPQ_COMBINER1(rgb, alpha) 4
 #define RDPQ_BLENDER_MULTIPLY 1
 static void fail(const char *what);
 static uint32_t words[64];
@@ -120,12 +121,20 @@ static void colours(Float *p, uint32_t c, int op, int how, int mixed, const Tile
     p->r = q[0]; p->g = q[1]; p->b = q[2];
 }
 
-static uint16_t plain_pixel(uint16_t p, int dark)
+static uint16_t plain_pixel(uint16_t p, int dark, const uint8_t *hue)
 {
     int r = p & 31, g = p >> 5 & 31, b = p >> 10 & 31, m = r > g ? r : g;
     if (b > m) m = b;
     if (!p || (dark && !(r | g | b))) return 0;
-    if (dark > 2) { m = (m * 8 + m / 4) * (dark - 2); return (uint16_t)(0xFF00 + (m > 255 ? 255 : m)); }
+    if (dark > 2) { /* the amount, and how far the texel is from the light's colour to white */
+        int low = r < g ? r : g, pale = hue[0] < hue[1] ? hue[0] : hue[1], white;
+        if (b < low) low = b;
+        if (hue[2] < pale) pale = hue[2];
+        white = low * 255 / m - pale;
+        white = white > 0 ? white * 255 / (255 - pale) : 0;
+        m = (m * 8 + m / 4) * (dark - 2);
+        return (uint16_t)(white * 256 + (m > 255 ? 255 : m));
+    }
     return dark == 2 ? (uint16_t)(m * 8 + m / 4) : (uint16_t)(r * 2048 + g * 64 + b * 2 + 1);
 }
 /* When the light's colour is divided out the whole numbers round down: near enough is enough there. Dim ones round the most,
@@ -149,13 +158,13 @@ static void check_tile(const Tile *t, uint32_t page, uint32_t clut, int mixed)
     if (t->solid != (others > marked)) fail("solid");
     dark = !mixed || !how ? 0 : t->solid ? 1 : how & 1 ? 3 + t->twice : d < 2 ? 2 : 1;
     for (i = 0; d < 2 && i < (d ? 256 : 16); i++)
-        if (pal[i ^ 3] != plain_pixel(vram[(clut >> 6 & 511) * 1024 + (((clut & 63) * 16 + i) & 1023)], dark)) fail("palette");
+        if (pal[i ^ 3] != plain_pixel(vram[(clut >> 6 & 511) * 1024 + (((clut & 63) * 16 + i) & 1023)], dark, t->hue)) fail("palette");
     for (j = 0; j < h; j++) for (i = 0; i < w; i++) {
         int u = (cu + (i << s)) & 255, v = (cv + (j << s)) & 255, per = d == 0 ? 4 : d == 1 ? 2 : 1, want, got, at = (j * w + i) * (4 << d) / 8;
         uint16_t word;
         if (cu + (i << s) > 255 || cv + (j << s) > 255) continue; /* no coordinate gets there */
         word = vram[((page >> 4 & 1) * 256 + v) * 1024 + (((page & 15) * 64 + u / per) & 1023)];
-        if (d == 2) { want = plain_pixel(word, dark); got = ((uint16_t *)t->texels)[(at / 2) ^ 3]; }
+        if (d == 2) { want = plain_pixel(word, dark, t->hue); got = ((uint16_t *)t->texels)[(at / 2) ^ 3]; }
         else {
             want = word >> (u % per * (4 << d)) & (d ? 255 : 15);
             got = t->texels[at ^ (quick ? 1 : 7)];
@@ -265,10 +274,10 @@ static void light_test(uint16_t texel, uint32_t tint, int white)
     amount = (int)(c & 255);
     if (texel) amount = (amount * (((uint16_t *)loaded->palette)[3] & 255) + 128) >> 8;
     for (b = 0; b < 32; b++) for (i = 0; i < 3; i++) {
-        int add = (int)(tint >> (8 * i) & 255) >> 3, exact, got, a = amount >> 3, off;
-        if (texel) { add = (texel >> (5 * i) & 31) * (int)(tint >> (8 * i) & 255) >> 7; if (add > 31) add = 31; }
+        int add = (int)(tint >> (8 * i) & 255) >> 3, exact, got, a = amount >> 3, off, light = (int)(c >> (24 - 8 * i) & 255);
+        if (texel) { add = (texel >> (5 * i) & 31) * (int)(tint >> (8 * i) & 255) >> 7; if (add > 31) add = 31; light += (255 - light) * (((uint16_t *)loaded->palette)[3] >> 8) / 256; }
         exact = b + add > 31 ? 31 : b + add;
-        got = ((int)(c >> (24 - 8 * i) & 255) * a + b * 8 * (32 - a)) >> 8;
+        got = (light * a + b * 8 * (32 - a)) >> 8;
         off = abs(got - exact);
         if (off > worst) worst = off;
         if (b - got > worst_darker) worst_darker = b - got;
