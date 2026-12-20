@@ -199,9 +199,11 @@ The opening now shows 28 to 29 pictures a second; the game itself makes 30. The 
 
 The console's instruction cache is 16 KB, and each address has exactly one place in it. Two pieces of code that are busy at the same time and happen to land on the same places keep evicting each other. An experiment showed it: moving the drawing code by 2 KB, with nothing else changed, made drawing 30% slower; moving it by 8 KB gave the original speed back.
 
-The translated code is seven times the size of the original, spread over far more cache than the game's authors ever had to think about. So the busiest functions are now placed side by side at the start of the program, where they cannot collide with each other. The compiler already puts every function in a section of its own (`.text.<name>`) and the linker places plain `.text` first, so renaming the sections of the chosen functions is all it takes: `objcopy --rename-section`, done by `n64/Makefile` on copies of the object files (`HOT_RUNTIME`, `HOT_GAME_<disc>`). Which functions: `tools/n64prof.py` with a third argument (the output of `nm -S -n`) ranks them by samples per byte; the list is filled from the top until about 15 KB. Measured: 3 to 6% faster in the demo scenes.
+The translated code is seven times the size of the original, spread over far more cache than the game's authors ever had to think about. The first remedy was to put the busiest small functions side by side at the start of the program, where they cannot collide with each other. It gave 8% inside level 1 (6.1 seconds per 60 video frames instead of 6.7).
 
-After the drawing was written again the list was made again, and this time the choice was measured inside level 1, in seconds per 60 video frames: nothing placed, 6.7; the old list, 6.2; a list with our big drawing loops in it, 6.2 to 6.6; only small functions called from everywhere, 6.1. A big loop stays in the cache by itself while it runs. What needs a place of its own is the small thing that everybody calls.
+It was half a remedy. Everything else still landed wherever the linker left it, and one day two changes that had nothing to do with drawing made the game 8% slower: they had made other files longer, and the scenery's main loop had slid on top of the coprocessor's functions it calls for every corner. Any change could do that, or undo it, so no measurement of a small improvement meant much.
+
+So now the cache is shared out on purpose, in `n64/code.ld`. The small functions that everybody calls own the first part of it, and nothing busy is ever placed over them. The rest belongs to whoever is at work: the scenery's code, then the objects', then the code that turns commands into the console's, each in its own 16 KB of the program but at the same places of the cache. They take turns, so they can share. The compiler already gives every function a section of its own (`.text.<name>`), so this is a list of names in the linker's script. The linker says nothing if a name does not exist or a group no longer fits; `tools/n64layout.py` does. Measured: 5.0 seconds instead of 5.4, with the same code.
 
 **A mistake worth telling.** For a while the numbers in this chapter made no sense: a build with one more debugging option was 15% slower although the option did nothing during the measured frames, and I blamed the cache for that too. The real cause: the option was passed as `make N64_CFLAGS+="-D..."`. On make's command line, `+=` does not add to what the makefiles set: it replaces it. Those builds had lost the SDK's own options (the processor, the optimisation level, a section per function) and said nothing. Options now go in `EXTRA=`, which the Makefile adds itself, and the objects are rebuilt when it changes. The shift experiment above was run that way too, with all three builds equally handicapped: it shows that placement matters, and its exact figures should not be trusted. When a measurement surprises you, check how the thing was built before explaining it.
 
@@ -223,6 +225,28 @@ The trace reports how many samples went down each road.
 On the console one more saving, this one audible in principle: `spu_half` makes only every second sample, for an output at 22,050 Hz. The voices still advance exactly as before (the game can tell), only what is heard is thinner.
 
 The program pushes each frame's samples to the console's audio output and prints, for scripts that cannot hear, how many it made and the loudest value. Measured: the right number of samples, far from silent, at a cost of 5 to 8% of the frame. Nobody has listened yet. And while the game runs at a third of its speed there is a third of the sound it needs: it will come out in bursts, with silence between, until the speed is there.
+
+### Mixed by the second processor
+
+What is left over is arithmetic: the same few multiplications for every sample of every voice. This console has a processor made for that, the RSP, which does eight at a time. So `spu.c` can now write down what there is to mix instead of mixing it: one entry per *stretch*, a run of samples of one voice in which nothing irregular happens. `n64/rsp_sound.S` does what the list says, and the main processor goes on with the game.
+
+It did not pay at first. A list is only worth sending if its entries are long, and they were not:
+
+| Over the reference session | Before | After |
+|---|---|---|
+| Stretches | 57.1 million | 7.1 million |
+| Samples in each, on average | 1.7 | 14 |
+| Envelope steps worked out | 52.2 million | 1.1 million |
+
+Nearly all the cuts came from the envelopes, and nearly all of those were one of two dull cases: an envelope that has stopped moving and goes on taking steps that change nothing, and a voice fading out in a straight line after it is let go. In both the level is known in advance for any sample, so they need not cut anything. That change is good by itself, with or without a second processor.
+
+Everything the game can notice (envelopes, ends of recordings) stays on the main processor, so the state of the game does not depend on any of this. The price is that the sound comes out one video frame later.
+
+How we know it gives the same sound: `runtime/spu_list.h` does in C what a list says, and is the reference. On the PC, 300 random scores must come out equal down the three roads (`make test`), and so does the sound of the reference session, byte for byte (`R64_LIST=1`). On the console, `make -C n64 test_sound.z64` plays random scores through the RSP, and `EXTRA=-DSOUND_CHECK` mixes everything twice while the game runs: 3,968,266 values the same, none different. All in the emulator; nobody has listened.
+
+**And then it was measured, and it lost.** Inside level 1, 60 video frames take 5.0 seconds with the sound mixed by the main processor and 5.1 with the second one. The RSP is not idle: it works out the edges of every triangle, and while it mixes, the drawing waits (0.63 seconds become 0.78). It also takes 147 KB of memory, which is nearly all there was left. So the main processor mixes, and `EXTRA=-DSOUND_RSP` is there for the day the balance changes. The longer stretches, which began as a preparation, stay: they help either way. An estimate made by counting instructions had promised 2%; it did not count the waiting.
+
+The comparison also found an old mistake of ours: many loud voices together passed what 32 bits hold, and the sum came out with the wrong sign. The reference session never gets that loud.
 
 ## The controller
 
@@ -256,12 +280,12 @@ Not tried: Project64, a real cartridge, and the other ways of saving this consol
 
 ## See-through things, and lines
 
-The original graphics chip can mix a primitive with the picture behind it in four ways: half of each, back plus front, back minus front, and back plus a quarter of the front. This console's blender does one thing reliably: front times *a* plus back times one minus *a*. (It can add, on paper, but a sum that overflows wraps around to dark instead of stopping at white.) So `n64/draw.c` translates, choosing *a* per corner of each primitive:
+The original graphics chip can mix a primitive with the picture behind it in four ways: half of each, back plus front, back minus front, and back plus a quarter of the front. This console's blender does one thing reliably: front times *a* plus back times one minus *a*. (It can add, on paper, but a sum that overflows wraps around to dark instead of stopping at white.) So `n64/draw.c` translates, choosing *a*:
 
 | Original | Here |
 |---|---|
 | half of each | *a* = 1/2: exact |
-| back + front | *a* = the front's brightness, at most 0.6 |
+| back + front | *a* = the front's brightness, texel by texel; the front as bright as its colour can be (see "Light", below) |
 | back - front | black, with *a* = how much is taken |
 | back + front/4 | as adding, a quarter of it |
 
@@ -309,7 +333,21 @@ Looking for differences between the old pictures and the new ones explained two 
 - **A gap in a stone wall.** The graphics hardware runs behind the processor. A tile was being given to a new texture while a triangle that used the old one was still waiting to be drawn, so the wall came out as grass. A tile used in this picture or in the last one is now left alone.
 - **A striped object at the bottom.** Polygons that stick out of the game's window. The original cuts them there; we did not, and the whole picture was also 12 lines too high.
 
-Still wrong: primitives that *add* light are approximated by mixing, and over a bright background a faint one darkens it, so dust looks like a stain.
+### Light
+
+For a while everything that adds light left a stain: lightning was a dark blue band, dust a smudge. The amount *a* came from the corners' colours alone, so an almost black texel covered the background as much as a bright one.
+
+Now the amount travels with each texel, and the colour is sent at full strength, so what comes out is *front + back times (1 - a)*. Over black that is exactly the sum. Over something bright it adds less, and it never passes white. The tile's palette has room for two numbers per colour: one is the amount, the other how much nearer to white that texel is than the light as a whole, without which lightning lost its white core.
+
+One thing cannot be had: with a single *a* for red, green and blue, coloured light cannot be right over black and also never take anything from a bright background. A quarter of white is mixed into it as a compromise (`WHITER`). Measured over every such pixel of the reference session, with a model of the formula on the PC, in levels from 0 to 31:
+
+| | Before | After |
+|---|---|---|
+| Average error | 5.96 | 2.37 |
+| Worst error in one colour | 23 | 30 |
+| Pixels that get darker | 30.3% | 2.5% |
+
+The worst case is worse and everything else much better. Strong glows are still paler than the original's. The quarter-strength way of adding does not appear in that session, so only `n64/test_draw.c` has tried it.
 
 ### What is left
 

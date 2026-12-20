@@ -60,7 +60,7 @@ The translated code is checked against the interpreter: after minutes of recorde
 
 The PC version is close to complete; what is left is playing more of the game to find what breaks.
 
-The N64 port has started: in the emulator the game boots and draws its opening and its self-playing demo with the console's own graphics hardware, textured, at 10 to 29 pictures a second depending on the scene (30 is full speed), sends its sound to the console's output and reads the controller; a recorded session shows level 1 drawn correctly but at two pictures a second, and the whole USA game fits a 64 MB cartridge. Not all drawing features yet, and sound and controller have not been tried by a person.
+The N64 port has started: in the emulator the game boots and draws its opening and its self-playing demo with the console's own graphics hardware, textured, at 10 to 29 pictures a second depending on the scene (30 is full speed), sends its sound to the console's output and reads the controller; a recorded session shows level 1 drawn correctly but at about six pictures a second, and the whole USA game fits a 64 MB cartridge. Not all drawing features yet, and sound and controller have not been tried by a person.
 
 No pictures of the game are included here: they are the game's artwork.
 

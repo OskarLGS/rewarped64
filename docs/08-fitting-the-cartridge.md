@@ -91,7 +91,7 @@ The European disc speaks five languages, and speech is 30 of its 88 MB. `pack.py
 - **The menu.** The title screen draws a third line, the language, once per language. Those instructions now jump over it.
 - **The opening scene** exists five times, with its own lip movements. All five places hold the chosen one.
 
-The packs take 63.1 to 63.3 million bytes, whatever the language, against 88.1. With the program around it the ROM should come to about 65.8 million, under the 67.1 of a 64 MB cartridge; it has not been built.
+The packs take 63.1 to 63.3 million bytes, whatever the language, against 88.1. With the program around it the Spanish ROM takes 65,830,912, under the 67,108,864 of a 64 MB cartridge.
 
 How we know it works: the titles of the five packs were looked at; the sound of the opening, in English, Spanish and German, is the same sample by sample as the original disc's set to that language by hand; every level file of the Spanish pack ends in the same state in both engines; and a pack made wrong on purpose, whose scripts ask for speech that is gone, does not hang. `tools/test_pack.py` checks the changes on made-up pages, with no disc. Nobody has listened to it or played it.
 

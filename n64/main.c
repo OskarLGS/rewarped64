@@ -123,7 +123,10 @@ int main(void)
     open_saves();
     kernel_init();
     spu_init();
-#ifndef SOUND_HERE /* -DSOUND_HERE: mixed by the main processor, to measure what the second one saves */
+#if defined SOUND_CHECK && !defined SOUND_RSP
+#define SOUND_RSP
+#endif
+#ifdef SOUND_RSP /* mixed by the second processor: the same sound, but slower today, since the triangles already keep it busy (docs/06) */
     sound_open();
 #endif
     interp_pc = load_exe("rom:/game.exe");
@@ -139,7 +142,7 @@ int main(void)
         t_run += C0_COUNT() - t;
         /* The frame's sound. While the game runs slower than the real thing there is not enough of it,
          * and it comes out in bursts with silence between: nothing to do about that but run faster. */
-#ifndef SOUND_HERE
+#ifdef SOUND_RSP
         sound_frame();
 #else
         {

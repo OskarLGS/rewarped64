@@ -12,6 +12,7 @@
 #include "r64.h"
 
 enum { VW = GPU_VRAM_W, VH = GPU_VRAM_H };
+#define APART __attribute__((noinline)) /* the N64 hardly uses this drawing: not in the middle of what it does use (n64/code.ld) */
 enum { TEXTURED = 4, SEMI = 2, RAW = 1 }; /* bits of the command byte */
 
 typedef struct { int x, y, u, v, r, g, b; } Vertex;
@@ -178,7 +179,7 @@ static void triangle(Vertex a, Vertex b, Vertex c, int flags, int clut)
     }
 }
 
-static void line(Vertex a, Vertex b, int flags)
+static APART void line(Vertex a, Vertex b, int flags)
 {
     int dx = b.x - a.x, dy = b.y - a.y, steps = (dx < 0 ? -dx : dx) > (dy < 0 ? -dy : dy) ? (dx < 0 ? -dx : dx) : (dy < 0 ? -dy : dy), i;
     if (steps > 1023) return;
@@ -206,7 +207,7 @@ static Vertex vertex(uint32_t color, uint32_t xy)
     return v;
 }
 
-static void polygon(void)
+static APART void polygon(void)
 {
     int op = (int)(cmd[0] >> 24), n = (op & 8) ? 4 : 3, i = 0, k, clut = 0;
     uint32_t color = cmd[0];
@@ -227,7 +228,7 @@ static void polygon(void)
     n_polygons++;
 }
 
-static void rectangle(void)
+static APART void rectangle(void)
 {
     static const int sizes[4] = { 0, 1, 8, 16 };
     int op = (int)(cmd[0] >> 24), i = 2, w, h, x, y, u = 0, v = 0, clut = 0;
@@ -242,7 +243,7 @@ static void rectangle(void)
     n_rects++;
 }
 
-static void fill(void)
+static APART void fill(void)
 {
     int x0 = (int)(cmd[1] & 0x3F0), y0 = (int)((cmd[1] >> 16) & 0x1FF);
     int w = (int)(((cmd[2] & 0x3FF) + 15) & ~15u), h = (int)((cmd[2] >> 16) & 0x1FF), x, y;
@@ -253,7 +254,7 @@ static void fill(void)
     n_fills++;
 }
 
-static void copy(void)
+static APART void copy(void)
 {
     int sx = (int)(cmd[1] & 0x3FF), sy = (int)((cmd[1] >> 16) & 0x1FF), dx = (int)(cmd[2] & 0x3FF), dy = (int)((cmd[2] >> 16) & 0x1FF);
     int w = (int)(((cmd[3] - 1) & 0x3FF) + 1), h = (int)((((cmd[3] >> 16) - 1) & 0x1FF) + 1), x, y;

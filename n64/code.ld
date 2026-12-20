@@ -1,0 +1,33 @@
+        /* Where the busy code sits (docs/06, "Where the code sits matters"). Goes at the start of the
+         * program, inside the SDK's own linker script: see the Makefile.
+         *
+         * The processor's instruction cache is 16 KB and each address has one place in it. So the
+         * cache is shared out by hand: the small functions that everybody calls live up to 0x1800
+         * and nothing busy is ever put on top of them; the rest, up to 0x4400 (where the next turn
+         * begins), is for whoever is at work: the scenery, then the objects, then the commands.
+         * Those take turns, so they can share. What fills the gaps runs at other times.
+         * (Positions here count from the start of the section, 0x400: 0x1400 is 0x1800 in the cache.)
+         * A name that no longer exists is ignored without a word: tools/n64layout.py looks. */
+        . = ALIGN(32);
+        *(.text.mem_w32 .text.mem_r32 .text.mem_r16 .text.mem_w16 .text.block_slow .text.recomp_call)
+        *(.text.gte_project .text.gte_fog3 .text.op_mult .text.interp_tick .text.hw_tick)
+        *(.text.interp_wait_turns .text.interp_wait_turns.part.0)
+        *rt_gpu.o(.text.gpu_packet)
+        *draw.o(.text.polygon)
+
+        . = ALIGN(. - 0x1400, 0x4000) + 0x1400;
+        *rt_world.o(.text.draw .text.native_world)
+        *rt_spu.o(.text.spu_tick)
+
+        . = ALIGN(. - 0x1400, 0x4000) + 0x1400;
+        *rt_objects.o(.text.draw .text.corner .text.next_corner .text.take .text.texture .text.color .text.native_objects)
+        *rt_hw.o(.text.hw_write)
+
+        . = ALIGN(. - 0x1400, 0x4000) + 0x1400;
+        *rt_gpu.o(.text.execute .text.command_length)
+        *draw.o(.text.draw_command .text.paint .text.same_light .text.use .text.set_mode .text.tile_for)
+
+        . = ALIGN(. - 0x1400, 0x4000) + 0x1400;
+        *rt_interp.o(.text.interp_run)
+        *rt_hw.o(.text.hw_read)
+        *rt_spu.o(.text.ramp .text.load_block)

@@ -5,7 +5,7 @@ What is left, in the order it should be done, written so that someone (or an age
 ## Where we are
 
 - **PC:** playable with sound. All code translated to C and checked against the interpreter on four discs (recorded sessions, a sweep of every level, a test of every function).
-- **N64 (ares):** boots, draws with the console's graphics chip, plays sound, reads the controller. Opening at full speed; self-playing demo 10 to 15 pictures a second; **inside level 1 about 5** (6.1 s per 60 video frames; 15.4 at first). Picture inside level 1 correct by eye. Saves and loads games.
+- **N64 (ares):** boots, draws with the console's graphics chip, plays sound, reads the controller. Opening at full speed; self-playing demo 10 to 15 pictures a second; **inside level 1 about 6** (5.0 s per 60 video frames; 15.4 at first). Picture inside level 1 correct by eye. Saves and loads games.
 - **Cartridge:** the whole USA game in a ROM of 63.1 million bytes (`tools/pack.py`).
 - **Nobody has yet:** played a level on the N64, heard its sound, used a real gamepad.
 
@@ -36,7 +36,7 @@ How to measure, always the same way: `make -C n64 IMAGE=../build/usa/disc.pack R
    - ~~Objects~~: the same (`runtime/objects.c`). Left: three kinds of command (one call in 200) and the loops for reflections and cut models.
    - Left for both: drawing without going through the original's commands.
    Done when: level 1 looks the same at frame 5,000 and the routines are gone from the profile.
-4. **Sound mixed by the RSP** instead of the main processor (8% in the demo profile). Done when: the samples it makes are the same as `spu.c`'s quick road for a recorded stretch, within rounding that is stated.
+4. ~~Sound mixed by the RSP~~: written, the same samples to the last bit, and slower: the RSP is already busy with the triangles (chapter 6). It stays behind `SOUND_RSP`, off. Try again when the rest is faster. Next expense of the sound: unpacking the recordings' blocks (`load_block`).
 5. **A better translator for what stays translated** (game logic, 6% of instructions): registers in C locals inside a function, direct calls between translated functions, fewer block checks. Checked like any translator change (rule 1). Only if the profile still shows translated code near the top after 2 and 3.
 6. **Translated level code linked on the N64** (`n64/main.c` has empty tables today; the interpreter runs it). Load per level from the cartridge.
 
@@ -52,7 +52,7 @@ How to measure, always the same way: `make -C n64 IMAGE=../build/usa/disc.pack R
 ## Phase 3: the cartridge, all discs
 
 1. ~~Europe and Japan packed~~: 88.1 and 88.4 MB, same states as from the image. Too big for 64 MB: speech alone is 30 and 26 MB.
-2. ~~One language~~: `pack.py ... only=en|es|fr|de|it` keeps one language of the European disc, with no selector: 63.1 to 63.3 million bytes (chapter 8). Left: build the ROM (estimated 65.8 million, limit 67.1), try it on the N64, and somebody to listen to it. The same for Japan (88.4 MB, 26 of them speech in a single language) needs another idea: step 3.
+2. ~~One language~~: `pack.py ... only=en|es|fr|de|it` keeps one language of the European disc, with no selector: 63.1 to 63.3 million bytes (chapter 8). The Spanish ROM takes 65,830,912 bytes (limit 67,108,864). Left: try it on the N64, and somebody to listen to it. The same for Japan (88.4 MB, 26 of them speech in a single language) needs another idea: step 3.
 3. **Sound stored at no more than 22,050 Hz**, the rate the console plays; never lower. Measured (20-12-2026, chapter 8): of 6.9 MB of recordings heard in a sweep, 2.2 MB would be saved before compression. Left: find each recording's playing speed from the game's data instead of by listening, and resample in the packer.
 4. ~~Draw order lists removed~~: they say what is visible, not only the order. They stay.
 5. Optional: a build for 4 MB, without the Expansion Pak. Measure after phase 1; needs code loaded per level and textures converted instead of a copy of video memory.

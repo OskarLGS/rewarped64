@@ -63,24 +63,12 @@ $(BUILD_DIR)/rewarped64.dfs: $(EXE)
 	if [ -n "$(REC)" ]; then cp "$(REC)" $(N64_MKDFS_ROOT)/pad.rec; else : > $(N64_MKDFS_ROOT)/pad.rec; fi
 	$(N64_MKDFS) $@ $(N64_MKDFS_ROOT) >/dev/null
 
-# Where code sits matters on this console (docs/06): the functions busiest at the same time are
-# put side by side at the start of the program, so that they cannot push each other out of the
-# 16 KB instruction cache. Each function is compiled into a section of its own (.text.<name>);
-# renaming that section to plain .text is enough, because the linker places .text first.
-# Which ones: from a profile (-DPROFILE, tools/n64prof.py). The game's own are per disc, by address.
-# Only the small ones: with the big drawing loops in the list too, it was slower (docs/06).
-HOT_RUNTIME ?= mem_w32 mem_r32 mem_r16 mem_w16 block_slow gpu_packet gte_project gte_fog3 op_mult ramp polygon load_block \
-	interp_wait_turns.part.0 interp_wait_turns recomp_call interp_tick hw_tick
-# (none of the game's own since the profiler counts finely: the one there was here never ran inside a level)
-HOT_GAME_usa ?=
-HOT = $(HOT_RUNTIME) $(HOT_GAME_$(REGION):%=f_%)
-LINKED = $(OBJS:$(BUILD_DIR)/%.o=$(BUILD_DIR)/placed_%.o)
-$(BUILD_DIR)/hot: FORCE
+# Where code sits matters on this console (docs/06): code.ld says what goes where, and is put inside the SDK's linker script.
+N64_LDFLAGS := $(subst -Tn64.ld,-T$(BUILD_DIR)/n64.ld,$(N64_LDFLAGS))
+$(BUILD_DIR)/n64.ld: $(N64_LIBDIR)/n64.ld code.ld
 	@mkdir -p $(BUILD_DIR)
-	@[ "$$(cat $@ 2>/dev/null)" = "$(HOT)" ] || echo "$(HOT)" > $@
-$(BUILD_DIR)/placed_%.o: $(BUILD_DIR)/%.o Makefile $(BUILD_DIR)/hot
-	$(N64_OBJCOPY) $(HOT:%=--rename-section .text.%=.text) $< $@
-$(BUILD_DIR)/rewarped64.elf: $(LINKED)
+	sed '/\*(\.boot)/r code.ld' $< > $@
+$(BUILD_DIR)/rewarped64.elf: $(OBJS) $(BUILD_DIR)/n64.ld
 rewarped64.z64: N64_ROM_TITLE = "Rewarped 64"
 rewarped64.z64: N64_ROM_SAVETYPE = sram1m
 rewarped64.z64: $(BUILD_DIR)/rewarped64.dfs
@@ -88,7 +76,7 @@ rewarped64.z64: $(BUILD_DIR)/rewarped64.dfs
 # The sound checks as a ROM without the game (see test_sound.c): make -C n64 test_sound.z64
 $(BUILD_DIR)/test_sound.o: CFLAGS += -I../runtime -Wno-error
 $(BUILD_DIR)/test_sound.o: ../runtime/test_spu.c
-$(BUILD_DIR)/test_sound.elf: $(BUILD_DIR)/test_sound.o $(BUILD_DIR)/sound.o $(BUILD_DIR)/rsp_sound.o $(BUILD_DIR)/rt_spu.o
+$(BUILD_DIR)/test_sound.elf: $(BUILD_DIR)/test_sound.o $(BUILD_DIR)/sound.o $(BUILD_DIR)/rsp_sound.o $(BUILD_DIR)/rt_spu.o $(BUILD_DIR)/n64.ld
 test_sound.z64: N64_ROM_TITLE = "Sound checks"
 
 clean:
