@@ -200,10 +200,70 @@ uint32_t bios_call(uint32_t table); /* table is 0xA0, 0xB0 or 0xC0; function num
 uint32_t exception_enter(uint32_t pc);
 void sys_call(void);
 
-/* 3D coprocessor. */
-uint32_t gte_read(int reg); /* 0-31 data registers, 32-63 control registers */
-void gte_write(int reg, uint32_t v);
-void gte_command(uint32_t opcode);
+/* 3D coprocessor. Translated code nearly always names the register and the command as
+ * constants, so the choice of what to do is made by the compiler: a register access becomes
+ * a load or a store (smaller than a call, too) and a command a call to its own function.
+ * 0-31 are the data registers, 32-63 the control registers. Registers 1, 3, 5, 36, 44, 52,
+ * 58, 59, 61 and 62 are 16 bits wide and kept as they were written: whoever uses them takes
+ * the low half. Those the commands write (8-11 and 16-19) are kept as the program reads them. */
+#define GTE_HALF(reg) ((reg) < 32 ? 0x2Au >> (reg) & 1 : 0x6C101010u >> ((reg) - 32) & 1)
+#define GTE_ODD_READ(reg) ((reg) == 28 || (reg) == 29)
+#define GTE_ODD_WRITE(reg) ((reg) == 15 || ((reg) >= 28 && (reg) <= 31) || (reg) == 63)
+#define GTE_INLINE static inline __attribute__((always_inline))
+extern uint32_t gte_reg[64];
+uint32_t gte_read_any(int reg);
+void gte_write_any(int reg, uint32_t v);
+void gte_command_any(uint32_t op);
+void gte_project(uint32_t odd, int slot), gte_nclip(void), gte_average3(void), gte_average4(void);
+void gte_fog(uint32_t odd), gte_fog3(uint32_t odd), gte_multiply(uint32_t op), gte_rare(uint32_t op);
+
+GTE_INLINE uint32_t gte_plain_read(int reg)
+{
+    return GTE_HALF(reg) ? (uint32_t)(int16_t)gte_reg[reg] : gte_reg[reg == 15 ? 14 : reg];
+}
+
+GTE_INLINE void gte_plain_write(int reg, uint32_t v)
+{
+    if (reg >= 8 && reg <= 11) v = (uint32_t)(int16_t)v;
+    else if (reg == 7 || (reg >= 16 && reg <= 19)) v &= 0xFFFF;
+    gte_reg[reg] = v;
+}
+
+/* Two bits of a command change how results are kept: GTE_SHIFT, divide by 4096, and GTE_POSITIVE,
+ * negative numbers become 0. The game always sets the first and never the second, so the fast
+ * code assumes that, and is told how a command differs from it: `odd`, normally 0. */
+#define GTE_SHIFT 0x80000u
+#define GTE_POSITIVE 0x400u
+GTE_INLINE void gte_choose(uint32_t op)
+{
+    uint32_t odd = (op ^ GTE_SHIFT) & (GTE_SHIFT | GTE_POSITIVE);
+    switch (op & 63) {
+    case 0x01: gte_project(odd, 2); break;  /* RTPS */
+    case 0x30: gte_project(odd, 0); break;  /* RTPT */
+    case 0x06: gte_nclip(); break;          /* NCLIP */
+    case 0x10: gte_fog(odd); break;         /* DPCS */
+    case 0x12: gte_multiply(op); break;     /* MVMVA */
+    case 0x2A: gte_fog3(odd); break;        /* DPCT */
+    case 0x2D: gte_average3(); break;       /* AVSZ3 */
+    case 0x2E: gte_average4(); break;       /* AVSZ4 */
+    default: gte_rare(op);
+    }
+}
+
+GTE_INLINE uint32_t gte_read(int reg)
+{
+    return __builtin_constant_p(reg) && !GTE_ODD_READ(reg) ? gte_plain_read(reg) : gte_read_any(reg);
+}
+GTE_INLINE void gte_write(int reg, uint32_t v)
+{
+    if (__builtin_constant_p(reg) && !GTE_ODD_WRITE(reg)) gte_plain_write(reg, v);
+    else gte_write_any(reg, v);
+}
+GTE_INLINE void gte_command(uint32_t op)
+{
+    if (__builtin_constant_p(op)) gte_choose(op);
+    else gte_command_any(op);
+}
 void gte_report(void);
 
 /* Prints the message only the first time it is seen with this key. */
