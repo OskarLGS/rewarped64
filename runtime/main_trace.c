@@ -106,8 +106,10 @@ int main(int argc, char **argv)
             pad_buttons = (uint16_t)(b[0] | b[1] << 8);
         }
         interp_stop = 0;
-        if (!interp_compiled && !interp_poke[0] && getenv("R64_POKE")) /* the poke has just happened: count from here */
+        static int poked;
+        if (!poked && !interp_poke[0] && getenv("R64_POKE")) /* the poke has just happened: count from here */
         {
+            poked = 1;
             interp_slow[0] = interp_slow[1] = interp_slow[2] = 0;
             if (interp_profile) memset(interp_profile, 0, 2 * 0x80000 * sizeof *interp_profile);
         }
