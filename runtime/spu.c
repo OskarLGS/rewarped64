@@ -231,6 +231,10 @@ static void step(int i, uint32_t pitch)
  * envelope can change, and it says how long until it does, so the samples up to then are a
  * short loop with nothing to ask. Same output, bit for bit
  * (test_spu.c compares the two).
+ * Two kinds of envelope would cut those loops to a sample or two, and this game lives in them:
+ * one that has stopped moving but goes on taking steps that change nothing (two thirds of all
+ * steps), and a straight fade out after the voice is let go (nearly all the rest). Their level
+ * is known in advance for any sample, so they do not end a loop: see `every`.
  * With spu_half only every second sample is made: half the work, for 22,050 Hz. */
 enum { CHUNK = 128 }; /* small: the sums of a chunk are gone over once per voice, and must stay in a small data cache */
 int spu_slow, spu_half;
@@ -247,6 +251,12 @@ static int quick_ok(void)
     return 1;
 }
 
+static int between(const int16_t *pcm, uint32_t at) /* the recording at a place between two of its samples */
+{
+    const int16_t *p = pcm + (at >> 12);
+    return p[0] + (((p[1] - p[0]) * (int)(at & 0xFFF)) >> 12);
+}
+
 static void quick(int n)
 {
     static int32_t sum[2 * CHUNK];
@@ -258,37 +268,58 @@ static void quick(int n)
     for (i = 0; i < 24; i++) {
         uint32_t pitch = reg[i * 8 + 2] > 0x4000 ? 0x4000 : reg[i * 8 + 2];
         int vl = volume(reg[i * 8]), vr = volume(reg[i * 8 + 1]);
+        int held = 0;  /* once the envelope has stopped moving: how many samples apart its idle steps are */
         int room = -1; /* samples left before the one that ends the block; -1 = not worked out (a division: once per block) */
         if (!spu_mute) { voice[i].vol[0] = vl; voice[i].vol[1] = vr; }
         for (s = 0; s < n; ) {
             uint32_t pos = voice[i].pos;
-            int len;
+            int len, every, slow = 0, down = 0, gone; /* each `every` samples (a power of two, 1 << slow) the level falls by 1 << down; every = 0: not that simple */
             if (voice[i].phase == OFF) { voice[i].out = 0; break; }
             if (room < 0) room = pitch ? (int)((BLOCK - 1 - pos) / pitch) : n;
             /* a stretch in which nothing changes: up to the end of the block or the envelope's next step */
-            len = voice[i].wait < room ? voice[i].wait : room;
+            every = held;
+            len = held ? room : voice[i].wait;
+            if (!held && voice[i].phase == RELEASE && !(reg[i * 8 + 5] & 0x20)) {
+                int shift = reg[i * 8 + 5] & 31, steps;
+                down = shift < 11 ? 14 - shift : 3;
+                slow = shift > 11 ? shift - 11 : 0;
+                steps = (voice[i].level - 1) >> down; /* those that do not reach silence: the one that does is envelope()'s */
+                if (shift < 19 && steps > 0 && len > 0 && len <= (every = 1 << slow)) len += steps * every - 1;
+                else every = 0;
+            }
+            if (len > room) len = room;
             if (len > n - s) len = n - s;
             if (len < 1) len = 1;
+            gone = every - voice[i].wait; /* samples since the last step */
             if (!spu_mute) {
                 const int16_t *pcm = voice[i].pcm;
                 int32_t *to = sum + ((s + up) >> sh) * 2, *end = sum + ((s + len + up) >> sh) * 2;
                 uint32_t at = pos, stride = pitch << sh;
-                int level = voice[i].level, x = voice[i].out;
-                if ((s + odd) & sh) at += pitch; /* the first of them is left out */
-                for (; to < end; to += 2, at += stride) {
-                    const int16_t *p = pcm + (at >> 12);
-                    x = p[0] + (((p[1] - p[0]) * (int)(at & 0xFFF)) >> 12);
-                    x = (x * level) >> 15;
+                int level = voice[i].level, t = gone, x;
+                if ((s + odd) & sh) at += pitch, t++; /* the first of them is left out */
+                if (every && !held) for (; to < end; to += 2, at += stride, t += 1 << sh) {
+                    x = between(pcm, at) * (level - (t >> slow << down)) >> 15;
+                    to[0] += (x * vl) >> 15;
+                    to[1] += (x * vr) >> 15;
+                } else for (; to < end; to += 2, at += stride) {
+                    x = between(pcm, at) * level >> 15;
                     to[0] += (x * vl) >> 15;
                     to[1] += (x * vr) >> 15;
                 }
-                voice[i].out = x;
             }
             s += len;
             if (!room) { step(i, pitch); room = -1; continue; } /* this sample ends the block: the slow road's own step deals with that */
             room -= len;
             voice[i].pos = pos + pitch * (uint32_t)len;
-            if ((voice[i].wait -= len) <= 0) envelope(i);
+            if (every) { /* the steps passed over */
+                gone += len;
+                if (!held) voice[i].level -= gone >> slow << down;
+                voice[i].wait = every - (gone & (every - 1));
+            } else if ((voice[i].wait -= len) <= 0) { /* a step that leaves level and phase alone will do so for ever: its rules only change between calls */
+                int level = voice[i].level, phase = voice[i].phase;
+                envelope(i);
+                if (voice[i].level == level && voice[i].phase == phase) held = voice[i].wait;
+            }
         }
     }
     if (spu_mute) return;
