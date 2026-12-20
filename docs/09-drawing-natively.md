@@ -2,7 +2,7 @@
 
 Chapter 6 ended with a number: inside a level the N64 needs seven times the speed it has, and more than half of the time goes into one job, turning the level into drawing commands. No tuning of translated code gives that. The job has to be understood and written again.
 
-This chapter covers the first piece: the scenery.
+This chapter covers the two big pieces: the scenery, and then the objects.
 
 ## How the game draws a picture
 
@@ -32,11 +32,19 @@ It also explains what the routine does with the list. It walks it from the neare
 
 The routine does not call its inner steps directly. It jumps to addresses kept in a block of parameters: one for "project a triangle", one for "colour a four-sided polygon", one for "join the table", and so on. A level with water plugs in versions that make some corners bob along a sine wave; a dark level, others.
 
-That makes replacing it easier than it looks. Our routine reads the same addresses. If they are the plain set, or the water set, it does the work; for anything else it answers "not mine" and the translated routine runs as always. Effects can be added one at a time, and nothing is ever drawn wrong for lack of one.
+That makes replacing it easier than it looks. Our routine reads the same addresses. If it knows them it does the work; for anything else it answers "not mine" and the translated routine runs as always. Effects could be added one at a time, and nothing was ever drawn wrong for lack of one.
+
+The plain set and the water came first. Then the rest:
+
+- **Glittering water**, in level files `0E` and `1C`.
+- **Two lamps**, in `24` and `25`: each corner is lit by its distance to two lights. Only the lamps that reach a polygon's first corner count for that polygon; if none does, and no corner is marked, the original draws a plain black patch.
+- **Darkness**, which the code knows how to draw but no level of any disc was seen asking for. It was written all the same and tested by forcing it on.
+
+One mistake of the original had to be copied along with the rest: with lamps it stores a colour on top of its table of texture sizes, and then reads the table. The result is on the screen, so ours does it too.
 
 ## Ours
 
-`runtime/world.c` is about 200 lines of C for what the original does in some 1,000 instructions, and it produces **the same commands and the same table, word for word**. It is quicker for two reasons:
+`runtime/world.c` began as about 200 lines of C (the effects add some more) for what the original does in some 1,000 instructions, and it produces **the same commands and the same table, word for word**. It is quicker for two reasons:
 
 - It is written in the host's terms, instead of imitating another processor instruction by instruction.
 - It remembers corners. Neighbouring polygons share them, and the original, short of memory, projects each again every time. Ours keeps the last thousand or so.
@@ -56,14 +64,19 @@ With `R64_NATIVE=check` the trace program does this every time the game draws th
 
 The original's result is the one kept, so the game goes on as if nothing had happened.
 
-| Run (USA disc) | Times drawn | Left to the original | Different |
+| Run | Times drawn | Left to the original | Different |
 |---|---|---|---|
-| Recorded session, 21,157 frames | 8,900 | 2 | 0 |
-| All 42 level files, automatic player | 140,685 | 16,182 | 0 |
+| USA, recorded session, 21,157 frames | 8,900 | 2 | 0 |
+| USA, all 42 level files, automatic player | 140,685 | 38 | 0 |
+| Europe, all 46 | 136,295 | 44 | 0 |
+| Japan, all 42 | 148,433 | 26 | 0 |
+| Japanese shop demo, all 14 | 40,799 | 13 | 0 |
 
 Zero differences can also mean a test that does not look. So one digit was broken on purpose (the divisor that averages a triangle's depth, by one part in 1,365): 8,371 of the 8,900 drawings came out different, and the first report pointed at a link in the table.
 
-The 16,182 left to the original are nearly all in four level files, `0E`, `1C`, `24` and `25`, which use effects not written yet. The other discs have not been run through this comparison.
+What is still left to the original are empty lists (checked on the USA disc; on the others there are as few, but the reason was not printed).
+
+The first run on the European disc was a lesson in what one disc can prove: nearly every drawing was different. Its picture is taller, so the bottom edge past which polygons are dropped is at 257 and not at 217. We had written 217 as a number, and on the USA disc it was never wrong. It is now read from the game's own instructions.
 
 ```sh
 R64_NODRAW=1 R64_NATIVE=check build/pc/trace.exe <exe> <image> 999999 build/level1b.rec
@@ -77,9 +90,30 @@ The hero's shadow is made in two steps. First the game draws him again as a flat
 
 `gpu.c` now looks at where the game has told the chip to draw. If it is below the picture on display, the drawing is a texture in the making: the software version of the chip draws it into our copy of video memory, and the tiles made from that area are forgotten. The software drawing of triangles also got cheaper, since now it runs on the console: the test of which side of each edge a pixel lies on is carried along the row by additions instead of being worked out afresh. On the PC, video memory at five points of the reference session is identical before and after.
 
+## The objects
+
+The hero, the crates and the enemies are drawn by another loop, replaced by `runtime/objects.c`. A model is a list of words, one per corner, that form strips and fans: each new corner makes a triangle with the two before it. The work is in the corners.
+
+**Corners are packed, and there are many copies of them.** An animated model is not a skeleton that bends. It is a series of poses, and each pose holds the position of every corner: three bytes per corner, or a stream of bits with only the difference from one corner to the next. To look smoother than the number of poses allows, half of the time the game draws the middle point between two of them, so it unpacks both.
+
+**Corners are used again.** The list can say "keep this corner in place 12" and later "the one in place 12". The original keeps it as it is in the model and projects it again at every use. Ours keeps it projected as well: over all the levels of the USA disc, 168.6 million projections for 306.2 million requests.
+
+**Commands come in kinds.** Plain; with two depths, for models that must be in front of and behind something at once; the flat silhouette of the shadow; and two polished ones, where the model gives a direction instead of a colour and the light is worked out per triangle, with a white glint from a table. Three more kinds are left to the original: one call in 200.
+
+The comparison is the same as for the scenery:
+
+| Run | Objects drawn | Left to the original | Different |
+|---|---|---|---|
+| USA, recorded session | 100,623 | 220 | 0 |
+| USA, all 42 level files | 1,567,210 | 8,591 | 0 |
+| Europe, recorded session | 50,954 | 199 | 0 |
+| Japan, recorded start | 7,715 | not noted | 0 |
+
+With one bit of one coordinate broken on purpose, 65,060 of some 100,000 objects came out different. The other level files of Europe and Japan have not been run. Three more loops, for reflections and for models cut by a plane, are still the translated ones.
+
 ## What it gained
 
-Two ROMs from the same code, one built with the switch off (`EXTRA=-DNATIVE=0`), playing the same recording in the emulator. Time for 60 video frames, in milliseconds, standing in level 1:
+First the scenery alone. Two ROMs from the same code, one built with the switch off (`EXTRA=-DNATIVE=0`), playing the same recording in the emulator. Time for 60 video frames, in milliseconds, standing in level 1:
 
 | Video frame | The game's routine | Ours |
 |---|---|---|

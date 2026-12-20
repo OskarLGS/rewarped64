@@ -100,6 +100,12 @@ Every command also fills in a *flag* register that says what overflowed. Program
 
 Only the commands this game was seen to use are implemented. `runtime/test_gte.c` checks them against cases small enough to work out by hand (`make test`): for example, an object 1000 units away seen through a lens of 500 must appear at half size.
 
+**Two roads for each command.** Doing every step with its own overflow test, as the manuals describe it, is slow on a small console, and the game's numbers almost never overflow. So each command first takes a quick road with one test that stands for six: if a sum, already divided by 4096, fits in 16 bits, then it cannot have overflowed the 44 bits it was added up in either, and no flag is set. If the test fails, the slow road does it all again, step by step. Register numbers are known when the translated code is compiled, so reading or writing one is now a plain load or store instead of a call.
+
+A faster version that is subtly different would be worse than a slow one. `make test` therefore keeps the plain version next to the quick one and compares all 64 registers over three million random steps; 21 mistakes planted on purpose were all caught. (The hash of the machine's state does not include these registers, so the recorded sessions alone would not be enough.)
+
+On the N64, inside level 1, this took 60 video frames from 12.9 to 11.1 seconds.
+
 ## The graphics chip (`gpu.c`)
 
 The chip owns 1 MB of *video memory*: a grid of 1024 x 512 pixels, 15 bits each. The picture being shown is one rectangle of it. The rest holds the hidden buffer the next frame is drawn into, and every texture and palette.

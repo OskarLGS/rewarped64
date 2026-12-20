@@ -35,6 +35,9 @@ $(BUILD_DIR)/main.o $(BUILD_DIR)/draw.o: CFLAGS += -I../runtime
 $(BUILD_DIR)/rt_%.o: ../runtime/%.c ../runtime/r64.h
 	@mkdir -p $(BUILD_DIR)
 	$(CC) -c $(R64_CFLAGS) -o $@ $<
+# The PC's Makefile makes this file too. Without this rule a ROM built right after changing the translator kept the old code
+../build/$(REGION)/recomp.c: ../tools/recomp.py ../tools/analyze.py
+	$(PYTHON) -I ../tools/recomp.py $(EXE) $@
 $(BUILD_DIR)/recomp.o: ../build/$(REGION)/recomp.c ../runtime/r64.h
 	@mkdir -p $(BUILD_DIR)
 	$(CC) -c $(R64_CFLAGS) -Os -Wno-unused-label -o $@ $<
