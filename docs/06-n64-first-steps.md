@@ -297,13 +297,14 @@ The comparison also found an old mistake of ours: many loud voices together pass
 
 ## The controller
 
-The game reads its pad through the controller port we imitate (`pad.c`), which only wants to know one thing from the platform: 16 bits, one per button, clear when pressed. On the PC the keyboard fills them in; on the console, `read_pad` in `n64/main.c` does, once per frame, from the first controller.
+The game reads its pad through the controller port we imitate (`pad.c`), which wants 16 bits from the platform, one per button, clear when pressed, and the position of the sticks. On the PC the keyboard fills them in; on the console, `read_pad` in `n64/main.c` does, once per frame, from the first controller.
 
 The two pads do not have the same buttons, so the mapping goes by where the hands are, not by what is printed on the buttons:
 
 | Original pad | This console's controller |
 |---|---|
-| Directions | Stick or direction pad |
+| Left stick | Stick |
+| Directions | Direction pad |
 | Cross (jump) | A |
 | Square | B |
 | Circle | Z, or C down |
@@ -312,8 +313,20 @@ The two pads do not have the same buttons, so the mapping goes by where the hand
 | Lower shoulder buttons | C left and C right |
 | Start | Start |
 | Select | nothing yet |
+| Right stick | nothing (the game was not seen using it) |
+| Motors | Rumble Pak |
 
 The program prints the 16 bits whenever they change. Not tried by a person yet: a script cannot press buttons on someone's desktop.
+
+### Vibration
+
+The game sees the original's controller with two sticks and two motors (chapter 3). The stick goes in as it is, scaled: its axes reach about 80 in each direction, the original's 127. Pushed halfway, the hero walks.
+
+The Rumble Pak has a single motor that is on or off. The original's small motor is the same, so it passes through. The big one has 255 strengths, and those become a share of the time: at half strength the motor is on in one frame out of two, at a quarter in one out of four. A motor is too heavy to follow that, so it should turn slower rather than stutter; *should*, because nobody has held it yet. `vibrate` in `n64/main.c` does it, once per turn of the main loop, and with nothing asked the motor is off. The controller has one slot and games are saved in the cartridge, so the Rumble Pak can stay in it. The ROM's header says so too: emulators and flashcarts read there what to plug in.
+
+Checked in ares with a ROM that plays a recording with this controller (`REC=<recording> EXTRA=-DREC_DUALPAD`; without the option a recording gets the plain one): the opening scene asks for the small motor at video frame 3,575 and lets go at 3,595, and for the big one from 3,739 to 3,747, the same frames as on the PC, and libdragon finds the Rumble Pak and reports it on and off accordingly.
+
+It is not free. This controller's conversations are longer, and the game repeats its orders about the motors for ever (chapter 3): in the opening, the only stretch that is the same with both controllers, 60 video frames take 2 to 3% longer than with the plain one.
 
 ## Saving
 

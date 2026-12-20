@@ -23,21 +23,41 @@
  * the game's driver clears the acknowledge flag right after sending and only
  * then waits for it. An instant acknowledge is wiped before anyone looks.
  *
- * ponytail: one digital pad and one card, both in slot 1; no analog modes. */
+ * The controller with two motors and two sticks (pad_kind 1) speaks the same language with more words.
+ * The first two bytes of the answer are its kind and 0x5A; then come 2 or 6 bytes each way:
+ *     0x41  buttons                                as the digital pad, how it starts
+ *     0x73  buttons, right stick x y, left x y     once its sticks are on
+ *     0xF3  anything                               in configuration mode
+ * Command 0x43 with a 1 enters configuration mode and with a 0 leaves it. Only there does it answer
+ * 0x44 (sticks on or off), 0x45, 0x46, 0x47, 0x4C (questions about itself, with fixed answers) and
+ * 0x4D, which says what each byte the program sends along with a reading is for: 0 the small motor
+ * (lowest bit: on), 1 the big motor (its strength), 0xFF nothing. Until then no motor moves.
+ * The platform may change pad_kind at any time: the slot then stays empty for a moment, as when somebody
+ * swaps controllers. Without that the game goes on as before: both start as 0x41, and it only asks a
+ * controller what it can do when it appears.
+ *
+ * ponytail: one controller and one card, both in slot 1. */
 #include <stdio.h>
 #include <string.h>
 #include "r64.h"
 
-enum { ACK_DELAY = 300 }; /* instructions between a byte and its acknowledge */
+enum { ACK_DELAY = 300,   /* instructions between a byte and its acknowledge. Recordings depend on it */
+       DUAL_DELAY = 100 }; /* for the controller with motors, whose conversations are longer: the game waits for each one, and on the N64 that shows */
+enum { SWAP = 10 };       /* conversations without answer when the controller is changed for another */
 enum { CARD_SIZE = 0x20000, SECTOR = 128 };
 
 uint16_t pad_buttons = 0xFFFF; /* set by the platform; bit clear = pressed */
+
+int pad_kind;                  /* 0: the digital pad; 1: the one with two motors and sticks */
+uint8_t pad_sticks[4] = { 128, 128, 128, 128 }; /* set by the platform: right x, right y, left x, left y; 0 = left or up */
+uint8_t pad_motors[2];         /* for the platform: the small motor (0 or 1) and the big one (0-255), as last asked */
+int pad_log;                   /* print every conversation that differs from the last one of its command */
 
 static uint16_t ctrl, mode, baud;
 static uint8_t rx;
 static int rx_full, ack_flag, ack_delay;
 static int device, step;       /* who answered the first byte (0 nobody, 1 pad, 2 card), and how far we are */
-static unsigned long reads_done, card_reads, card_writes;
+static unsigned long reads_done, card_reads, card_writes, motor_reads[2]; /* motor_reads: how many readings asked each motor to move */
 
 static uint8_t card[CARD_SIZE];
 static const char *card_path;  /* where the card is kept between runs; none = memory only */
@@ -86,6 +106,7 @@ const uint8_t *card_sector_ptr(unsigned sector) { card_reads++; return card + (s
 void pad_report(void)
 {
     printf("controller: read completely %lu times; memory card: %lu sectors read, %lu written\n", reads_done, card_reads, card_writes);
+    if (pad_kind) printf("vibration: the small motor asked for in %lu readings, the big one in %lu\n", motor_reads[0], motor_reads[1]);
 }
 
 void sio_tick(int cycles)
@@ -119,6 +140,65 @@ static int pad_byte(uint8_t v) /* returns 1 if the pad acknowledges */
     case 3: rx = (uint8_t)pad_buttons; return 1;
     default: rx = (uint8_t)(pad_buttons >> 8); device = 0; reads_done++; return 0; /* last byte: no acknowledge */
     }
+}
+
+static struct { uint8_t cmd, kind, config, config_next, sticks_on, use[6], reply[6], sent[6]; } dual; /* use: what 0x4D said */
+
+static void pad_plugged_in(void)
+{
+    memset(&dual, 0, sizeof dual);
+    memset(dual.use, 0xFF, sizeof dual.use);
+    pad_motors[0] = pad_motors[1] = 0;
+}
+
+static void dual_log(int size)
+{
+    static uint8_t last[256][6], seen[256];
+    int i;
+    if (seen[dual.cmd] && !memcmp(last[dual.cmd], dual.sent, (size_t)size)) return;
+    seen[dual.cmd] = 1;
+    memcpy(last[dual.cmd], dual.sent, (size_t)size);
+    printf("pad, frame %lu: as %02X, command %02X:", hw_frames, dual.kind, dual.cmd);
+    for (i = 0; i < size; i++) printf(" %02X", dual.sent[i]);
+    printf("\n");
+}
+
+static int dual_byte(uint8_t v) /* the same for the controller with two motors */
+{
+    uint8_t *reply = dual.reply, *use = dual.use, cmd = dual.cmd;
+    int i = step++ - 3, size = dual.kind == 0x41 ? 2 : 6;
+
+    if (i == -2) {
+        if (v != 0x42 && v != 0x43 && (!dual.config || v < 0x40 || v > 0x4F)) { device = 0; return 0; }
+        dual.cmd = v;
+        dual.config_next = dual.config;
+        rx = dual.kind = dual.config ? 0xF3 : dual.sticks_on ? 0x73 : 0x41;
+        memset(reply, 0, sizeof dual.reply);
+        if (v == 0x42 || !dual.config) {
+            reply[0] = (uint8_t)pad_buttons; reply[1] = (uint8_t)(pad_buttons >> 8);
+            memcpy(reply + 2, pad_sticks, 4);
+        } else if (v == 0x45) { reply[0] = 1; reply[1] = 2; reply[2] = dual.sticks_on; reply[3] = 2; reply[4] = 1; } /* 2 modes, 2 motors */
+        else if (v == 0x47) { reply[2] = 2; reply[4] = 1; }
+        return 1;
+    }
+    if (i == -1) { rx = 0x5A; return 1; }
+    if (i == 0 && cmd == 0x46) memcpy(reply + 2, v ? "\1\1\1\x14" : "\1\2\0\x0A", 4); /* what each motor is, one question per motor */
+    if (i == 0 && cmd == 0x4C) reply[3] = v ? 7 : 4;                                     /* its kinds of answer: 0x4x and 0x7x */
+    dual.sent[i] = v;
+    rx = reply[i];
+    if (cmd == 0x42 && use[i] == 0) pad_motors[0] = v & 1;
+    if (cmd == 0x42 && use[i] == 1) pad_motors[1] = v;
+    if (cmd == 0x43 && i == 0) dual.config_next = v == 1;
+    if (cmd == 0x44 && i == 0 && v < 2) dual.sticks_on = v;
+    if (cmd == 0x4D) { rx = use[i]; use[i] = v; } /* answers with what it had */
+    if (i < size - 1) return 1;
+    dual.config = dual.config_next; /* the last byte */
+    if (cmd == 0x42) { reads_done++; motor_reads[0] += pad_motors[0] != 0; motor_reads[1] += pad_motors[1] != 0; }
+    if (cmd == 0x4D) /* a motor nobody drives any more stops; the game says the same thing over and over, and the others must go on */
+        for (i = 0; i < 2; i++) if (!memchr(use, i, sizeof dual.use)) pad_motors[i] = 0;
+    if (pad_log && cmd != 0x43) dual_log(size); /* this game enters and leaves configuration mode for ever */
+    device = 0;
+    return 0;
 }
 
 static int card_byte(uint8_t v)
@@ -158,17 +238,22 @@ static int card_byte(uint8_t v)
 
 void sio_write(uint32_t reg, uint32_t v)
 {
+    static int kind, gone; /* the controller in the slot (it does not change halfway through a conversation), and for how many more conversations it is empty */
     int ack = 0;
 
     switch (reg) {
     case 0x0:
         rx = 0xFF; /* nothing driving the line */
         if (!(ctrl & 0x0002) || (ctrl & 0x2000)) device = 0; /* not selected, or slot 2: nobody there */
-        else if (device == 1) ack = pad_byte((uint8_t)v);
+        else if (device == 1) ack = kind ? dual_byte((uint8_t)v) : pad_byte((uint8_t)v);
         else if (device == 2) ack = card_byte((uint8_t)v);
-        else if (v == 0x01 || v == 0x81) { device = v == 0x01 ? 1 : 2; step = 1; ack = 1; }
+        else if (v == 0x01 || v == 0x81) {
+            device = v == 0x01 ? 1 : 2; step = 1; ack = 1;
+            if (device == 1 && kind != pad_kind) { kind = pad_kind; gone = SWAP; pad_plugged_in(); }
+            if (device == 1 && gone) { gone--; device = 0; ack = 0; }
+        }
         rx_full = 1;
-        ack_delay = ack ? ACK_DELAY : 0;
+        ack_delay = ack ? device == 1 && kind ? DUAL_DELAY : ACK_DELAY : 0;
         break;
     case 0x8: mode = (uint16_t)v; break;
     case 0xA:

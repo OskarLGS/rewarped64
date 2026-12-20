@@ -329,6 +329,10 @@ int cardfs_seek(int fd, int32_t offset, int whence);
 int cardfs_rw(int fd, uint32_t buf, uint32_t len, int write);
 int cardfs_erase(const char *path);
 extern uint16_t pad_buttons; /* bit clear = pressed */
+extern int pad_kind;          /* set by the platform. 0: digital pad, the default; 1: with two motors and sticks */
+extern uint8_t pad_sticks[4]; /* set by the platform. Right x, right y, left x, left y: 0 left or up, 128 centre, 255 */
+extern uint8_t pad_motors[2]; /* for the platform, to look at every frame: small motor 0 or 1, big motor 0-255 */
+extern int pad_log;           /* print what the program sends to the controller, when it changes */
 
 /* BIOS replacement. bios_call and exception_enter return the address to continue at. */
 void kernel_init(void);

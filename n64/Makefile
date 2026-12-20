@@ -71,6 +71,7 @@ $(BUILD_DIR)/n64.ld: $(N64_LIBDIR)/n64.ld code.ld data.ld
 $(BUILD_DIR)/rewarped64.elf: $(OBJS) $(BUILD_DIR)/n64.ld
 rewarped64.z64: N64_ROM_TITLE = "Rewarped 64"
 rewarped64.z64: N64_ROM_SAVETYPE = sram1m
+rewarped64.z64: N64_ROM_CONTROLLER1 = n64,pak=rumble  # saved games are in the cartridge: the controller's slot is for vibration (emulators and flashcarts read this)
 rewarped64.z64: $(BUILD_DIR)/rewarped64.dfs
 
 # The sound checks as a ROM without the game (see test_sound.c): make -C n64 test_sound.z64

@@ -36,7 +36,7 @@ int main(int argc, char **argv)
     uint64_t budget, n = 0;
     SoundList *list = 0;
     int list_most = 0, blocks_most = 0;
-    FILE *rec = 0, *wav = getenv("R64_WAV") ? fopen(getenv("R64_WAV"), "wb") : 0; /* raw 44100 Hz stereo, 16 bits */
+    FILE *rec = 0, *sticks = 0, *wav = getenv("R64_WAV") ? fopen(getenv("R64_WAV"), "wb") : 0; /* raw 44100 Hz stereo, 16 bits */
     uint32_t pc;
 
     if (argc < 3) {
@@ -61,6 +61,9 @@ int main(int argc, char **argv)
     if (getenv("R64_PROFILE")) interp_profile = calloc(2 * 0x80000, sizeof *interp_profile); /* what the interpreter ran: counts, then words */
     if (argc > 4 && !(rec = fopen(argv[4], "rb"))) fatal("cannot open %s", argv[4]);
     interp_pc = pc;
+    pad_kind = getenv("R64_DUALPAD") != NULL; /* the controller with two motors and sticks (centred); without it the plain one, as in the recordings */
+    if (getenv("R64_STICKS") && !(sticks = fopen(getenv("R64_STICKS"), "rb"))) fatal("cannot open %s", getenv("R64_STICKS")); /* what the window writes next to a recording: 5 bytes a frame, pad_kind and pad_sticks */
+    pad_log = getenv("R64_PADLOG") != NULL;
     gpu_nodraw = getenv("R64_NODRAW") != NULL;
     spu_mute = getenv("R64_MUTE") != NULL;
     spu_half = getenv("R64_HALF") != NULL; /* every second sample, as the N64 asks for */
@@ -106,6 +109,7 @@ int main(int argc, char **argv)
             if (fread(b, 1, 2, rec) != 2) break; /* the recorded session ends here */
             pad_buttons = (uint16_t)(b[0] | b[1] << 8);
         }
+        if (sticks) { int kind = fgetc(sticks); if (kind != EOF && fread(pad_sticks, 1, 4, sticks) == 4) pad_kind = kind; }
         interp_stop = 0;
         static int poked;
         if (!poked && !interp_poke[0] && getenv("R64_POKE")) /* the poke has just happened: count from here */

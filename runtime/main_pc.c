@@ -4,7 +4,7 @@
  *
  * Keys: arrows = d-pad, Z = cross, X = circle, A = square, S = triangle,
  *       Q/W = L1/R1, 1/2 = L2/R2, Enter = start, Backspace = select, Esc = quit.
- * A gamepad works too, with its buttons where the original controller has them.
+ * A gamepad works too, with its buttons and sticks where the original controller has them, and it vibrates.
  *
  * ponytail: no sound, and the picture is uploaded whole every frame. */
 #include <stdio.h>
@@ -58,7 +58,7 @@ int main(int argc, char *argv[])
     int running = 1;
     SDL_AudioDeviceID audio = 0;
     SDL_GameController *gamepad = 0;
-    FILE *rec;
+    FILE *rec, *rec_sticks;
     double due;
 
     if (argc < 3) {
@@ -90,6 +90,7 @@ int main(int argc, char *argv[])
     started = second = SDL_GetTicks();
     due = started;
     rec = limit ? 0 : fopen("build/pc/input.rec", "wb"); /* replayed by trace.exe to reproduce a session */
+    rec_sticks = limit ? 0 : fopen("build/pc/input.sticks", "wb"); /* the rest of it, for R64_STICKS: 5 bytes a frame, kind of controller and sticks */
 
     while (running && interp_pc != RETURN_TO_HOST && (!limit || shown < limit)) {
         const Uint8 *held = SDL_GetKeyboardState(0);
@@ -111,16 +112,15 @@ int main(int argc, char *argv[])
         }
         for (i = 0; i < sizeof keys / sizeof keys[0]; i++)
             if (held[keys[i].key]) buttons &= (uint16_t)~(1u << keys[i].bit);
-        if (gamepad) { /* the first gamepad plugged in plays too; the left stick doubles as the d-pad */
-            int x = SDL_GameControllerGetAxis(gamepad, SDL_CONTROLLER_AXIS_LEFTX), y = SDL_GameControllerGetAxis(gamepad, SDL_CONTROLLER_AXIS_LEFTY);
+        pad_kind = gamepad != 0; /* a gamepad is the controller with motors and sticks; the keyboard alone, the plain one */
+        memset(pad_sticks, 128, sizeof pad_sticks);
+        if (gamepad) { /* the first gamepad plugged in plays too */
+            static const SDL_GameControllerAxis axes[4] = { SDL_CONTROLLER_AXIS_RIGHTX, SDL_CONTROLLER_AXIS_RIGHTY, SDL_CONTROLLER_AXIS_LEFTX, SDL_CONTROLLER_AXIS_LEFTY };
+            for (i = 0; i < 4; i++) pad_sticks[i] = (uint8_t)((SDL_GameControllerGetAxis(gamepad, axes[i]) + 32768) >> 8);
             for (i = 0; i < sizeof pad_map / sizeof pad_map[0]; i++)
                 if (SDL_GameControllerGetButton(gamepad, pad_map[i].button)) buttons &= (uint16_t)~(1u << pad_map[i].bit);
             if (SDL_GameControllerGetAxis(gamepad, SDL_CONTROLLER_AXIS_TRIGGERLEFT) > 16000) buttons &= (uint16_t)~(1u << 8);
             if (SDL_GameControllerGetAxis(gamepad, SDL_CONTROLLER_AXIS_TRIGGERRIGHT) > 16000) buttons &= (uint16_t)~(1u << 9);
-            if (y < -16000) buttons &= (uint16_t)~(1u << 4);
-            if (x > 16000) buttons &= (uint16_t)~(1u << 5);
-            if (y > 16000) buttons &= (uint16_t)~(1u << 6);
-            if (x < -16000) buttons &= (uint16_t)~(1u << 7);
         }
         pad_buttons = buttons;
 
@@ -130,6 +130,7 @@ int main(int argc, char *argv[])
         do {
             unsigned long frame = hw_frames;
             if (rec) { fputc(buttons & 0xFF, rec); fputc(buttons >> 8, rec); }
+            if (rec_sticks) { fputc(pad_kind, rec_sticks); fwrite(pad_sticks, 1, 4, rec_sticks); }
             interp_stop = 0;
             while (hw_frames == frame && interp_pc != RETURN_TO_HOST)
                 interp_run(interp_pc, ~0ull);
@@ -137,6 +138,9 @@ int main(int argc, char *argv[])
             due += 1000.0 / (hw_pal ? 50 : 60);
         } while (!limit && ran < 4 && due <= SDL_GetTicks() && interp_pc != RETURN_TO_HOST);
         if (rec) fflush(rec);
+        if (rec_sticks) fflush(rec_sticks);
+        /* The big motor is the slow, heavy one. If nobody renews the order (we stop, or hang), it ends by itself in 0.2 s. */
+        if (gamepad) SDL_GameControllerRumble(gamepad, (Uint16)(pad_motors[1] * 257), pad_motors[0] ? 0xFFFF : 0, 200);
         /* Hand the sound of these frames to the sound card. Its clock and ours drift apart, so keep
          * a small cushion: refill with a little silence when it runs dry, skip when it piles up. */
         if (audio) {

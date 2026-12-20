@@ -19,20 +19,23 @@ void draw_scenes(void);
 static int to_debug(char *buf, unsigned int len) { fwrite(buf, 1, len, stderr); return (int)len; } /* what the runtime prints */
 
 /* The first controller as the original machine's pad: 16 bits, a clear bit is a pressed button.
- * The stick counts as the direction buttons. The layout follows the hands, not the letters:
+ * The stick is the original's left stick (pad_sticks): pushed halfway, the hero walks. The layout follows the hands, not the letters:
  * A jumps (the original's cross) and B, left of it, is the other main button (square).
  * ponytail: nothing is mapped to "select"; the original's two lower shoulder buttons are C left and C right. */
+static uint8_t stick(int v) { v = 128 + v * 127 / 80; return (uint8_t)(v < 0 ? 0 : v > 255 ? 255 : v); } /* this stick's axes reach about 80 */
 static uint16_t read_pad(void)
 {
     joypad_inputs_t in;
     unsigned b = 0;
     joypad_poll();
     in = joypad_get_inputs(JOYPAD_PORT_1);
+    pad_sticks[2] = stick(in.stick_x);
+    pad_sticks[3] = stick(-in.stick_y); /* here up is positive */
     if (in.btn.start) b |= 1u << 3;
-    if (in.btn.d_up || in.stick_y > 40) b |= 1u << 4;
-    if (in.btn.d_right || in.stick_x > 40) b |= 1u << 5;
-    if (in.btn.d_down || in.stick_y < -40) b |= 1u << 6;
-    if (in.btn.d_left || in.stick_x < -40) b |= 1u << 7;
+    if (in.btn.d_up) b |= 1u << 4;
+    if (in.btn.d_right) b |= 1u << 5;
+    if (in.btn.d_down) b |= 1u << 6;
+    if (in.btn.d_left) b |= 1u << 7;
     if (in.btn.c_left) b |= 1u << 8;            /* lower left shoulder */
     if (in.btn.c_right) b |= 1u << 9;           /* lower right shoulder */
     if (in.btn.l) b |= 1u << 10;                /* upper left shoulder */
@@ -42,6 +45,24 @@ static uint16_t read_pad(void)
     if (in.btn.a) b |= 1u << 14;                /* cross */
     if (in.btn.b) b |= 1u << 15;                /* square */
     return (uint16_t)~b;
+}
+
+/* The Rumble Pak has one motor that only knows on and off. The small motor of the original is also
+ * on or off; the big one has a strength, which becomes a share of the frames switched on: half the
+ * strength, every other frame. Called once per turn of the main loop, so nothing asked is nothing moving. */
+static void vibrate(void)
+{
+    static unsigned owed; /* of the big motor's strength, what the frames switched on so far have not given */
+    static uint8_t before[2];
+    int on = 0;
+    if (memcmp(before, pad_motors, 2)) {
+        memcpy(before, pad_motors, 2);
+        debugf("vibration, frame %lu: small %u, big %u; Rumble Pak %s\n", hw_frames, before[0], before[1], !joypad_get_rumble_supported(JOYPAD_PORT_1) ? "missing" : joypad_get_rumble_active(JOYPAD_PORT_1) ? "on" : "off"); /* for a script, which feels nothing */
+    }
+    if (!pad_motors[1]) owed = 0;
+    else if ((owed += pad_motors[1]) >= 255) { owed -= 255; on = 1; }
+    on |= pad_motors[0];
+    if (joypad_get_rumble_supported(JOYPAD_PORT_1) && joypad_get_rumble_active(JOYPAD_PORT_1) != on) joypad_set_rumble_active(JOYPAD_PORT_1, on);
 }
 
 /* Saved games. The cartridge has 128 KB of memory that keeps its contents without power (declared
@@ -147,12 +168,21 @@ int main(void)
     then = get_ticks_ms();
     while (interp_pc != RETURN_TO_HOST) {
         unsigned long frame = hw_frames;
-        { int lo = rec ? getc(rec) : EOF, hi = rec ? getc(rec) : EOF; pad_buttons = hi == EOF ? read_pad() : (uint16_t)(lo | hi << 8); }
+        { /* a recording plays the plain pad it was made with (-DREC_DUALPAD: the one with motors, as R64_DUALPAD in the trace) */
+            int lo = rec ? getc(rec) : EOF, hi = rec ? getc(rec) : EOF;
+            pad_buttons = hi == EOF ? read_pad() : (uint16_t)(lo | hi << 8);
+#ifndef REC_DUALPAD
+            pad_kind = hi == EOF;
+#else
+            pad_kind = 1;
+#endif
+        }
         if (pad_buttons != pad_before) debugf("pad %04X\n", pad_before = pad_buttons); /* for a script: what the game is being told */
         interp_stop = 0;
         t = C0_COUNT();
         while (hw_frames == frame && interp_pc != RETURN_TO_HOST) interp_run(interp_pc, ~0ull);
         t_run += C0_COUNT() - t;
+        vibrate();
         /* The frame's sound. While the game runs slower than the real thing there is not enough of it,
          * and it comes out in bursts with silence between: nothing to do about that but run faster. */
 #ifdef SOUND_RSP

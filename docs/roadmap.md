@@ -58,7 +58,7 @@ How to measure, always the same way: `make -C n64 IMAGE=../build/usa/disc.pack R
 3. ~~Saving~~: the whole memory card lives in the cartridge's 128 KB save memory (chapter 6). Left: Project64 and hardware.
 4. ~~The other game's bundled demo~~: the hidden way into it is closed by `pack.py ... nodemo` (chapter 8).
 5. Project64 runs the ROM. Then real hardware with a flashcart.
-6. **Vibration with a Rumble Pak, and the analog stick** (asked 20-12-2026). The game has a vibration option; our controller port (`runtime/pad.c`) only imitates the plain digital pad, so the game never sends any. To do: imitate the controller with two motors and sticks (its configuration commands, the motor bytes of each reading); on the N64 switch the Rumble Pak with them (it only knows on and off, so the big motor's strength becomes pulses), on the PC use the gamepad's own. Saves are in the cartridge, so the controller's only slot is free for it.
+6. ~~Vibration with a Rumble Pak, and the analog stick~~ (asked 20-12-2026): the controller with two motors and sticks is imitated (chapter 3); Rumble Pak and stick on the N64 (chapter 6), the gamepad's own on the PC. Left: somebody has to feel it, on both, and say whether the strengths are right (`vibrate` in `n64/main.c`, the call to SDL in `runtime/main_pc.c`).
 7. Enhancements, each behind a switch: bilinear filter and anti-aliasing; perspective-correct textures (needs 1.3); higher resolution only if speed is left over.
 
 ## Phase 3: the cartridge, all discs

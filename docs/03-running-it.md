@@ -52,6 +52,25 @@ The replacement does the same three steps:
 
 Controllers and memory cards share a serial line. The program selects a slot and exchanges bytes one at a time; after each byte the device pulses an "acknowledge" line that the program sees as an interrupt. The first byte says who is addressed: the controller or the card. `pad.c` answers as a standard digital controller and as a memory card, both in slot 1. With no buttons ever pressed, the game falls back to its self-playing demo.
 
+### The controller that vibrates
+
+The console later got a controller with two sticks and two motors, a small one that is on or off and a big one with 255 strengths. It speaks over the same line and starts up pretending to be the old one, so that old games work. A game that knows better has to find it out, and this one does. Nothing about it had to be guessed: `R64_PADLOG=1` makes the trace print what the program sends, and once something on the other side answers, the whole conversation shows.
+
+1. After the first normal reading the game sends command `0x43` with a 1: *enter configuration mode*. The old controller does not know that word and stays silent, and that is the end of it (which is why, until now, the game never vibrated). The new one answers, and from then on says `0xF3` as its kind.
+2. The game asks what there is, one question per command: how many kinds of reading it can give and how many motors it has (`0x45`), which kinds those are (`0x4C`: buttons only, or buttons and sticks), what each motor is and how much current it draws (`0x46`), and which motors may run together (`0x47`). The answers are fixed bytes.
+3. It switches the sticks on (`0x44`), by itself: the player does not have to press the controller's own button. From then on a reading brings six bytes instead of two: the buttons and two axes per stick, from 0 to 255 with 128 in the centre.
+4. It says which byte it will use for each motor (`0x4D`): the first for the small one, the second for the big one. From then on every reading (`0x42`) carries the two strengths along with the question.
+
+Steps 2 to 4 take about half a second after power-on. Then comes something odd: the game repeats step 4 for as long as it runs, so out of every four video frames one is a normal reading and the other three enter configuration mode, say the same thing again and leave. That is how the game was written, not a misunderstanding of ours: the routine that reads the controller gives the order every time it finds the controller ready, and the library obeys without looking whether anything changed. It costs little: a button pressed for three frames or more is always seen, on average half a frame later than with the old controller. A tap of two frames is missed one time in four; with the old one, never.
+
+Between the game and the player there are three variables in `pad.c`. The platform sets `pad_kind` (0 the old controller, 1 the new one) and `pad_sticks`, and looks at `pad_motors` every frame. Changing `pad_kind` while the game runs is like swapping controllers, with one detail that mattered: both start up saying the same thing, so if one takes the other's place between two readings the game never notices and never asks. The slot has to be empty for a moment, ten conversations.
+
+What can be seen of it, playing level 1 without looking (chapter 5): the big motor runs at full strength for 8 video frames now and then; the two moments looked at in a picture were the hero losing a life. Other levels do much more. In the races and the flying levels the big motor follows something continuously, with many different strengths, and the opening scene uses the small motor too. Nobody has *felt* any of this yet: it was checked as numbers. The game's own option to switch vibration off has not been tried either: it starts switched on.
+
+The left stick is more than a direction pad with another shape. Pushed all the way the hero runs; halfway he walks, at his own pace; barely touched he stays still. The game does that by itself once the axes arrive.
+
+The old controller is still what the trace plugs in, because every recording was made with it and the two do not give the same game. `R64_DUALPAD=1` plugs in the new one with its sticks centred; `R64_STICKS=<file>` takes the kind of controller and the sticks from a file (see *Replaying a session*). `make test` holds the conversation above, written out byte by byte.
+
 ## Memory cards (`pad.c`, `cardfs.c`)
 
 A memory card is 128 KB of flash memory: 1024 sectors of 128 bytes, read and written one sector at a time, each transfer protected by a checksum. On top of that the console's kernel keeps a tiny file system: 16 blocks of 8 KB, the first of which is a directory with one sector per block (in use or free, file name, size, which block comes next). A saved game is a file of one or more whole blocks.
@@ -140,7 +159,7 @@ Step 2 says "every frame that is due" for a reason found the hard way. At first 
 
 Video memory already has a pixel layout SDL understands (15 bits, red lowest), so step 3 needs no conversion.
 
-Keys: arrows for the d-pad, `Z` cross, `X` circle, `A` square, `S` triangle, `Q`/`W` for L1/R1, `1`/`2` for L2/R2, `Enter` start, `Backspace` select, `Esc` to quit. A gamepad, if one is plugged in, plays as well: buttons sit where the original controller has them, and the left stick doubles as the d-pad. The window title shows how many frames per second the game itself produces, counted by how often it swaps its two display buffers.
+Keys: arrows for the d-pad, `Z` cross, `X` circle, `A` square, `S` triangle, `Q`/`W` for L1/R1, `1`/`2` for L2/R2, `Enter` start, `Backspace` select, `Esc` to quit. A gamepad, if one is plugged in, plays as well, as the controller with sticks and motors: everything sits where the original has it, and the gamepad vibrates when the game says so. The keyboard alone is the plain controller. The window title shows how many frames per second the game itself produces, counted by how often it swaps its two display buffers.
 
 Measured on the development PC with the frame limiter off: about 240 video frames per second, four times what the console needs, with everything interpreted and every pixel drawn in software. Speed is not a problem on PC. It will be the whole problem on the N64.
 
@@ -150,7 +169,7 @@ American and Japanese consoles show 60 frames per second, European ones 50, with
 
 ## Replaying a session
 
-Nothing in the runtime depends on real time: the clock is the instruction count. So a played session can be repeated exactly. The window writes the controller state of every frame to `build/pc/input.rec`, and the trace takes such a file as its fourth argument. A bug seen while playing can then be reproduced, as many times as needed, with all the counters of the trace. This is how the frozen opening scene was found.
+Nothing in the runtime depends on real time: the clock is the instruction count. So a played session can be repeated exactly. The window writes the controller state of every frame to `build/pc/input.rec`, and the trace takes such a file as its fourth argument. Next to it goes `build/pc/input.sticks`, with what a gamepad adds: five bytes per frame, the kind of controller and the four axes. A session played with a gamepad needs both, the second one through `R64_STICKS=build/pc/input.sticks`. A bug seen while playing can then be reproduced, as many times as needed, with all the counters of the trace. This is how the frozen opening scene was found.
 
 ## What the boot trace shows
 
