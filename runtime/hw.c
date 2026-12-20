@@ -45,11 +45,13 @@ static uint64_t t2_period(void) /* in instructions; 0 = no interrupt wanted */
     return (t2_mode & 0x10) ? (n ? n : 1) : 0;
 }
 
+static void irq_changed(void) { hw_irq = (i_stat & i_mask) != 0; interp_attend(); }
+
 int hw_take_irq(int bit) /* the kernel handles this interrupt itself: acknowledge it */
 {
     if (!(i_stat & i_mask & (1u << bit))) return 0;
     i_stat &= ~(1u << bit);
-    hw_irq = (i_stat & i_mask) != 0;
+    irq_changed();
     return 1;
 }
 
@@ -58,7 +60,7 @@ static uint32_t io32(uint32_t off) { return le_r32(io + off); }
 void hw_raise(int bit)
 {
     i_stat |= 1u << bit;
-    hw_irq = (i_stat & i_mask) != 0;
+    irq_changed();
 }
 
 static uint64_t spu_clock;
@@ -95,7 +97,7 @@ void hw_tick(int cycles)
         spu_catch_up(); /* the platform takes the frame's samples after this */
         next_vblank += FRAME;
         hw_frames++;
-        interp_stop = 1;
+        interp_stop = 1; /* noticed with hw_raise, below */
         kernel_vblank();
         hw_raise(0);
     }
@@ -238,8 +240,8 @@ void hw_write(uint32_t addr, uint32_t v, int size)
     settle(); quiet = 0; /* whatever this sets going counts from now: the next tick looks at everything again */
     if (p >= 0x1F801000 && p < 0x1F803000) n_writes[p - 0x1F801000]++;
     switch (p) {
-    case 0x1F801070: i_stat &= v; hw_irq = (i_stat & i_mask) != 0; return;
-    case 0x1F801074: i_mask = v; hw_irq = (i_stat & i_mask) != 0; return;
+    case 0x1F801070: i_stat &= v; irq_changed(); return;
+    case 0x1F801074: i_mask = v; irq_changed(); return;
     case 0x1F8010F4: /* writing 1 to a flag bit acknowledges that channel */
         dicr = (v & 0x00FF803F) | (dicr & 0x7F000000 & ~v);
         if (dicr & 0x7F000000) dicr |= 0x80000000u;

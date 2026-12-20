@@ -138,7 +138,7 @@ static uint32_t exception_leave(void)
 {
     memcpy(cpu.r, saved.r, sizeof cpu.r);
     cpu.hi = saved.hi; cpu.lo = saved.lo;
-    cpu.cop0[12] = (cpu.cop0[12] & ~0xFu) | ((cpu.cop0[12] >> 2) & 0xF);
+    cop0_restore();
     return saved_pc;
 }
 
@@ -152,6 +152,7 @@ uint32_t exception_enter(uint32_t pc)
     saved = cpu;
     saved_pc = pc;
     cpu.cop0[12] = (cpu.cop0[12] & ~0x3Fu) | ((cpu.cop0[12] << 2) & 0x3F); /* interrupts off */
+    interp_attend();
     cpu.cop0[13] = 0x400;
     cpu.cop0[14] = pc;
     /* The kernel runs on its own stack. The interrupted program's stack pointer cannot be
@@ -243,6 +244,7 @@ void sys_call(void)
     if (cpu.r[A0] == 1) { cpu.r[V0] = (cpu.cop0[12] & 0x401) == 0x401; cpu.cop0[12] &= ~0x401u; }
     else if (cpu.r[A0] == 2) cpu.cop0[12] |= 0x401;
     else log_once(0x5C000000 | cpu.r[A0], "syscall %u not implemented", cpu.r[A0]);
+    interp_attend();
 }
 
 uint32_t bios_call(uint32_t table)

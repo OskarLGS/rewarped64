@@ -145,8 +145,35 @@ void interp_flush_load(void) /* for the kernel replacement, which reads register
     if (interp_load_reg) { cpu.r[interp_load_reg] = interp_load_val; interp_load_reg = 0; }
 }
 
-int interp_depth, interp_compiled = 1, interp_until_tick;
+int interp_depth, interp_compiled = 1, interp_until_tick, interp_held;
 uint64_t interp_count_base;
+
+void interp_attend(void)
+{
+    int held = (interp_stop && interp_depth == 1) || interp_load_reg || (hw_irq && (cpu.cop0[12] & 0x401) == 0x401) ? 0x40000000 : 0;
+    interp_until_tick += interp_held - held;
+    interp_held = held;
+}
+
+void load_waits(int reg, uint32_t v)
+{
+    interp_load_reg = (uint8_t)reg;
+    interp_load_val = v;
+    interp_attend();
+}
+
+/* Translated code is about to go on at addr with a loaded value still on its way. It lands now,
+ * unless the instruction there has to see the old one: then 1, and the
+ * interpreter takes it, which does that exactly. The two halves of an unaligned load merge with
+ * the value on its way instead of reading the register. */
+static int load_in_the_way(uint32_t addr)
+{
+    uint32_t w = mem_r32(addr), op = w >> 26;
+    if (op == 0x22 || op == 0x26 ? ((w >> 21) & 31) == interp_load_reg : reads_reg(w, interp_load_reg)) { interp_force = 1; return 1; }
+    cpu.r[interp_load_reg] = interp_load_val;
+    interp_load_reg = 0;
+    return 0;
+}
 
 void interp_tick(void)
 {
@@ -184,29 +211,39 @@ int run_slow(unsigned k, uint32_t reads)
         cpu.r[interp_load_reg] = interp_load_val;
         interp_load_reg = 0;
     }
-    if (interp_until_tick <= (int)k || (hw_irq && (cpu.cop0[12] & 0x401) == 0x401)) { interp_force = 1; return 1; }
+    if (interp_left <= (int)k || (hw_irq && (cpu.cop0[12] & 0x401) == 0x401)) { interp_force = 1; return 1; }
     interp_until_tick -= (int)k;
+    interp_attend();
     return 0;
 }
 
 /* The start of a translated block when something may need doing: the host wants control,
  * a loaded value has to land, the clock is due, or an interrupt waits. This is the full
- * rule; the translated code only decides, in one test, whether to come here. Returns 1 to
+ * rule; the translated code only decides, in one test, whether to come here. The length of the
+ * block and what it reads first are looked up, so as not to write them down at every block. Returns 1 to
  * leave the translated code at interp_leave, or 0 to go on with the block. */
 uint32_t interp_leave;
 
-int block_slow(uint32_t addr, unsigned n, uint32_t reads)
+int block_enter(uint32_t addr)
 {
+    unsigned n = recomp_code(addr);
+    if (n == 0 || n == 255) recomp_bad(addr);
     interp_leave = addr;
+    if (n == RECOMP_MIDDLE) return interp_load_reg && load_in_the_way(addr); /* inside a block: nothing to charge or to stop for */
     if (interp_stop && interp_depth == 1) return 1;
-    if (interp_load_reg) { /* let it land, unless this block reads that register first */
-        if ((reads >> interp_load_reg) & 1) { interp_force = 1; return 1; } /* the interpreter does that exactly */
-        cpu.r[interp_load_reg] = interp_load_val;
-        interp_load_reg = 0;
-    }
-    if ((interp_until_tick -= (int)n) <= 0) interp_tick();
+    if (interp_load_reg && load_in_the_way(addr)) return 1;
+    interp_until_tick -= (int)n;
+    if (interp_left <= 0) interp_tick();
     if (hw_irq && (cpu.cop0[12] & 0x401) == 0x401) { interp_leave = exception_enter(addr); return 1; }
+    if (interp_held) interp_attend();
     return 0;
+}
+
+/* The block has been charged already, which is how the translated code found out. */
+int block_slow(uint32_t addr)
+{
+    interp_until_tick += (int)recomp_code(addr);
+    return block_enter(addr);
 }
 
 /* Is the instruction at pc part of a translated piece of level code? Level pages are loaded
@@ -285,13 +322,13 @@ void interp_wait_turns(uint64_t room)
 {
     if (!interp_skip_wait) return;
     uint32_t slot = cpu.r[SP] + 0x10, t, k;
-    if (interp_event.any || interp_until_tick < 15 || cpu.r[3] != 0xFFFFFFFFu || interp_cover || interp_profile) return;
+    if (interp_event.any || interp_left < 15 || cpu.r[3] != 0xFFFFFFFFu || interp_cover || interp_profile) return;
     if ((slot & 3) || !MEM_FAST(slot) || !MEM_WRITABLE || !MEM_FAST(wait_counter)) return;
     if (((slot ^ wait_counter) & (RAM_SIZE - 4)) == 0) return;                   /* the time-out must not be the counter itself */
     if ((slot & (RAM_SIZE - 1)) - (wait_head & (RAM_SIZE - 1)) < 0x64) return;   /* nor the loop's own instructions */
     if ((int32_t)mem_r32(wait_counter) >= (int32_t)cpu.r[A0]) return;            /* the wait is over: let the code say so */
     t = mem_r32(slot);
-    k = (uint32_t)(interp_until_tick - 1) / 14;
+    k = (uint32_t)(interp_left - 1) / 14;
     if (k > t) k = t;                                 /* stop before the turn where the time-out runs out */
     if (room < 14ull * k) k = (uint32_t)(room / 14);  /* and before the caller's instruction budget does */
     if (!k) return;
@@ -308,6 +345,7 @@ uint64_t interp_run(uint32_t pc, uint64_t budget)
     int branched = 0, in_slot; /* the instruction after a jump or branch, taken or not, is its delay slot */
 
     interp_depth++;
+    interp_attend();
     for (;;) {
         uint32_t w, cur, rs, rt, rd, s, t, imm, simm, ea, sh, m;
         unsigned code;
@@ -334,11 +372,12 @@ uint64_t interp_run(uint32_t pc, uint64_t budget)
             code = 255;
         }
         if (in_slot) { /* never stop or interrupt here; in translated code the block has paid for it */
-            if (!code && --interp_until_tick <= 0) interp_tick();
+            if (!code && (--interp_until_tick, interp_left <= 0)) interp_tick();
         } else if (code != 255) {
             unsigned n = code ? code : 1;
             if ((interp_stop && interp_depth == 1) || interp_count - start >= budget)
                 break;
+            if (interp_load_reg) interp_attend(); /* translated code may be next, and would not know */
             if (code && interp_compiled && !interp_force) {
                 pc = recomp_fns[recomp_index[(pc - recomp_base) >> 2]](pc);
                 npc = pc + 4;
@@ -357,7 +396,8 @@ uint64_t interp_run(uint32_t pc, uint64_t budget)
             /* charged below, with the countdown */
             if (!code) interp_slow[pc < recomp_base ? 0 : (pc - recomp_base) >> 2 < recomp_words ? 1 : 2]++;
             if (interp_profile && (!code || !interp_compiled)) { uint32_t i = (pc & 0x1FFFFF) >> 2; interp_profile[i] += n; /* interpreting everything: a whole block, counted at its start */ interp_profile[0x80000 + i] = mem_r32(pc); }
-            if ((interp_until_tick -= (int)n) <= 0) interp_tick();
+            interp_until_tick -= (int)n;
+            if (interp_left <= 0) interp_tick();
             if (hw_irq && (cpu.cop0[12] & 0x401) == 0x401) {
                 pc = exception_enter(pc);
                 npc = pc + 4;
@@ -459,7 +499,7 @@ uint64_t interp_run(uint32_t pc, uint64_t budget)
         case 0x10:
             if (rs == 0) LOAD(cpu.cop0[rd]);
             else if (rs == 4) cop0_write((int)rd, t);
-            else if (rs == 0x10) cpu.cop0[12] = (cpu.cop0[12] & ~0xFu) | ((cpu.cop0[12] >> 2) & 0xF); /* rfe */
+            else if (rs == 0x10) cop0_restore(); /* rfe */
             else fatal("unknown COP0 instruction %08X at %08X", w, cur);
             break;
         case 0x12:
@@ -491,6 +531,7 @@ uint64_t interp_run(uint32_t pc, uint64_t budget)
         r[0] = 0;
     }
     interp_depth--;
+    interp_attend();
     interp_pc = pc;
     return interp_count - start;
 }
