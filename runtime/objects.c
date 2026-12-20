@@ -271,6 +271,7 @@ static int draw(uint32_t start)
                 *w++ = c1 | ((uv & 0x600000) == 0x600000 ? 0x34000000 : 0x36000000); *w++ = a.xy; *w++ = mem_r32(t);
                 *w++ = c2; *w++ = b.xy; *w++ = uv;
                 *w++ = c3; *w++ = c.xy; *w++ = mem_r32(t + 8);
+                gpu_ready(words, 3);
             }
             len = (uint32_t)(w - words);
         }

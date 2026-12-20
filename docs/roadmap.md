@@ -5,7 +5,7 @@ What is left, in the order it should be done, written so that someone (or an age
 ## Where we are
 
 - **PC:** playable with sound. All code translated to C and checked against the interpreter on four discs (recorded sessions, a sweep of every level, a test of every function).
-- **N64 (ares):** boots, draws with the console's graphics chip, plays sound, reads the controller. Opening at full speed; self-playing demo 10 to 15 pictures a second; **inside level 1 about 6** (4.5 s per 60 video frames; 15.4 at first). Picture inside level 1 correct by eye. Saves and loads games.
+- **N64 (ares):** boots, draws with the console's graphics chip, plays sound, reads the controller. Opening at full speed; self-playing demo 10 to 15 pictures a second; **inside level 1 about 7** (4.2 s per 60 video frames; 15.4 at first). Picture inside level 1 correct by eye. Saves and loads games.
 - **Cartridge:** the whole USA game in a ROM of 63.1 million bytes (`tools/pack.py`).
 - **Nobody has yet:** played a level on the N64, heard its sound, used a real gamepad.
 
@@ -34,9 +34,9 @@ How to measure, always the same way: `make -C n64 IMAGE=../build/usa/disc.pack R
    - ~~The draw order lists~~: they hold order **and** visibility (chapter 9). They stay.
    - ~~Scenery~~: written, same commands word for word, every effect, on all four discs (`runtime/world.c`, chapter 9).
    - ~~Objects~~: the same (`runtime/objects.c`). Left: three kinds of command (one call in 200) and the loops for reflections and cut models.
-   - Left for both: drawing without going through the original's commands.
+   - ~~Drawing without going through the original's commands~~: opaque textured polygons go ready made (`gpu_prepare`, chapter 9); worth 1.4%. Left: see-through ones, and packets of fewer words for the RSP.
    Done when: level 1 looks the same at frame 5,000 and the routines are gone from the profile.
-4. ~~Sound mixed by the RSP~~: written, the same samples to the last bit, and slower: the RSP is already busy with the triangles (chapter 6). It stays behind `SOUND_RSP`, off. Try again when the rest is faster. Next expense of the sound: unpacking the recordings' blocks (`load_block`).
+4. ~~Sound mixed by the RSP~~: written, the same samples to the last bit, and slower: the RSP is already busy with the triangles (chapter 6). It stays behind `SOUND_RSP`, off. Tried again with three pictures in memory: now 0.9% faster, for 147 KB; still off. Try again when the rest is faster. Next expense of the sound: unpacking the recordings' blocks (`load_block`).
 5. **A better translator for what stays translated** (game logic, 6% of instructions): registers in C locals inside a function, direct calls between translated functions, fewer block checks. Checked like any translator change (rule 1). It is now the first row of the profile (20%, plus 7% of memory functions it calls), spread over 210 functions, and by itself takes about as long as the whole second there is for 60 video frames: 30 pictures a second cannot be had without this step. It must make the code smaller: compiled for speed instead of size it got slower (chapter 6).
 6. **Translated level code linked on the N64** (`n64/main.c` has empty tables today; the interpreter runs it). Load per level from the cartridge.
 

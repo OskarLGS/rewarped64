@@ -17,6 +17,7 @@
 
         . = ALIGN(. - 0x1400, 0x4000) + 0x1400;
         *rt_world.o(.text.draw .text.native_world)
+        *draw.o(.text.draw_prepare) /* the objects call it too: it sits past their end */
         *rt_spu.o(.text.spu_tick)
 
         . = ALIGN(. - 0x1400, 0x4000) + 0x1400;
@@ -25,7 +26,7 @@
 
         . = ALIGN(. - 0x1400, 0x4000) + 0x1400;
         *rt_gpu.o(.text.execute .text.command_length)
-        *draw.o(.text.draw_command .text.paint .text.same_light .text.use .text.set_mode .text.tile_for)
+        *draw.o(.text.draw_prepared .text.draw_command .text.same_light .text.use .text.set_mode .text.tile_for)
 
         . = ALIGN(. - 0x1400, 0x4000) + 0x1400;
         *rt_interp.o(.text.interp_run)

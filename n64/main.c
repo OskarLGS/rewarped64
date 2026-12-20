@@ -11,6 +11,8 @@
 void draw_begin(surface_t *fb);
 void draw_command(const uint32_t *words, int n, int off_x, int off_y, int clip_x, int clip_y);
 void draw_written(int x, int y, int w, int h);
+void draw_prepare(uint32_t *words, int corners);
+void draw_prepared(const uint32_t *words, int corners, int off_x, int off_y);
 void draw_wait(void);
 
 static int to_debug(char *buf, unsigned int len) { fwrite(buf, 1, len, stderr); return (int)len; } /* what the runtime prints */
@@ -118,6 +120,10 @@ int main(void)
     native_on = NATIVE; /* our own drawing routines instead of the game's, where there are any */
     gpu_draw = draw_command;
     gpu_written = draw_written;
+#ifndef NO_PREPARE
+    gpu_prepare = draw_prepare;
+    gpu_prepared = draw_prepared;
+#endif
     joypad_init();
     audio_init(22050, 4);
     spu_half = 1; /* every second sample: half the mixing, and the console's output is no finer than that anyway */

@@ -150,6 +150,8 @@ int run_slow(unsigned k, uint32_t reads);                       /* the same for 
 uint32_t hw_read(uint32_t addr, int size);
 void hw_write(uint32_t addr, uint32_t v, int size);
 void hw_tick(int cycles);  /* advances time: video frames, CD drive */
+int hw_idle(void);         /* cycles that can pass with nothing happening; */
+void hw_pass(int cycles);  /* and letting them pass, in one go */
 void hw_raise(int bit);    /* requests an interrupt (bit of the interrupt status register) */
 extern int hw_pal;         /* the program chose the European video standard: 50 frames per second */
 void hw_first_vblank(uint64_t at);
@@ -172,6 +174,14 @@ void cd_dma(uint32_t addr, uint32_t bytes);
  * rectangles), as the game sent them, with the drawing offset and the corner of the drawing
  * area in video memory. Video memory is then no longer drawn to. */
 extern void (*gpu_draw)(const uint32_t *words, int n, int off_x, int off_y, int clip_x, int clip_y);
+/* A short cut between our own drawing routines and the platform's graphics hardware (0 = none). An opaque
+ * textured polygon with a colour per corner (commands 34 and 3C) can be handed over before it goes into
+ * the list: gpu_prepare rewrites its words in place, as many as before, starting with GPU_PREPARED, in
+ * whatever form suits the hardware; when the list is sent, gpu_prepared gets them back. */
+enum { GPU_PREPARED = 0x0B }; /* a command number the original chip ignores */
+extern void (*gpu_prepare)(uint32_t *words, int corners);
+extern void (*gpu_prepared)(const uint32_t *words, int corners, int off_x, int off_y);
+static inline void gpu_ready(uint32_t *words, int corners) { if (gpu_prepare && (words[0] >> 24 & 0xF7) == 0x34) gpu_prepare(words, corners); }
 extern void (*gpu_written)(int x, int y, int w, int h); /* that rectangle of video memory is about to change: textures made from it are stale */
 extern int gpu_nodraw;       /* drawing commands are read and dropped: faster, for tests that compare the two engines */
 void gpu_gp0(uint32_t word); /* drawing commands and pixel data */
@@ -351,7 +361,7 @@ extern uint64_t interp_count_base;
 #define interp_count (interp_count_base - (uint64_t)(int64_t)interp_until_tick)
 void interp_tick(void);                     /* the countdown ran out: the clock advances 256 instructions */
 int interp_touched(unsigned left);          /* translated level code, after a memory access that left an interrupt waiting */
-void interp_wait_turns(uint64_t room);      /* at the head of that loop: takes the turns that fit before the next clock tick */
+void interp_wait_turns(uint64_t room);      /* at the head of that loop: takes the turns in which nothing can happen */
 void interp_find_wait(void);                /* after loading the executable: looks for the library's wait-for-frame loop */
 extern int interp_skip_wait;                /* 0 = run that loop turn by turn, as the console does (same result, slower) */
 /* Our own versions of game routines (world.c), called by the translated code in their place. */

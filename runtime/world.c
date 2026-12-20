@@ -320,6 +320,7 @@ static int draw(uint32_t start)
             }
             for (k = 0; k < corners_n; k++) { *w++ = c[k].color; *w++ = c[k].xy; *w++ = uv[k]; }
             words[0] |= (corners_n == 4 ? 0x3C000000u : 0x34000000u) | ((uv[1] & 0x600000) == 0x600000 ? 0 : 0x02000000u);
+            gpu_ready(words, (int)corners_n);
         }
         len = (uint32_t)(w - words);
 

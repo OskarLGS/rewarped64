@@ -55,5 +55,7 @@
 - **The N64's main processor mixes the sound, although the second one can.** Why: measured, the second processor is busy with triangles and the game came out 3% slower, with 147 KB less memory. The other way stays behind `-DSOUND_RSP`, for when drawing leaves it free.
 - **Which functions share the N64's instruction cache is written by hand (`n64/code.ld`).** Why: left to the linker, any unrelated change moved the speed by up to 8%, and no measurement could be trusted.
 - **The N64 build does not know the isolated cache, and stops with a message if a program asks for it.** Why: asking at every write cost 6% of the time, for a mode never seen in use. The PC build, the reference, still knows it.
+- **Busy data is placed by hand too (`n64/data.ld`).** Why: where it happened to fall changed the speed by up to 10%.
+- **Our own polygons go to the N64's chip ready made, in the same number of words as the original command.** Why: the game's buffer for commands is not ours to enlarge.
 - **Three pictures in memory on the N64.** Why: with two the processor stood still 4% of the time waiting for the screen. What paid for the memory is checks that only serve on the PC.
 - **Light that adds to the picture is drawn a little paler than the original's instead of darkening bright backgrounds.** Why: the console's mixing cannot do both; by numbers the average error is less than half of what it was. Waiting for the author's judgement by eye.

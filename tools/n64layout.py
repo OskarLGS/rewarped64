@@ -1,4 +1,5 @@
-"""Says whether the functions named in n64/code.ld ended where it wants them in the instruction cache.
+"""Says whether the functions named in n64/code.ld ended where it wants them in the instruction cache,
+and the variables named in n64/data.ld in the data cache.
 
 Usage: mips64-elf-nm -S -n build/n64/rewarped64.elf > symbols.txt
        python -I tools/n64layout.py symbols.txt
@@ -34,4 +35,15 @@ for n, names in enumerate(groups):
     print(f"group {n}: {first:08X}-{end:08X}, {end - first} bytes, {room - end} to spare" + (f"; NOT THERE: {' '.join(missing)}" if missing else ""))
     bad += bool(missing) or end > room
     at = end
+# the data: all within one turn of its cache, small variables first, leaving the end for the stack
+DATA, STACK = 0x2000, 0x200
+with open(os.path.join(here, "..", "n64", "data.ld"), encoding="utf-8") as f:
+    names = re.findall(r"\.bss\.(\w+)", re.sub(r"/\*.*?\*/", "", f.read(), flags=re.S))
+with open(sys.argv[1]) as f:
+    data = [(int(p[0][-8:], 16), int(p[1], 16), re.sub(r"\.\d+$", "", p[3])) for p in map(str.split, f) if len(p) == 4 and p[2] in "bB"]
+start = min(a for a, _, name in data if name == names[0]) & -DATA
+found = {name: a + size - start for a, size, name in data if name in names and start <= a < start + DATA}
+missing = [name for name in names if name not in found]
+print(f"data: {start:08X}, {max(found.values())} bytes with the small variables, {DATA - STACK - max(found.values())} to spare" + (f"; NOT THERE: {' '.join(missing)}" if missing else ""))
+bad += bool(missing) or max(found.values()) > DATA - STACK
 sys.exit(f"{bad} things wrong" if bad else 0)

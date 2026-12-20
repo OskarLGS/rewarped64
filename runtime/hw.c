@@ -114,6 +114,10 @@ void hw_tick(int cycles)
     quiet = (int)next;
 }
 
+/* For whoever only waits: how many cycles can be counted before a tick would find something to do, and counting them. */
+int hw_idle(void) { return quiet - owed - 1; }
+void hw_pass(int cycles) { now += (uint64_t)cycles; owed += cycles; }
+
 static unsigned long dma_runs[7];
 
 /* How often each register is touched: shows what the program is polling while it waits. */

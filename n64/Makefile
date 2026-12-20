@@ -65,9 +65,9 @@ $(BUILD_DIR)/rewarped64.dfs: $(EXE)
 
 # Where code sits matters on this console (docs/06): code.ld says what goes where, and is put inside the SDK's linker script.
 N64_LDFLAGS := $(subst -Tn64.ld,-T$(BUILD_DIR)/n64.ld,$(N64_LDFLAGS))
-$(BUILD_DIR)/n64.ld: $(N64_LIBDIR)/n64.ld code.ld
+$(BUILD_DIR)/n64.ld: $(N64_LIBDIR)/n64.ld code.ld data.ld
 	@mkdir -p $(BUILD_DIR)
-	sed '/\*(\.boot)/r code.ld' $< > $@
+	sed -e '/\*(\.boot)/r code.ld' -e '/^ *\.bss : {/r data.ld' -e 's/^ *\.sdata : {/    . = ALIGN(0x2000);\n&/' $< > $@
 $(BUILD_DIR)/rewarped64.elf: $(OBJS) $(BUILD_DIR)/n64.ld
 rewarped64.z64: N64_ROM_TITLE = "Rewarped 64"
 rewarped64.z64: N64_ROM_SAVETYPE = sram1m

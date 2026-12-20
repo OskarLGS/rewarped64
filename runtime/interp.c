@@ -257,7 +257,8 @@ static const struct level_unit *level_find(uint32_t pc, uint32_t *base)
  *   head:  t = stack[0x10] - 1;  stack[0x10] = t;  if (t == -1) give up     8 instructions, one block
  *   tail:  if (counter < a0) goto head                                      6 instructions, one block
  *
- * Nothing can happen between two clock ticks, so the turns that fit before the next tick
+ * Nothing can happen before the next event (a timer, the drive, the frame's end), and the
+ * hardware knows when that is. So the turns that fit before the clock tick that will bring it
  * are taken at once: same memory, same registers, same time charged, to the instruction.
  * The loop is recognised by its instructions, so this works for every disc. */
 int interp_skip_wait = 1;
@@ -280,24 +281,32 @@ void interp_find_wait(void)
     }
 }
 
-/* At the head of the wait loop: take as many whole turns as fit before the next clock tick. */
+/* At the head of the wait loop: take as many whole turns as fit before the clock tick that finds something to do. */
 void interp_wait_turns(uint64_t room)
 {
     if (!interp_skip_wait) return;
     uint32_t slot = cpu.r[SP] + 0x10, t, k;
-    if (interp_event.any || interp_until_tick < 15 || cpu.r[3] != 0xFFFFFFFFu || interp_cover || interp_profile) return;
+    int ticks = hw_idle() >> 8; /* of 256 cycles, with nothing in them */
+    if (ticks < 0) ticks = 0;
+    if (interp_event.any || cpu.r[3] != 0xFFFFFFFFu || interp_cover || interp_profile) return;
     if ((slot & 3) || !MEM_FAST(slot) || !MEM_WRITABLE || !MEM_FAST(wait_counter)) return;
     if (((slot ^ wait_counter) & (RAM_SIZE - 4)) == 0) return;                   /* the time-out must not be the counter itself */
     if ((slot & (RAM_SIZE - 1)) - (wait_head & (RAM_SIZE - 1)) < 0x64) return;   /* nor the loop's own instructions */
     if ((int32_t)mem_r32(wait_counter) >= (int32_t)cpu.r[A0]) return;            /* the wait is over: let the code say so */
     t = mem_r32(slot);
-    k = (uint32_t)(interp_until_tick - 1) / 14;
+    k = (uint32_t)(interp_until_tick - 1 + 256 * ticks) / 14;
     if (k > t) k = t;                                 /* stop before the turn where the time-out runs out */
     if (room < 14ull * k) k = (uint32_t)(room / 14);  /* and before the caller's instruction budget does */
     if (!k) return;
     mem_w32(slot, t - k);
     cpu.r[V0] = 1;
     interp_until_tick -= (int)(14 * k);
+    if (interp_until_tick <= 0) { /* the ticks passed over */
+        ticks = (-interp_until_tick >> 8) + 1;
+        interp_until_tick += 256 * ticks;
+        interp_count_base += (uint64_t)(256 * ticks);
+        hw_pass(256 * ticks);
+    }
 }
 
 uint64_t interp_run(uint32_t pc, uint64_t budget)
