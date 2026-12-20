@@ -5,7 +5,8 @@
  *   gcc -O1 -Wall -o build/test/draw.exe -Ibuild/test -Iruntime n64/test_draw.c && build/test/draw.exe
  *
  * Checked: every triangle, word by word; the texels and palette of its tile, against video
- * memory read in the plainest way; and that no tile is written over before the hardware,
+ * memory read in the plainest way; what adding light gives over every background, against the
+ * software graphics chip's sum; and that no tile is written over before the hardware,
  * which runs behind, has read it. */
 #include <stdio.h>
 #include <stdlib.h>
@@ -18,13 +19,14 @@ typedef struct { void *buffer; int width, height; } surface_t;
 typedef struct { uint8_t r, g, b, a; } color_t;
 typedef uint64_t rdpq_combiner_t;
 typedef int rdpq_tile_t;
-enum { FMT_RGBA16 = 2, FMT_CI4 = 8, FMT_CI8 = 9, FMT_I4 = 16, TLUT_NONE = 0, TLUT_RGBA16 = 2, TLUT_IA16 = 3 };
+enum { FMT_RGBA16 = 2, FMT_CI4 = 8, FMT_CI8 = 9, FMT_IA16 = 14, FMT_I4 = 16, TLUT_NONE = 0, TLUT_RGBA16 = 2, TLUT_IA16 = 3 };
 enum { RDPQ_CMD_TRI = 8, RDPQ_CMD_TRIANGLE = 0x1E, RDPQ_CMD_TRIANGLE_DATA = 0x1F, RDPQ_CMD_SYNC_LOAD = 0x26, RDPQ_CMD_SYNC_PIPE = 0x27,
        RDPQ_CMD_LOAD_TLUT = 0x30, RDPQ_CMD_LOAD_BLOCK = 0x33, RDPQ_CMD_SET_TEXTURE_IMAGE = 0x3D };
 #define RDPQ_OVL_ID 0xC0000000u
 #define RDPQ_COMBINER_SHADE 1
 #define RDPQ_COMBINER_TEX_SHADE 2
 #define RDPQ_COMBINER_TEX_FLAT 3
+#define RDPQ_COMBINER1(rgb, alpha) 4
 #define RDPQ_BLENDER_MULTIPLY 1
 static void fail(const char *what);
 static uint32_t words[64];
@@ -99,30 +101,51 @@ static void rdpq_words(uint32_t *w, const Float *v, int tex)
     w[0] = (uint32_t)x << 16 | (y & 0xFFFF); w[1] = 0; w[2] = r << 24 | g << 16 | b << 8 | a;
     w[3] = (uint32_t)s << 16 | (t & 0xFFFF); w[4] = w[5] = tex ? 0x10000 : 0;
 }
-/* The corner's colours and amount, in fractions, as draw.c worked them out when it used rdpq */
-static void colours(Float *p, uint32_t c, int op, int how, int mixed)
+/* The corner's colours and amount, in fractions. t: its tile, if the primitive is textured */
+static void colours(Float *p, uint32_t c, int op, int how, int mixed, const Tile *t)
 {
     float q[3], m;
     int i;
     for (i = 0; i < 3; i++) {
         int k = (int)(c >> (8 * i)) & 255;
-        if (op & 4) k = (op & 1) ? 255 : k > 127 ? 255 : k * 2;
+        if ((op & 4) && mixed && t->twice) k = (op & 1) ? 128 : k;
+        else if (op & 4) k = (op & 1) ? 255 : k > 127 ? 255 : k * 2;
         q[i] = (float)k / 255.0f;
+        if ((op & 4) && mixed && (how & 1)) q[i] *= (float)t->hue[i] / 255.0f;
     }
     m = fmaxf(q[0], fmaxf(q[1], q[2]));
     p->a = 1.0f;
     if (mixed && how == 0) p->a = 0.5f;
     else if (mixed && how == 2) { q[0] = q[1] = q[2] = 0; p->a = (op & 4) ? (m > 0.5f ? 1.0f : m * 2.0f) : m; }
-    else if (mixed) { if (m > 0.6f) m = 0.6f; p->a = how == 3 ? m * 0.25f : m; }
+    else if (mixed) { for (i = 0; i < 3 && m > 0; i++) q[i] = 0.75f * q[i] / m + 0.25f; p->a = how == 3 ? m * 0.25f : m; }
     p->r = q[0]; p->g = q[1]; p->b = q[2];
 }
 
-static uint16_t plain_pixel(uint16_t p, int dark)
+static uint16_t plain_pixel(uint16_t p, int dark, const uint8_t *hue)
 {
     int r = p & 31, g = p >> 5 & 31, b = p >> 10 & 31, m = r > g ? r : g;
     if (b > m) m = b;
     if (!p || (dark && !(r | g | b))) return 0;
+    if (dark > 2) { /* the amount, and how far the texel is from the light's colour to white */
+        int low = r < g ? r : g, pale = hue[0] < hue[1] ? hue[0] : hue[1], white;
+        if (b < low) low = b;
+        if (hue[2] < pale) pale = hue[2];
+        white = low * 255 / m - pale;
+        white = white > 0 ? white * 255 / (255 - pale) : 0;
+        m = (m * 8 + m / 4) * (dark - 2);
+        return (uint16_t)(white * 256 + (m > 255 ? 255 : m));
+    }
     return dark == 2 ? (uint16_t)(m * 8 + m / 4) : (uint16_t)(r * 2048 + g * 64 + b * 2 + 1);
+}
+/* When the light's colour is divided out the whole numbers round down: near enough is enough there. Dim ones round the most,
+ * and are the ones that show the least: what counts is the colour times the amount. */
+static int alike(uint32_t a, uint32_t b, float most) /* most: the amount of the primitive's strongest corner */
+{
+    int i, m = (int)(a & 255), d = (int)(b & 255) - m;
+    if (d < -2 || d > 2) return 0;
+    if (!m) m = (int)(most * 255.0f); /* a black corner: its colour shows on the way to the others */
+    for (i = 8; i < 32; i += 8) { d = (int)(a >> i & 255) - (int)(b >> i & 255); if (d * m > 3 * 255 || d * m < -3 * 255) return 0; }
+    return 1;
 }
 /* The tile's memory against video memory. A PC keeps the bytes of a number the other way round
  * than the console, so the places within a group of eight bytes have to be turned. */
@@ -133,15 +156,15 @@ static void check_tile(const Tile *t, uint32_t page, uint32_t clut, int mixed)
     uint16_t *pal = (uint16_t *)t->palette;
     for (i = 0; d < 2 && i < (d ? 256 : 16); i++) { uint16_t c = vram[(clut >> 6 & 511) * 1024 + (((clut & 63) * 16 + i) & 1023)]; if (c & 0x8000) marked++; else others += c != 0; }
     if (t->solid != (others > marked)) fail("solid");
-    dark = !mixed || !how ? 0 : how == 2 && d < 2 && !t->solid ? 2 : 1;
+    dark = !mixed || !how ? 0 : t->solid ? 1 : how & 1 ? 3 + t->twice : d < 2 ? 2 : 1;
     for (i = 0; d < 2 && i < (d ? 256 : 16); i++)
-        if (pal[i ^ 3] != plain_pixel(vram[(clut >> 6 & 511) * 1024 + (((clut & 63) * 16 + i) & 1023)], dark)) fail("palette");
+        if (pal[i ^ 3] != plain_pixel(vram[(clut >> 6 & 511) * 1024 + (((clut & 63) * 16 + i) & 1023)], dark, t->hue)) fail("palette");
     for (j = 0; j < h; j++) for (i = 0; i < w; i++) {
         int u = (cu + (i << s)) & 255, v = (cv + (j << s)) & 255, per = d == 0 ? 4 : d == 1 ? 2 : 1, want, got, at = (j * w + i) * (4 << d) / 8;
         uint16_t word;
         if (cu + (i << s) > 255 || cv + (j << s) > 255) continue; /* no coordinate gets there */
         word = vram[((page >> 4 & 1) * 256 + v) * 1024 + (((page & 15) * 64 + u / per) & 1023)];
-        if (d == 2) { want = plain_pixel(word, dark); got = ((uint16_t *)t->texels)[(at / 2) ^ 3]; }
+        if (d == 2) { want = plain_pixel(word, dark, t->hue); got = ((uint16_t *)t->texels)[(at / 2) ^ 3]; }
         else {
             want = word >> (u % per * (4 << d)) & (d ? 255 : 15);
             got = t->texels[at ^ (quick ? 1 : 7)];
@@ -158,7 +181,7 @@ static void polygon_test(void)
     static int near;
     uint32_t f[12], slot[3][6], how, color = 0, clut = 0;
     int op = ops[rnd() & 7] | (rnd() & 3), corners = (op & 8) ? 4 : 3, n = 0, k, i, j, drawn = 0, off_x = (int)(rnd() & 1) * 512, off_y = 12, tex = op & 4;
-    int u0 = rnd() & 255, v0 = rnd() & 255, size = 1 << (rnd() % 9), u[4], v[4], mixed;
+    int u0 = rnd() & 255, v0 = rnd() & 255, size = 1 << (rnd() % 9), u[4], v[4], mixed, adds, best = 0;
     Float p[4];
     if (!(op & 4)) op &= ~1;
     if (rnd() % 8 == 0) page = rnd() & 0x1FF;
@@ -168,7 +191,7 @@ static void polygon_test(void)
     for (k = 0; k < corners; k++) {
         int x = (int)(rnd() % 2048) - 1024, y = (int)(rnd() % 2048) - 1024;
         if (near & 1) { x /= 4; y /= 8; }
-        if (k == 0 || (op & 0x10)) { color = rnd() & 0xFFFFFF; f[n++] = color | (uint32_t)op << 24; }
+        if (k == 0 || (op & 0x10)) { color = rnd() % 5 ? rnd() & 0xFFFFFF : 0; f[n++] = color | (uint32_t)op << 24; }
         f[n++] = (uint32_t)(x & 0x7FF) | (uint32_t)(y & 0x7FF) << 16;
         u[k] = (u0 & -size) + (int)(rnd() % (unsigned)size); v[k] = (v0 & -size) + (int)(rnd() % (unsigned)size);
         if (tex) f[n++] = (uint32_t)u[k] | (uint32_t)v[k] << 8 | (k == 0 ? clut << 16 : k == 1 ? page << 16 : 0);
@@ -182,13 +205,15 @@ static void polygon_test(void)
     if (tex) { if (loaded == 0) fail("no tile"); check_tile(loaded, page, clut, mixed); if (loaded->solid) mixed = 0; }
     for (k = 0; k < corners; k++) {
         float c = p[k].s;
-        colours(&p[k], (uint32_t)c, op & 7, (int)(texpage >> 5 & 3), mixed);
+        colours(&p[k], (uint32_t)c, op & 7, (int)(texpage >> 5 & 3), mixed, loaded);
         if (tex) {
             int s = loaded->patch >> 16 & 15, cu = loaded->patch & 255, cv = loaded->patch >> 8 & 255;
             if (u[k] < cu || u[k] >= cu + (kinds[loaded->kind].w << s) || v[k] < cv || v[k] >= cv + (kinds[loaded->kind].h << s)) fail("the tile does not cover the patch");
             p[k].s = (float)(u[k] - cu) / (float)(1 << s); p[k].t = (float)(v[k] - cv) / (float)(1 << s);
         }
     }
+    adds = mixed && (texpage & 0x20);
+    for (k = 1; k < corners; k++) if (p[k].a > p[best].a) best = k;
     for (i = 0; i < n_words; ) { /* what the second processor would do with the words */
         uint32_t w = words[i];
         static uint32_t image;
@@ -211,6 +236,12 @@ static void polygon_test(void)
             for (j = 0; j < 3; j++) { /* corners 0, 1, 2; then 3 in the place of 0: rdpq was given 1, 2, 3, the same triangle */
                 uint32_t want[6];
                 rdpq_words(want, &p[drawn && j == 0 ? 3 : j], tex);
+                if (adds && (want[2] & 255)) { if (alike(slot[j][2], want[2], 0)) want[2] = slot[j][2]; }
+                else if (adds && p[best].a > 0) for (want[2] = ~slot[j][2], k = 0; k < corners; k++) { /* a black corner has the brightest one's colour; of two as bright, either's */
+                    uint32_t other[6];
+                    rdpq_words(other, &p[k], tex);
+                    if (p[k].a > p[best].a - 1.5f / 255.0f && alike(slot[j][2], other[2] & ~255u, p[best].a)) { want[2] = slot[j][2]; break; }
+                }
                 if (slot[j][2] != want[2]) fail("colour");
                 if (memcmp(want, slot[j], 24)) fail("corner");
             }
@@ -220,6 +251,54 @@ static void polygon_test(void)
         }
     }
     if (drawn != corners - 2) fail("number of triangles");
+}
+
+/* One square that adds light, over each of the 32 brightnesses the picture can have: what the
+ * game's chip leaves and what this console does with the words draw.c sends (the sum its blender
+ * makes was read out of ares with a small program, 20-12-2026: 5 bits of alpha, rounding down). */
+static int worst, sum_off, n_off, worst_darker;
+static void light_test(uint16_t texel, uint32_t tint, int white)
+{
+    uint32_t f[9] = { 0x2E000000 | tint, 0, 0x78000000, 0x20, 0x003D0001, 0x200000, 0x0100, 0x200020, 0x0101 }, c;
+    int i, b, page = 0x2D, amount;
+    if (texel) { /* the first texels of a page in that colour; their neighbours, in the same tile, bright green */
+        for (i = 0; i < 64 * 32; i++) vram[(i / 64) * 1024 + 13 * 64 + i % 64] = i / 64 < 4 && i % 64 == 0 ? 0 : 0x1111;
+        for (i = 0; i < 16; i++) vram[480 * 1024 + i] = i ? 0x83E0 : texel;
+        draw_written(0, 0, 1024, 512);
+        f[4] = (uint32_t)page << 16 | 1;
+    } else { f[0] = 0x2A000000 | tint; f[2] = 0x20; f[3] = 0x200000; f[4] = 0x200020; texpage = 0x2D; }
+    n_words = 0;
+    draw_command(f, texel ? 9 : 5, 0, 12, 0, 12);
+    for (i = 0; words[i] >> 24 != 0xC0 + RDPQ_CMD_TRIANGLE_DATA; i += 2) { }
+    c = words[i + 3];
+    amount = (int)(c & 255);
+    if (texel) amount = (amount * (((uint16_t *)loaded->palette)[3] & 255) + 128) >> 8;
+    for (b = 0; b < 32; b++) for (i = 0; i < 3; i++) {
+        int add = (int)(tint >> (8 * i) & 255) >> 3, exact, got, a = amount >> 3, off, light = (int)(c >> (24 - 8 * i) & 255);
+        if (texel) { add = (texel >> (5 * i) & 31) * (int)(tint >> (8 * i) & 255) >> 7; if (add > 31) add = 31; light += (255 - light) * (((uint16_t *)loaded->palette)[3] >> 8) / 256; }
+        exact = b + add > 31 ? 31 : b + add;
+        got = (light * a + b * 8 * (32 - a)) >> 8;
+        off = abs(got - exact);
+        if (off > worst) worst = off;
+        if (b - got > worst_darker) worst_darker = b - got;
+        sum_off += off; n_off++;
+        if (white && got < b) fail("white light darkens");
+        if (b == 0 && white && off > 2) fail("white light over black");
+        if (b == 0 && !white && tint != 0xFFFFFF && off > 9) fail("coloured light over black"); /* a quarter of white goes in it */
+    }
+}
+static void lights(void)
+{
+    static const uint32_t tints[] = { 0x808080, 0x404040, 0xFFFFFF, 0x202020, 0x804000, 0x0040C0 };
+    int i, k;
+    for (k = 0; k < 2; k++) {
+        worst = sum_off = n_off = worst_darker = 0;
+        for (i = 0; i < (k ? 6 : 4); i++) {
+            light_test(0, tints[i], !k); light_test(0xC210, tints[i], !k);
+            light_test(0xA108, tints[i], !k); if (k) light_test(0xE14F, tints[i], 0);
+        }
+        printf("%s light: off by %.2f of 31 on average, %d at most; darkens by %d at most\n", k ? "any" : "white", (double)sum_off / n_off, worst, worst_darker);
+    }
 }
 
 int main(void)
@@ -243,6 +322,8 @@ int main(void)
         }
     }
     done(~0u);
+    piped = 1; draw_begin(&fb);
+    lights();
     printf("%lu primitives, %lu triangles, same words as rdpq's; %u tiles made, %d waits: ok\n",
            n_commands, n_triangles, draw_stat[2], n_waits);
     return 0;
