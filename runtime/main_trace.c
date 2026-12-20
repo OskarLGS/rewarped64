@@ -151,7 +151,7 @@ int main(int argc, char **argv)
     pad_report();
     spu_report();
     if (list) printf("sound lists: at most %d entries in a frame; %lu did not fit\n", list_most, spu_list_lost);
-    native_report(); native_objects_report();
+    native_report(); native_objects_report(); natives_report();
     printf("interpreted: %.2f%% of %llu instructions (kernel area %llu, executable %llu, level files %llu)\n",
            100.0 * (double)(interp_slow[0] + interp_slow[1] + interp_slow[2]) / (double)(interp_count ? interp_count : 1), (unsigned long long)interp_count,
            (unsigned long long)interp_slow[0], (unsigned long long)interp_slow[1], (unsigned long long)interp_slow[2]);

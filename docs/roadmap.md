@@ -101,6 +101,12 @@ Rules for each function:
 - **Compared with the original**, as `R64_NATIVE=check` does today: both run from the same state and must leave the same memory and registers, over the recorded session and every level file, plus made-up situations (`tools/fuzz.py`) for the functions no session enters (406 the last time they were listed). Where ours is different on purpose, as on the RSP, pictures are compared instead.
 - **Written from understanding what it does, in our own words**, not the translator's output tidied up: rule 4 above holds, the repo is public.
 - **Counted.** A table of how many functions and instructions are still translated, kept here, so that progress can be seen.
+- **One way in** (chapter 11): `runtime/n_<address>.c`, listed in `runtime/natives.txt`, called through `native_call`.
+
+| Rewritten by hand (USA) | Functions | Instructions |
+|---|---|---|
+| Of the executable (1,296; 77,207) | 3 (scenery, objects' loop, sine) | about 550 |
+| Run inside level 1 (439; 38,000) | the same 3 | about 550 |
 
 **The interpreter stays, for tests only**: in the PC's test program it is the reference that says what the original does. The translator stays with it as a tool.
 

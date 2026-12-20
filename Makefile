@@ -19,7 +19,7 @@ endif
 # MSYS2 has no Python of its own unless you install one: point this at yours.
 PYTHON = $(firstword $(wildcard /c/Python3*/python.exe) python3)
 
-RUNTIME = runtime/interp.c runtime/bios.c runtime/hw.c runtime/cdrom.c runtime/pack.c runtime/gte.c runtime/gpu.c runtime/pad.c runtime/cardfs.c runtime/spu.c runtime/world.c runtime/objects.c runtime/log.c
+RUNTIME = runtime/interp.c runtime/bios.c runtime/hw.c runtime/cdrom.c runtime/pack.c runtime/gte.c runtime/gpu.c runtime/pad.c runtime/cardfs.c runtime/spu.c runtime/world.c runtime/objects.c runtime/log.c runtime/natives.c $(wildcard runtime/n_*.c)
 GENERATED = $(OUT)/recomp.o $(OUT)/recomp_levels.o
 
 # Platform differences: Windows (MSYS2 UCRT64) uses .exe names, a resource icon, -mconsole and SDL2.dll.
@@ -55,7 +55,7 @@ $(OUT)/trace$(EXE_EXT): $(RUNTIME) $(GENERATED) runtime/main_trace.c runtime/r64
 	$(CC) $(CFLAGS) -o $@ $(RUNTIME) $(GENERATED) runtime/main_trace.c
 
 # MIPS to C, then C to the PC's own code. The big file is compiled once and kept.
-$(RECOMP): tools/recomp.py tools/analyze.py $(EXE)
+$(RECOMP): tools/recomp.py tools/analyze.py runtime/natives.txt $(EXE)
 	mkdir -p build/$(REGION)
 	$(PYTHON) -I tools/recomp.py $(EXE) $@
 

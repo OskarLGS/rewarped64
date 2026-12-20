@@ -12,7 +12,7 @@ include $(N64_INST)/include/n64.mk
 N64_CFLAGS += -DR64_NEVER_ISOLATED -DR64_SMALL $(EXTRA)
 
 EXE := $(firstword $(wildcard ../extracted/$(REGION)/S[CL][UEP][SM]_*.* ../extracted/$(REGION)/PAPX_*.*))
-RUNTIME = interp bios hw cdrom pack gte gpu pad cardfs spu world objects log
+RUNTIME = interp bios hw cdrom pack gte gpu pad cardfs spu world objects log natives $(patsubst ../runtime/%.c,%,$(wildcard ../runtime/n_*.c))
 OBJS = $(BUILD_DIR)/main.o $(BUILD_DIR)/splash.o $(BUILD_DIR)/draw.o $(BUILD_DIR)/sound.o $(BUILD_DIR)/rsp_sound.o $(BUILD_DIR)/rsp_scene.o $(BUILD_DIR)/rsp_object.o $(BUILD_DIR)/mem.o $(BUILD_DIR)/guest.o $(RUNTIME:%=$(BUILD_DIR)/rt_%.o) $(BUILD_DIR)/recomp.o $(BUILD_DIR)/recomp_module.o
 PYTHON ?= $(firstword $(wildcard /c/Python3*/python.exe) python3)
 # The runtime is small and hot: -O2. The translated code is big, and memory is what the console lacks: -Os
@@ -46,7 +46,7 @@ $(BUILD_DIR)/rt_%.o: ../runtime/%.c ../runtime/r64.h
 	@mkdir -p $(BUILD_DIR)
 	$(CC) -c $(R64_CFLAGS) -o $@ $<
 # The PC's Makefile makes this file too. Without this rule a ROM built right after changing the translator kept the old code
-../build/$(REGION)/recomp.c: ../tools/recomp.py ../tools/analyze.py
+../build/$(REGION)/recomp.c: ../tools/recomp.py ../tools/analyze.py ../runtime/natives.txt
 	$(PYTHON) -I ../tools/recomp.py $(EXE) $@
 $(BUILD_DIR)/recomp.o: ../build/$(REGION)/recomp.c ../runtime/r64.h
 	@mkdir -p $(BUILD_DIR)

@@ -548,6 +548,9 @@ extern int native_check;
 int native_world(uint32_t start);           /* the scenery; 1 = done */
 int native_objects(uint32_t start);         /* an object (objects.c); 1 = done */
 void native_report(void), native_objects_report(void);
+int native_call(int (*fn)(void), uint32_t start); /* natives.c: a function rewritten by hand, in place of the original; 1 = done */
+void natives_report(void);
+extern uint32_t native_also;
 uint64_t state_hash(void);                  /* memory, processor and video memory in one number, the same on any host */
 uint32_t recomp_bad(uint32_t pc);           /* translated code entered where no block starts: stops the program */
 

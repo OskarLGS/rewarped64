@@ -52,6 +52,7 @@ Just want to play? The [player guide](docs/guide.md) goes from your disc to a PC
 8. [Fitting the cartridge](docs/08-fitting-the-cartridge.md): what the disc is made of, and how the whole game goes into a 64 MB ROM without changing what it reads.
 9. [Drawing with our own code](docs/09-drawing-natively.md): how the game turns a level into a picture, our replacement for the scenery routine, and how both are run side by side to prove it equal.
 10. [Two consoles](docs/10-two-consoles.md): how the two machines differ, what made the game slow on the N64 and what cured it, what a cartridge allows, where the space went, and how much is still translated.
+11. [Rewriting by hand](docs/11-rewriting-by-hand.md): how much of the game runs inside a level, and the one way in for every function written again by hand, compared with the original at every call.
 
 Also: [the roadmap](docs/roadmap.md), what comes next step by step, and [decisions and their reasons](docs/decisions.md).
 

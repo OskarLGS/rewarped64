@@ -6,6 +6,7 @@ Every function found by analyze.py becomes one C function. The C code works on t
 register file and memory as the interpreter, one statement per instruction, so the two
 can be compared exactly. How the pieces fit is explained in docs/04-translating-to-c.md.
 """
+import hashlib
 import os
 import sys
 
@@ -280,6 +281,12 @@ class Function:
                 out.append(f"L_{pc:08X}: {wait}BLOCK({(pc - first) // 4}, {self.block_length(pc)}); B_{pc:08X}:;")
                 if is_scenery(exe, pc):  # runtime/world.c can do this routine's work itself
                     out.append(f"    if (native_on && native_world(0x{pc:08X}u)) return R[31];")
+                if pc == self.start and pc in NATIVES:  # a function rewritten by hand: runtime/n_<address>.c
+                    sum_ = hashlib.md5(b"".join(exe.word(x).to_bytes(4, "little") for x in sorted(self.addrs))).hexdigest()
+                    if sum_ == NATIVES[pc]:
+                        out.append(f"    {{ int n_{pc:08X}(void); if (native_on && native_call(n_{pc:08X}, 0x{pc:08X}u)) return R[31]; }}")
+                    else:
+                        print(f"runtime/natives.txt: {pc:08X} is not that function here (its sum is {sum_})")
             if pc in self.middles:
                 out.append(f"M_{pc:08X}:;")
             w = exe.word(pc)
@@ -337,6 +344,16 @@ def is_wait_loop(exe, pc):
 
 
 SCENERY_HEAD = (0x48C02800, 0x48C03000, 0x48C03800, 0x24180555, 0x48D8E800, 0x24180400, 0x48D8F000)
+
+
+def natives():
+    """Functions rewritten by hand, from runtime/natives.txt: address and the sum of the function's words, so that
+    another disc, where something else lives at that address, keeps its translated code."""
+    path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "runtime", "natives.txt")
+    return {int(l.split()[0], 16): l.split()[1] for l in open(path) if l.strip() and not l.startswith("#")}
+
+
+NATIVES = natives()
 
 
 def is_scenery(exe, pc):
