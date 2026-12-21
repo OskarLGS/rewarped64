@@ -289,10 +289,13 @@ unsigned long units_from, units_to;
 uint64_t units_in[1024], units_ran[1024];
 static const struct level_unit *level_find(uint32_t pc, uint32_t *base)
 {
-    static struct { uint32_t pc, base, word, epoch; const struct level_unit *u; } cache[4096], *c; /* 80 KB on the N64: no more (memory, docs/06) */
+#ifndef LEVEL_CACHE
+#define LEVEL_CACHE 4096
+#endif
+    static struct { uint32_t pc, base, word, epoch; const struct level_unit *u; } cache[LEVEL_CACHE], *c; /* 80 KB on the N64: no more (memory, docs/06) */
     uint32_t w = mem_r32(pc), lo = 0, hi = level_nkeys, room = 0x80200000u - pc;
 
-    c = &cache[(pc >> 2) & 4095];
+    c = &cache[(pc >> 2) & (LEVEL_CACHE - 1)];
     if (c->pc == pc) {
         if (!c->u) { if (c->word == w) return 0; } /* not ours last time, and it has not changed */
         /* Ours last time: the whole piece is compared again only when something may have written it since,
