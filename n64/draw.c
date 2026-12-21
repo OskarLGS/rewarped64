@@ -61,10 +61,12 @@ static int bl;                      /* the primitive being drawn is see-through 
 static int screen_w, screen_h;
 static int top, window_h;           /* the rows of the screen the game's picture takes; window_h 0: not known yet */
 uint32_t draw_stat[6]; /* for the speed report: processor ticks spent here, primitives, tiles converted, tiles loaded, mode changes */
+static void picture_done(surface_t *next);
 
 void draw_begin(surface_t *fb)
 {
     int i;
+    picture_done(fb);
     if (!pool) {
         pool = malloc_uncached(SMALL * SMALL_BYTES + (TILES - SMALL) * BIG_BYTES);
         if (!pool) fatal("no memory for the textures");
@@ -103,6 +105,84 @@ void draw_written(int x, int y, int w, int h)
             if (loaded == t) loaded = 0;
         }
     }
+}
+
+/* The game's pictures are drawn here, never in its video memory. But now and then the game takes one it
+ * has shown: it copies it into the next one and draws over the copy, or draws with it as a texture (the
+ * whirl into a level: the last picture turning and shrinking into a darkening diamond). Without them,
+ * the copy was whatever an older picture had left in that buffer (every second one without the talking
+ * heads) and the texture was black. So the last pictures are remembered, with the place of video memory
+ * each stands for: a copy from one goes from picture to picture, a quad textured with one is drawn straight
+ * from it (from_picture), and anything else puts it back into video memory first (fetch). */
+typedef struct { const uint16_t *px; surface_t *surface; int x, y, top, h, stride, fetched, keyed; } Shown;
+static Shown shown[2];                 /* the newest first */
+static surface_t *drawing;
+static int here_x = -1, here_y;        /* the corner of the game's drawing area: video memory (here_x, here_y) is (0, top) in the picture; -1: no command yet */
+void draw_wait(void);
+
+static void picture_done(surface_t *next)
+{
+    if (drawing && here_x >= 0) {
+        shown[1] = shown[0];
+        shown[0] = (Shown){ drawing->buffer, drawing, here_x, here_y, top, window_h ? window_h : screen_h - top, drawing->stride / 2, 0, 0 };
+        draw_written(here_x, here_y, screen_w, shown[0].h); /* tiles made from it before are stale */
+    }
+    drawing = next;
+    here_x = -1;
+}
+
+/* The newest picture, other than the one being drawn, that covers that place of video memory (x0, y0 included, x1, y1 not), or 0. */
+static const Shown *shown_at(int x0, int y0, int x1, int y1)
+{
+    int i;
+    for (i = 0; i < 2; i++) {
+        const Shown *p = &shown[i];
+        if (p->px && p->px != drawing->buffer && x0 < p->x + screen_w && x1 > p->x && y0 < p->y + p->h && y1 > p->y) return p;
+    }
+    return 0;
+}
+
+/* Video memory there gets the picture it stands for, back in the game's colours, if it has not yet. */
+static __attribute__((noinline)) void fetch(int x0, int y0, int x1, int y1) /* rare: not in the middle of tile_for (code.ld) */
+{
+    Shown *p = (Shown *)shown_at(x0, y0, x1, y1);
+    uint16_t *vram = (uint16_t *)gpu_vram();
+    int x, y;
+    if (!p || p->fetched) return;
+    p->fetched = 1;
+    draw_wait();
+    for (y = 0; y < p->h && p->y + y < 512; y++) {
+        const uint16_t *from = p->px + (p->top + y) * p->stride;
+        uint16_t *to = vram + (p->y + y) * VW;
+        for (x = 0; x < screen_w; x++) {
+            uint32_t c = from[x];
+            to[(p->x + x) & (VW - 1)] = (uint16_t)((c >> 11) | (c >> 1 & 0x3E0) | (c << 9 & 0x7C00)); /* red at the top here, at the bottom there; the mark bit 0 */
+        }
+    }
+    draw_written(p->x, p->y, screen_w, p->h);
+}
+
+/* A copy inside video memory, into the picture being drawn: from a picture, picture to picture.
+ * ponytail: from anywhere else (a texture onto the picture) it is not drawn. */
+static __attribute__((noinline)) void copy_into(const uint32_t *f, int clip_x, int clip_y)
+{
+    int sx = (int)(f[1] & 0x3FF), sy = (int)(f[1] >> 16 & 0x1FF), dx = (int)(f[2] & 0x3FF) - clip_x, dy = (int)(f[2] >> 16 & 0x1FF) - clip_y + top;
+    int w = (int)(((f[3] - 1) & 0x3FF) + 1), h = (int)((((f[3] >> 16) - 1) & 0x1FF) + 1), y;
+    const Shown *p = shown_at(sx, sy, sx + w, sy + h);
+    uint16_t *to = drawing->buffer;
+    if (!p) return;
+    sx -= p->x; sy += p->top - p->y; /* now places in the two pictures */
+    if (sx < 0) { w += sx; dx -= sx; sx = 0; }
+    if (dx < 0) { w += dx; sx -= dx; dx = 0; }
+    if (sy < p->top) { h -= p->top - sy; dy += p->top - sy; sy = p->top; }
+    if (dy < top) { h -= top - dy; sy += top - dy; dy = top; }
+    if (sx + w > screen_w) w = screen_w - sx;
+    if (dx + w > screen_w) w = screen_w - dx;
+    if (sy + h > p->top + p->h) h = p->top + p->h - sy;
+    if (dy + h > (window_h ? top + window_h : screen_h)) h = (window_h ? top + window_h : screen_h) - dy;
+    if (w <= 0 || h <= 0) return;
+    draw_wait(); /* whatever was sent before goes under it */
+    for (y = 0; y < h; y++) memcpy(to + (dy + y) * (drawing->stride / 2) + dx, p->px + (sy + y) * p->stride + sx, (size_t)w * 2);
 }
 
 static int sx11(uint32_t v) { return ((int)(v & 0x7FF) ^ 0x400) - 0x400; }
@@ -167,10 +247,15 @@ static void convert(Tile *t, int tx, int ty, int cu, int cv, int s, int cx, int 
             int u = (cu + (i << s)) & 255;
             if (depth == 0) v = v << 4 | ((row[(tx + u / 4) & (VW - 1)] >> ((u & 3) * 4)) & 15);
             else if (depth == 1) v = v << 8 | ((row[(tx + u / 2) & (VW - 1)] >> ((u & 1) * 8)) & 255);
-            else v = v << 16 | pixel(row[(tx + u) & (VW - 1)], dark, t->pale);
+            else {
+                uint32_t c = row[(tx + u) & (VW - 1)];
+                if (c & 0x8000) marked++; else if (c) plain++;
+                v = v << 16 | pixel(c, dark, t->pale);
+            }
             if (((i + 1) << (2 + depth) & 63) == 0) *out++ = v;
         }
     }
+    if (t->kind == 2) t->solid = plain > marked; /* as with a palette (a picture of the game's taken as a texture has no marks) */
 }
 
 /* What light a texture gives: a tile for a primitive that adds keeps only how much each texel
@@ -265,8 +350,9 @@ static const Tile *tile_for(uint32_t page, uint32_t clut, int u0, int v0, int u1
     }
 
     draw_stat[2]++;
-    t = place(kind == 3);
     tx = (int)(page & 15) * 64; ty = (int)((page >> 4) & 1) * 256;
+    fetch(tx + (cu >> (2 - depth)), ty + cv, tx + ((cu + (kinds[kind].w << s)) >> (2 - depth)) + 1, ty + cv + (kinds[kind].h << s)); /* a picture of the game's as a texture */
+    t = place(kind == 3);
     t->page = key; t->patch = patch; t->kind = (uint8_t)kind; t->live = 1; t->used = now;
     t->hash = (uint8_t)hash; t->next = first[hash]; first[hash] = (int16_t)(t - tiles);
     t->px0 = (uint16_t)((clut & 0x3F) * 16); t->px1 = (uint16_t)(t->px0 + (depth ? 256 : 16)); t->py = (uint16_t)((clut >> 6) & 0x1FF);
@@ -484,22 +570,92 @@ static inline __attribute__((always_inline)) const Tile *make_up(const uint32_t 
     return t;
 }
 
+/* A textured four-sided one whose texture is a picture shown (the whirl into a level: the last picture, turned and a
+ * little bigger, over and over). Through video memory it would be one tile, shrunk eight times, and the whirl stood
+ * still in big blocks; so it is drawn straight from that picture, in pieces of 32 by 32 texels loaded one after
+ * another. As on the original, black texels are not drawn: the picture's black pixels get the see-through bit and
+ * the rest the solid one (the hardware sets that bit as it likes when it draws; nobody shows it). 0: not one of those.
+ * ponytail: taken as a parallelogram (the original draws two triangles, each with its own slant). */
+static __attribute__((noinline)) int from_picture(const uint32_t *f, int step, int off_x, int off_y)
+{
+    const uint32_t *q = f + 1;
+    uint32_t page = q[step + 1] >> 16 & 0x1FF, colour;
+    int tx = (int)(page & 15) * 64, u[4], v[4], k, umin = 255, umax = 0, vmin = 255, vmax = 0, s0, t0, s, t;
+    float x[3], y[3], det, dux, duy, dvx, dvy;
+    Shown *p;
+    if (page & 0x10) return 0; /* the bottom half of video memory: no pictures there */
+    for (k = 0; k < 4; k++) {
+        u[k] = (int)(q[k * step + 1] & 255); v[k] = (int)(q[k * step + 1] >> 8 & 255);
+        if (u[k] < umin) umin = u[k];
+        if (u[k] > umax) umax = u[k];
+        if (v[k] < vmin) vmin = v[k];
+        if (v[k] > vmax) vmax = v[k];
+    }
+    if (!(p = (Shown *)shown_at(tx + umin, vmin, tx + umax + 1, vmax + 1))) return 0;
+    det = (float)((u[1] - u[0]) * (v[2] - v[0]) - (v[1] - v[0]) * (u[2] - u[0]));
+    if (det == 0.0f) return 0;
+    for (k = 0; k < 3; k++) { x[k] = (float)(sx11(q[k * step]) + off_x); y[k] = (float)(sx11(q[k * step] >> 16) + off_y); }
+    /* on the screen, a step of one texel across and one down */
+    dux = ((x[1] - x[0]) * (float)(v[2] - v[0]) - (x[2] - x[0]) * (float)(v[1] - v[0])) / det;
+    duy = ((y[1] - y[0]) * (float)(v[2] - v[0]) - (y[2] - y[0]) * (float)(v[1] - v[0])) / det;
+    dvx = ((x[2] - x[0]) * (float)(u[1] - u[0]) - (x[1] - x[0]) * (float)(u[2] - u[0])) / det;
+    dvy = ((y[2] - y[0]) * (float)(u[1] - u[0]) - (y[1] - y[0]) * (float)(u[2] - u[0])) / det;
+
+    s0 = tx + umin - p->x; t0 = vmin - p->y + p->top; /* in the picture */
+    if (s0 < 0 || t0 < 0 || s0 + umax - umin > screen_w || t0 + vmax - vmin > screen_h) return 0; /* partly outside it */
+    if (!p->keyed) { /* once per picture */
+        uint64_t *w = (uint64_t *)(void *)p->px, *end = w + p->stride * screen_h / 4;
+        p->keyed = 1;
+        draw_wait();
+        for (; w < end; w++) { /* eight bytes at a time: memory outside the cache is slow to read whatever the size */
+            uint64_t a = *w, b = 0;
+            for (k = 0; k < 64; k += 16) { uint64_t c = a >> k & 0xFFFE; b |= (c | (c != 0)) << k; }
+            if (b != a) *w = b;
+        }
+    }
+    bl = 0;
+    colour = paint(f[0], (int)(f[0] >> 24 & 5), 0);
+    set_mode(6); /* textured, colours of its own, solid */
+    for (t = 0; t < vmax - vmin; t += 32) for (s = 0; s < umax - umin; s += 32) {
+        int w = umax - umin - s < 32 ? umax - umin - s : 32, h = vmax - vmin - t < 32 ? vmax - vmin - t : 32, i;
+        Corner c[4];
+        rspq_write(RDPQ_OVL_ID, RDPQ_CMD_SYNC_LOAD, 0, 0, CMD(RDPQ_CMD_SYNC_TILE), 0, CMD(RDPQ_CMD_SYNC_PIPE), 0,
+                   CMD(RDPQ_CMD_SET_TEXTURE_IMAGE) | FMT_RGBA16 << 19 | (uint32_t)(p->stride - 1), PhysicalAddr(p->px),
+                   CMD(RDPQ_CMD_LOAD_TILE) | (uint32_t)(s0 + s) << 14 | (uint32_t)(t0 + t) << 2,
+                   2u << 24 | (uint32_t)(s0 + s + w - 1) << 14 | (uint32_t)(t0 + t + h - 1) << 2); /* into kind 2's descriptor, which now starts there; beyond its last texel it clamps */
+        for (i = 0; i < 4; i++) {
+            int du = umin + s + (i & 1) * w - u[0], dv = vmin + t + (i >> 1) * h - v[0];
+            c[i] = (Corner){ pair((int)((x[0] + dux * (float)du + dvx * (float)dv) * 4.0f), (int)((y[0] + duy * (float)du + dvy * (float)dv) * 4.0f)),
+                             colour, pair((s0 + s + (i & 1) * w) * 32, (t0 + t + (i >> 1) * h) * 32), 0x10000, 0x10000 };
+        }
+        polygon(TEXTURED | 2, c, 4);
+    }
+    rspq_write(RDPQ_OVL_ID, RDPQ_CMD_SYNC_TILE, 0, 0); /* a command is two words, even an empty one */
+    rdpq_set_tile_size(TILE2, 0, 0, kinds[2].w, kinds[2].h); /* back as the tiles want it */
+    loaded = 0;
+    return 1;
+}
+
 static void command(const uint32_t *f, int n, int off_x, int off_y, int clip_x, int clip_y)
 {
     int op = (int)(f[0] >> 24), textured = op & 4;
 
     bl = op >= 0x20 && op < 0x80 && (op & 2);
+    here_x = clip_x; here_y = clip_y;
     off_x -= clip_x; off_y += top - clip_y; /* from places in video memory to places on the screen */
 
     if (op >= 0x20 && op < 0x40) { /* polygon: 3 or 4 corners, each perhaps with a colour and a texture coordinate */
         int corners = (op & 8) ? 4 : 3, step = 1 + (textured ? 1 : 0) + ((op & 0x10) ? 1 : 0), k, m;
         Corner p[4];
-        const Tile *t = make_up(f, corners, step, p, &m);
+        const Tile *t;
+        if (textured && corners == 4 && !(op & 0x10) && (f[4] >> 23 & 3) == 2 && from_picture(f, step, off_x, off_y)) return; /* only plain textured quads of direct colours are looked at */
+        t = make_up(f, corners, step, p, &m);
         set_mode(m);
         if (t) use(t);
         for (k = 0; k < corners; k++) p[k].xy = pair((sx11(f[1 + k * step]) + off_x) * 4, (sx11(f[1 + k * step] >> 16) + off_y) * 4);
         polygon(t ? TEXTURED | t->kind : SHADED, p, corners);
     } else if (op == 0xE1) texpage = f[0] & 0x1FF;
+    else if (op >= 0x80 && op < 0xA0) copy_into(f, clip_x, clip_y);
     else if (op == 0x02) { /* fill: its coordinates are places in video memory, not on the screen */
         int x = (int)(f[1] & 0x3F0) - clip_x, y = (int)((f[1] >> 16) & 0x1FF) - clip_y;
         int w = (int)(((f[2] & 0x3FF) + 15) & ~15u), h = (int)((f[2] >> 16) & 0x1FF);
