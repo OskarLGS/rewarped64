@@ -43,7 +43,7 @@ int native_call(int (*fn)(void), uint32_t start, int link)
     static const uint8_t handed_back[] = { 2, 3, 16, 17, 18, 19, 20, 21, 22, 23, 28, 29, 30, 31 };
     Cpu was, mine;
     uint8_t scratch_before[sizeof scratch], scratch_ours[sizeof scratch];
-    uint32_t gte_mine[64], sp = cpu.r[29] & (RAM_SIZE - 1), bad = 0, a, i;
+    uint32_t gte_before[64], gte_mine[64], sp = cpu.r[29] & (RAM_SIZE - 1), bad = 0, a, i;
     const char *what = "memory";
     int k, mine_n, j;
 
@@ -55,6 +55,7 @@ int native_call(int (*fn)(void), uint32_t start, int link)
     if (!backup) { backup = malloc(RAM_SIZE); ours = malloc(RAM_SIZE); }
     if (!backup || !ours) fatal("no memory for the check");
     memcpy(scratch_before, scratch, sizeof scratch);
+    memcpy(gte_before, gte_reg, sizeof gte_before);
     was = cpu;
     busy = 1; native_also = 0;
     n_dirty = 0; mem_dirty_on = 1; /* every write to main memory saves its page first: see MEM_NOTE in r64.h */
@@ -75,8 +76,7 @@ int native_call(int (*fn)(void), uint32_t start, int link)
     memcpy(scratch_ours, scratch, sizeof scratch); memcpy(scratch, scratch_before, sizeof scratch);
     mine = cpu;
     for (i = 0; i < 64; i++) gte_mine[i] = gte_read((int)i);
-    /* ponytail: the coprocessor is not put back before the original runs; a function that reads what it
-     * wrote there itself would be compared wrongly. Save and restore it here when one does. */
+    memcpy(gte_reg, gte_before, sizeof gte_before); /* the original starts from the same coprocessor */
     cpu = was;
     cpu.r[link] = RETURN_TO_HOST; /* where it returns to: ra, or another register for hand-written code */
     cpu.cop0[12] &= ~1u; /* no interrupt in the middle: what its handler did would count as the function's */
