@@ -271,6 +271,7 @@ class Function:
         out.append(f"slow: pc = 0x{first:08X}u + pc * 4; if (block_slow(pc)) return interp_leave; goto go;")
         falls = False
         prev = None
+        hooks = {}
         for pc in self.addrs:
             if pc in self.slots and pc not in self.leaders:
                 continue
@@ -323,7 +324,12 @@ class Function:
                 cond = {4: f"{S} == {T}", 5: f"{S} != {T}", 6: f"(int32_t){S} <= 0", 7: f"(int32_t){S} > 0",
                         1: f"(int32_t){S} {'>=' if rt & 1 else '<'} 0"}[op]
                 link = f" R[31] = 0x{ret:08X}u;" if op == 1 and rt & 0x10 else ""
-                target = jump(pc + 4 + simm(w) * 4)
+                t = pc + 4 + simm(w) * 4
+                target = jump(t)
+                native = "native_reflection" if is_reflection(exe, t) else "native_cut" if is_cut(exe, t) else None
+                if native and not t <= pc < t + 0x1000:  # runtime/objects.c draws the whole object, reflected or cut along the water
+                    hooks[t] = f"H_{t:08X}: if (native_on && {native}(0x{t:08X}u)) return R[31]; {target}"
+                    target = f"goto H_{t:08X};"  # one call per function: the N64 has little memory to spare
                 if w >> 16 == 0x1000:  # beq zero,zero: always taken
                     out.append(f"    {slot} {target}")
                     falls = False
@@ -334,6 +340,7 @@ class Function:
                 falls = False
         if falls:
             out.append("    " + go(prev + 4))
+        out.extend(hooks.values())
         out.append("}\n")
 
 
@@ -380,6 +387,33 @@ OBJECTS = {0: (0x13200075, 0xAC770018, 0x02E0F809, 0xAC68010C),  # the loop
 def is_objects(exe, pc):
     """The loop that draws an object, with the routines objects.c knows where it expects them."""
     return exe.has(pc + 0x3E40) and all(exe.word(pc + at + 4 * i) == w for at, words in OBJECTS.items() for i, w in enumerate(words))
+
+
+REFLECTION = {8: (0x02E0F809, 0xAC68010C, 0xAC790070, 0xAC780074, 0x8C780124, 0x0019CC03, 0x0319C823),  # the loop
+              -0x2B8C: OBJECTS[0x474], -0x1B8C: OBJECTS[0x1474],  # corners from one pose, from two
+              -0xB8C: OBJECTS[0x474][:6], 0x474: OBJECTS[0x1474][:6],  # the same, turned:
+              -0x9E0: (0x4A4AE012, 0x48195000, 0x4A4A6012), 0x6D0: (0x4A4AE012, 0x48195000, 0x4A4A6012),
+              0xB0: (0x8C780138, 0x48190000), 0x190: (0x37180200,),  # mirrored; the screen's far corner (its top half differs in Europe)
+              0x724: (0xAC7F0064, 0x8C7800B8, 0x8C79009C, 0x8C640080, 0x0701000E),  # cut along the water
+              0xC34: (0x8F250000, 0x8C820000, 0x3C07FFFF, 0x00A72824, 0x8C670124),  # where an edge crosses it
+              0xB94: (0xAC7F005C,), 0xBA0: (0x8C7F005C, 0x240200FF), 0xBB8: (0xAC7F005C,), 0xBC4: (0x93250008, 0x90820008),
+              0xD00: (0x8C640128, 0x07200007, 0x8C78012C), 0xD2C: (0x8C640128, 0x07210008, 0x8C79006C),
+              0xD40: (0x8C640128, 0x00000000, 0x0324C826, 0x0721FFF5), 0xD5C: (0x8C640128, 0x3C18007F, 0x37187F7F),
+              0xE14: OBJECTS[0x3E14], 0xE30: OBJECTS[0x3E30]}
+
+
+def is_reflection(exe, pc):
+    """The loop that draws an object reflected in water, with the routines objects.c knows where it expects them."""
+    return exe.has(pc + 0xF00) and exe.has(pc - 0x2B8C) and all(exe.word(pc + at + 4 * i) == w for at, words in REFLECTION.items() for i, w in enumerate(words))
+
+
+def is_cut(exe, pc):
+    """The same loop without the mirrored drawing, 0x2000 bytes before it: objects cut along the water."""
+    return (exe.has(pc + 0x2000) and is_reflection(exe, pc + 0x2000)
+            and all(exe.word(pc + 8 + 4 * i) == w for i, w in enumerate(REFLECTION[8]))
+            and all(exe.word(pc + 0x98 + 4 * i) == w for i, w in enumerate((0x000825C0, 0x10800015, 0x310600FF)))
+            and all(exe.word(pc + 0xFC + 4 * i) == w for i, w in enumerate((0x37180200,)))
+            and exe.word(pc + 0x16C) >> 26 == 3)  # a call: to the cut along the water
 
 
 def middles(good, owner):

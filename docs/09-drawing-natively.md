@@ -109,7 +109,7 @@ The comparison is the same as for the scenery:
 | Europe, recorded session | 50,954 | 199 | 0 |
 | Japan, recorded start | 7,715 | not noted | 0 |
 
-With one bit of one coordinate broken on purpose, 65,060 of some 100,000 objects came out different. The other level files of Europe and Japan have not been run. Three more loops, for reflections and for models cut by a plane, are still the translated ones.
+With one bit of one coordinate broken on purpose, 65,060 of some 100,000 objects came out different. The other level files of Europe and Japan have not been run. The loops for reflections in water and for models cut by the water came later: see "Reflections in water" below. One more copy of the loop is still the translated one.
 
 ## What it gained
 
@@ -193,7 +193,7 @@ Playing level 1 on the console, the author saw some polygons in the water pits l
 
 Now each polygon gets its place the way the game works it out: the depths of its corners, added and scaled as the 3D coprocessor does. That depth needs no division, so it costs three multiplications a corner. Polygons that never move take their corners from their record, so the game's memory is not read again. Something else counted too: the game leaves out a polygon that is completely off the screen, and such a polygon does not count for the rule "never nearer than the one before". Telling whether it is off the screen seemed to need the division. It does not: "left of the screen" is "the projected x is below zero", and multiplying both sides by the depth gives a comparison of products. The division is done only when a corner is so near that the shortcut is unreliable. Of each polygon only the corners up to the first one found on the screen are looked at.
 
-Checked with `tools/samepicture.py` over all 42 USA level files. The worst difference between the lists and the game's own commands was 0.62% of the pixels (level file `11`) and is now 0.12%; `11` is now 0.00%. The water pit of the author's game no longer shows the streaks; a few thin specks are left. They cost something: replaying the author's game on the console, 5% more time, in level 1 as much as at the water. The profile shows about 4% in the new work and in the function that picks textures for the waves. The rest is likely where the code fell in the instruction cache. Kept, because the picture is right now; the work being done in parallel on the reflections and the game's busiest functions is where the time will be won back.
+Checked with `tools/samepicture.py` over all 42 USA level files. The worst difference between the lists and the game's own commands was 0.62% of the pixels (level file `11`) and is now 0.12%; `11` is now 0.00%. The water pit of the author's game no longer shows the streaks; a few thin specks are left. They cost something: replaying the author's game on the console, 5% more time, in level 1 as much as at the water. The profile shows about 4% in the new work and in the function that picks textures for the waves. The rest is likely where the code fell in the instruction cache. Kept, because the picture is right now; the reflections themselves are native now (below), which wins back part of it.
 
 ## The objects too
 
@@ -275,6 +275,49 @@ It nearly cost 100 KB of memory for 9 KB of tables: the game's own memory has to
 
 Not checked: a real console, and most levels in the ROM.
 
+## Reflections in water
+
+Some levels have water you can see into: the hero and the crates near it show upside down in it, and an object standing in it looks darker below the surface. The console has no mirrors. The game draws every object near the water a second time, flipped about the water's height, and cuts the triangles where they cross the surface, so that the part above and the part below can look different.
+
+It does that with two more copies of the object loop (`8003FC88` and `8003DC88` on the USA disc), entered from a few short routines that set them up. Per triangle, the first one:
+
+1. fetches the three corners. They may come **turned** first by a matrix the preparation leaves in the coprocessor (in the place meant for the light), so that "up" is one coordinate and the water is simply a height;
+2. projects them twice: as they are, and **mirrored** (height becomes twice the water's height minus height);
+3. for each of the two, looks at which corners are above and which below the water. If all are on one side, the triangle goes whole. If not, it finds the two points where edges cross the surface (a division per point: how far along the edge, and the same share of the colour and of the texture place), projects them, and sends **three pieces**: the corner alone on its side makes one triangle with the two crossings, and the other two corners make a four-sided shape, sent as two triangles;
+4. before each piece, a routine chosen by the preparation decides what to do with it, by the side of the water its first corner is on: darker (the colours shifted down), dropped on one side, or darker by a quarter and moved three pixels to the right (a ripple).
+
+The second loop does the same without the mirrored drawing: an object standing in the water, cut at its surface.
+
+`runtime/objects.c` does both (`reflect_or_cut`), reached from the places that jump into the loops (`is_reflection` and `is_cut` in `tools/recomp.py`). Two things had to be copied exactly, because the commands must be the same word for word:
+
+- **The coprocessor's queue.** The original keeps the last three corners on the screen inside the coprocessor and swaps the mirrored set in and out of it. The "ripple" routine moves the corners three pixels *inside that queue*, so the next triangles of the strip, which share two corners with this one, inherit the move, except when the triangle was cut, because cutting puts the queue back as it was. Ours keeps the queue the same way instead of working out the corners afresh.
+- **The division.** The game divides with the processor's integer division; division by zero and the one quotient that does not fit give what the processor gives.
+
+Checked with `R64_NATIVE=check` (both run at every call, commands, table and scratchpad compared):
+
+| Run | Reflections | Cut objects | Different |
+|---|---|---|---|
+| USA, `level1b.rec` | 1,406 | 19 | 0 |
+| USA, a person's game to the end of a water level (compared from frame 9,300 to 10,300) | 1,257 | 19 | 0 |
+| USA, all 42 level files | 18,354 | 17,695 | 0 |
+
+The first version differed in 281 of 281 calls: one routine darkens what is under the water only in the mirrored drawing, and it learns which drawing it is in from a word the loop writes (scratchpad `0x6C`), not from its arguments.
+
+A trap for checking: the check runs the original as well, and the original takes time, so a game recorded with our routines on (as the N64 plays) goes another way from the first check on. The person's game never reached the water pit under `R64_NATIVE=check`. `R64_CHECK_FROM=<frame>` starts comparing at that frame, and the game stays in step up to there.
+
+On the N64 the memory was the hard part. The new code first pushed the game's own memory over a 64 KB step and left 40 KB free instead of 104. The reflection code is compiled for size (`SMALL` in `objects.c`), and so are a few routines that run once per model; the corners are turned by the coprocessor itself instead of by our own multiplication; the cut is a table of pieces instead of three copies of the same code; and each translated function calls the native from one place. Now 104 KB are free again, as before.
+
+Measured in the emulator, unthrottled, with the same person's game in the ROM, seconds per 60 frames (without the change, with it):
+
+| Stretch | Without | With |
+|---|---|---|
+| Frames 4,980 to 5,280 | 3.22 | 2.51 |
+| Frames 5,880 to 6,360 | 3.16 | 2.78 |
+| Frames 9,600 to 10,320 (a water level) | 1.71 | 1.77 |
+| Whole game, 10,320 frames | 2.09 | 2.08 |
+
+Two stretches gain a lot, and the water level loses 3%. A loss that small may be no more than where code and data fall in the console's caches (chapter 6), and it was not looked into: the build that measures where the time goes no longer had the memory to start.
+
 ## What comes next
 
-The depth of every corner, which the original throws away and which correct perspective needs, can now travel with our own polygons. And the three kinds of object left out, with the loops for reflections and cut models, still go the old way.
+The depth of every corner, which the original throws away and which correct perspective needs, can now travel with our own polygons. And the three kinds of object left out, and the last copy of the loop (`8003EC88`), still go the old way. Reflections and cut models are made on the main processor: on the RSP, like the other objects, that work would leave the processor (not tried).

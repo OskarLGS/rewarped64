@@ -558,6 +558,8 @@ extern int native_check;
                                            /* run both and compare what they leave */
 int native_world(uint32_t start);           /* the scenery; 1 = done */
 int native_objects(uint32_t start);         /* an object (objects.c); 1 = done */
+int native_reflection(uint32_t start);      /* an object reflected in water (objects.c); 1 = done */
+int native_cut(uint32_t start);             /* an object cut along the water (objects.c); 1 = done */
 void native_report(void), native_objects_report(void);
 int native_call(int (*fn)(void), uint32_t start, int link); /* link: the register holding where it returns to */ /* natives.c: a function rewritten by hand, in place of the original; 1 = done */
 void natives_report(void);
@@ -589,6 +591,8 @@ uint32_t enter_translated(uint32_t pc, uint32_t base, void *fn);
 #define bios_call(t) OUT(bios_call(t))
 #define native_world(a) OUT(native_world(a))
 #define native_objects(a) OUT(native_objects(a))
+#define native_reflection(a) OUT(native_reflection(a))
+#define native_cut(a) OUT(native_cut(a))
 #define interp_tick() OUT_VOID(interp_tick())
 #define interp_wait_turns(room) OUT_VOID(interp_wait_turns(room))
 #define load_waits(reg, v) ({ uint32_t w_ = (v); OUT_VOID(load_waits(reg, w_)); })

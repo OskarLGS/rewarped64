@@ -28,6 +28,8 @@
 typedef uint32_t __attribute__((may_alias)) Word;
 /* Out of the way of the main loop, which has to fit in the N64's instruction cache. */
 #define RARE __attribute__((noinline))
+/* Reflections are rare and the N64's memory nearly full: their code is made small. */
+#define SMALL __attribute__((optimize("Os")))
 
 /* The routines the registers may point to, from the start of the loop. The same in every disc. */
 enum { ONE_POSE = 0x474, TWO_POSES = 0x1474, NORMAL = 0x3E30, TWO_BASES = 0x3E14, SILHOUETTE = 0x2F90, SHINY = 0xE14, SHINY_2 = 0x1C40 };
@@ -83,15 +85,23 @@ static uint32_t next_corner(Pose *p, uint32_t how)
     return p->last = (last & 0xFF000000) | (x & 255) | (z & 255) << 8 | (y & 255) << 16;
 }
 
-/* The corner that a word of the list asks for, projected. */
-static Screen corner(uint32_t word)
+/* A corner turned by the matrix the reflections keep in the light matrix (MVMVA, no translation), as their routines
+ * to fetch corners do: x and y in one word, z in the other, each clamped to 16 bits. */
+static SMALL uint32_t turned(uint32_t xy, uint32_t *z)
+{
+    gte_write(0, xy); gte_write(1, *z);
+    gte_command(0x4A4A6012); /* MVMVA: light matrix, V0, no translation */
+    *z = gte_read(11);
+    return gte_read(10) << 16 | (gte_read(9) & 0xFFFF);
+}
+
+/* The corner that a word of the list asks for, as the model has it (turned if asked), kept in the scratchpad. */
+static SMALL void model_corner(uint32_t word, int turn_it, uint32_t *pxy, uint32_t *pz)
 {
     uint32_t place = word >> 16 & 0x7F, xy, z;
     uint8_t *in = PAD(P_KEPT + 8 * place), *in_z = PAD(P_KEPT + 4 + 8 * place);
 
-    n_corners++;
     if (word & 0x04000000) {
-        if (kept_in[place] == now) return kept[place];
         xy = ram_r32(in);
         z = ram_r32(in_z);
     } else {
@@ -108,9 +118,21 @@ static Screen corner(uint32_t word)
         }
         xy = (xy + model.origin_xy) & 0xFFFEFFFFu; /* x and y added in one go, carry and all */
         z += model.origin_z;
+        if (turn_it) xy = turned(xy, &z);
         ram_w32(in, xy);
         ram_w32(in_z, z);
     }
+    *pxy = xy; *pz = z;
+}
+
+/* The corner that a word of the list asks for, projected. */
+static Screen corner(uint32_t word)
+{
+    uint32_t place = word >> 16 & 0x7F, xy, z;
+
+    n_corners++;
+    if ((word & 0x04000000) && kept_in[place] == now) return kept[place];
+    model_corner(word, 0, &xy, &z);
     n_projected++;
     gte_point(xy, z, &kept[place].xy, &kept[place].z);
     kept_in[place] = now;
@@ -205,7 +227,7 @@ static uint32_t loads_at(uint32_t a, uint32_t b, uint32_t c) { return cd_loaded[
 static uint16_t order[512]; /* the textures a model asks for, as walk found them */
 
 /* Walks a model's list as draw does. Writes its triangles if there is somewhere to; counts them, its corners and its textures. */
-static RARE int walk(Model *m, uint32_t word, int two_bases)
+static RARE SMALL int walk(Model *m, uint32_t word, int two_bases)
 {
     static uint16_t number[512], place[128]; /* of each texture a word may ask for (from 1), and of each corner kept */
     uint32_t list = m->list, color_1 = 0, color_2 = 0, color_3 = 0, a = 0, b = 0, c = 0, corners = 0, faces = 0, textures = 0, most = 0, parts = 0;
@@ -274,7 +296,7 @@ static RARE int walk(Model *m, uint32_t word, int two_bases)
 }
 
 /* The corners of a pose, kept or unpacked now. last: what the packing needs to know of the corner before, and then of its last one. */
-static RARE uint32_t unpacked(int i, uint32_t packing, uint32_t n)
+static RARE SMALL uint32_t unpacked(int i, uint32_t packing, uint32_t n)
 {
     uint32_t at = pose[i].at, loads = loads_at(at, packing, at + 3 * n), k, j;
     KeptPose *e = &poses[(at * 2654435761u >> 24) * 2];
@@ -400,6 +422,36 @@ static RARE int hand_object(int two_bases, uint32_t average, uint32_t screen)
     return 1;
 }
 
+/* The model as the registers give it on entering the loop. */
+static SMALL void take_model(int poses)
+{
+    const uint32_t *r = cpu.r;
+    int i;
+    model.packing = r[GP];
+    model.colors = r[S6];
+    model.mask = r[T1];
+    model.poses = poses;
+    model.origin_xy = ram_r32(PAD(P_ORIGIN));
+    model.origin_z = ram_r32(PAD(P_ORIGIN + 4));
+    for (i = 0; i < 2; i++) {
+        pose[i].at = r[S4 + i];
+        pose[i].bits = r[i ? SP : T3];
+        pose[i].used = (int)r[T4];
+        pose[i].last = ram_r32(PAD(P_LAST + 4 * i));
+    }
+}
+
+/* A command of len words at out, hooked into the table at slot; returns where the next one goes. */
+static SMALL uint32_t put_command(uint32_t out, uint32_t slot, const uint32_t *words, uint32_t len)
+{
+    uint32_t k;
+    about_to_fill(MEM_AT(out), 4 + 4 * len);
+    PUT(out, mem_r32(slot) | len << 24);
+    PUT(slot, out & 0xFFFFFF);
+    for (k = 0; k < len; k++) PUT(out + 4 + 4 * k, words[k]);
+    return out + 4 + 4 * len;
+}
+
 /* Returns 0, having changed nothing, if this call is not one it knows how to do. */
 static int draw(uint32_t start)
 {
@@ -420,18 +472,7 @@ static int draw(uint32_t start)
     /* a load still on its way, or two poses that do not start at the same byte of a word (the original would read them wrong) */
     if (interp_load_reg || (fetch == TWO_POSES && ((r[S4] ^ r[S5]) & 3))) { n_left[LEFT_OTHER]++; return 0; }
 
-    model.packing = r[GP];
-    model.colors = r[S6];
-    model.mask = r[T1];
-    model.poses = fetch == ONE_POSE ? 1 : 2;
-    model.origin_xy = ram_r32(PAD(P_ORIGIN));
-    model.origin_z = ram_r32(PAD(P_ORIGIN + 4));
-    for (i = 0; i < 2; i++) {
-        pose[i].at = r[S4 + i];
-        pose[i].bits = r[i ? SP : T3];
-        pose[i].used = (int)r[T4];
-        pose[i].last = ram_r32(PAD(P_LAST + 4 * i));
-    }
+    take_model(fetch == ONE_POSE ? 1 : 2);
     if (emit == SHINY || emit == SHINY_2) { /* where the table of glints is: an address in two instructions (lui, addiu) */
         uint32_t at = start + (emit == SHINY ? 0xEE8 : 0x1D14);
         glints = (mem_r32(at) << 16) + (uint32_t)(int16_t)mem_r32(at + 4);
@@ -518,11 +559,7 @@ static int draw(uint32_t start)
             len = (uint32_t)(w - words);
         }
     link:
-        about_to_fill(MEM_AT(out), 4 + 4 * len);
-        PUT(out, mem_r32(slot) | len << 24);
-        PUT(slot, out & 0xFFFFFF);
-        for (k = 0; k < len; k++) PUT(out + 4 + 4 * k, words[k]);
-        out += 4 + 4 * len;
+        out = put_command(out, slot, words, len);
     next:
         word = mem_r32(list);
         list += 4;
@@ -530,6 +567,259 @@ static int draw(uint32_t start)
     ram_w32(PAD(P_OUT), out);
     /* with two poses nobody clears the second one's last corner before the next object */
     if (r[GP]) for (i = 0; i < model.poses; i++) ram_w32(PAD(P_LAST + 4 * i), pose[i].last);
+    cpu.r[RA] = ram_r32(PAD(P_RETURN));
+    return 1;
+}
+
+/* Objects reflected in water: another copy of the loop, entered with the same registers.
+ *
+ * Each triangle is drawn twice: once mirrored about the water's height, once as it is. Each time it is
+ * cut along the water: the part on one side and the part on the other go as separate triangles, with
+ * other depths and perhaps another colour, or one of them not at all; that is up to two routines the
+ * preparation chooses (scratchpad 0x130 and 0x134). The corners may come turned first (the routines
+ * that fetch them use the light matrix), so that height is one coordinate.
+ *
+ * The original keeps the corners on the screen in the coprocessor's queue, both sets in turns, and one of
+ * the routines moves them 3 pixels to the right in the queue itself: the next triangles of the strip see
+ * that too. So this keeps that queue as the original does (fs, the one in the coprocessor; os, the other). */
+enum { R_ONE_POSE = -0x2B8C, R_TWO_POSES = -0x1B8C, R_ONE_TURNED = -0xB8C, R_TWO_TURNED = 0x474,   /* fetch a corner */
+       R_WHITE = 0xB94, R_BLEND = 0xBB8,                                                         /* colour where it is cut */
+       R_DARK = 0xD00, R_UNDER = 0xD2C, R_SIDE = 0xD40, R_DIM = 0xD5C,                            /* before each piece */
+       R_NORMAL = 0xE30, R_TWO_BASES = 0xE14 };                                                    /* the command */
+enum { P_DARK = 0x6C, P_SHIFT = 0x128, P_MASK = 0x12C, P_CUT = 0x130, P_PIECE = 0x134, P_LEVEL = 0x124, P_LEVEL_2 = 0x138 };
+typedef struct { uint32_t xy, z, col, uv, under, sxy; } Rec; /* a corner: as the model has it, colour, texture place, how far under the water, on the screen */
+
+static struct {
+    uint32_t word, dark, edge, out, fp, flags, f0, p4, p8, mac, tex[3], w[3], fs[3], fz[3], level, cut, piece, emit, shift, mask, textured, words;
+} rf;
+static unsigned long n_rcalls, n_rwrong, n_ccalls, n_cwrong, n_rleft;
+static Rec rec[5]; /* A, B, C, and the two points where the edges cross the water */
+enum { A, B, C, X, Y };
+
+static SMALL void r_command(const uint32_t *col)
+{
+    uint32_t c1 = col[0], c2 = col[1], c3 = col[2], fog = rf.flags & 0xFFFF, words[9], len, v, slot;
+    const uint32_t *t = rf.words ? rf.w : rf.tex;
+    if (rf.emit == R_TWO_BASES) rf.f0 = (int32_t)(rf.word << 6) > 0 ? rf.p4 : rf.p8;
+    v = rf.f0 - (rf.mac >> 17);
+    if ((int32_t)v < 0) v = 0;
+    v <<= 2;
+    slot = rf.fp + ((int32_t)(v - 0x1FFC) > 0 ? 0x1FFC : v) + 0x20;
+    if (fog && !(rf.word & 0x01000000)) {
+        gte_write(20, c1); gte_write(21, c2); gte_write(22, c3);
+        gte_write(8, fog);
+        gte_command(0x4AF8002A); /* DPCT */
+        c1 = gte_read(20); c2 = gte_read(21); c3 = gte_read(22);
+    }
+    if (!rf.textured) {
+        words[0] = c1 | 0x30000000; words[1] = rf.fs[0]; words[2] = c2; words[3] = rf.fs[1]; words[4] = c3; words[5] = rf.fs[2];
+        len = 6;
+    } else {
+        words[0] = c1 | ((t[1] & 0x600000) == 0x600000 ? 0x34000000 : 0x36000000); words[1] = rf.fs[0]; words[2] = t[0];
+        words[3] = c2; words[4] = rf.fs[1]; words[5] = t[1];
+        words[6] = c3; words[7] = rf.fs[2]; words[8] = t[2];
+        gpu_ready(words, 3);
+        len = 9;
+    }
+    rf.out = put_command(rf.out, slot, words, len);
+}
+
+/* One piece: the routine at 0x134 may change its colours or its place first, or drop it. under: of its first corner. */
+static SMALL void r_piece(uint32_t under, uint32_t c1, uint32_t c2, uint32_t c3)
+{
+    uint32_t col[3] = { c1, c2, c3 }, i;
+    switch (rf.piece) {
+    case R_DARK:
+        if ((int32_t)under >= 0) for (i = 0; i < 3; i++) col[i] = (col[i] >> (rf.shift & 31)) & rf.mask;
+        break;
+    case R_UNDER: /* only what is under the water; in the reflection, darker */
+        if ((int32_t)under >= 0) return;
+        if ((int32_t)rf.dark >= 0) for (i = 0; i < 3; i++) col[i] = (col[i] >> (rf.shift & 31)) & rf.mask;
+        break;
+    case R_SIDE:
+        if ((int32_t)(under ^ rf.shift) < 0) return;
+        break;
+    default: /* R_DIM: three quarters of the colour, 3 pixels to the right */
+        if ((int32_t)(under ^ rf.shift) < 0) break;
+        for (i = 0; i < 3; i++) {
+            uint32_t half = col[i] >> 1 & 0x7F7F7F;
+            col[i] = (half >> 1 & 0x7F7F7F) + half;
+            rf.fs[i] = (rf.fs[i] & 0xFFFF0000) | ((rf.fs[i] + 3) & 0xFFFF);
+        }
+    }
+    r_command(col);
+}
+
+static inline uint32_t lerp(uint32_t from, uint32_t to, uint32_t frac) { return (uint32_t)((int32_t)((to - from) * frac) >> 16) + from; }
+
+/* Where the edge from p to q crosses the water. */
+static SMALL void r_cross(const Rec *p, const Rec *q, Rec *o)
+{
+    uint32_t high = p->xy & 0xFFFF0000, dy = (uint32_t)((int32_t)(q->xy - high) >> 16), num = (rf.level << 16) - high, frac, k;
+    /* as the processor divides: by zero, and the one quotient that does not fit */
+    frac = !dy ? ((int32_t)num >= 0 ? 0xFFFFFFFF : 1) : num == 0x80000000u && dy == 0xFFFFFFFFu ? num : (uint32_t)((int32_t)num / (int32_t)dy);
+    if (rf.textured) o->uv = (lerp(p->uv & 255, q->uv & 255, frac) & 255) | (lerp(p->uv >> 8 & 255, q->uv >> 8 & 255, frac) & 255) << 8;
+    o->xy = rf.level << 16 | (lerp((uint32_t)(int16_t)p->xy, (uint32_t)(int16_t)q->xy, frac) & 0xFFFF);
+    o->z = lerp(p->z, q->z, frac);
+    if (rf.cut == R_WHITE) o->col = 0xFFFFFF;
+    else for (o->col = 0, k = 0; k < 24; k += 8) o->col |= (lerp(p->col >> k & 255, q->col >> k & 255, frac) & 255) << k;
+}
+
+/* The routine at 800403AC (USA): the triangle in the queue, cut along the water. */
+static SMALL void r_clip(uint32_t c1, uint32_t c2, uint32_t c3)
+{
+    /* For each corner alone on its side, A, B or C: the two edges that cross the water (from, to, from, to), and the three
+     * pieces: two corners (the second crossing is the third) and the corner whose side decides how the piece looks. */
+    static const uint8_t cuts[3][4] = { { A, B, A, C }, { A, B, C, B }, { A, C, B, C } };
+    static const uint8_t pieces[3][3][3] = { { { C, Y, C }, { B, C, B }, { Y, A, A } },
+                                             { { C, A, A }, { Y, C, C }, { B, Y, B } },
+                                             { { B, Y, B }, { A, B, A }, { Y, C, C } } };
+    const uint8_t *q;
+    int a = (int32_t)rec[A].under >= 0, b = (int32_t)rec[B].under >= 0, c = (int32_t)rec[C].under >= 0, kind, i, p;
+    int most = a + b + c >= 2; /* pieces above the water (under >= 0) get the depth base at 0xF8, those below the one at 0xF4 */
+    uint32_t a1 = most ? rf.p8 : rf.p4, at = most ? rf.p4 : rf.p8, z;
+    /* kind: 0 whole, 1 A alone, 2 B alone, 3 C alone */
+    if (a == b && b == c) kind = 0;
+    else if (b == c) kind = 1;
+    else if (a == c) kind = 2;
+    else kind = 3;
+    rf.f0 = a1;
+    if (!kind) { rf.words = 0; r_piece(rec[A].under, c1, c2, c3); return; }
+
+    for (i = 0; i < 3; i++) rec[i].sxy = rf.fs[i];
+    rec[A].col = c1; rec[B].col = c2; rec[C].col = c3;
+    if (rf.textured) for (i = 0; i < 3; i++) { rf.w[i] = rf.tex[i]; rec[i].uv = rf.tex[i] & 0xFFFF; }
+    rf.words = rf.textured;
+    q = cuts[kind - 1];
+    r_cross(&rec[q[0]], &rec[q[1]], &rec[X]);
+    r_cross(&rec[q[2]], &rec[q[3]], &rec[Y]);
+    gte_point(rec[Y].xy, rec[Y].z, &rec[Y].sxy, &z);
+    gte_point(rec[X].xy, rec[X].z, &rec[X].sxy, &z);
+    rf.fs[2] = rec[X].sxy;
+    if (rf.textured) rf.w[2] = (rf.w[2] & 0xFFFF0000) | (rec[X].uv & 0xFFFF);
+    for (p = 0; p < 3; p++) { /* each with the second crossing as its last corner */
+        q = pieces[kind - 1][p];
+        if (p == 2) rf.f0 = at;
+        for (i = 0; i < 2; i++) {
+            rf.fs[i] = rec[q[i]].sxy;
+            if (rf.textured) rf.w[i] = (rf.w[i] & 0xFFFF0000) | (rec[q[i]].uv & 0xFFFF);
+        }
+        r_piece(rec[q[2]].under, rec[q[0]].col, rec[q[1]].col, rec[X].col);
+    }
+    for (i = 0; i < 3; i++) rf.fs[i] = rec[i].sxy;
+}
+
+/* A drawing of the triangle in the queue. mirrored: the bit of which side is seen and the two depths are swapped,
+ * and what is under the water is darker (scratchpad 0x6C: 0 then, -1 for the triangle as it is). */
+static SMALL void r_pass(int mirrored, const uint32_t *col)
+{
+    uint32_t edge = rf.edge, all, some, flags = rf.flags ^ (mirrored > 0 ? 0x80000000u : 0);
+    const uint32_t *s = rf.fs;
+    if (mirrored >= 0) rf.dark = mirrored ? 0 : 0xFFFFFFFF;
+    rf.p4 = ram_r32(PAD(mirrored > 0 ? P_BASE_3 : P_BASE_2)); rf.p8 = ram_r32(PAD(mirrored > 0 ? P_BASE_2 : P_BASE_3));
+    if (rf.word & 0x10000000) {
+        int32_t y0 = (int32_t)s[0] >> 16, y1 = (int32_t)s[1] >> 16, y2 = (int32_t)s[2] >> 16;
+        uint32_t area = (uint32_t)((int64_t)((int16_t)s[0] * (y1 - y2)) + (int16_t)s[1] * (y2 - y0) + (int16_t)s[2] * (y0 - y1));
+        if (!area || (int32_t)(area ^ flags ^ rf.word << 2) <= 0) return;
+    }
+    all = s[0] & s[1] & s[2];
+    some = (s[0] - edge) | (s[1] - edge) | (s[2] - edge);
+    if ((all | ~some) & 0x80008000u) return;
+    rf.mac = (uint32_t)(int16_t)gte_read(32 + 29) * (rf.fz[0] + rf.fz[1] + rf.fz[2]);
+    r_clip(col[0], col[1], col[2]);
+}
+
+/* A corner fetched and put at the end of the queue (or for a new strip, at place i). */
+static inline void r_fetch(uint32_t word, int turn_it, Rec *r)
+{
+    model_corner(word, turn_it, &r->xy, &r->z);
+    r->under = rf.level - (uint32_t)((int32_t)r->xy >> 16);
+}
+
+static SMALL void r_push(uint32_t *fs, uint32_t *fz, uint32_t xy, uint32_t z)
+{
+    fs[0] = fs[1]; fs[1] = fs[2]; fz[0] = fz[1]; fz[1] = fz[2];
+    gte_point(xy, z, &fs[2], &fz[2]);
+}
+
+static SMALL void r_swap(uint32_t *os, uint32_t *oz) /* the other set of corners into the queue, and the queue's out */
+{
+    uint32_t i, t;
+    for (i = 0; i < 3; i++) { t = rf.fs[i]; rf.fs[i] = os[i]; os[i] = t; t = rf.fz[i]; rf.fz[i] = oz[i]; oz[i] = t; }
+}
+
+static inline uint32_t mirrored(uint32_t xy) { return (ram_r32(PAD(P_LEVEL_2)) - (xy & 0xFFFF0000)) | (xy & 0xFFFF); }
+
+/* The reflection loop (mirror 1), or the same loop without the mirrored drawing (mirror 0, 0x2000 bytes before it), which
+ * cuts objects standing in the water. Returns 0, having changed nothing, if this call is not one it knows how to do. */
+static SMALL int reflect_or_cut(uint32_t start, int mirror)
+{
+    const uint32_t *r = cpu.r;
+    uint32_t base = mirror ? start : start + 0x2000, edge = start + (mirror ? 0x18C : 0xF8);
+    int32_t fetch = (int32_t)(r[S7] - base), poses, turn_it, i;
+    uint32_t word = r[T0], list = r[S2], time = ram_r32(PAD(P_TIME)), col[3] = { 0, 0, 0 }, os[3] = { 0, 0, 0 }, oz[3] = { 0, 0, 0 }, k;
+
+    rf.cut = ram_r32(PAD(P_CUT)) - base; rf.piece = ram_r32(PAD(P_PIECE)) - base; rf.emit = r[S3] - base;
+    poses = fetch == R_ONE_POSE || fetch == R_ONE_TURNED ? 1 : fetch == R_TWO_POSES || fetch == R_TWO_TURNED ? 2 : 0;
+    if (!poses || (rf.cut != R_WHITE && rf.cut != R_BLEND) || (rf.emit != R_NORMAL && rf.emit != R_TWO_BASES)
+        || (rf.piece != R_DARK && rf.piece != R_UNDER && rf.piece != R_SIDE && rf.piece != R_DIM)
+        || interp_load_reg || (poses == 2 && ((r[S4] ^ r[S5]) & 3))) { n_rleft++; return 0; }
+    turn_it = fetch == R_ONE_TURNED || fetch == R_TWO_TURNED;
+
+    take_model(poses);
+    rf.out = ram_r32(PAD(P_OUT)); rf.fp = r[FP]; rf.flags = ram_r32(PAD(P_FLAGS)); rf.level = ram_r32(PAD(P_LEVEL));
+    rf.shift = ram_r32(PAD(P_SHIFT)); rf.mask = ram_r32(PAD(P_MASK));
+    rf.edge = mem_r32(edge) << 16 | (mem_r32(edge + 4) & 0xFFFF); /* the screen's far corner, written in the code */
+    rf.dark = ram_r32(PAD(P_DARK)); rf.f0 = ram_r32(PAD(P_BASE));
+
+    if (r[T9]) for (;;) {
+        uint32_t tex, *f = rf.fs, *fz = rf.fz;
+        if (word & 0x80000000) { /* a new strip: three corners, as they are (os) and mirrored (fs) */
+            if (word == 0xFFFFFFFF) break;
+            for (i = 0, k = word; i < 3; i++, k = mem_r32(list), list += 4) {
+                r_fetch(k, turn_it, &rec[i]);
+                col[i] = color(k >> 9 & 0x7F, k & 0x08000000);
+            }
+            list -= 4;
+            for (i = 0; i < 3; i++) {
+                gte_point(rec[i].xy, rec[i].z, mirror ? &os[i] : &f[i], mirror ? &oz[i] : &fz[i]);
+                if (mirror) gte_point(mirrored(rec[i].xy), rec[i].z, &f[i], &fz[i]);
+            }
+        } else if (word >> 16) { /* one more corner; in a fan the first one stays */
+            Rec n;
+            if (word & 0x40000000) { f[1] = f[0]; fz[1] = fz[0]; os[1] = os[0]; oz[1] = oz[0]; col[1] = col[0]; }
+            else rec[A] = rec[B];
+            rec[B] = rec[C];
+            r_fetch(word, turn_it, &n);
+            col[0] = col[1]; col[1] = col[2]; col[2] = color(word >> 9 & 0x7F, word & 0x08000000);
+            rec[C] = n;
+            r_push(f, fz, n.xy, n.z);
+            if (mirror) {
+                r_swap(os, oz);
+                r_push(f, fz, mirrored(n.xy), n.z);
+            }
+        } else { /* other colours for the last two corners */
+            col[0] = col[1] = color(word >> 9 & 0x7F, word & 1);
+            col[2] = color(word >> 2 & 0x7F, word & 2);
+            goto next;
+        }
+        rf.word = word;
+        tex = texture(word, r[S0], time);
+        rf.textured = tex != 0;
+        if (tex) for (i = 0; i < 3; i++) rf.tex[i] = mem_r32(r[S1] + 12 * tex - 12 + 4 * (uint32_t)i);
+        if (!mirror) r_pass(-1, col);
+        else {
+            r_pass(1, col);
+            r_swap(os, oz);
+            r_pass(0, col);
+        }
+    next:
+        word = mem_r32(list);
+        list += 4;
+    }
+    ram_w32(PAD(P_OUT), rf.out);
+    ram_w32(PAD(P_DARK), rf.dark); ram_w32(PAD(P_BASE), rf.f0); /* as the original leaves them */
+    if (r[GP]) for (i = 0; i < poses; i++) ram_w32(PAD(P_LAST + 4 * i), pose[i].last);
     cpu.r[RA] = ram_r32(PAD(P_RETURN));
     return 1;
 }
@@ -558,7 +848,7 @@ static void rest_put(const Rest *s)
  * original's; the rest that stays is ours, so if the game still needed something we do not leave,
  * the session would go another way. (Measured: with ours or with the original's in place, main
  * memory ends equal to the last word over the reference session.) */
-int native_objects(uint32_t start)
+static int checked(uint32_t start, int (*fn)(uint32_t), unsigned long *n_wrong)
 {
     enum { ROOM = 0x18000 };
     static uint32_t ours[ROOM / 4], table[2][SLOTS + 10];
@@ -567,14 +857,13 @@ int native_objects(uint32_t start)
     uint32_t first, end, at, a, bad = 0, mine = 0, theirs = 0;
 
     if (busy) return 0;
-    n_calls++;
-    if (!native_check) return draw(start);
+    if (!native_check) return fn(start);
 
     at = cpu.r[FP] + 0x20 - 40; /* what is seen from behind goes up to ten places farther, without looking where the table ends */
     for (a = 0; a < SLOTS + 10; a++) table[0][a] = mem_r32(at + 4 * a);
     rest_get(&before);
     first = ram_r32(PAD(P_OUT));
-    if (!draw(start)) return 0;
+    if (!fn(start)) return 0;
     end = ram_r32(PAD(P_OUT));
     if (end - first > ROOM) fatal("no room for the check of an object");
     for (a = first; a < end; a += 4) { ours[(a - first) / 4] = mem_r32(a); mem_w32(a, 0xDEADBEEF); }
@@ -592,11 +881,18 @@ int native_objects(uint32_t start)
     for (a = first; a < end; a += 4) COMPARE(a, ours[(a - first) / 4], mem_r32(a));
     for (a = 0; a < SLOTS + 10; a++) COMPARE(at + 4 * a, table[1][a], mem_r32(at + 4 * a));
     for (a = P_LAST; a < 0x400; a = a == P_LAST + 4 ? P_KEPT : a + 4) COMPARE(0x1F800000 + a, ram_r32(after.pad + a), ram_r32(PAD(a)));
-    if (bad && n_wrong++ < 10) printf("native object differs at %08X: %08X, the original says %08X (frame %lu, commands from %08X, table at %08X, object %08X)\n",
+    if (fn != draw) { COMPARE(0x1F800000 + P_DARK, ram_r32(after.pad + P_DARK), ram_r32(PAD(P_DARK))); COMPARE(0x1F800000 + P_BASE, ram_r32(after.pad + P_BASE), ram_r32(PAD(P_BASE))); }
+    if (bad && (*n_wrong)++ < 10) printf("native object differs at %08X: %08X, the original says %08X (frame %lu, commands from %08X, table at %08X, object %08X)\n",
                                       (unsigned)bad, (unsigned)mine, (unsigned)theirs, hw_frames, (unsigned)first, (unsigned)at, (unsigned)start);
     rest_put(&after);
     return 1;
 }
+
+int native_objects(uint32_t start) { n_calls++; return checked(start, draw, &n_wrong); }
+static int reflect(uint32_t start) { return reflect_or_cut(start, 1); }
+static int cut(uint32_t start) { return reflect_or_cut(start, 0); }
+int native_reflection(uint32_t start) { n_rcalls++; return checked(start, reflect, &n_rwrong); }
+int native_cut(uint32_t start) { n_ccalls++; return checked(start, cut, &n_cwrong); }
 
 void native_objects_report(void)
 {
@@ -607,4 +903,6 @@ void native_objects_report(void)
     printf("native objects: %lu triangles, %lu drawn; %lu corners, %lu projected\n", n_triangles, n_drawn, n_corners, n_projected);
     if (n_handed + n_refused) printf("native objects: %lu handed over, %lu could not be; %lu models prepared, %lu painted, %lu poses unpacked, %lu KB of memory given out\n", n_handed, n_refused, n_walked, n_painted, n_unpacked, (unsigned long)(object_given >> 10));
     for (i = 0; i < 8 && unknown[i].n; i++) printf("native objects: command routine at %+d left %lu times\n", (int)(int32_t)unknown[i].at, unknown[i].n);
+    if (n_rcalls + n_ccalls) printf("native reflections: %lu calls, objects cut along the water: %lu calls; %lu left to the translated loops, %s%lu and %lu different\n",
+                                    n_rcalls, n_ccalls, n_rleft, native_check ? "" : "not compared, ", n_rwrong, n_cwrong);
 }

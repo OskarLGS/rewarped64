@@ -34,6 +34,7 @@ static void overwritten(void)
 int main(int argc, char **argv)
 {
     uint64_t budget, n = 0;
+    unsigned long check_from = 0;
     SoundList *list = 0;
     int list_most = 0;
     FILE *rec = 0, *sticks = 0, *wav = getenv("R64_WAV") ? fopen(getenv("R64_WAV"), "wb") : 0; /* raw 44100 Hz stereo, 16 bits */
@@ -101,8 +102,13 @@ int main(int argc, char **argv)
         cpu.r[RA] = RETURN_TO_HOST;
         budget = 1; /* one video frame at most */
     }
+    /* R64_CHECK_FROM=<frame>: with R64_NATIVE=check, compare only from that frame on. The check runs the original as
+     * well and its time counts, so a session played with our routines (the N64's way) goes another way from the first
+     * check on: this keeps it in step up to the place to look at. */
+    if (native_check && getenv("R64_CHECK_FROM")) check_from = strtoul(getenv("R64_CHECK_FROM"), 0, 10), native_check = 0;
     while (n < budget && interp_pc != RETURN_TO_HOST) { /* same stepping as the window, frame by frame */
         unsigned long frame = hw_frames;
+        if (check_from && hw_frames >= check_from) native_check = 1, check_from = 0;
         uint8_t b[2];
         pad_buttons = 0xFFFF;
         if (rec) {
