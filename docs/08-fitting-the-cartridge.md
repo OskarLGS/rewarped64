@@ -90,6 +90,8 @@ Three checks, in growing order of trust:
 
 LZMA's saving is spread evenly over the entries: keeping it for the thousand that gain most would save 5 MB but leave 43% of the data slow to unpack. So it is all or nothing, and the console needs the speed more than the room.
 
+What is left of those 34 to 54 ms is about half reading the cartridge (some 20 ms a page, close to what its bus gives) and half unpacking. libdragon's own aPLib decoder, written in assembly, was tried in its place (unpacking each entry over its own packed bytes, which needs 4 KB more after the page): the page went from 43 to 41 ms, and those 4 KB pushed the game's memory past a 64 KB step, leaving 40 KB free instead of 104. Not kept. Getting rid of the stutter altogether would take spreading the work over the frames, not making it faster.
+
 ## Closing the door to the other demo
 
 The pack leaves out the bundled demo of another game, but the game still had a way into it: a sequence of nine buttons on the title screen adds a third line to the menu, and choosing it starts the demo's program. With the files gone, that ended in a black screen for ever.

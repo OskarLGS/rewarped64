@@ -31,7 +31,9 @@ static uint32_t word(void)
  * functions, every bit cost a load and a store, and on the N64 a 64 KB page took a quarter of a second. ---- */
 static uint8_t in_buf[2048];
 static uint32_t in_left;
-static uint16_t probs[1846 + (0x300 << 4)]; /* settings with lc + lp up to 4 */
+enum { N_PROBS = 1846 + (0x300 << 4) }; /* settings with lc + lp up to 4 */
+static uint16_t *probs; /* 28 KB, asked for when the first LZMA entry is unpacked: a pack made with fast never needs them,
+                         * and on the N64 memory that is always taken pushed the game's memory up a 64 KB step (docs/06) */
 enum { IS_MATCH = 0, IS_REP = 192, IS_REP_G0 = 204, IS_REP_G1 = 216, IS_REP_G2 = 228, IS_REP0_LONG = 240,
        POS_SLOT = 432, POS_SPEC = 688, ALIGN = 802, LEN = 818, REP_LEN = 1332, LIT = 1846,
        L_CHOICE = 0, L_CHOICE2 = 1, L_LOW = 2, L_MID = 130, L_HIGH = 258 };
@@ -106,6 +108,7 @@ static void unpack(uint8_t *out, uint32_t size, uint32_t packed, uint32_t settin
     if (packed == size) { if (fread(out, 1, size, f) != size) fatal("packed disc: short read"); return; }
     if (settings == 255) { unaplib(out, size); return; }
     if (lc + lp > 4 || pb > 4) fatal("packed disc: bad data");
+    if (!probs && !(probs = malloc(sizeof *probs * N_PROBS))) fatal("packed disc: no memory");
     for (i = 0; i < n_probs; i++) probs[i] = 1024;
     range = 0xFFFFFFFF; code = 0;
     for (i = 0; i < 5; i++) code = code << 8 | IN();

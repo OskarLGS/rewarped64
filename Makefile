@@ -20,7 +20,12 @@ endif
 PYTHON = $(firstword $(wildcard /c/Python3*/python.exe) python3)
 
 RUNTIME = runtime/interp.c runtime/bios.c runtime/hw.c runtime/cdrom.c runtime/pack.c runtime/gte.c runtime/gpu.c runtime/pad.c runtime/cardfs.c runtime/spu.c runtime/world.c runtime/objects.c runtime/log.c runtime/natives.c $(wildcard runtime/n_*.c)
-GENERATED = $(OUT)/recomp.o $(OUT)/recomp_levels.o
+# The translated functions come in eight parts (tools/recomp.py, PARTS), compiled side by side with make -j.
+PARTS = 0 1 2 3 4 5 6 7
+RECOMP_PARTS = $(PARTS:%=build/$(REGION)/recomp_p%.c)
+GENERATED = $(OUT)/recomp.o $(PARTS:%=$(OUT)/recomp_p%.o) $(OUT)/recomp_levels.o
+# The runtime as objects, built once for both programs and side by side.
+RT_OBJS = $(RUNTIME:runtime/%.c=$(OUT)/rt_%.o)
 
 # Platform differences: Windows (MSYS2 UCRT64) uses .exe names, a resource icon, -mconsole and SDL2.dll.
 ifneq (,$(findstring _NT,$(shell uname -s))) # not $(OS): some ways into the MSYS2 shell lose it
@@ -39,9 +44,9 @@ endif
 all: $(OUT)/trace$(EXE_EXT) $(OUT)/rewarped$(EXE_EXT)
 
 # The game in a window.
-$(OUT)/rewarped$(EXE_EXT): $(RUNTIME) $(GENERATED) runtime/main_pc.c runtime/r64.h $(ICON_OBJ)
+$(OUT)/rewarped$(EXE_EXT): $(RT_OBJS) $(GENERATED) runtime/main_pc.c runtime/r64.h $(ICON_OBJ)
 	mkdir -p $(OUT)
-	$(CC) $(CFLAGS) -o $@ $(RUNTIME) $(GENERATED) $(ICON_OBJ) runtime/main_pc.c $(shell pkg-config --cflags --libs sdl2) $(PC_LDFLAGS)
+	$(CC) $(CFLAGS) -o $@ $(RT_OBJS) $(GENERATED) $(ICON_OBJ) runtime/main_pc.c $(shell pkg-config --cflags --libs sdl2) $(PC_LDFLAGS)
 	$(COPY_SDL)
 
 # The program's icon (Windows): the file's icon in Explorer, and SDL uses it for the window too.
@@ -50,18 +55,25 @@ $(OUT)/icon.o: runtime/rewarped.rc assets/rewarped.ico
 	windres $< -o $@
 
 # The boot trace: no window, runs a fixed number of instructions and reports.
-$(OUT)/trace$(EXE_EXT): $(RUNTIME) $(GENERATED) runtime/main_trace.c runtime/r64.h runtime/spu_list.h
+$(OUT)/trace$(EXE_EXT): $(RT_OBJS) $(GENERATED) runtime/main_trace.c runtime/r64.h runtime/spu_list.h
 	mkdir -p $(OUT)
-	$(CC) $(CFLAGS) -o $@ $(RUNTIME) $(GENERATED) runtime/main_trace.c
+	$(CC) $(CFLAGS) -o $@ $(RT_OBJS) $(GENERATED) runtime/main_trace.c
+
+$(OUT)/rt_%.o: runtime/%.c $(wildcard runtime/*.h)
+	@mkdir -p $(OUT)
+	$(CC) $(CFLAGS) -c -o $@ $<
 
 # MIPS to C, then C to the PC's own code. The big file is compiled once and kept.
-$(RECOMP): tools/recomp.py tools/analyze.py runtime/natives.txt $(EXE)
+$(RECOMP) $(RECOMP_PARTS) &: tools/recomp.py tools/analyze.py runtime/natives.txt $(EXE)
 	mkdir -p build/$(REGION)
 	$(PYTHON) -I tools/recomp.py $(EXE) $@
 
 $(OUT)/recomp.o: $(RECOMP) runtime/r64.h
 	mkdir -p $(OUT)
 	$(CC) $(CFLAGS) -Wno-unused-label -Iruntime -c -o $@ $(RECOMP)
+$(OUT)/recomp_p%.o: build/$(REGION)/recomp_p%.c runtime/r64.h
+	@mkdir -p $(OUT)
+	$(CC) $(CFLAGS) -Wno-unused-label -Iruntime -c -o $@ $<
 
 # The same for the machine code inside the level files.
 $(LEVELS): tools/recomp_levels.py tools/recomp.py tools/analyze.py $(EXE)

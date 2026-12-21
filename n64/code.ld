@@ -37,9 +37,10 @@
         *rt_hw.o(.text.hw_read)
         *(.text.near_r32 .text.near_w32 .text.near_r16 .text.near_w16 .text.near_r8 .text.near_w8) /* for the functions that use the hardware */
         guest_code = .; /* translated code from here on (gte_project makes no difference): guest_vector, n64/mem.S */
-        *recomp.o(.text.f_80043310) /* USA; the busiest translated function: left to chance it fell on block_enter, 6% slower */
+        *recomp_p*.o(.text.f_80043310) /* USA; the busiest translated function: left to chance it fell on block_enter, 6% slower */
         *(.text.gte_project)
         *recomp.o(.text .text.*)
+        *recomp_p*.o(.text .text.*)
         *recomp_module.o(.text .text.*)
         *test_memory.o(.text .text.*)
         guest_code_words = ABSOLUTE((. - guest_code) / 4);
