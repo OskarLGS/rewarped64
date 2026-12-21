@@ -130,6 +130,14 @@ static const Corner *corner(const Section *s, uint32_t section, uint32_t i)
     return c;
 }
 
+/* Where a corner is before it is projected, as corner() finds it. */
+static void corner_place(const Section *s, uint32_t i, uint32_t *xy, uint32_t *z)
+{
+    uint32_t a = mem_r32(s->verts - 4 - 4 * i);
+    *xy = corner_xy(s, a); *z = corner_z(s, mem_r16(s->verts + 2 * i));
+    if (ripple.on && (a & MARK_A)) move(xy, z); /* waves move it (glitter too, see corner) */
+}
+
 /* A dark place. Corners with the first mark lose light by an amount that comes and goes with
  * time. If a polygon has none, and its first corner has the second mark, it fades with
  * distance, the near side being the dark one: black up to 150, full colour from 332 on.
@@ -245,7 +253,6 @@ typedef struct {
     uint32_t key;       /* which piece of scenery, texture size, shape and number */
     uint32_t info;      /* SIZES: the texture's entry; FIXED: what make answered */
     uint32_t used;      /* the last picture it was in */
-    int16_t x, y, z;    /* its middle */
     uint8_t kind;
 } Known;
 static Known known[SCENE_KEPT];
@@ -388,9 +395,11 @@ static Known *look_up(uint32_t key)
 
 static RARE int hand_over(const Section *sec, uint32_t list, int32_t n, uint32_t table, uint32_t screen, uint32_t detail, uint32_t time)
 {
-    uint32_t sizes[32], turn[3], names_now[8], slot = SLOTS - 1, i, k;
+    uint32_t sizes[32], names_now[8], slot = SLOTS - 1, i, k;
     int pos = SCENE_MAX, waving = ripple.on != 0;
     Scene *sc;
+
+    int32_t r31 = (int16_t)gte_read(32 + 3), r32 = (int32_t)gte_read(32 + 3) >> 16, r33 = (int16_t)gte_read(32 + 4), tz = (int32_t)gte_read(32 + 7);
 
     if (n > SCENE_MAX) return 0;
     sc = begin(table, screen);
@@ -401,29 +410,21 @@ static RARE int hand_over(const Section *sec, uint32_t list, int32_t n, uint32_t
         sc->place[i][0] = (int16_t)sec[i].xy; sc->place[i][1] = (int16_t)(sec[i].xy >> 16); sc->place[i][2] = (int16_t)sec[i].z; sc->place[i][3] = 0;
     }
     for (i = 0; i < 32; i++) sizes[i] = mem_r8(PAD + 0xD0 + i) & 31;
-    turn[0] = (uint32_t)(int16_t)(sc->view[3] & 0xFFFF); turn[1] = (uint32_t)(sc->view[3] >> 16); turn[2] = (uint32_t)(int16_t)(sc->view[4] & 0xFFFF);
 
     for (; n > 0; n--) { /* from the nearest to the farthest */
         uint32_t item = mem_r16(list + 2 + 2 * (uint32_t)n), number = item >> 13, key, depth, at, v[4], where;
         const Section *s = &sec[number];
         Known *e;
-        int32_t z;
+        uint32_t corners_n = (item >> 11 & 3) == 3 ? 4 : 3, xy[4], z[4], moving_tex = 0;
 
         if (!names_now[number]) names_now[number] = name_of(s) << 16;
         key = names_now[number] | (item & 0x1FFF);
         e = look_up(key);
         if (!e || e->key != key) { /* new */
             static Known once;
-            uint32_t tex = take_apart(s, item >> 11 & 3, item & 0x7FF, v), marks = 0, corners_n = (item >> 11 & 3) == 3 ? 4 : 3, t = 0;
-            int32_t x = 0, y = 0;
+            uint32_t tex = take_apart(s, item >> 11 & 3, item & 0x7FF, v), marks = 0, t = 0;
             if (!e) e = &once;
-            z = 0;
-            for (k = 0; k < corners_n; k++) {
-                uint32_t a = mem_r32(s->verts - 4 - 4 * v[k]);
-                marks |= a;
-                x += (int16_t)((a & 0xFFF0) >> 2); y += (int32_t)(a & 0xFFF00000u) >> 18 & 0x3FFC; z += (mem_r16(s->verts + 2 * v[k]) & 0xFFF0) >> 2;
-            }
-            e->x = (int16_t)(x / (int)corners_n); e->y = (int16_t)(y / (int)corners_n); e->z = (int16_t)(z / (int)corners_n);
+            for (k = 0; k < corners_n; k++) marks |= mem_r32(s->verts - 4 - 4 * v[k]);
             e->kind = FIXED; e->info = 0;
             if (tex & 0x800) {
                 e->info = mem_r32(s->info + 4 * (tex & 0x7FF));
@@ -438,11 +439,39 @@ static RARE int hand_over(const Section *sec, uint32_t list, int32_t n, uint32_t
         }
         e->used = picture;
 
-        z = (int32_t)(turn[0] * (uint32_t)(int32_t)(int16_t)(e->x + sc->place[number][0]) + turn[1] * (uint32_t)(int32_t)(int16_t)(e->y + sc->place[number][1])
-                    + turn[2] * (uint32_t)(int32_t)(int16_t)(e->z + sc->place[number][2])) >> 12;
-        depth = z < 0 ? 0 : (uint32_t)z >> 3;
+        /* Its place in the table, as the game works it out: from the depths of its corners, so that
+         * what the game puts in the table itself (the reflections in water) goes in front or behind
+         * as it does there. From its middle instead, one in six went a place or two too far. Only
+         * the depth: the whole projection, with its division, only where it matters (below). */
+        if (e->kind == FIXED) { /* its corners are in its record: no need to look in the game's memory again */
+            const SceneRecord *r = &scene_hooks.records[e - known];
+            for (k = 0; k < corners_n; k++) {
+                xy[k] = (((uint32_t)(uint16_t)r->y[k] << 16 | (uint16_t)r->x[k]) + s->xy) & 0xFFFEFFFFu; /* as corner_xy */
+                z[k] = (uint32_t)(int16_t)(r->z[k] + s->z);
+            }
+            v[0] = ~0u; /* not taken apart */
+        } else {
+            moving_tex = take_apart(s, item >> 11 & 3, item & 0x7FF, v);
+            for (k = 0; k < corners_n; k++) corner_place(s, v[k], &xy[k], &z[k]);
+        }
+        for (depth = k = 0; k < corners_n; k++) { /* the depth RTPS gives (SZ3), with the matrix's last row in hand: no division */
+            int64_t m3 = tz + (((int64_t)(r31 * (int16_t)xy[k]) + r32 * ((int32_t)xy[k] >> 16) + r33 * (int16_t)z[k]) >> 12);
+            depth += m3 < 0 ? 0 : m3 > 0xFFFF ? 0xFFFF : (uint32_t)m3;
+        }
+        depth = (depth * (corners_n == 4 ? 0x400u : 0x555u)) >> 15;
         at = depth < 0x770 ? 0x770 - depth : 0;
-        if (at < slot) slot = at; /* the list's order rules: never nearer than the one before */
+        if (at < slot) { /* the list's order rules: never nearer than the one before. The game leaves out what is off the screen, and that does not count */
+            uint32_t all = 15;
+            for (k = 0; k < corners_n && all; k++) all &= gte_sides(xy[k], z[k], screen & 0xFFFF, screen >> 16); /* one corner on the screen is enough */
+            if (all & 16) { /* too near to tell that way */
+                uint32_t some = 0;
+                if (v[0] == ~0u) take_apart(s, item >> 11 & 3, item & 0x7FF, v);
+                for (all = 0xFFFFFFFF, k = 0; k < corners_n; k++) { const Corner *c = corner(s, number, v[k]); all &= c->xy; some |= c->xy - screen; }
+                all = (all | ~some) & 0x80008000u;
+            }
+            if (all) continue;
+            slot = at;
+        } /* nearer: off the screen or not, it does not change the order, and what is off the screen is not seen */
 
         if (e->kind == SIZES) {
             uint32_t size = e->info >> sizes[(depth >> (detail & 31)) & 31] & 3, info = e->info;
@@ -460,7 +489,7 @@ static RARE int hand_over(const Section *sec, uint32_t list, int32_t n, uint32_t
         if (e->kind == MOVING) {
             uint32_t tex;
         once_only:
-            tex = take_apart(s, item >> 11 & 3, item & 0x7FF, v);
+            tex = v[0] == ~0u ? take_apart(s, item >> 11 & 3, item & 0x7FF, v) : moving_tex; /* taken apart above already, most likely */
             where = SCENE_KEPT + passing;
             passing = (passing + 1) % SCENE_PASSING;
             record(&scene_hooks.records[where], s, item >> 11 & 3, v, tex ? texture(s, tex, depth, detail, time) : 0, waving);

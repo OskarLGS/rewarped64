@@ -262,6 +262,27 @@ void gte_point(uint32_t xy, uint32_t z0, uint32_t *screen, uint32_t *far)
     *screen = d[SXY0 + 2]; *far = d[SZ0 + 3];
 }
 
+/* Where a point would land against the screen, without the division: 1 left of it, 2 above, 4 right
+ * of it (x at least w), 8 below (y at least h); 16 when that cannot be told this way (too near, or
+ * numbers RTPS would saturate). x < 0 is n * m1 + OFX < 0, with n = H * 65536 / m3: both sides
+ * times m3. The hardware's quotient is rounded, so a point right on an edge may be told the other way. */
+uint32_t gte_sides(uint32_t xy, uint32_t z0, uint32_t w, uint32_t h)
+{
+    int32_t x = (int16_t)xy, y = (int32_t)xy >> 16, z = (int16_t)z0;
+    int64_t m1 = (int32_t)c[TRANSLATION] + row(c, 0, x, y, z);
+    int64_t m2 = (int32_t)c[TRANSLATION + 1] + row(c, 3, x, y, z);
+    int64_t m3 = (int32_t)c[TRANSLATION + 2] + row(c, 6, x, y, z);
+    int64_t far = (int64_t)(c[H] & 0xFFFF) << 16, ox = (int32_t)c[OFX], oy = (int32_t)c[OFY];
+    uint32_t side = 0;
+
+    if (!FIT(m1, m2, m3) || (c[H] & 0xFFFF) >= (uint64_t)m3 * 2) return 16;
+    if (far * m1 + ox * m3 < 0) side |= 1;
+    else if (far * m1 + (ox - ((int64_t)w << 16)) * m3 >= 0) side |= 4;
+    if (far * m2 + oy * m3 < 0) side |= 2;
+    else if (far * m2 + (oy - ((int64_t)h << 16)) * m3 >= 0) side |= 8;
+    return side;
+}
+
 /* Which way a triangle faces: twice its signed area on the screen. Six products in the
  * manual, three here; each fits 32 bits, their sum may not. */
 void gte_nclip(void)

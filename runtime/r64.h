@@ -503,6 +503,7 @@ GTE_INLINE void gte_command(uint32_t op)
     else gte_command_any(op);
 }
 void gte_report(void);
+uint32_t gte_sides(uint32_t xy, uint32_t z, uint32_t w, uint32_t h);          /* off the screen? without the division */
 void gte_point(uint32_t xy, uint32_t z, uint32_t *screen, uint32_t *far); /* RTPS for our own routines: place on the screen and depth, nothing else */
 
 /* Prints the message only the first time it is seen with this key. */
