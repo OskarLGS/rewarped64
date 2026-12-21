@@ -264,6 +264,12 @@ def discover(exe):
         if not more:
             break
         by_sweep += more
+    # What is still missing and a table in the data after the code points at: the second game reaches its busiest
+    # drawing loop only that way, and it sits behind more padding than the sweep looks across.
+    by_table = explore_guessed(exe, {w for w in exe.words[(code_end - exe.base) // 4:]
+                                     if not w & 3 and exe.has(w) and w < code_end and w not in owner and exe.word(w) and valid(exe.word(w))},
+                               owner, stats, code_end)
+    by_sweep += by_table
     by_gap += by_built + by_sweep
 
     code_end = max(owner) + 4
