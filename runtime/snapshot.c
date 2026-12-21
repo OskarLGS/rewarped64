@@ -86,6 +86,7 @@ static void walk(void)
     hw_snap();
     cd_snap();
     pad_snap();
+    hw_direct_snap();
     cardfs_snap();
     spu_snap();
     gpu_snap();

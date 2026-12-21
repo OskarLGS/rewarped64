@@ -143,6 +143,50 @@ They are not the frame's wait: the timer moves at every tick, so turns cannot be
 
 In the recorded session of the American disc 1.89 million turns are taken that way, 55% of them; the European one 0.84 million. Both end in their usual states (`D7EDB7AB1F403068`, `F78A7E2D1FDDFA20`), in both engines, and the 42 USA level files give the same states with and without it (`R64_NOSKIP=1`). On the console, profile at frame 5,100 of level 1: the waits' share went from about 3.2% to 1.6%, with the check itself costing 0.9%; level 1 from the snapshot ran at 2.331 s per 60 frames against 2.391 without it.
 
+### Without the serial port or timer-2 interrupts
+
+Once the CD drive was gone ([chapter 8](08-fitting-the-cartridge.md), "No drive"), the busiest hardware traffic left outside the sound chip came from two places: the controller library and timer 2's interrupt callback.
+
+- **The controller library** (`libpad`). Every vertical blank it ran inside the interrupt handler and exchanged bytes with the controller over the serial port (`1F801040`-`1F80104E`), waiting twice per byte on timer 2 (`8004B1E4` on USA, reading `1F801124`, `1F801120` and `1F801128`) and polling the interrupt status (`80049B08`, reading `1F801070`). It also cleared its work buffers twice a frame through the kernel (`A0(28)`). On the USA executable the game calls only eight functions of that library (`PadInitDirect`, `PadStartCom`, `PadStopCom`, `PadGetState`, `PadInfoMode`, `PadSetActAlign`, `PadSetMainMode` and `PadSetAct`), and nothing outside it calls `8004B1E4`, `8004B1C8`, `80049B08` or `80049B5C`.
+- **Timer 2's callback.** The game registers one event callback on timer 2 (`F2000002`, mode `0x1000`, `8003AE70` on USA) that fires about 17 times per frame. Its entire body is seven instructions that add 1 to a word in memory (`8003AE8C`). Every tick raised interrupt 6, entered `exception_enter`, ran those seven instructions through the interpreter and returned through the kernel.
+
+`runtime/n_hw.c` replaces both behind a switch of its own, `hw_direct` (`R64_HW=direct` on the PC; always on in the N64 build unless `make -C n64 HW=1`), following the same design as `n_cd.c`:
+
+- The eight pad library lines in `runtime/natives.txt` are marked `hw`. Translated code checks `hw_direct` at each entry, and the interpreter checks `hw_hook(pc)`. `PadStartCom` never queues the serial-port interrupt handler; instead `kernel_vblank` calls `pad_lib_vblank` once per frame to fill the game's first buffer (`0x41` for a digital pad, `0x73` with sticks for a dual-motor controller) and sample the actuator buffer through the alignment table saved by `PadSetActAlign`.
+- In `runtime/hw.c`, when `hw_direct` is on, timer 2 is enabled in `I_MASK` and interrupts are enabled, `hw_t2_direct_addr` (`runtime/bios.c`) recognises the seven-instruction increment callback by its words (no hard-coded USA address) and `hw_tick` increments the counter word directly instead of raising interrupt 6. The work runs inside a small `noinline` helper (`t2_fire`) so `hw_tick` stays compact in group 0 of `n64/code.ld`.
+- Snapshots carry tag `HWD ` (`hw_direct_snap`) and refuse to load if the snapshot's mode does not match the build (`make snapshot N64=1` sets `R64_HW=direct`).
+
+Measured over frames 0–4,800 of `build/level1b.rec` on the PC (with `R64_CD=direct R64_NATIVE=objects R64_NODRAW=1`):
+
+| | Before (`cd_direct` only) | After (`cd_direct` + `hw_direct`) |
+|---|---|---|
+| Interrupts delivered (`B0(17)`) | 86,799 (86,798) | 5,236 (5,235) |
+| Timer-2 reads (`1F801124` / `1120` / `1128`, 53-frame probe) | 49,828 / 30,242 / 607 | 0 / 0 / 0 |
+| Serial port (`1F801040`-`1F80104E`, reads + writes) | 8,658 + 5,328 | 0 |
+| `I_STAT` / `I_MASK` reads | 33,446 / 19,175 | 1,096 / 1,752 |
+| `A0(28)` (`bzero`) calls | 9,563 | 2 |
+| Controller waits skipped | 429,017 | 0 |
+
+Checks:
+
+- `make test` passes (including `test_pad`).
+- `make check` with `hw_direct` off prints `D7EDB7AB1F403068` in both engines (PC reference untouched).
+- `R64_HW=direct make check` prints `1C2F9892D5F0D01D` in both engines.
+- `R64_HW=direct python -I tools/sweep.py ... fast=1`: 42 USA levels, 0 differences, 42 distinct states.
+
+On the N64 (ares, `usa-fast.pack`, `frame4800` snapshot with `level1b.rec`, mean of frames 4,920–5,400):
+
+| | Without `hw_direct` | With `hw_direct` (`n64layout.py` clean) |
+|---|---|---|
+| ms per 60 frames in level 1 | 2,137 | 1,994 (−6.7%, every window 122–154 ms faster) |
+| Long-way memory accesses per 60 frames | 3,138 | 0 |
+| ELF total bytes | 5,574,072 | 5,577,224 (+3.1 KB) |
+| Memory left (snapshot ROM) | 552 KB | 552 KB |
+
+An intermediate build whose `hw_tick` grew past `group 0` by 32 bytes (shifting `group 1` by 16 KB) ran those same frames in 1,913 ms (−10.5%); the difference shows the usual 16 KB instruction-cache sensitivity after `group 4`. From power-on with `REC=../build/level1b.rec` (no snapshot, 608 KB memory left, `n64layout.py` clean), the ROM runs cleanly to frame 6,000 in ares with 0 long-way memory accesses after boot and 1,947–2,036 ms per 60 frames inside level 1.
+
+What remains of PSX hardware outside the sound chip and drawing: one vertical-blank interrupt per frame (`8004B710` -> `8004BC44` -> `80017AD0`), `VSync`'s timer-1/GPU-status reads (`1F801110`, `1F801814`), and DMA channel 2 (`1F8010A0`-`1F8010A8`, the drawing list chain). Vibration and analog sticks on `hw_direct` have not been felt on a real controller or re-tested with `-DREC_DUALPAD`.
+
 ## Sound nobody hears
 
 The sound chip mixed 24 voices, an echo and a hiss for each of 44,100 samples a second, on a console that plays none of it yet. The program can notice only two things about the chip: the level of each voice's envelope and whether a voice has reached its end. With `spu_mute` set (`R64_MUTE=1` in the trace) those still happen and nothing is mixed. A recorded session ends in the same state with it, and the console's 53 frames take 4.2 seconds instead of 5.7: 12 frames a second.
