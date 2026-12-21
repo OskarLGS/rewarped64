@@ -211,6 +211,33 @@ Now each polygon gets its place the way the game works it out: the depths of its
 
 Checked with `tools/samepicture.py` over all 42 USA level files. The worst difference between the lists and the game's own commands was 0.62% of the pixels (level file `11`) and is now 0.12%; `11` is now 0.00%. The water pit of the author's game no longer shows the streaks; a few thin specks are left. They cost something: replaying the author's game on the console, 5% more time, in level 1 as much as at the water. The profile shows about 4% in the new work and in the function that picks textures for the waves. The rest is likely where the code fell in the instruction cache. Kept, because the picture is right now; the reflections themselves are native now (below), which wins back part of it.
 
+### Choosing the polygons: what stays on the main processor
+
+The RSP is idle three quarters of the time inside level 1, and choosing the scenery's polygons for its lists (`hand_over` in `world.c`) looked like work it could take: the same few sums for every polygon. Before moving anything, each step was timed on the console itself (the processor's cycle counter read between the steps, added up over 60 video frames). Inside level 1 (frames 5,040 to 5,100 of the recorded session), in milliseconds of the 2,245 those frames took:
+
+| Step | ms |
+|---|---|
+| Finding the polygon's record (the game's list, the table of known polygons) | 74 |
+| Its depth, from its corners | 191 |
+| Whether it is off the screen (only where it decides the order) | 26 |
+| The record for its texture size, whether the texture is still loaded, records made again for water | 118 |
+| Emptying the game's table for the objects | 14 |
+
+The depth stood out: three multiplications a corner should not take a third of a millisecond per hundred polygons. A count on the PC said why. In level 1, 88% of the polygons have a texture in four sizes, the smaller ones for farther away. Such a polygon has one record per size, chosen by its depth, so its corners were never kept in a record of its own: every picture they were read again from the game's memory, a dozen instructions and often a cache miss per word. The entry that stands for the polygon as a whole has a record of 64 bytes that is never drawn; now it keeps the corners, and the depth reads them from there like that of any other polygon. The depth went from 191 to about 100 ms.
+
+Keeping the records where the processor caches them, so that reading the corners would be quicker, was tried too: the depth took 133 ms instead. A few thousand records of 64 bytes go through a cache of 8 KB and push out what the rest of the program needed.
+
+**Why the RSP does not take it.** The main processor needs the depth of each polygon in the same picture, for two things. It decides which record goes to the list (which size of the texture), and it decides the polygon's place in the game's table, and those places are what the walk over the drawing list (`hw.c`) uses to put the game's own commands (sprites, the hero's shadow) between the stretches of scenery. The RSP takes its work in order from one queue, which at that moment holds the drawing of the picture before and the sound. Asking it for the depths and waiting for the answer would mean waiting for all of that, and waiting on it has already been seen to lose the wake-up (chapter 6). To move the work, the RSP would have to pick the size of the texture itself, which needs the records of all four sizes made beforehand (four times the records: there is no memory for them), and split the list among the game's commands itself. At most it would save the depth and the off-screen test, about 130 ms of the 2,245 after the change above, and most of that cost is waiting for memory, which the RSP's transfers would have to pay too. Not done.
+
+Measured with snapshots, the same ROM with and without the change, milliseconds per 60 video frames:
+
+| | Without | With |
+|---|---|---|
+| Level 1 (frames 4,920 to 5,400, average) | 2,241 | 2,166 |
+| Level hub (frames 3,240 to 3,360, average) | 1,825 | 1,832 |
+
+3.4% less in level 1, which is what the timer says the depth gained. Nothing in the hub, where few polygons have textures of several sizes. Same memory left. The lists are the same as before: on the PC, `R64_NATIVE=scene` from frame 4,800 to the end of the session leaves video memory exactly as it did before the change, and `tools/samepicture.py` over the 42 USA level files still gives 0.12% at most.
+
 ## The objects too
 
 The scenery went to the second processor because its polygons never change. The objects' corners change with every step of an animation, each object has its own turn and place, and a picture has many. So first, a count over the recorded session (10,039 pictures):
