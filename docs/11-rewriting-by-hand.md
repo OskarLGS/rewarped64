@@ -29,6 +29,61 @@ Two rules make the comparison possible:
 
 The pilot is the game's sine and cosine (`sine_cosine`, at `800422A0`): an angle of 4,096 to the turn goes in, both come out, from a table of a quarter of a turn read forwards, backwards, or with the sign changed. Small, but called 54,000 times in those ten seconds, and with a peculiarity worth copying: a negated value is cut to 16 bits and a positive one is not, and a caller may notice. 0 differences in 53,647 calls of the recorded session and in 4.2 million over the 42 level files played by the automatic player; breaking one value in 256 on purpose gives 11.
 
-## Not yet
+## The busiest game logic on the N64
 
-Measured speed on the N64: none, one small function cannot show. The next ones are the hand-written drawing functions at the top of the list; a function that calls other code of the game has to wait until those are rewritten too, because ours may not call the original.
+A profile on the console inside level 1 (frame 5,160 of the recorded session) put five translated functions of the game's logic at the top: `8001D67C` (2.5% of the time), `8001B7A0` (1.4%), `8001E78C` (1.3%), `80040CD4` (1.1%) and `8001CA68` (0.8%). The plan was to take them in that order. Looking at what each calls changed it:
+
+- **`8001D67C` is the object's turn**, the function that runs every object once a picture: it asks the game's script interpreter (the hand-written code at `80038E28`) to run the object's script, moves it, and calls seven other functions, among them the next three of the list. A rewritten function may not call the original code, so this one can only come after everything below it. Left as it is.
+- **`8001E78C` is the object's movement and collisions**: 1,231 instructions that call some twenty other functions, which call more. Left too.
+- The other three are done: what they call is either small enough to rewrite inside them, or, in one case, left to the original.
+
+### Putting an object in the drawing lists (`queue_for_drawing`, `8001B7A0`)
+
+Once an object has had its turn, this function adds it to the lists the drawing code reads later. Every picture starts with an empty pool of memory; each object takes a record from it, fills it in and links it at the head of a list. What the record holds depends on what the object is drawn as:
+
+- **A model** (most objects): which frames of its animation to blend, its pose, its colour, how it is lit. For some kinds of lighting the direction of the light is turned into the object's own axes, with its 3x3 matrix, and made one unit long; for that the game has its own integer square root, a small piece of hand-written code that works out two bits of the answer at a time, and ours does the same.
+- **A sprite, or a row of sprites** (flat pictures that always face the camera). Before using a sprite's texture the original asks another function to find it. That function, once it has found a texture, marks it and from then on does nothing at all. So ours looks at the marks first: if every sprite of the object is marked, it does the whole job; if one is not (the first picture an object is seen), it answers 0 and the original does it, lookup included. In ten seconds of level 1 that happens 103 times in 27,978 calls.
+- Something else, linked in a second list.
+
+When the pool is nearly full the object is not drawn, except the hero.
+
+Two things are worth copying exactly even though nobody would notice them on screen. A compiled function leaves in `v0`, `v1`, `hi` and `lo` whatever its last instructions put there, and the check compares those registers, so ours sets them as the original leaves them: the last multiplication or division decides `hi` and `lo`. And the original has a slip: when it adds two directions it adds the third coordinate to the second one. Ours does the same, since the result is what the game has always drawn.
+
+### Making an object's numbers fit (`scale_to_fit`, `80040CD4`)
+
+This is part of the hand-written drawing code, not compiled C: it is reached from the middle of the objects' drawing with its inputs in odd registers (the object in `v1`) and in its caller's stack, and its last part is a jump into another routine. Before an object is drawn, the 3D coprocessor holds where it is relative to the camera. The coprocessor works with 16-bit numbers, so a far object would overflow. The function estimates the distance cheaply (the largest of the three coordinates plus a quarter of each other one), counts how many halvings bring it under 15 bits, and a few more if the object's scale needs them; then it halves the position, the scale and a depth by that count, and also the rotation matrix, which it does by asking the coprocessor itself to multiply the matrix by a diagonal one. Finally it sets three depth biases used to sort the object among the scenery.
+
+Since it is hand-written, the code that runs after it might read any register it leaves behind, not only the ones compiled code hands back. So ours sets every register the original changes (eleven of them, besides `v0`) and all are compared.
+
+This one found a hole in the check itself: the check did not put the 3D coprocessor back before running the original, so the original started from what ours had already halved, computed a different count, and the two disagreed (362,075 times over the 42 level files). Now the coprocessor is saved before ours runs and put back before the original does.
+
+### The object's timers and drawn rotation (`pose_for_drawing`, `8001CA68`)
+
+Called for every object before it is drawn. Objects can be in one of a few short timed states (flashing after a hit, for instance): each started at a known frame and ends by itself after 16, 61, 451 or 601 frames, some sooner when a flag is set; some of those states also set a fixed size and a turn that steps a quarter at a time. Then the rotation the object will be drawn with is copied from one of three sets the game keeps, the later ones winning when they are not zero. It has a call to another function on one path, but that path can only be reached if the state changes between two reads of it, and nothing in between writes it; ours leaves that path out.
+
+### How they were checked
+
+All three with `R64_NATIVE=check`: over ten seconds of level 1 (frames 4,800-5,400), over the whole recorded session, and over the 42 level files played by the automatic player (12,000 frames each, seed 1). Each was also broken on purpose once, to see the check bite: a wrong word in a row of sprites (714 differences in the ten seconds), a wrong `hi` after the square root's division (shown at once, in the lit models), a wrong angle copied (30,510), a wrong rotation matrix after halving (none in the ten seconds of level 1, where no object is far enough to need halving; 362,078 over the 42 level files).
+
+| Function | Recorded session: calls | left to the original | different | 42 level files: calls | left | different |
+|---|---|---|---|---|---|---|
+| `queue_for_drawing` | 225,710 | 143 | 0 | 4,151,628 | 4,067 | 0 |
+| `scale_to_fit` | 221,353 | 0 | 0 | 3,957,287 | 0 | 0 |
+| `pose_for_drawing` | 288,111 | 0 | 0 | 5,915,331 | 0 | 0 |
+
+With the rewritten functions off the recorded session ends in the usual state, `D7EDB7AB1F403068`.
+
+### Speed on the N64
+
+Built into the ROM with the recorded session inside (`make -C n64 IMAGE=build/run/packs/usa.pack REC=build/level1b.rec`) and run in ares, seconds per 60 frames:
+
+| | Level 1, frames 4,800-5,400 (mean of 10) | Frames 0-5,400 (mean of 90) | Memory left |
+|---|---|---|---|
+| Without the three | 2.192 | 2.072 | 104 KB |
+| With them | 2.197 | 2.055 | 40 KB |
+
+No gain inside level 1 (0.2% slower, well inside the 11% that the placement of code alone can make), 0.8% faster over the whole run, and 64 KB of memory lost. The memory is the step described in chapter 6: the three add 7.5 KB of code, which pushes the small data past an 8 KB boundary and the game's memory, which must start at a multiple of 64 KB, up one step. Making the access functions out of line and the three files `-Os` brought them to 5.3 KB, not enough.
+
+Why no gain: on the N64 the translated code reaches the game's memory with a single load or store, through the processor's address translation (chapter 6, "Memory without a call"). A rewritten function in C goes through `mem_r32` and friends, which check every address and swap bytes where needed: a dozen instructions where the translated code has one. What it saves (the block starts, the copies of registers) it spends there. To be faster it would have to look the object up once and then read its fields straight from a host pointer, with the stack in the scratchpad handled apart.
+
+So the three are marked `pc` in `runtime/natives.txt`: the translator puts their call inside `#ifndef R64_SMALL`, and the N64 build keeps its translated code and its 104 KB, exactly as before. On the PC they are on with `R64_NATIVE=1`, as the others.
