@@ -97,6 +97,19 @@ static void events_report(void)
                    events[i].spec, events[i].mode, events[i].func, events[i].enabled ? "enabled" : "disabled", events[i].delivered, events[i].tested);
 }
 
+void kernel_snap(void)
+{
+    int i;
+    snap_tag("KERN");
+    if (!snap_loading && (call_depth || returned_from_exception)) fatal("a snapshot can only be made between frames");
+    SNAP(exit_hook); SNAP_ALL(saved.r); SNAP(saved.hi); SNAP(saved.lo); SNAP_ALL(saved.cop0); SNAP(saved_pc);
+    SNAP_ALL(pad_buf); SNAP(pads_started); SNAP_ALL(chain); SNAP(file_nowait);
+    for (i = 0; i < 32; i++) {
+        SNAP(events[i].cls); SNAP(events[i].spec); SNAP(events[i].mode); SNAP(events[i].func);
+        SNAP(events[i].open); SNAP(events[i].enabled); SNAP(events[i].fired);
+    }
+}
+
 void kernel_init(void)
 {
     /* Libraries fetch the kernel's function tables and patch the code they point to.

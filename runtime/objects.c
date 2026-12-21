@@ -222,6 +222,8 @@ uint32_t object_memory(uint32_t bytes)
     return at;
 }
 
+void objects_forget(void) { memset(models, 0, sizeof models); memset(poses, 0, sizeof poses); } /* after a snapshot is loaded */
+
 static uint32_t loads_at(uint32_t a, uint32_t b, uint32_t c) { return cd_loaded[a >> 16 & 31] | (uint32_t)cd_loaded[b >> 16 & 31] << 8 | (uint32_t)cd_loaded[c >> 16 & 31] << 16; }
 
 static uint16_t order[512]; /* the textures a model asks for, as walk found them */

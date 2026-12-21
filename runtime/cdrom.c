@@ -71,6 +71,20 @@ void cd_report(void)
            commands, last_command, sectors_read, int_flag, int_enable, qcount);
 }
 
+void cd_snap(void)
+{
+    int i, at = data ? (int)(data - sector) : -1;
+    snap_tag("CD  ");
+    SNAP(index_reg); SNAP(int_enable); SNAP(int_flag); SNAP(stat); SNAP(mode);
+    snap_bytes(param, sizeof param); SNAP(nparam); snap_bytes(resp, sizeof resp); SNAP(nresp); SNAP(rpos);
+    snap_bytes(sector, sizeof sector);
+    SNAP(at); SNAP(data_len); SNAP(data_pos); SNAP(reading); SNAP(read_delay); SNAP(seek_lba); SNAP(read_lba);
+    for (i = 0; i < 8; i++) { SNAP(queue[i].delay); SNAP(queue[i].irq); SNAP(queue[i].n); snap_bytes(queue[i].bytes, sizeof queue[i].bytes); }
+    SNAP(qhead); SNAP(qcount); SNAP(commands); SNAP(sectors_read); SNAP(last_command);
+    snap_bytes(cd_loaded, sizeof cd_loaded);
+    if (snap_loading) data = at < 0 ? 0 : sector + at;
+}
+
 static void command(uint8_t c)
 {
     uint8_t b[8] = { stat };

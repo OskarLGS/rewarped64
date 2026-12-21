@@ -541,3 +541,34 @@ Playing, the author found that stepping on a platform to enter a level froze the
 ### What is left
 
 Thirty pictures a second need seven times the speed first measured. No tuning gives that. The drawing routines, the coprocessor they drive and the commands they emit are 57% together, and they exist only to feed a graphics chip this console does not have: that block has to be understood and rewritten for the chip it does have. The plan is in [the roadmap](roadmap.md).
+
+## Starting from a snapshot
+
+Every measurement inside level 1 used to replay the author's session from power-on: the opening, the menus and the hub before frame 4,800, where the level starts in earnest. In ares that is about ten minutes before the first number worth having.
+
+A *snapshot* skips them. It is everything the original machine holds between two video frames, written to a file: main memory and the scratchpad, video memory, the sound chip's memory, the processor's and the 3D coprocessor's registers, and the state of every part we imitate: the kernel (installed handlers, events, the place to jump after an interrupt), the clock, timers, interrupts and transfers, the CD drive (where it is reading, the sector it has, the answers on their way), the controller port and the memory card, the sound chip's voices, the graphics chip's settings. Not our program: an emulator's own savestate holds that too, and would be stale after the next change to the code. A snapshot is made once and serves every build.
+
+The file is the same on every machine. Each number is written as eight bytes, low byte first, whatever its size in the program; memory as the console has it; never a pointer, only places. Saving and loading are one walk over the same variables (`runtime/snapshot.c`, and a `*_snap` function in each part), so the two cannot drift apart, and a short name between the parts makes a file from another version stop at once instead of loading nonsense.
+
+Some things are left out on purpose:
+
+- **What our own routines keep to go faster**: the records of scenery and the models and poses of objects (`world.c`, `objects.c`), the console's textures made from video memory (`n64/draw.c`, told through `gpu_written` that all of it changed). They are thrown away on loading and made again from memory as the game goes on. The cost is in the first 60 frames: 2.8 s of the console's time instead of 2.1.
+- **The memory card, on the N64.** The console keeps it in the cartridge's save memory; loading a snapshot leaves that alone rather than overwrite somebody's saved games. The PC takes the card from the snapshot.
+- **Sound already decoded by the second processor.** A voice that is half way through a block of its recording plays the rest of that block (at most 28 samples) as silence.
+- **A list of scenery made but not drawn yet.** One picture may come out without its scenery.
+
+### Making one and starting from it
+
+On the PC: `make snapshot IMAGE=<image> REC=build/level1b.rec FRAME=4800` runs the recording and stops before frame 4,800, writing `build/usa/frame4800.snap`. `R64_SNAPSHOT_IN=<file>` makes the trace start there, with the recording (and the sticks' file) played from that frame on.
+
+For the console, add `N64=1`: the trace then runs the game the way the N64 does (our routines handing scenery and objects over, `R64_NATIVE=objects`, and nothing drawn into video memory, `R64_NODRAW=1`), and writes `frame4800-n64.snap`. `make -C n64 SNAPSHOT=../build/usa/frame4800-n64.snap REC=../build/level1b.rec IMAGE=...` puts it in the ROM, compressed (3.8 MB become 2.2: over about 64 MB of ROM ares turns its debug channel off), and the ROM starts there. The ROM's file system is made again when `IMAGE`, `REC` or `SNAPSHOT` change.
+
+### Checks
+
+- PC, `build/level1b.rec` (21,157 frames), snapshot at frame 4,800: from it, translated code and interpreter both end in `D7EDB7AB1F403068`, the state of a run from power-on. With our routines on (`R64_NATIVE=1`) the run from the snapshot ends where the run from power-on does; the same holds with the N64's way (`R64_NATIVE=objects R64_NODRAW=1`), so throwing away what our routines kept changes nothing the game can see.
+- N64: the snapshot's state is the state the console itself reaches at frame 4,800 (`320E096EFA460127` both). A ROM started from it prints, every 60 frames from 4,860 to 5,400, the same `EXTRA=-DSHOW_STATE` states as the ROM started from power-on.
+- That last check needs `-DNO_PREPARE` in both ROMs. With the default short cut for our own polygons (`gpu_prepare`), the console rewrites some drawing commands in the game's memory with numbers of its texture cache, which the PC cannot know. Those words stay behind in buffers the game no longer reads, so the ROM from power-on carries leftovers from before frame 4,800 that a snapshot does not. Built the default way, the ROM from the snapshot prints exactly the states of the `NO_PREPARE` ROM from power-on: the only difference is those leftovers.
+
+### Measuring with it
+
+A ROM built with the snapshot gets from start to frame 5,400 in about 30 seconds of ares, against some 12 minutes from power-on (building it: 51 s when `EXTRA` changes, a few seconds when only the files do). The times it prints are the console's own and repeat to the millisecond from one run to the next. Leave out the first 60 frames: the caches are being filled. Level 1, frames 4,860 to 5,400, default build: 2.81 s for the first 60 frames, then 2.0 to 2.4, 2.10 on average. `-DSHOW_STATE` adds about half a second to every 60 frames (the state number goes over 3 MB): never measure speed with it.
