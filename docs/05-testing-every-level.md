@@ -163,6 +163,20 @@ To see that the test can fail, one line of the translator was broken on purpose 
 
 Two kinds of evidence now cover the translation: real situations for three quarters of it, and made-up ones for practically all of it. They are not the same kind. Made-up states prove that each piece of translated code computes what the interpreter computes; only real play shows that the pieces are entered the way the game really enters them, and that what both engines compute is what the original machine would have.
 
+## Programs that know the right answer
+
+Every test so far compares our two engines with each other, or our two drawing roads with each other. If the imitated hardware is wrong, both sides are wrong the same way and nothing notices. What is missing is a third opinion: a real console.
+
+There are free programs written for exactly that. People who write PSX emulators have collected small test programs (Jakub Czekański's `ps1-tests`, under the MIT licence) that poke one piece of the hardware at a time and print what they got next to what a real console gave. They are not part of this repo: they were downloaded into a folder of their own, and only what we learnt from them came here. Another agent (Antigravity, 20-12-2026) ran seventeen of them through the trace, each in both engines.
+
+Two small changes were needed before they would start at all. A program that is not the game may leave its stack pointer at zero and count on the console's start-up code to set one, so ours does what that code does. And the trace takes a disc image; given none, opening it as a packed disc must say "not a pack" instead of stopping.
+
+What they showed:
+
+- **A real mistake in the 3D coprocessor.** When a point is projected, the coprocessor works out its place on the screen in a wide register and raises a flag if the number did not fit. We raised it for the vertical place and forgot the horizontal one. The test of our own coprocessor (`runtime/test_gte.c`) had the same gap, because it was written from the same reading of the documents, so it agreed. The free program's 51st test caught it; with the line added, all 250 of its tests of the coprocessor pass. The flag only goes up for a point some fifty screens or more to the side, and the game's recorded sessions never get there: `make check` over `level1s.rec` ends in the same state as before the change.
+- **The translator agrees with the interpreter** on every program that does not rewrite its own code: sixteen programs out of sixteen end in the same state in both engines, or stop at the same place. The coprocessor test rewrites its own instructions on purpose, which the translator notices and leaves to the interpreter.
+- **What we imitate only as far as the game needs.** Some of the programs fail, and for each the reason is known: a few bits of the graphics chip's status word that we do not keep, the ordering-table transfer not checking its own switches, transfers that finish at once instead of in pieces, timers that count close to the real speed but not exactly, an illegal instruction that stops the trace where the console would raise an exception. The game has not been seen to need any of them. They are written down, not fixed: fixing them would cost speed for nothing the game is known to do.
+
 ## What this does not show
 
 - That the picture and sound are *right*. Both engines share the graphics and sound chips, so a mistake there is the same mistake twice. Pictures were looked at; nothing checks them automatically.
