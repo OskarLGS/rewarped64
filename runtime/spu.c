@@ -76,8 +76,11 @@ int spu_list_n;
 unsigned long spu_list_lost;
 static int resync; /* the mixer knows nothing of the voices that are playing: after a snapshot, or a list after none */
 
+void spu_settle(void);
+
 void spu_list_start(SoundList *l)
 {
+    spu_settle(); /* what is owed goes to the list it was owed to */
     if (l && !list) resync = 1;
     list = l;
     spu_list_n = 0;
@@ -486,6 +489,7 @@ static int echo_l, echo_r, half; /* the room's last output, held for two samples
 void spu_snap(void)
 {
     int i;
+    spu_settle();
     snap_tag("SPU ");
     snap_bytes(spu_ram, sizeof spu_ram);
     SNAP_ALL(reg);
@@ -500,7 +504,12 @@ void spu_snap(void)
     resync = 1;
 }
 
-void spu_tick(int samples) /* 44100 samples make a second */
+/* With a list, the samples are only owed until something could tell: the program reading what a voice
+ * has done, writing what changes one, the frame ending (spu_settle). Each call goes over every voice
+ * that plays, so fewer and longer calls are cheaper, and their result is the same. */
+static int owed;
+
+static void run(int samples)
 {
     /* The quick road, taken whenever its result is the same as the slow one's below. */
     while (samples > 0 && quick_ok()) {
@@ -549,9 +558,24 @@ void spu_tick(int samples) /* 44100 samples make a second */
     }
 }
 
+void spu_settle(void)
+{
+    int n = owed;
+    owed = 0;
+    if (n) run(n);
+}
+
+void spu_tick(int samples) /* 44100 samples make a second */
+{
+    if (list && quick_ok()) { owed += samples; return; }
+    spu_settle();
+    run(samples);
+}
+
 uint32_t spu_read(uint32_t off)
 {
     int v = (int)(off >> 4);
+    if ((off < 0x180 && (off & 0xC) == 0xC) || off == 0x19C || off == 0x19E) spu_settle(); /* what moves by itself */
     if (off < 0x180 && (off & 0xF) == 0xC) return (uint32_t)voice[v].level; /* current envelope level */
     if (off < 0x180 && (off & 0xF) == 0xE) return voice[v].loop >> 3;
     if (off == 0x19C) return endx & 0xFFFF;
@@ -596,6 +620,10 @@ static void key(uint32_t bits, int on)
 
 void spu_write(uint32_t off, uint32_t v)
 {
+    /* Writes that change nothing the quick road does: voices to the room (heard only on the slow road, which
+     * owes nothing), where the next upload goes, and starting or stopping no voice at all (this game writes
+     * those every frame). Any other may: the voices are brought up to date first. */
+    if (!(off == 0x198 || off == 0x19A || off == 0x1A6 || (off >= 0x188 && off <= 0x18E && !(v & 0xFFFF)))) spu_settle();
     reg[off / 2] = (uint16_t)v;
     if (off >= 0x180 || (off & 0xF) < 4) plain = -1; /* quick_ok() looks at it */
     if ((off == 0x194 || off == 0x196) && (v & 0xFFFF)) asked |= 1;
@@ -620,6 +648,7 @@ void spu_write(uint32_t off, uint32_t v)
 void spu_dma(uint32_t addr, uint32_t bytes, int to_chip)
 {
     uint32_t i;
+    spu_settle();
     if (to_chip) written(transfer & (SPU_RAM - 1), bytes);
     for (i = 0; i < bytes; i++, transfer++) {
         if (to_chip) spu_ram[transfer & (SPU_RAM - 1)] = mem_r8(addr + i);

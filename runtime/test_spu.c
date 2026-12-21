@@ -109,7 +109,7 @@ static SoundList sheet;
 
 static void take(int16_t *out, int *n, int how) /* what was made so far */
 {
-    if (how == LIST) { MIX(&sheet, spu_list_n, spu_out); spu_list_start(&sheet); }
+    if (how == LIST) { spu_settle(); MIX(&sheet, spu_list_n, spu_out); spu_list_start(&sheet); }
     memcpy(out + *n, spu_out, (size_t)spu_out_n * 2);
     *n += spu_out_n;
     spu_out_n = 0;
@@ -138,6 +138,7 @@ static uint32_t lot(int16_t *out, int *n, int how, uint32_t seed)
         bite = roll(4) ? 13 : 200; /* mostly in small bites: voices as wild as these fill a list quickly; a long one fills more than 64 of the mixer's sums */
         for (left = roll(2) ? 1 + (int)roll(12) : 1 + (int)roll(735); left > 0; left -= bite) {
             spu_tick(left < bite ? left : bite);
+            if (how == LIST && (bite > 13 || left / bite % 2)) spu_settle(); /* owed for at most two small bites: wild voices would not fit in one list */
             if (spu_list_n > LIST_STRETCHES / 3 || spu_out_n > spu_out_max / 4) take(out, n, how);
         }
         for (k = 0; k < 24; k++) seen = seen * 31 + spu_read((uint32_t)k * 16 + 0xC);

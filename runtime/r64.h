@@ -392,6 +392,7 @@ uint32_t spu_read(uint32_t off);            /* sound chip registers, offset from
 void spu_write(uint32_t off, uint32_t v);
 void spu_dma(uint32_t addr, uint32_t bytes, int to_chip);
 void spu_tick(int samples);
+void spu_settle(void);          /* with a list, samples may be owed (spu_tick): made now, into the list and spu_out_n */
 void spu_report(void);
 extern int spu_slow;       /* always sample by sample, for the test that compares the two roads */
 extern int spu_half;       /* make every second sample only: the platform plays at 22,050 Hz */
