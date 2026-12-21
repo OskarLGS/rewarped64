@@ -3,6 +3,12 @@
 #ifndef R64_H
 #define R64_H
 
+/* What only the first two games need (docs/12). The PC has it always; on the N64 only their own builds do, so
+ * that the third game's code stays where it is in the instruction cache: a few hundred bytes more in the kernel
+ * made level 1 2% slower. */
+#ifndef R64_SMALL
+#define R64_FIRST_GAMES
+#endif
 #include <stdio.h>
 #include <string.h>
 #include <stdint.h>

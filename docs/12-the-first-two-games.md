@@ -2,7 +2,7 @@
 
 The third game is the one this project is about. Its two elder sisters came out in 1996 and 1997, from the same people, and share a good part of their code. How much of ours would do for them? The question was asked on 21-12-2026, and the answer came the same night: nearly all of it. Both start on the PC, from the owner's discs.
 
-They are translated apart (`REGION=` names a folder under `extracted/`, and each gets its own programs), so nothing here touches the third game.
+They are translated apart (`REGION=usa1` and `REGION=usa2`, the names of their folders under `extracted/`; each gets its own programs). In the N64 build what only they need is behind `R64_FIRST_GAMES`, which the third game's ROM does not have: its code stays where it was, to the byte.
 
 ## Three discs side by side
 

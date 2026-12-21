@@ -424,7 +424,7 @@ void gte_multiply(uint32_t op)
     c[FLAG] = 0;
 }
 
-#ifndef R64_SMALL /* ponytail: the third game has no use for them; the N64 build of another one will want them, and a fast road */
+#ifdef R64_FIRST_GAMES /* ponytail: the third game has no use for them; on the N64 they will want a fast road */
 /* Colours by light: The first two games use one or two of these, the whole family is here because
  * a test program with a real console's answers goes through it (docs/05). */
 SLOW void light(int v) /* how much of each of three lamps a normal catches */

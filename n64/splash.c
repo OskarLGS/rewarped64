@@ -33,6 +33,10 @@ static void line(surface_t *s, int y, uint32_t colour, const char *text)
     graphics_draw_text(s, (W - 8 * (int)strlen(cut)) / 2, y, cut);
 }
 
+/* Always the same size, whatever they say. As plain strings, the "+" of a version not saved in git made one a
+ * character longer, all the constants after it moved 16 bytes, and level 1 took 1.5% more (docs/06). */
+static const char version[48] = "Rewarped 64  " BUILD_VERSION, disc[32] = "Disc: " BUILD_DISC, options[176] = "Options: " BUILD_OPTIONS;
+
 static const char *plugged(void)
 {
     if (!joypad_is_connected(JOYPAD_PORT_1)) return "Controller: not connected";
@@ -59,7 +63,7 @@ void splash(void)
     const uint32_t white = graphics_make_color(255, 255, 255, 255), grey = graphics_make_color(170, 170, 170, 255),
                    green = graphics_make_color(80, 255, 80, 255), red = graphics_make_color(255, 80, 80, 255);
     snprintf(text, sizeof text, expanded ? "Expansion Pak: found (%d MB)" : "Expansion Pak: NOT FOUND (%d MB)", get_memory_size() >> 20);
-    debugf("splash: %s; disc %s; options %s; %s\n", BUILD_VERSION, BUILD_DISC, BUILD_OPTIONS, text);
+    debugf("splash: %s; %s; %s; %s\n", version, disc, options, text);
     start = get_ticks_ms();
     do { /* made again every time: something may be plugged in meanwhile */
         joypad_buttons_t b;
@@ -74,9 +78,9 @@ void splash(void)
 #endif
         now = plugged();
         if (now != said) debugf("splash: %s\n", said = now);
-        line(s, 158, white, "Rewarped 64  " BUILD_VERSION);
-        line(s, 171, grey, "Disc: " BUILD_DISC);
-        line(s, 182, grey, "Options: " BUILD_OPTIONS);
+        line(s, 158, white, version);
+        line(s, 171, grey, disc);
+        line(s, 182, grey, options);
         line(s, 195, expanded ? green : red, text);
         line(s, 206, grey, now);
         line(s, 220, white, !expanded ? "The game needs the Expansion Pak." : stopped ? "Stopped. A: go on" : "A: go on    B: stop here");

@@ -169,8 +169,10 @@ void kernel_init(void)
     for (i = 0; i < 0x60; i++) mem_w32(DUMMY_TABLE + i * 4, DUMMY_CODE);
 }
 
+#ifdef R64_FIRST_GAMES
 /* The first games' way: one word, both pads, their two bytes the other way round, 0 for a pressed button. */
 static void old_pads(void) { mem_w32(mem_r32(PAD_DEST), 0xFFFF0000u | (pad_buttons >> 8 & 0xFF) | (pad_buttons & 0xFF) << 8); }
+#endif
 
 void kernel_vblank(void)
 {
@@ -178,7 +180,9 @@ void kernel_vblank(void)
     static const uint8_t no_buttons[4] = { 0x00, 0x41, 0xFF, 0xFF }; /* ok, digital pad, nothing pressed */
     uint8_t *p;
     if (hw_direct) pad_lib_vblank(); /* the game's pad library done directly (n_hw.c) */
+#ifdef R64_FIRST_GAMES
     if (mem_r32(PAD_DEST)) old_pads();
+#endif
     if (!pads_started) return;
     if (mem_byte(pad_buf[0])) mem_put(pad_buf[0], no_buttons, 4);
     if ((p = mem_byte(pad_buf[1])) != 0) p[0] = 0xFF; /* second pad not connected */
@@ -359,11 +363,12 @@ uint32_t bios_call(uint32_t table)
     case 0xB00C: events[ev].enabled = 1; *v0 = 1; break;                   /* EnableEvent */
     case 0xB00D: events[ev].enabled = 0; *v0 = 1; break;                   /* DisableEvent */
     case 0xB020: events[ev].fired = 0; break;                              /* UnDeliverEvent(class, spec): close enough */
-    case 0xB012:                                                           /* InitPAD(buf1, len1, buf2, len2) */
-        pad_buf[0] = a0; pad_buf[1] = a2;
+    case 0xB012: pad_buf[0] = a0; pad_buf[1] = a2;                         /* InitPAD(buf1, len1, buf2, len2) */
+#ifdef R64_FIRST_GAMES
         /* The second game's pad library then calls three places inside the kernel (its driver on, off, and
          * its interrupt's), at these distances from the code the tables point to. Nothing to do: return. */
         mem_w32(DUMMY_CODE + 0x7A0, 0x03E00008); mem_w32(DUMMY_CODE + 0x884, 0x03E00008); mem_w32(DUMMY_CODE + 0x894, 0x03E00008); /* jr ra */
+#endif
         break;
     case 0xB013: pads_started = 1; *v0 = 1; break;                         /* StartPAD */
     case 0xB014: pads_started = 0; break;                                  /* StopPAD */
@@ -426,8 +431,10 @@ uint32_t bios_call(uint32_t table)
         event_deliver(0xF0000011, 0x0004);
         *v0 = 1;
         break;
+#ifdef R64_FIRST_GAMES
     case 0xB015: mem_w32(PAD_DEST, a1); old_pads(); *v0 = 2; break;         /* PAD_init(kind, where) */
     case 0xB016: if (mem_r32(PAD_DEST)) old_pads(); break;                 /* PAD_dr: read them now */
+#endif
     case 0xB05B: case 0xC00A: break;                                       /* ChangeClearPAD, ChangeClearRCnt */
     default:
         log_once(0xB1000000 | key, "BIOS %X(%02X) not implemented (a0=%08X a1=%08X a2=%08X ra=%08X)",

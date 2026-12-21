@@ -9,6 +9,13 @@ include $(N64_INST)/include/n64.mk
 # Extra compiler options go in EXTRA (make -C n64 EXTRA="-DPROFILE=900"). Never N64_CFLAGS+=... on the
 # command line: that replaces the SDK's own options (processor, optimisation, a section per function)
 # instead of adding to them, and the program comes out slower with no warning.
+# The first two games (docs/12), extracted to extracted/usa1 and extracted/usa2: their own switches, and the PSX's
+# drive and controller port imitated, because the libraries done by hand are the third game's.
+ifneq (,$(filter usa1 usa2,$(REGION)))
+DRIVE = 1
+HW = 1
+N64_CFLAGS += -DR64_FIRST_GAMES
+endif
 N64_CFLAGS += -DR64_NEVER_ISOLATED -DR64_SMALL $(EXTRA) $(if $(SNAPSHOT),-DR64_SNAPSHOTS) $(if $(DRIVE),,-DR64_NO_DRIVE) $(if $(HW),,-DR64_NO_HW)
 
 EXE := $(firstword $(wildcard ../extracted/$(REGION)/S[CL][UEP][SM]_*.* ../extracted/$(REGION)/PAPX_*.*))

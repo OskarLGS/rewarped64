@@ -728,6 +728,12 @@ make -C n64 SNAPSHOT=../build/usa/frame14820-n64.snap REC=../build/level1s.rec I
 
 In ares (21-12-2026, the build of that day), level 1 from the snapshot, milliseconds per 60 frames: 1,962 for the first 60 (caches filling), then 2,643, 3,153, 2,474, 2,255, 3,016, 2,178 and 1,563 up to frame 15,300: 2,469 on average over those seven, from 14,940 to 15,300. Two runs gave the same numbers to the millisecond. It is another stretch of the level than the one of `level1b.rec` (about 2.0 s that day), and slower: the two series are not to be compared with each other, only each with itself. The ROM plays the whole recording, to frame 17,280, in 150 seconds of ares.
 
+### How much a measurement is worth
+
+On 22-12-2026 a change that did not touch the third game's code at all made it 1.5% slower. The two programs were compared symbol by symbol: every function in the same place, and all the constants after a certain one 16 bytes farther on. The start-up screen shows the version, the version has a `+` when there are changes not saved in git, and that one character pushed everything behind it to the next multiple of 16. The console's data cache is 8 KB in lines of 16 bytes, so other things fell on top of each other.
+
+Two lessons. The texts of that screen now take the same room whatever they say, and two ROMs with different texts give the same times to the millisecond. And times that repeat exactly are not times that are exact: **a difference under 2% between two ROMs says nothing by itself**, because any change moves something. The profile, or several changes of layout, has to say it too. With that, the reference for `level1s.rec` is 2,302 ms (the same code gave 2,284 and 2,317 with a text one character shorter or longer).
+
 ## How busy each processor is
 
 The N64 has three workers. The main processor (the CPU) runs the game, translated or by hand, and everything that stands in for the PSX's hardware. The second processor (the RSP) mixes the sound and turns, projects and cuts the scenery's and the objects' triangles, from lists the CPU hands it. The drawing chip (the RDP) fills the triangles with texture and colour. They work at the same time, so a picture takes as long as the busiest of them.
