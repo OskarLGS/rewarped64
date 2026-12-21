@@ -157,7 +157,7 @@ timeout 60 /home/ubuntu/.gemini/antigravity-cli/scratch/n64/ares/AppDir/bin/ares
 4. Writes one **32-page (8,192-byte)** note filled with a deterministic pattern, setting custom `vendor`/`game_id` values to confirm whether libdragon replaces them.
 5. Verifies free space dropped by 32 pages, reads the note back byte for byte, deletes it, and verifies free space is restored.
 
-> **Not yet executed in this session:** both running `ares` and running `ed64romconfig --help` were blocked by the headless environment's command permission check. The exact header flag `pak=controller` and Controller Pak read/write behaviour in ares v148 still need to be confirmed by running the two commands above on a machine that permits running `ares`.
+Run on 21-12-2026 in ares v148: all checks passed. The header flag `pak=controller` does plug in a Controller Pak; 123 pages free before, 91 with the note written, 8,192 bytes read back with none wrong, 123 again after deleting it. libdragon did replace `vendor` and `game_id` (`0` / `0x4535`), as its source says. Not tried: a Pak pulled out halfway, a full one, one that keeps its notes after closing ares, or a real one.
 
 ### Additional tests to run when implementing
 
