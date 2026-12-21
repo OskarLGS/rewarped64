@@ -423,6 +423,10 @@ Checked in ares with a ROM that plays a recording with this controller (`REC=<re
 
 It is not free. This controller's conversations are longer, and the game repeats its orders about the motors for ever (chapter 3): in the opening, the only stretch that is the same with both controllers, 60 video frames take 2 to 3% longer than with the plain one.
 
+### A person's game, kept
+
+The author played the first and third levels in ares on 21-12-2026 and saw things worth a second look (some lighter and darker polygons in the water pits, a black square during transitions). That game could not be played again: the program printed each change of the controller, but not the frame it happened in. Now it prints `pad XXXX from frame N, kind K, sticks a b c d` whenever the buttons, the kind of controller or a stick change, and `python -I tools/padlog.py <ares output> <out>.rec` turns those lines into a recording (`<out>.rec`, and `<out>.sticks` for the sticks, 5 bytes a frame as the PC writes them). It plays on the PC (`trace.exe ... <out>.rec` with `R64_STICKS=<out>.sticks`) and on the console (`make -C n64 REC=<out>.rec STICKS=<out>.sticks`, with `-DDUMP_PICTURE=<frame>` to see a picture). Checked by going round: a ROM playing the reference session printed its controller, and the recording made from those lines is the same as the original, byte for byte, for 2,700 frames. A recording with the sticks away from the centre has not been played again yet.
+
 ## Saving
 
 The original saves on a memory card; `pad.c` and `cardfs.c` already imitate one, as 1,024 sectors of 128 bytes (chapter 3). A cartridge of this console can carry a battery-backed memory of its own, and flashcarts offer one that holds exactly the same 128 KB (no cartridge sold at the time had that kind: theirs held 32 KB, or 128 KB of another memory, FlashRAM, which is written in a different way). So there is nothing to convert: the whole card lives there, in the format other PSX emulators use.
@@ -525,6 +529,10 @@ One thing cannot be had: with a single *a* for red, green and blue, coloured lig
 | Pixels that get darker | 30.3% | 2.5% |
 
 The worst case is worse and everything else much better. Strong glows are still paler than the original's. The quarter-strength way of adding does not appear in that session, so only `n64/test_draw.c` has tried it.
+
+### Nineteen seconds at the level hub
+
+Playing, the author found that stepping on a platform to enter a level froze the game for several seconds until the portal appeared. The same happens in the reference session: three stretches of 60 frames took 5.6, 19.2 and 9.5 seconds. The profiler, pointed at the worst one, gave 88% to `memcmp`. Code in level files is recognised by its contents (`level_find` in `runtime/interp.c`), and a piece found before was compared again, whole, every time the game went into it. On the console only the extra code file is translated, 14 KB, and that is the hub's code: the portal runs it thousands of times a frame, and it leaves to the interpreter at every tick of the clock. Now a piece found before is compared again only if memory may have been written in bulk since (a DMA, a kernel call: `mem_epoch`) or a new video frame has begun; otherwise the word where it is entered is enough. Code arrives by DMA, and the game does not write it by hand and run it in the same frame. The two stretches take 2.7 and 2.4 s now. The sweep of the 42 level files and the reference session give the usual states on the PC, where this code runs too. The 5.7 s left is loading level 1: of those, 1.3 s is unpacking 27 pages.
 
 ### What is left
 

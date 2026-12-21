@@ -250,6 +250,7 @@ void sys_call(void)
 uint32_t bios_call(uint32_t table)
 {
     uint32_t dummy = (interp_flush_load(), 0); /* the kernel reads the registers as they will be */
+    mem_epoch++; /* it may copy memory: level code (interp.c, level_find) */
     uint32_t fn = cpu.r[T1], a0 = cpu.r[A0], a1 = cpu.r[A1], a2 = cpu.r[A2];
     uint32_t key = (table << 8) | fn, *v0 = &cpu.r[V0];
     uint8_t *p0 = mem_byte(a0), *p1 = mem_byte(a1); /* only to ask whether there is memory there */

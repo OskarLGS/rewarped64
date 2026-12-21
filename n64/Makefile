@@ -76,6 +76,8 @@ $(BUILD_DIR)/rewarped64.dfs: $(EXE) ../assets/logo.png ../tools/splash.py
 	head -c $(DISC_BYTES) "$(IMAGE)" > $(N64_MKDFS_ROOT)/disc.bin
 	# REC=<recording>: a pad recording the ROM plays instead of reading the controller (for looking at a level without hands)
 	if [ -n "$(REC)" ]; then cp "$(REC)" $(N64_MKDFS_ROOT)/pad.rec; else : > $(N64_MKDFS_ROOT)/pad.rec; fi
+	# STICKS=<file>: the controller with sticks for that recording, 5 bytes a frame (tools/padlog.py, or the PC's input.sticks)
+	if [ -n "$(STICKS)" ]; then cp "$(STICKS)" $(N64_MKDFS_ROOT)/pad.sticks; else rm -f $(N64_MKDFS_ROOT)/pad.sticks; fi
 	$(N64_MKDFS) $@ $(N64_MKDFS_ROOT) >/dev/null
 
 # Where code sits matters on this console (docs/06): code.ld says what goes where, and is put inside the SDK's linker script.

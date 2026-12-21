@@ -255,17 +255,23 @@ int block_slow(uint32_t addr)
  * and checked again every time, because pages come and go.
  * The check compares memory as it is kept here, so the pieces' own words are written that
  * way too (MEMWC in the generated tables). */
+uint32_t mem_epoch; /* moved on by whatever writes memory in bulk (a DMA, a kernel call: memcpy) and by every video frame */
 static const struct level_unit *level_find(uint32_t pc, uint32_t *base)
 {
-    static struct { uint32_t pc, base, word; const struct level_unit *u; } cache[4096], *c;
+    static struct { uint32_t pc, base, word, epoch; const struct level_unit *u; } cache[4096], *c; /* 80 KB on the N64: no more (memory, docs/06) */
     uint32_t w = mem_r32(pc), lo = 0, hi = level_nkeys, room = 0x80200000u - pc;
 
     c = &cache[(pc >> 2) & 4095];
     if (c->pc == pc) {
         if (!c->u) { if (c->word == w) return 0; } /* not ours last time, and it has not changed */
-        else if (!memcmp(mem_ptr(c->base), c->u->words, c->u->count * 4)) { *base = c->base; return c->u; }
+        /* Ours last time: the whole piece is compared again only when something may have written it since,
+         * a DMA, a kernel call or a new video frame (mem_epoch). Every time, it was most of the console's time at the
+         * level hub, where the 14 KB extra code file is entered thousands of times a frame (19 s for 60
+         * frames). Code arrives by DMA; the game would not write it by hand and run it in the same frame. */
+        else if (c->word == w && c->epoch == mem_epoch) { *base = c->base; return c->u; }
+        else if (!memcmp(mem_ptr(c->base), c->u->words, c->u->count * 4)) { c->word = w; c->epoch = mem_epoch; *base = c->base; return c->u; }
     }
-    c->pc = pc; c->word = w; c->u = 0;
+    c->pc = pc; c->word = w; c->u = 0; c->epoch = mem_epoch;
     while (lo < hi) {
         uint32_t mid = (lo + hi) / 2;
         if (level_keys[mid].word < w) lo = mid + 1; else hi = mid;

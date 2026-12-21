@@ -97,6 +97,7 @@ void hw_tick(int cycles)
         spu_catch_up(); /* the platform takes the frame's samples after this */
         next_vblank += FRAME;
         hw_frames++;
+        mem_epoch++; /* level code is looked at again once a frame (interp.c, level_find) */
         interp_stop = 1; /* noticed with hw_raise, below */
         kernel_vblank();
         hw_raise(0);
@@ -167,6 +168,7 @@ static void dma_run(int ch)
     uint32_t chcr = io32(0x88 + ch * 0x10) & ~0x01000000u;
 
     dma_runs[ch]++;
+    mem_epoch++; /* level code may have arrived (interp.c, level_find) */
     if (!words) words = 0x10000;
     if (ch == 2 && ((chcr >> 9) & 3) == 2) {
         /* The frame's drawing list: a chain of packets, each with a word count and the address of the next. */

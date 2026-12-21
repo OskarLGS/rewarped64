@@ -168,7 +168,7 @@ int main(void)
     surface_t *fb;
     uint32_t t_run = 0, t_show = 0, t_sound = 0, t;
     uint16_t pad_before = 0xFFFF;
-    FILE *rec;
+    FILE *rec, *sticks;
     int dumped = 0;
     extern uint32_t draw_stat[6];
 
@@ -202,6 +202,7 @@ int main(void)
     spu_half = 1; /* every second sample: half the mixing, and the console's output is no finer than that anyway */
     cd_open("rom:/disc.bin");
     rec = fopen("rom:/pad.rec", "rb"); /* empty unless the ROM was built with REC= */
+    sticks = fopen("rom:/pad.sticks", "rb"); /* STICKS=: with it, 5 bytes a frame as the PC writes them (pad_kind, pad_sticks) */
     open_saves();
     guest_map();
     kernel_init();
@@ -225,8 +226,17 @@ int main(void)
 #else
             pad_kind = 1;
 #endif
+            if (hi != EOF && sticks) { int kind = fgetc(sticks); if (kind != EOF && fread(pad_sticks, 1, 4, sticks) == 4) pad_kind = kind; }
         }
-        if (pad_buttons != pad_before) debugf("pad %04X\n", pad_before = pad_buttons); /* for a script: what the game is being told */
+        { /* for a script: what the game is being told, and from which frame on. tools/padlog.py turns these
+           * lines into a recording that the PC and this ROM play again exactly (a person's game, to look at again) */
+            static uint8_t was[7];
+            uint8_t now[7] = { (uint8_t)pad_buttons, (uint8_t)(pad_buttons >> 8), (uint8_t)pad_kind, pad_sticks[0], pad_sticks[1], pad_sticks[2], pad_sticks[3] };
+            if (memcmp(was, now, sizeof now) || !frame) {
+                memcpy(was, now, sizeof now);
+                debugf("pad %04X from frame %lu, kind %u, sticks %u %u %u %u\n", pad_before = pad_buttons, frame, now[2], now[3], now[4], now[5], now[6]);
+            }
+        }
 #ifdef LEVEL
         interp_compiled = !interp_poke[0]; /* the place is waited for in the interpreter */
 #endif
