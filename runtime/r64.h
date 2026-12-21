@@ -151,6 +151,21 @@ static inline void mem_w8(uint32_t a, uint32_t v) { if (MEM_FAST(a) && MEM_WRITA
 static inline void mem_w16(uint32_t a, uint32_t v) { if (MEM_OK(a, 2) && MEM_WRITABLE) { MEM_NOTE(a); ram_w16(MEM_AT(a ^ HX), v); } else mem_w16_slow(a, v); }
 static inline void mem_w32(uint32_t a, uint32_t v) { if (MEM_OK(a, 4) && MEM_WRITABLE) { MEM_NOTE(a); ram_w32(MEM_AT(a), v); } else mem_w32_slow(a, v); }
 
+/* Functions rewritten by hand (runtime/n_*.c, built with HAND) reach the game's memory on the N64 the way translated
+ * code does (see GUEST_AT below): at its own address moved by GUEST_HOME, in one instruction and with no test,
+ * where the calls above take a dozen. Only for main memory and the scratchpad: any other address stops the
+ * instruction, and here the compiler may have put it where it cannot be taken up again.
+ * ponytail: no way out for hardware addresses; a native that may get one uses the calls (mem_r32_slow and friends). */
+#if defined N64 && defined HAND
+#define HAND_AT(t, a, x) (*(t *)((((uint32_t)(a)) ^ (x)) + GUEST_HOME))
+#define mem_r8(a) ((uint32_t)HAND_AT(uint8_t, a, BX))
+#define mem_r16(a) ((uint32_t)HAND_AT(uint16_t, a, HX))
+#define mem_r32(a) HAND_AT(uint32_t, a, 0)
+#define mem_w8(a, v) (HAND_AT(uint8_t, a, BX) = (uint8_t)(v))
+#define mem_w16(a, v) (HAND_AT(uint16_t, a, HX) = (uint16_t)(v))
+#define mem_w32(a, v) (HAND_AT(uint32_t, a, 0) = (uint32_t)(v))
+#endif
+
 #if defined N64 && defined TRANSLATED
 register int32_t countdown __asm__("$30");
 #else
@@ -567,6 +582,20 @@ int native_call(int (*fn)(void), uint32_t start, int link); /* link: the registe
 void natives_report(void);
 extern uint32_t native_also;
 uint64_t state_hash(void);                  /* memory, processor and video memory in one number, the same on any host */
+/* Snapshots (snapshot.c): the whole machine between two video frames, in a file any host reads. */
+void snapshot_save(const char *path);
+void snapshot_load(FILE *f);
+/* Each part of the machine walks what it keeps with these; the same walk saves and loads. */
+extern int snap_loading;
+uint64_t snap_num(uint64_t v);
+void snap_bytes(void *p, size_t n), snap_u16s(uint16_t *p, size_t n), snap_guest(uint8_t *mem, uint32_t n), snap_tag(const char *tag);
+#define SNAP(x) ((x) = (__typeof__(x))snap_num((uint64_t)(x))) /* a number of any size */
+/* in a test that takes one part of the machine alone, and never saves it */
+#define SNAP_NOTHING int snap_loading; uint64_t snap_num(uint64_t v) { return v; } void snap_bytes(void *p, size_t n) { (void)p; (void)n; } \
+    void snap_u16s(uint16_t *p, size_t n) { (void)p; (void)n; } void snap_tag(const char *t) { (void)t; }
+#define SNAP_ALL(a) do { size_t i_; for (i_ = 0; i_ < sizeof (a) / sizeof (a)[0]; i_++) SNAP((a)[i_]); } while (0)
+void interp_snap(void), kernel_snap(void), hw_snap(void), cd_snap(void), pad_snap(void), cardfs_snap(void), spu_snap(void), gpu_snap(void);
+void scene_forget(void), objects_forget(void); /* what world.c and objects.c keep to go faster: gone */
 uint32_t recomp_bad(uint32_t pc);           /* translated code entered where no block starts: stops the program */
 
 static inline unsigned recomp_code(uint32_t pc)

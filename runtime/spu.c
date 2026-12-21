@@ -395,6 +395,23 @@ static void quick(int n)
     odd = (odd + n) & 1;
 }
 
+static int echo_l, echo_r, half; /* the room's last output, held for two samples */
+
+void spu_snap(void)
+{
+    int i;
+    snap_tag("SPU ");
+    snap_bytes(sram, sizeof sram);
+    SNAP_ALL(reg);
+    SNAP(transfer); SNAP(endx);
+    for (i = 0; i < 24; i++) {
+        SNAP(voice[i].addr); SNAP(voice[i].loop); SNAP(voice[i].pos); SNAP_ALL(voice[i].pcm); SNAP(voice[i].old); SNAP(voice[i].older);
+        SNAP(voice[i].phase); SNAP(voice[i].level); SNAP(voice[i].wait); SNAP_ALL(voice[i].vol); SNAP_ALL(voice[i].vol_wait); SNAP(voice[i].out);
+    }
+    SNAP_ALL(main_vol); SNAP_ALL(main_wait); SNAP(noise_level); SNAP(noise_timer); SNAP(asked); SNAP(rv_pos); SNAP(odd);
+    SNAP(sample_by_sample); SNAP(echo_l); SNAP(echo_r); SNAP(half);
+}
+
 void spu_tick(int samples) /* 44100 samples make a second */
 {
     /* The quick road, taken whenever its result is the same as the slow one's below. */
@@ -406,7 +423,6 @@ void spu_tick(int samples) /* 44100 samples make a second */
     }
     if (samples > 0) spu_slow_n += (unsigned long)samples, sample_by_sample = 1;
     for (; samples > 0; samples--) {
-        static int echo_l, echo_r, half;
         uint32_t echo_on = reg[0x198 / 2] | (uint32_t)reg[0x19A / 2] << 16; /* which voices are heard in the room */
         uint32_t bent = reg[0x190 / 2] | (uint32_t)reg[0x192 / 2] << 16, hiss_on = reg[0x194 / 2] | (uint32_t)reg[0x196 / 2] << 16;
         int mute = spu_mute && !bent; /* a bent voice needs its neighbour's output */

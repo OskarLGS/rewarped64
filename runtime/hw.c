@@ -121,6 +121,14 @@ void hw_tick(int cycles)
 int hw_idle(void) { return quiet - owed - 1; }
 void hw_pass(int cycles) { now += (uint64_t)cycles; owed += cycles; }
 
+void hw_snap(void)
+{
+    snap_tag("HW  ");
+    snap_bytes(io, sizeof io);
+    SNAP(i_stat); SNAP(i_mask); SNAP(dicr); SNAP(now); SNAP(next_vblank); SNAP(owed); SNAP(quiet); SNAP(hw_frames); SNAP(hw_pal);
+    SNAP(t2_mode); SNAP(t2_target); SNAP(t2_start); SNAP(t2_next); SNAP(spu_clock);
+}
+
 static unsigned long dma_runs[7];
 
 /* How often each register is touched: shows what the program is polling while it waits. */

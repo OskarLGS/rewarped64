@@ -8,6 +8,7 @@
 #include "r64.h"
 
 int hw_pal;
+SNAP_NOTHING
 void log_once(uint32_t key, const char *fmt, ...) { (void)key; (void)fmt; }
 
 static uint32_t seed = 1;

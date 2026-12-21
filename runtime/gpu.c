@@ -439,9 +439,24 @@ uint32_t gpu_read(void)
     return v;
 }
 
+static uint32_t polls; /* the interlace bit has to move or the libraries wait forever */
+
+void gpu_snap(void)
+{
+    snap_tag("GPU ");
+    snap_u16s(vram, VW * VH);
+    SNAP_ALL(fifo); SNAP(fifo_len);
+    SNAP(load.x); SNAP(load.y); SNAP(load.w); SNAP(load.i); SNAP(load.n); SNAP(load.col); SNAP(load.row);
+    SNAP(readback.x); SNAP(readback.y); SNAP(readback.w); SNAP(readback.i); SNAP(readback.n);
+    SNAP(read_latch); SNAP(tex_x); SNAP(tex_y); SNAP(blend_mode); SNAP(tex_depth);
+    SNAP(win_mask_x); SNAP(win_mask_y); SNAP(win_off_x); SNAP(win_off_y);
+    SNAP(clip_x0); SNAP(clip_y0); SNAP(clip_x1); SNAP(clip_y1); SNAP(off_x); SNAP(off_y);
+    SNAP(set_mask); SNAP(check_mask); SNAP(dma_dir); SNAP(display_off);
+    SNAP(disp_x); SNAP(disp_y); SNAP(disp_w); SNAP(disp_h); SNAP(gpu_flips); SNAP(lines); SNAP(tall); SNAP(told); SNAP(polls);
+}
+
 uint32_t gpu_status(void)
 {
-    static uint32_t polls; /* the interlace bit has to move or the libraries wait forever */
     return 0x1C000000 | (dma_dir ? 0x02000000u : 0) | (uint32_t)dma_dir << 29 | (uint32_t)display_off << 23 | (polls++ & 1) << 31;
 }
 

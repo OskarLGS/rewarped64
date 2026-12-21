@@ -219,6 +219,20 @@ int main(void)
 #ifdef LEVEL /* go into that level file from a new game (-DLEVEL=0x23, USA; REC= one of tools/autoplay.py's), as R64_POKE in the trace */
     interp_poke[0] = 0x80014BC8; interp_poke[1] = 5; interp_poke[2] = LEVEL; interp_poke[3] = 1;
 #endif
+#ifdef R64_SNAPSHOTS /* only in a ROM built with SNAPSHOT=: the code that reads one cost the game's memory a 64 KB step */
+    { /* SNAPSHOT=<file> (Makefile): start where the PC's trace left the game, and play the recording from that frame on (docs/06) */
+        FILE *s = fopen("rom:/snap.bin", "rb"); /* there only with SNAPSHOT=, and compressed: asset_fopen undoes that as it reads */
+        if (s) {
+            fclose(s);
+            s = asset_fopen("rom:/snap.bin", 0);
+            snapshot_load(s);
+            fclose(s);
+            if (rec) fseek(rec, 2L * (long)hw_frames, SEEK_SET);
+            flips = gpu_flips; frames_then = hw_frames;
+            debugf("started from the snapshot at frame %lu\n", hw_frames);
+        }
+    }
+#endif
     draw_begin(fb = display_get());
     then = get_ticks_ms();
     while (interp_pc != RETURN_TO_HOST) {

@@ -9,10 +9,10 @@ include $(N64_INST)/include/n64.mk
 # Extra compiler options go in EXTRA (make -C n64 EXTRA="-DPROFILE=900"). Never N64_CFLAGS+=... on the
 # command line: that replaces the SDK's own options (processor, optimisation, a section per function)
 # instead of adding to them, and the program comes out slower with no warning.
-N64_CFLAGS += -DR64_NEVER_ISOLATED -DR64_SMALL $(EXTRA)
+N64_CFLAGS += -DR64_NEVER_ISOLATED -DR64_SMALL $(EXTRA) $(if $(SNAPSHOT),-DR64_SNAPSHOTS)
 
 EXE := $(firstword $(wildcard ../extracted/$(REGION)/S[CL][UEP][SM]_*.* ../extracted/$(REGION)/PAPX_*.*))
-RUNTIME = interp bios hw cdrom pack gte gpu pad cardfs spu world objects log natives $(patsubst ../runtime/%.c,%,$(wildcard ../runtime/n_*.c))
+RUNTIME = interp bios hw cdrom pack gte gpu pad cardfs spu world objects log natives snapshot $(patsubst ../runtime/%.c,%,$(wildcard ../runtime/n_*.c))
 PARTS = 0 1 2 3 4 5 6 7 # the translated functions, in parts compiled side by side (tools/recomp.py)
 OBJS = $(BUILD_DIR)/main.o $(BUILD_DIR)/splash.o $(BUILD_DIR)/draw.o $(BUILD_DIR)/sound.o $(BUILD_DIR)/rsp_sound.o $(BUILD_DIR)/rsp_scene.o $(BUILD_DIR)/rsp_object.o $(BUILD_DIR)/mem.o $(BUILD_DIR)/guest.o $(RUNTIME:%=$(BUILD_DIR)/rt_%.o) $(BUILD_DIR)/recomp.o $(PARTS:%=$(BUILD_DIR)/recomp_p%.o) $(BUILD_DIR)/recomp_module.o
 PYTHON ?= $(firstword $(wildcard /c/Python3*/python.exe) python3)
@@ -25,7 +25,7 @@ R64_CFLAGS = $(N64_CFLAGS) -Wno-error $(OPT) -I../runtime
 # Objects are rebuilt when the options change (make only looks at file dates otherwise).
 $(BUILD_DIR)/options: FORCE
 	@mkdir -p $(BUILD_DIR)
-	@[ "$$(cat $@ 2>/dev/null)" = "$(EXTRA) $(OPT) $(LEVEL_CODE)" ] || echo "$(EXTRA) $(OPT) $(LEVEL_CODE)" > $@
+	@[ "$$(cat $@ 2>/dev/null)" = "$(EXTRA) $(OPT) $(if $(SNAPSHOT),snapshots) $(LEVEL_CODE)" ] || echo "$(EXTRA) $(OPT) $(if $(SNAPSHOT),snapshots) $(LEVEL_CODE)" > $@
 FORCE:
 $(OBJS): $(BUILD_DIR)/options
 
@@ -43,6 +43,7 @@ $(BUILD_DIR)/splash.o: CFLAGS += -I../runtime -I$(BUILD_DIR)
 all: rewarped64.z64
 
 $(BUILD_DIR)/main.o $(BUILD_DIR)/draw.o $(BUILD_DIR)/guest.o: CFLAGS += -I../runtime
+$(BUILD_DIR)/rt_n_%.o: R64_CFLAGS += -DHAND # functions rewritten by hand: straight to the game's memory (r64.h)
 $(BUILD_DIR)/rt_%.o: ../runtime/%.c ../runtime/r64.h
 	@mkdir -p $(BUILD_DIR)
 	$(CC) -c $(R64_CFLAGS) -o $@ $<
@@ -71,8 +72,16 @@ $(BUILD_DIR)/recomp_module.o: $(BUILD_DIR)/recomp_module.c ../runtime/r64.h
 # The files the program opens as rom:/game.exe and rom:/disc.bin
 N64_MKDFS_ROOT = $(BUILD_DIR)/filesystem
 # (the image is not listed as a prerequisite: its name usually has spaces, which make cannot handle)
-$(BUILD_DIR)/rewarped64.dfs: $(EXE) ../assets/logo.png ../tools/splash.py
+# (made again when REC, SNAPSHOT or IMAGE change: files, below, remembers them as options does the compiler's)
+$(BUILD_DIR)/files: FORCE
+	@mkdir -p $(BUILD_DIR)
+	@[ "$$(cat $@ 2>/dev/null)" = "$(IMAGE) $(REC) $(SNAPSHOT)" ] || echo "$(IMAGE) $(REC) $(SNAPSHOT)" > $@
+$(BUILD_DIR)/rewarped64.dfs: $(EXE) ../assets/logo.png ../tools/splash.py $(BUILD_DIR)/files
 	@mkdir -p $(N64_MKDFS_ROOT)
+	# SNAPSHOT=<file>: the ROM starts where the PC's trace left the game (make snapshot, docs/06), with REC played from that frame.
+	# Compressed (3.8 MB become 2.2): over about 64 MB of ROM ares turns its debug channel off.
+	rm -f $(N64_MKDFS_ROOT)/snap.bin
+	if [ -n "$(SNAPSHOT)" ]; then cp "$(SNAPSHOT)" $(BUILD_DIR)/snap.bin && $(N64_BINDIR)/mkasset -c 1 -o $(N64_MKDFS_ROOT) $(BUILD_DIR)/snap.bin; fi
 	$(PYTHON) -I ../tools/splash.py ../assets/logo.png $(N64_MKDFS_ROOT)/logo.bin 208 144
 	cp "$(EXE)" $(N64_MKDFS_ROOT)/game.exe
 	# ponytail: a file in the ROM's file system cannot pass 256 MB, and the game's own files sit in

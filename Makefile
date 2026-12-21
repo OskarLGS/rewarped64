@@ -19,7 +19,7 @@ endif
 # MSYS2 has no Python of its own unless you install one: point this at yours.
 PYTHON = $(firstword $(wildcard /c/Python3*/python.exe) python3)
 
-RUNTIME = runtime/interp.c runtime/bios.c runtime/hw.c runtime/cdrom.c runtime/pack.c runtime/gte.c runtime/gpu.c runtime/pad.c runtime/cardfs.c runtime/spu.c runtime/world.c runtime/objects.c runtime/log.c runtime/natives.c $(wildcard runtime/n_*.c)
+RUNTIME = runtime/interp.c runtime/bios.c runtime/hw.c runtime/cdrom.c runtime/pack.c runtime/gte.c runtime/gpu.c runtime/pad.c runtime/cardfs.c runtime/spu.c runtime/world.c runtime/objects.c runtime/log.c runtime/natives.c runtime/snapshot.c $(wildcard runtime/n_*.c)
 # The translated functions come in eight parts (tools/recomp.py, PARTS), compiled side by side with make -j.
 PARTS = 0 1 2 3 4 5 6 7
 RECOMP_PARTS = $(PARTS:%=build/$(REGION)/recomp_p%.c)
@@ -110,7 +110,15 @@ check: $(OUT)/trace$(EXE_EXT)
 	b=$$(R64_INTERPRET=1 $(OUT)/trace$(EXE_EXT) $(EXE) "$(IMAGE)" 999999 "$(REC)" | grep -a '^state' | sed 's/.*: //'); \
 	echo "translated code: $$a   interpreter: $$b"; test -n "$$a" -a "$$a" = "$$b"
 
+# A snapshot of the machine before frame FRAME of a recording (docs/06): the trace starts from one with
+# R64_SNAPSHOT_IN=<file>, the N64 ROM with make -C n64 SNAPSHOT=<file>. N64=1 makes it the way the console
+# runs the game (our routines handing scenery and objects over, nothing drawn into video memory).
+SNAPSHOT = build/$(REGION)/frame$(FRAME)$(if $(N64),-n64).snap
+snapshot: $(OUT)/trace$(EXE_EXT)
+	@test -n "$(IMAGE)" -a -n "$(REC)" -a -n "$(FRAME)" || { echo 'usage: make snapshot IMAGE=<disc image> REC=<recording> FRAME=<n> [N64=1] [SNAPSHOT=<file>]'; exit 2; }
+	$(if $(N64),R64_NATIVE=objects R64_NODRAW=1) R64_SNAPSHOT_OUT="$(SNAPSHOT)" R64_SNAPSHOT_FRAME=$(FRAME) $(OUT)/trace$(EXE_EXT) $(EXE) "$(IMAGE)" 999999 "$(REC)" | grep -a -e '^snapshot' -e '^state'
+
 clean:
 	rm -rf build/pc build/pc-eur
 
-.PHONY: all check clean test packcheck
+.PHONY: all check clean test packcheck snapshot

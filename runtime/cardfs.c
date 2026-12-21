@@ -23,6 +23,14 @@ static struct { int used, first; uint32_t pos, size; } open_files[MAX_OPEN];
 static char find_pattern[32];
 static int find_next;
 
+void cardfs_snap(void)
+{
+    int i;
+    snap_tag("FILE");
+    for (i = 0; i < MAX_OPEN; i++) { SNAP(open_files[i].used); SNAP(open_files[i].first); SNAP(open_files[i].pos); SNAP(open_files[i].size); }
+    snap_bytes(find_pattern, sizeof find_pattern); SNAP(find_next);
+}
+
 static void get_entry(int block, uint8_t *e) { memcpy(e, card_sector_ptr((unsigned)block), SECTOR); }
 
 static void put_entry(int block, uint8_t *e)
