@@ -189,6 +189,12 @@ The interpreter's code is summed (the 1,215 words from its helpers to its last h
 
 The first version of the check copied the 2 MB of memory four times per call; with forty-two level files in parallel that was slower than the memory could feed, and it was replaced by the one above (one copy, one comparison).
 
+Results: over the whole recorded session `level1b.rec`, 895,712 runs compared, 0 different (ours did 2.47 million script instructions, 0.70 million went to the original); over the 42 USA level files (12,000 frames each of the seeded random pad), 26.05 million compared, 0 different (62.5 million done by ours, 22.2 million handed over). `make check` over `level1b.rec` gives the usual state (the native is off by default on the PC).
+
+On the console, from snapshots, the same ROM with and without it (seconds per 60 frames): level 1 (frames 4,920-5,400) 2.251 to 2.181, 3.1% faster; the hub (3,240-3,420) 2.001 to 1.894, 5.3%. Memory left: 40 KB in both.
+
+What stays: the object's turn (`8001D67C`) calls the interpreter twice and five of the game's functions, and movement and collisions (`8001E78C`) some twenty; a native may not call them. The same trick (answer "done" with a register that holds the callee's address, `ra` set to the place after the call, and another native waiting there) would work, but the time of both is in what they call, not in their own instructions.
+
 Broken on purpose to see it bite: an addition one too high when one operand is 256 (142 differences in ten seconds of level 1, the first one in register `v1`); a register no later instruction reads, `a2` at the end of a call inside the script (2 differences: only when it is the last thing done before handing over).
 
 ### On the N64
