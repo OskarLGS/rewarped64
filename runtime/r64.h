@@ -588,7 +588,7 @@ extern const uint32_t recomp_base, recomp_words, recomp_sum;
 extern const uint8_t recomp_map[];          /* per instruction: 0 not translated, 255 inside a block, 254 (MIDDLE) the same but with a way in, else block length */
 enum { RECOMP_MIDDLE = 254 };
 extern const uint16_t recomp_index[];       /* per block start: which function, and RECOMP_START if it is the function's first */
-enum { RECOMP_START = 0x8000 };
+enum { RECOMP_START = 0x8000, RECOMP_RETURN = 0x2000 }; /* RETURN: a call comes back there */
 extern const RecompFn recomp_fns[];
 /* The same for the machine code inside level files (tools/recomp_levels.py). It has no fixed
  * address, so each piece carries its own words and is recognised in memory by them. */
@@ -704,7 +704,7 @@ uint32_t enter_translated(uint32_t pc, uint32_t base, void *fn);
 static inline uint32_t recomp_run(uint32_t pc)
 {
     unsigned i = recomp_index[(pc - recomp_base) >> 2];
-    return ENTER_HERE(recomp_fns[i & (RECOMP_START - 1)], i & RECOMP_START ? 0 : pc);
+    return ENTER_HERE(recomp_fns[i & (RECOMP_RETURN - 1)], i & RECOMP_START ? 0 : pc);
 } /* loads a PS-X EXE, sets up the registers, returns the entry point */
 
 #endif

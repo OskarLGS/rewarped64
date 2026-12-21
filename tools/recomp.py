@@ -236,12 +236,15 @@ class Function:
         """compiled: address -> start of the compiled function that has a block there."""
         exe, name = self.exe, f"f_{self.start:08X}"
 
+        def onward(link):  # where one of ours leaves for: the register may name a return or a jump
+            return "R[31]" if link == 31 else f"recomp_goto(R[{link}])"
+
         def enter(t):  # into the function at t: straight into ours when it was rewritten by hand (HAND_OK)
             if t not in HAND_OK or compiled.get(t) != t or t == self.start:
                 return call(t)
             fn, link, pc_only, whole = HAND_OK[t]
             how = "NATIVE_PC" if pc_only else "NATIVE_WHOLE" if whole else "NATIVE"
-            return f"({how}({fn}, 0x{t:08X}u, {link}) ? R[{link}] : f_{t:08X}(1))"  # 1: in at the start, without asking ours again
+            return f"({how}({fn}, 0x{t:08X}u, {link}) ? {onward(link)} : f_{t:08X}(1))"  # 1: in at the start, without asking ours again
 
         def plain(*what):
             text = globals()["plain"](*what)
@@ -316,7 +319,7 @@ class Function:
                     fn, link, pc_only, _ = HAND_OK[pc]
                     # pc is 1 when a caller has asked ours already (enter above) and ours left the call to the original
                     skip = "pc != 1 && " if pc == self.start else ""
-                    out.append(f"    if ({skip}{'NATIVE_PC' if pc_only else 'NATIVE'}({fn}, 0x{pc:08X}u, {link})) return R[{link}];")
+                    out.append(f"    if ({skip}{'NATIVE_PC' if pc_only else 'NATIVE'}({fn}, 0x{pc:08X}u, {link})) return {onward(link)};")
             if pc in self.middles:
                 out.append(f"M_{pc:08X}:;")
             w = exe.word(pc)
@@ -336,7 +339,7 @@ class Function:
                 if self.tables.get(pc):  # most likely to somewhere in this same function
                     out.append(f"    pc = {reg(rs)}; {slot} goto in;")
                 else:
-                    out.append(f"    {{ uint32_t t = {reg(rs)}; {slot} return {'t' if rs == 31 else 'recomp_jump(t)'}; }}")
+                    out.append(f"    {{ uint32_t t = {reg(rs)}; {slot} return {'t' if rs == 31 else 'recomp_goto(t)'}; }}")
                 falls = False
             elif op == 0 and fn == 9:  # jalr
                 out.append(f"    {{ uint32_t t = {reg(rs)}, p; {assign(rd, f'0x{ret:08X}u')} {slot} p = recomp_call(t); {check} }}")
@@ -517,7 +520,7 @@ def is_cut(exe, pc):
             and exe.word(pc + 0x16C) >> 26 == 3)  # a call: to the cut along the water
 
 
-def middles(good, owner):
+def middles(good, owner, kept):
     """Hand-written code jumps into the middle of other functions' blocks. Making a block start
     there would be wrong: time is charged by blocks, and both engines and every recording agree
     on which ones there are. So such a place gets an entry that charges nothing, which is what
@@ -536,6 +539,30 @@ def middles(good, owner):
             g = by_start.get(owner.get(t))
             if g and t not in g.leaders and t not in g.slots:
                 g.middles.add(t)
+        # The same for the addresses it keeps in registers and tables (ways_in): without a way in, everything
+        # up to the next block start was interpreted, thousands of times a second.
+        f.middles.update(a for a in f.own & kept if a not in f.leaders and a not in f.slots)
+
+
+def ways_in(exe, good):
+    """Addresses of block starts that the program keeps somewhere: made by a pair of instructions, or a word of the
+    executable. Hand-written code jumps to them through registers."""
+    found = set(exe.words)
+    for f in good:
+        high = {}
+        made = {}  # register: a whole address
+        for pc in f.addrs:
+            w = exe.word(pc)
+            op, rs, rt = w >> 26, (w >> 21) & 31, (w >> 16) & 31
+            if op == 0x0F:
+                high[rt] = (w & 0xFFFF) << 16
+            elif rs in high and op in (8, 9, 0x0D):
+                made[rt] = high[rs] | (w & 0xFFFF) if op == 0x0D else (high[rs] + simm(w)) & 0xFFFFFFFF
+                found.add(made[rt])
+            elif op == 0 and w & 63 == 0x21 and (rs in made or rt in made):  # plus an index: a row of jumps there
+                at = made[rs if rs in made else rt]
+                found.update(range(at, at + 256, 4))
+    return found
 
 
 PARTS = 8  # files the translated functions are spread over: the Makefiles name them recomp_p0.c to recomp_p7.c
@@ -598,6 +625,11 @@ static inline void op_swr(uint32_t ea, uint32_t t) { uint32_t sh = (ea & 3) * 8,
  * One copy for all the parts (in the file with the tables): n64/code.ld puts it among the small busy functions. */
 uint32_t recomp_call(uint32_t t);
 
+/* A jump through a register that is not ra. To a place right after a call it is a return, and the C function
+ * that made the call is waiting for it; anywhere else it is a jump, and goes straight on in translated code.
+ * (Handed back as a return, it undid every C call under way, and each later return went through interp_run.) */
+uint32_t recomp_goto(uint32_t t);
+
 /* A jump through a register that is not a plain return: the BIOS is entered this way. */
 static inline uint32_t recomp_jump(uint32_t t)
 {
@@ -629,7 +661,8 @@ def main():
             f.ok = False
     good = [f for f in funcs if f.ok]
     compiled = {a: f.start for f in good for a in f.leaders}
-    middles(good, owner)
+    kept = ways_in(exe, good)
+    middles(good, owner, kept)
     entries = {**compiled, **{a: f.start for f in good for a in f.middles}}
 
     # The functions go into PARTS files of about the same size, compiled at the same time (one file took
@@ -656,19 +689,23 @@ def main():
             f.write("\n".join([HEADER] + decls + hand_decls + [""] + part) + "\n")
     out = [HEADER] + decls + ["", "void op_mult(uint32_t s, uint32_t t) { int64_t x = (int64_t)(int32_t)s * (int32_t)t; cpu.lo = (uint32_t)x; cpu.hi = (uint32_t)(x >> 32); }",
                                "uint32_t recomp_call(uint32_t t)", "{",
-                               "    unsigned code = recomp_code(t);", "    return code && code != 255 ? recomp_run(t) : t;", "}", ""]
+                               "    unsigned code = recomp_code(t);", "    return code && code != 255 ? recomp_run(t) : t;", "}",
+                               "uint32_t recomp_goto(uint32_t t)", "{",
+                               "    unsigned code = recomp_code(t);",
+                               "    return code && code != 255 && !(recomp_index[(t - recomp_base) >> 2] & RECOMP_RETURN) ? recomp_run(t) : recomp_jump(t);", "}", ""]
 
     # The map: one byte per instruction of the image. 0 = not compiled (the interpreter runs it
     # and charges time per instruction), 255 = inside a compiled block, otherwise the length of
     # the block that starts here (or MIDDLE: 255 too, but with a way in).
     words = (code_end - exe.base) // 4
     codes, index = [0] * words, [0] * words
+    returns = {pc + 8 for f in good for pc in f.addrs if exe.word(pc) >> 26 == 3 or exe.word(pc) & 0xFC00003F == 9}
     for n, f in enumerate(good):
         for a in f.addrs:
             codes[(a - exe.base) // 4] = 255
         for a in f.leaders:
             codes[(a - exe.base) // 4] = f.block_length(a)
-            index[(a - exe.base) // 4] = n | (0x8000 if a == f.start else 0)
+            index[(a - exe.base) // 4] = n | (0x8000 if a == f.start else 0) | (0x2000 if a in returns else 0)
         for a in f.middles:
             codes[(a - exe.base) // 4] = MIDDLE
             index[(a - exe.base) // 4] = n
