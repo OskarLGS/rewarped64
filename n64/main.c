@@ -262,7 +262,15 @@ int main(void)
         t = C0_COUNT();
         if (gpu_flips != flips) { /* the game shows the buffer it has just drawn: so do we */
             flips = gpu_flips;
-            if (flips % 30 == 0) { /* now and then, look at what was drawn: lit pixels, for a script that cannot see the screen */
+#ifdef DUMP_PICTURE /* -DDUMP_COUNT=<n>: that many pictures in a row from that frame on, to see something that moves */
+#ifndef DUMP_COUNT
+#define DUMP_COUNT 1
+#endif
+            int dump = hw_frames >= DUMP_PICTURE && dumped < DUMP_COUNT;
+#else
+            int dump = 0;
+#endif
+            if (flips % 30 == 0 || dump) { /* now and then, look at what was drawn: lit pixels, for a script that cannot see the screen */
                 const uint16_t *px = fb->buffer;
                 unsigned lit = 0, i;
                 rdpq_detach();
@@ -270,8 +278,10 @@ int main(void)
                 for (i = 0; i < (unsigned)(fb->stride / 2 * fb->height); i++) lit += (px[i] & 0xFFFE) != 0;
                 debugf("picture %lu: %u of %u pixels lit\n", flips, lit, (unsigned)(fb->width * fb->height));
 #ifdef DUMP_PICTURE /* that picture as text on the debug channel, for a script to turn into an image: -DDUMP_PICTURE=420 */
-                if (hw_frames >= DUMP_PICTURE && !dumped++) { /* the first picture from that frame on */
+                if (dump) { /* the first pictures from that frame on, each after a line that says which */
                     unsigned x, y;
+                    dumped++;
+                    debugf("dump picture %lu, frame %lu\n", flips, hw_frames);
                     for (y = 0; y < fb->height; y++) {
                         static char line[512 * 4 + 1];
                         for (x = 0; x < fb->width; x++) sprintf(line + x * 4, "%04X", px[y * (fb->stride / 2) + x]);
