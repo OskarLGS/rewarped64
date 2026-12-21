@@ -625,7 +625,7 @@ The screen for a saved game's name is the exception, and it is the RDP's: 16,000
 **What could move from the CPU to the RSP**, with its share of the CPU inside level 1 and in the hub:
 
 - The rest of the 3D coprocessor's work: the game's hand-written drawing routines (sprites, particles, the talking head, the water's reflections) still ask it for one point at a time (`gte_project`, `gte_point`, `gte_multiply` and their helpers: about 5% in level 1, 10% in the hub). Rewriting those routines by hand is the moment to write them for the RSP.
-- Choosing the scenery's polygons for the lists: which records, their depth and whether they are off the screen (`hand_over`, `look_up`, `take_apart`, `record`: about 14% in level 1, 6% in the hub). The same sums for every polygon: the RSP's kind of work.
+- Choosing the scenery's polygons for the lists: which records, their depth and whether they are off the screen (`hand_over`, `look_up`, `take_apart`, `record`: about 14% in level 1, 6% in the hub). Looked into on 21-12-2026 (chapter 9, "Choosing the polygons"): the processor needs each depth in the same picture, so it stays here; most of the time was polygons with textures of several sizes reading their corners from the game's memory, now kept in a record (3.4% less inside level 1).
 - The sound's envelopes and voice bookkeeping (`spu_tick`: 4%).
 - Converting textures from the PSX's layout to the N64's (`convert`: 2%).
 

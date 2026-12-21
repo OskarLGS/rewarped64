@@ -437,6 +437,12 @@ static RARE int hand_over(const Section *sec, uint32_t list, int32_t n, uint32_t
             if (e->kind == FIXED) {
                 if (e == &once) e->kind = MOVING; /* no place to keep it */
                 else e->info = record(&scene_hooks.records[e - known], s, item >> 11 & 3, v, t, 0);
+            } else if (e->kind == SIZES && e != &once) { /* its own record is never drawn (each size has one): it keeps the corners, for the depth */
+                SceneRecord *r = &scene_hooks.records[e - known];
+                for (k = 0; k < 4; k++) {
+                    uint32_t c = v[k < corners_n ? k : corners_n - 1], a = mem_r32(s->verts - 4 - 4 * c);
+                    r->x[k] = (int16_t)((a & 0xFFF0) >> 2); r->y[k] = (int16_t)((a & 0xFFF00000u) >> 18); r->z[k] = (int16_t)((mem_r16(s->verts + 2 * c) & 0xFFF0) >> 2);
+                }
             }
         }
         e->used = picture;
@@ -445,11 +451,13 @@ static RARE int hand_over(const Section *sec, uint32_t list, int32_t n, uint32_t
          * what the game puts in the table itself (the reflections in water) goes in front or behind
          * as it does there. From its middle instead, one in six went a place or two too far. Only
          * the depth: the whole projection, with its division, only where it matters (below). */
-        if (e->kind == FIXED) { /* its corners are in its record: no need to look in the game's memory again */
-            const SceneRecord *r = &scene_hooks.records[e - known];
+        if (e->kind != MOVING && e->key) { /* its corners are in its record: no need to look in the game's memory again */
+            const uint64_t __attribute__((may_alias)) *q = (const uint64_t *)(const void *)&scene_hooks.records[e - known];
+            union { uint64_t q[3]; int16_t h[12]; } r;
+            r.q[0] = q[0]; r.q[1] = q[1]; r.q[2] = q[2];
             for (k = 0; k < corners_n; k++) {
-                xy[k] = (((uint32_t)(uint16_t)r->y[k] << 16 | (uint16_t)r->x[k]) + s->xy) & 0xFFFEFFFFu; /* as corner_xy */
-                z[k] = (uint32_t)(int16_t)(r->z[k] + s->z);
+                xy[k] = (((uint32_t)(uint16_t)r.h[4 + k] << 16 | (uint16_t)r.h[k]) + s->xy) & 0xFFFEFFFFu; /* as corner_xy */
+                z[k] = (uint32_t)(int16_t)(r.h[8 + k] + s->z);
             }
             v[0] = ~0u; /* not taken apart */
         } else {
