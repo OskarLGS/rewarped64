@@ -31,19 +31,19 @@ enum { SPU_RAM = 0x80000, BLOCK = 28 << 12 };
 enum { ATTACK, DECAY, SUSTAIN, RELEASE, OFF };
 
 uint8_t spu_ram[SPU_RAM] __attribute__((aligned(16)));
-uint32_t spu_ram_at;               /* where whoever mixes a list finds spu_ram (on the N64, its physical address) */
-uint32_t spu_dirty_lo = SPU_RAM, spu_dirty_hi; /* the part of it written since the platform last looked (spu_dirty_lo > hi: none) */
+uint32_t spu_ram_at FAR_AREA;             /* where whoever mixes a list finds spu_ram (on the N64, its physical address) */
+uint32_t spu_dirty_lo FAR_AREA, spu_dirty_hi FAR_AREA; /* the part of it written since the platform last looked (spu_dirty_lo >= hi: none) */
 static uint16_t reg[0x100];        /* 0x1F801C00-0x1F801DFF as 16-bit registers */
 static uint32_t transfer;          /* where the next uploaded byte goes */
 static uint32_t endx;              /* voices that have reached an end block */
-static struct {
+static struct { /* what every call of the quick road looks at comes first: two lines of the N64's data cache */
     uint32_t addr, loop, pos;      /* block being played, loop point, position in the block (20.12) */
-    int16_t pcm[30];               /* the last sample of the previous block, then the block, expanded (and one to make whole words) */
-    int old, older;                /* the filter's memory */
     int phase, level, wait;        /* envelope: phase, level 0-0x7FFF, samples until the next step */
     int vol[2], vol_wait[2];       /* left and right volume while it sweeps */
     int out;                       /* what the voice last played, for the next voice's pitch modulation */
-} voice[24];
+    int old, older;                /* the filter's memory */
+    int16_t pcm[30];               /* the last sample of the previous block, then the block, expanded (and one to make whole words) */
+} voice[24] __attribute__((aligned(16)));
 static int main_vol[2], main_wait[2];
 static int noise_level, noise_timer;
 static unsigned asked;             /* extras the program has used: 1 noise, 2 pitch modulation, 4 volume sweep */
@@ -72,7 +72,7 @@ void spu_report(void)
 }
 
 static SoundList *list;
-int spu_list_n;
+int spu_list_n, spu_list_room FAR_AREA; /* room: set by spu_list_start */
 unsigned long spu_list_lost;
 static int resync; /* the mixer knows nothing of the voices that are playing: after a snapshot, or a list after none */
 
@@ -84,12 +84,13 @@ void spu_list_start(SoundList *l)
     if (l && !list) resync = 1;
     list = l;
     spu_list_n = 0;
+    spu_list_room = LIST_STRETCHES;
 }
 
 /* Written in one go: on the N64 the list is memory the cache does not cover, where every write counts. */
 static void list_add(const Stretch *s, int keep) /* keep: entries to leave free */
 {
-    if (spu_list_n < LIST_STRETCHES - keep) list->stretch[spu_list_n++] = *s;
+    if (spu_list_n < spu_list_room - keep) list->stretch[spu_list_n++] = *s;
     else spu_list_lost++;
 }
 

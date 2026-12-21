@@ -37,25 +37,20 @@ int sound_peak;
 
 DEFINE_RSP_UCODE(rsp_sound);
 
-static void take(int k);
-
 static void begin(void)
 {
-    int before = (now + TURNS - 1) % TURNS, at = turn[before].at + turn[before].n, room, i, k;
+    int before = (now + TURNS - 1) % TURNS, at = turn[before].at + turn[before].n, room, i;
     if (at + LIST_STRETCHES > RING) at = 0;
-    for (;;) { /* room up to the end, or up to a list not mixed yet that lies ahead; if not a whole list's worth, wait for the oldest */
-        room = RING - at;
-        for (i = 1, k = -1; i < TURNS; i++) {
-            int t = (now + i) % TURNS;
-            if (!turn[t].made) continue;
-            if (k < 0) k = t;
-            if (turn[t].at >= at && turn[t].at - at < room) room = turn[t].at - at;
-        }
-        if (room >= LIST_STRETCHES || k < 0) break;
-        take(k);
+    /* room up to the end, or up to a list not mixed yet that lies ahead (only just after going back to the
+     * start). Nobody waits for it: that would be waiting for the drawing (see "Waiting for nothing", docs/06). */
+    room = RING - at;
+    for (i = 1; i < TURNS; i++) {
+        int t = (now + i) % TURNS;
+        if (turn[t].made && turn[t].at >= at && turn[t].at - at < room) room = turn[t].at - at;
     }
     turn[now].at = at;
     spu_list_start(UncachedAddr(&ring[at]));
+    spu_list_room = room < LIST_STRETCHES ? room : LIST_STRETCHES; /* what does not fit is not heard (spu_list_lost) */
     spu_out = UncachedAddr(turn[now].out);
     spu_out_max = OUT;
     spu_out_n = 0;

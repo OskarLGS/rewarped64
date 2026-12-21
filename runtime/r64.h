@@ -22,8 +22,10 @@ enum { V0 = 2, V1, A0, A1, A2, A3, T0, T1, T2, GP = 28, SP, FP, RA };
  * every statement of translated code touches the program's registers, so they live in that area. */
 #ifdef N64
 #define GP_AREA __attribute__((section(".sbss")))
+#define FAR_AREA __attribute__((section(".bss.far"))) /* small but seldom used: kept out of that area, which is full */
 #else
 #define GP_AREA
+#define FAR_AREA
 #endif
 extern Cpu cpu GP_AREA;
 #ifdef N64 /* each where the address translation wants it (guest_map, n64/guest.c) */
@@ -434,10 +436,11 @@ enum { LIST_STRETCHES = 1664, LIST_UNPACK = 255 };
 enum { MIX_JUMP, MIX_START, MIX_ON };
 typedef struct { Stretch stretch[LIST_STRETCHES]; } SoundList;
 extern uint8_t spu_ram[0x80000];        /* the sound chip's memory, where the mixer reads the recordings */
-extern uint32_t spu_ram_at;             /* where the mixer finds it: 0, or its physical address on the N64 */
-extern uint32_t spu_dirty_lo, spu_dirty_hi; /* written since the platform last looked (lo > hi: nothing); it sets them back */
+extern uint32_t spu_ram_at FAR_AREA;           /* where the mixer finds it: 0, or its physical address on the N64 */
+extern uint32_t spu_dirty_lo FAR_AREA, spu_dirty_hi FAR_AREA; /* written since the platform last looked (lo >= hi: nothing); it sets them back */
 void spu_list_start(SoundList *list); /* a new, empty list from now on; NULL: mix here again */
 extern int spu_list_n;                  /* what is in it so far */
+extern int spu_list_room FAR_AREA;             /* how much it can hold: LIST_STRETCHES unless the platform says less after spu_list_start */
 extern unsigned long spu_list_lost;     /* stretches there was no room for: not heard */
 void pad_report(void);
 void card_open(const char *path);                           /* the memory card file; 0 = a fresh card, never saved */
