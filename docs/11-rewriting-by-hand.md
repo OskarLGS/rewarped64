@@ -226,3 +226,51 @@ Broken on purpose to see it bite: an addition one too high when one operand is 2
 ### On the N64
 
 The first ROM stopped at once with a read from an address the console's memory does not have. Scripts point at objects through links, and a link that is not there gives an address of 0 or a little above: the original reads and writes there too (the PSX's memory repeats itself at address 0), and translated code is stopped by the processor and does it the long way (chapter 6). A function rewritten by hand reaches memory in one instruction with no way back (`HAND`), so ours looks at every address it did not make itself: main memory and the scratchpad go straight, anything else through the slow calls. In the first 6,000 frames of the recorded session that happens 52 times.
+
+## Emitting a shaded triangle (`8003CB24` and `80040B10`)
+
+A second profile on the console, inside the scripted recording of level 1 (`build/level1s.rec`, frame 15,000, 6,473 samples; the second processor running in 25.3% of them, the drawing chip in 75.7%, and the main processor waiting for the queue in 2.2%), gave this order for the translated code (24.6% in all):
+
+| Translated function | Share | What it turned out to be |
+|---|---|---|
+| `f_8003D2C0` | 4.2% (270) | Setup stub merged with a third object-drawing loop (`8003EC88`) |
+| `f_8001D67C` | 2.2% (144) | The object's turn (calls the script interpreter and several functions) |
+| `f_8001E78C` | 1.3% (87) | Movement and collisions (calls some twenty functions) |
+| `f_8003CB24` | 0.9% (59) | Emitting one shaded triangle, fogged or plain (includes `80040B10`) |
+| `f_8003D0FC` | 0.8% (52) | Left for another branch |
+| `f_8003D470` | 0.8% (50) | Building a rotation and scale matrix (calls `sine_cosine` and the matrix routines) |
+
+The first candidate, `8003D2C0`, cannot be rewritten under this chapter's rules. No pointer, jump or immediate in the executable names `8003D2C0` directly: the analysis started a function there after the return of the routine before it, and the generated C merged it with several water-clipping setup stubs and a whole drawing loop. The stub at `8003D2C0` itself calls several other routines, including an indirect call through a register (`t8`), and branches into the middle of another routine before entering the water-reflection loop (`8003FC88`). More importantly, almost none of its 4.2% in the profile is spent at `8003D2C0`: 64 of the 270 samples land in the projection helper it calls (`gte_project`), and most of the rest land in the loop at `8003EC88`, a third variant of the object-drawing loop that mirrors vertically and is not yet intercepted by `runtime/objects.c` (which handles only `8003FC88` and `8003DC88`).
+
+The next candidate that calls nothing is `8003CB24` (0.9% of the profile, 59 samples). It is a leaf routine from the hand-written drawing code, reached through a table of emitters and returning through `ra`:
+
+- **`emit_fog_triangle` (`8003CB24`)** picks an ordering-table slot from the depth and bias stored in the scratchpad work area (clamped to the table's 2,048 entries), puts the three corner colours into the 3D coprocessor's colour queue, and reads the fog factor. When the fog factor is non-zero it runs the coprocessor's depth-cueing command, emits a semi-transparent overlay triangle before the shaded triangle (with the textured variant's blending bits set to the additive mode), links the pair into the ordering table and advances the command cursor. When the fog factor is zero it falls through to the plain tail below.
+- **`emit_triangle` (`80040B10`)** is that plain tail, which is also entered directly by another emitter (`80040A9C`) and accounted for 40 of `f_8003CB24`'s 59 samples. Depending on whether a texture record is present, it writes either a flat-colour-command or a textured Gouraud-shaded triangle packet (keeping the two texture-page flag bits to choose between the two textured opcodes), links it into the ordering table and advances the cursor.
+
+Both live in `runtime/n_emit_triangle.c`, leave the exact same registers (`v0`, `a0`, `a1`, `a3`, `s7`, `t8`, `t9`) and 3D coprocessor state as the original, and are kept with their translated bodies (not `whole`) because other emitters jump into the shared tail at `80040B98`.
+
+Checked with `R64_NATIVE=check`:
+
+- Over `build/level1s.rec`: `80040B10` ran 4,963,062 times, 0 left to the original, 0 different (`8003CB24` was not called there; all other natives also had 0 differences). `make check` with the rewritten functions off ends in `8B5E649D93B2ECAC` in both engines.
+- Over all 42 USA level files played by the automatic player (12,000 frames each, seed 1, checking only `8003CB24` and `80040B10` to avoid repeating the slow script-interpreter self-check): `80040B10` ran 100,041,630 times (0 left, 0 different) and `8003CB24` ran 16,971 times in levels `04` and `27` (0 left, 0 different).
+- Broken on purpose on level `04` (the textured semi-transparency opcode in `emit_triangle` changed to the opaque one, and the fog-overlay opcode in `emit_fog_triangle` changed by one bit): 905,402 differences in 3,108,649 calls of `80040B10`, and 12,907 differences in all 12,907 calls of `8003CB24`.
+- `make test` passes.
+
+A separate quirk turned up while checking from the console snapshot with `R64_HW=direct`: `native_call` clears the interrupt-enable bit while the original runs, but `kernel_vblank` calls the direct controller routine regardless, so a button change during that call was blamed on the native (3 spurious differences in the pad buffer). Without `R64_HW=direct` (as in the checks above) there are none.
+
+On the console (ares, built from `frame14820-n64.snap` and `build/level1s.rec`, identical options before and after, `n64layout.py` clean in both), milliseconds per 60 frames:
+
+| Frame | Before | After | Difference |
+|---|---|---|---|
+| 14,880 (caches filling) | 1,966 | 1,966 | 0 |
+| 14,940 | 2,616 | 2,595 | -21 |
+| 15,000 | 3,095 | 3,057 | -38 |
+| 15,060 | 2,450 | 2,430 | -20 |
+| 15,120 | 2,238 | 2,223 | -15 |
+| 15,180 | 2,955 | 2,924 | -31 |
+| 15,240 | 2,150 | 2,134 | -16 |
+| 15,300 | 1,563 | 1,556 | -7 |
+| **Mean (14,940–15,300)** | **2,438.1** | **2,417.0** | **-21.1 (-0.87%)** |
+| **Mean (14,940–15,240)** | **2,584.0** | **2,560.5** | **-23.5 (-0.91%)** |
+
+Every window from 14,940 to 15,480 was faster (by 5 to 38 ms; frames 15,360–15,480 dropped from 1,374, 1,537 and 2,515 to 1,368, 1,532 and 2,493), matching the 0.9% share of the profile closely. All eleven picture sums printed before frame 15,480 matched bit for bit, with 0 long-way memory accesses. The program grew by 1,160 bytes (`text` +1,152, `data` +8; `emit_triangle` is 356 bytes, `emit_fog_triangle` 696), and free memory stayed at 616 KB. Not tested: Europe and Japan discs, Project64, real hardware, or a profile taken after the change.
