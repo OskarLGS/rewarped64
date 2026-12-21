@@ -104,7 +104,7 @@ static void open_saves(void)
  * running, and counts per 32 bytes of program (the compiler starts functions at multiples of 32:
  * with coarser steps the start of one function was charged to the one before it, docs/06).
  * Printed once; tools/n64prof.py names the functions.
- * Build with EXTRA="-DPROFILE=1200" to watch the 60 frames from frame 1200. */
+ * Build with EXTRA="-DPROFILE=1200" to watch the 60 frames from frame 1200 (a multiple of 60: it is looked at with the speed report). */
 enum { PROF_N = 0x10000 }; /* 2 MB of program; the last one counts everything above */
 static uint8_t *prof;               /* a byte each, and taken from the heap (a variable this size would push the game's memory up a 64 KB step): memory is short. One that fills up goes on counting in prof_more */
 static struct { uint16_t at, n; } prof_more[512];
