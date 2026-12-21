@@ -20,7 +20,7 @@ void *__wrap_sbrk(int n)
     extern char *__heap_end, *__heap_top; /* libdragon's, system.c; empty until the first request */
     if (!__heap_end && !is_memory_expanded()) {
         __heap_end = (char *)(((uintptr_t)gpu_vram() + 63) & ~(uintptr_t)63);
-        __heap_top = (char *)gpu_vram() + GPU_VRAM_W * GPU_VRAM_H * 2;
+        __heap_top = (char *)gpu_vram() + GPU_VRAM_W * (GPU_VRAM_H - GPU_KEPT) * 2;
     }
     return __real_sbrk(n);
 }

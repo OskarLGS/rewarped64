@@ -112,9 +112,10 @@ void draw_written(int x, int y, int w, int h)
  * whirl into a level: the last picture turning and shrinking into a darkening diamond). Without them,
  * the copy was whatever an older picture had left in that buffer (every second one without the talking
  * heads) and the texture was black. So the last pictures are remembered, with the place of video memory
- * each stands for: a copy from one goes from picture to picture, a quad textured with one is drawn straight
- * from it (from_picture), and anything else puts it back into video memory first (fetch). */
-typedef struct { const uint16_t *px; surface_t *surface; int x, y, top, h, stride, fetched, keyed; } Shown;
+ * each stands for: a copy from one goes from picture to picture, and a quad textured with one is drawn straight
+ * from it (from_picture). Video memory keeps no pictures here (gpu.c): anything else textured with one would
+ * be black. Never seen. */
+typedef struct { const uint16_t *px; surface_t *surface; int x, y, top, h, stride, keyed; } Shown;
 static Shown shown[2];                 /* the newest first */
 static surface_t *drawing;
 static int here_x = -1, here_y;        /* the corner of the game's drawing area: video memory (here_x, here_y) is (0, top) in the picture; -1: no command yet */
@@ -124,7 +125,7 @@ static void picture_done(surface_t *next)
 {
     if (drawing && here_x >= 0) {
         shown[1] = shown[0];
-        shown[0] = (Shown){ drawing->buffer, drawing, here_x, here_y, top, window_h ? window_h : screen_h - top, drawing->stride / 2, 0, 0 };
+        shown[0] = (Shown){ drawing->buffer, drawing, here_x, here_y, top, window_h ? window_h : screen_h - top, drawing->stride / 2, 0 };
         draw_written(here_x, here_y, screen_w, shown[0].h); /* tiles made from it before are stale */
     }
     drawing = next;
@@ -140,26 +141,6 @@ static const Shown *shown_at(int x0, int y0, int x1, int y1)
         if (p->px && p->px != drawing->buffer && x0 < p->x + screen_w && x1 > p->x && y0 < p->y + p->h && y1 > p->y) return p;
     }
     return 0;
-}
-
-/* Video memory there gets the picture it stands for, back in the game's colours, if it has not yet. */
-static __attribute__((noinline)) void fetch(int x0, int y0, int x1, int y1) /* rare: not in the middle of tile_for (code.ld) */
-{
-    Shown *p = (Shown *)shown_at(x0, y0, x1, y1);
-    uint16_t *vram = (uint16_t *)gpu_vram();
-    int x, y;
-    if (!p || p->fetched) return;
-    p->fetched = 1;
-    draw_wait();
-    for (y = 0; y < p->h && p->y + y < 512; y++) {
-        const uint16_t *from = p->px + (p->top + y) * p->stride;
-        uint16_t *to = vram + (p->y + y) * VW;
-        for (x = 0; x < screen_w; x++) {
-            uint32_t c = from[x];
-            to[(p->x + x) & (VW - 1)] = (uint16_t)((c >> 11) | (c >> 1 & 0x3E0) | (c << 9 & 0x7C00)); /* red at the top here, at the bottom there; the mark bit 0 */
-        }
-    }
-    draw_written(p->x, p->y, screen_w, p->h);
 }
 
 /* A copy inside video memory, into the picture being drawn: from a picture, picture to picture.
@@ -215,7 +196,7 @@ static uint16_t pixel(uint32_t p, int dark, uint32_t pale)
 typedef uint64_t __attribute__((may_alias)) Eight;
 static void convert(Tile *t, int tx, int ty, int cu, int cv, int s, int cx, int cy, int dark)
 {
-    const uint16_t *vram = gpu_vram(), *colours = vram + cy * VW;
+    const uint16_t *colours = gpu_row(cy);
     int depth = kinds[t->kind].depth, w = kinds[t->kind].w, h = kinds[t->kind].h, i, j, n = depth ? 256 : 16, marked = 0, plain = 0;
     uint64_t *out = (uint64_t *)t->texels, v = 0;
 
@@ -233,7 +214,7 @@ static void convert(Tile *t, int tx, int ty, int cu, int cv, int s, int cx, int 
     } else t->solid = 0;
 
     for (j = 0; j < h; j++) {
-        const uint16_t *row = vram + (ty + ((cv + (j << s)) & 255)) * VW;
+        const uint16_t *row = gpu_row(ty + ((cv + (j << s)) & 255));
         if (s == 0 && depth < 2 && cu + w <= 256 && tx + ((cu + w) >> (2 - depth)) <= VW) { /* the usual case: 16 or 8 texels at a time */
             const Eight *src = (const Eight *)(row + tx + (cu >> (2 - depth)));
             for (i = w >> (4 - depth); i; i--) {
@@ -266,13 +247,12 @@ static void convert(Tile *t, int tx, int ty, int cu, int cv, int s, int cx, int 
  * ponytail: the first primitive to need the tile decides, and 64 or so texels of it are looked at. */
 static void light_of(Tile *t, int depth, int tx, int ty, int cx, int cy, int u0, int v0, int u1, int v1)
 {
-    const uint16_t *vram = gpu_vram();
     uint32_t sum[3] = { 0, 0, 0 }, most = 0, brightest = 0;
     int u, v, i, du = ((u1 - u0) >> 3) + 1, dv = ((v1 - v0) >> 3) + 1;
     for (v = v0; v <= v1; v += dv) for (u = u0; u <= u1; u += du) {
-        uint32_t c = vram[(ty + v) * VW + ((tx + (u >> (2 - depth))) & (VW - 1))];
-        if (depth == 0) c = vram[cy * VW + ((cx + ((c >> ((u & 3) * 4)) & 15)) & (VW - 1))];
-        else if (depth == 1) c = vram[cy * VW + ((cx + ((c >> ((u & 1) * 8)) & 255)) & (VW - 1))];
+        uint32_t c = gpu_row(ty + v)[(tx + (u >> (2 - depth))) & (VW - 1)];
+        if (depth == 0) c = gpu_row(cy)[(cx + ((c >> ((u & 3) * 4)) & 15)) & (VW - 1)];
+        else if (depth == 1) c = gpu_row(cy)[(cx + ((c >> ((u & 1) * 8)) & 255)) & (VW - 1)];
         if (!(c & 0x8000)) continue; /* this one does not add */
         for (i = 0; i < 3; i++) {
             uint32_t k = (c >> (5 * i)) & 31;
@@ -351,7 +331,6 @@ static const Tile *tile_for(uint32_t page, uint32_t clut, int u0, int v0, int u1
 
     draw_stat[2]++;
     tx = (int)(page & 15) * 64; ty = (int)((page >> 4) & 1) * 256;
-    fetch(tx + (cu >> (2 - depth)), ty + cv, tx + ((cu + (kinds[kind].w << s)) >> (2 - depth)) + 1, ty + cv + (kinds[kind].h << s)); /* a picture of the game's as a texture */
     t = place(kind == 3);
     t->page = key; t->patch = patch; t->kind = (uint8_t)kind; t->live = 1; t->used = now;
     t->hash = (uint8_t)hash; t->next = first[hash]; first[hash] = (int16_t)(t - tiles);

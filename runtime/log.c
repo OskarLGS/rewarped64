@@ -67,14 +67,13 @@ uint64_t state_hash(void)
 {
     uint64_t h = 1469598103934665603ull;
     const uint32_t *c = (const uint32_t *)&cpu;
-    const uint16_t *v = gpu_vram();
     size_t i;
     int k;
 #define BYTE(b) (h = (h ^ (uint8_t)(b)) * 1099511628211ull)
     for (i = 0; i < RAM_SIZE; i++) BYTE(ram[i ^ BX]);
     for (i = 0; i < sizeof scratch; i++) BYTE(scratch[i ^ BX]);
     for (i = 0; i < sizeof cpu / 4; i++) for (k = 0; k < 32; k += 8) BYTE(c[i] >> k);
-    for (i = 0; i < GPU_VRAM_W * GPU_VRAM_H; i++) { BYTE(v[i]); BYTE(v[i] >> 8); }
+    for (i = 0; i < GPU_VRAM_H; i++) { const uint16_t *v = gpu_row((int)i); for (k = 0; k < GPU_VRAM_W; k++) { BYTE(v[k]); BYTE(v[k] >> 8); } }
 #undef BYTE
     return h;
 }

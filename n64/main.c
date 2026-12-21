@@ -298,10 +298,11 @@ int main(void)
             if (flips % 30 == 0 || dump) { /* now and then, look at what was drawn: lit pixels, for a script that cannot see the screen */
                 const uint16_t *px = fb->buffer;
                 unsigned lit = 0, i;
+                uint32_t sum = 0; /* and a sum of all of it, to tell two builds' pictures apart */
                 rdpq_detach();
                 draw_wait();
-                for (i = 0; i < (unsigned)(fb->stride / 2 * fb->height); i++) lit += (px[i] & 0xFFFE) != 0;
-                debugf("picture %lu: %u of %u pixels lit\n", flips, lit, (unsigned)(fb->width * fb->height));
+                for (i = 0; i < (unsigned)(fb->stride / 2 * fb->height); i++) { lit += (px[i] & 0xFFFE) != 0; sum = (sum ^ (px[i] & 0xFFFE)) * 16777619u; }
+                debugf("picture %lu: %u of %u pixels lit, sum %08lX, frame %lu\n", flips, lit, (unsigned)(fb->width * fb->height), (unsigned long)sum, hw_frames);
 #ifdef DUMP_PICTURE /* that picture as text on the debug channel, for a script to turn into an image: -DDUMP_PICTURE=420 */
                 if (dump) { /* the first pictures from that frame on, each after a line that says which */
                     unsigned x, y;

@@ -17,7 +17,19 @@ enum { TEXTURED = 4, SEMI = 2, RAW = 1 }; /* bits of the command byte */
 
 typedef struct { int x, y, u, v, r, g, b; } Vertex;
 
-static uint16_t vram[VW * VH];
+/* On the N64 the pictures are the console's own (n64/draw.c): of video memory only the rows under them are
+ * kept, where the game puts its textures and palettes and draws the hero's shadow. Above them, a write goes
+ * nowhere (spare) and a read is black. On the PC all of it, as the original. */
+uint16_t gpu_kept[VW * (VH - GPU_KEPT)] __attribute__((aligned(8))); /* (draw.c reads eight bytes at a time) */
+const uint16_t gpu_black[VW] __attribute__((aligned(8)));
+static uint16_t spare[VW];
+#define vram gpu_kept
+#if GPU_KEPT
+static uint16_t *row_w(int y) { y &= VH - 1; if (y >= GPU_KEPT) return vram + (y - GPU_KEPT) * VW; log_once(0x69200000, "video memory written above row %d: dropped\n", GPU_KEPT); return spare; }
+#else
+static uint16_t *row_w(int y) { return vram + (y & (VH - 1)) * VW; }
+#endif
+#define PX(x, y) row_w(y)[(x) & (VW - 1)]
 static uint32_t fifo[64];         /* words waiting for the rest of their command */
 static int fifo_len;
 static const uint32_t *cmd;       /* the command being carried out: in the fifo, or still where the program wrote it */
@@ -64,7 +76,7 @@ static void put(int x, int y, uint16_t c, int semi)
 {
     uint16_t *p;
     if (x < clip_x0 || x > clip_x1 || y < clip_y0 || y > clip_y1) return;
-    p = &vram[(y & (VH - 1)) * VW + (x & (VW - 1))];
+    p = &PX(x, y);
     if (check_mask && (*p & 0x8000)) return;
     if (semi) c = blend(*p, c) | (c & 0x8000);
     *p = c | set_mask;
@@ -79,14 +91,14 @@ static uint16_t texel(int u, int v, int clut)
     u = (u & ~win_mask_x) | win_off_x;
     v = (v & ~win_mask_y) | win_off_y;
     if (tex_depth == 0) {
-        w = vram[(tex_y + v) * VW + ((tex_x + u / 4) & (VW - 1))];
-        return vram[cy * VW + ((cx + ((w >> ((u & 3) * 4)) & 15)) & (VW - 1))];
+        w = gpu_row(tex_y + v)[(tex_x + u / 4) & (VW - 1)];
+        return gpu_row(cy)[(cx + ((w >> ((u & 3) * 4)) & 15)) & (VW - 1)];
     }
     if (tex_depth == 1) {
-        w = vram[(tex_y + v) * VW + ((tex_x + u / 2) & (VW - 1))];
-        return vram[cy * VW + ((cx + ((w >> ((u & 1) * 8)) & 255)) & (VW - 1))];
+        w = gpu_row(tex_y + v)[(tex_x + u / 2) & (VW - 1)];
+        return gpu_row(cy)[(cx + ((w >> ((u & 1) * 8)) & 255)) & (VW - 1)];
     }
-    return vram[(tex_y + v) * VW + ((tex_x + u) & (VW - 1))];
+    return gpu_row(tex_y + v)[(tex_x + u) & (VW - 1)];
 }
 
 /* One pixel of a primitive: texture lookup, tint, transparency. Colour is 8 bits per channel. */
@@ -129,7 +141,7 @@ static void flat_triangle(int x0, int y0, int x1, int y1, int *w, const int *dx,
 {
     int x, y;
     for (y = y0; y <= y1; y++) {
-        uint16_t *row = vram + y * VW;
+        uint16_t *row = row_w(y);
         int w0 = w[0], w1 = w[1], w2 = w[2];
         for (x = x0; x <= x1 && (w0 | w1 | w2) < 0; x++) { w0 += dx[0]; w1 += dx[1]; w2 += dx[2]; }
         for (; x <= x1 && (w0 | w1 | w2) >= 0; x++) {
@@ -250,7 +262,7 @@ static APART void fill(void)
     uint16_t c = to15(cmd[0]);
     for (y = 0; y < h; y++)
         for (x = 0; x < w; x++)
-            vram[((y0 + y) & (VH - 1)) * VW + ((x0 + x) & (VW - 1))] = c;
+            PX(x0 + x, y0 + y) = c;
     n_fills++;
 }
 
@@ -258,9 +270,11 @@ static APART void copy(void)
 {
     int sx = (int)(cmd[1] & 0x3FF), sy = (int)((cmd[1] >> 16) & 0x1FF), dx = (int)(cmd[2] & 0x3FF), dy = (int)((cmd[2] >> 16) & 0x1FF);
     int w = (int)(((cmd[3] - 1) & 0x3FF) + 1), h = (int)((((cmd[3] >> 16) - 1) & 0x1FF) + 1), x, y;
-    for (y = 0; y < h; y++)
-        for (x = 0; x < w; x++)
-            vram[((dy + y) & (VH - 1)) * VW + ((dx + x) & (VW - 1))] = vram[((sy + y) & (VH - 1)) * VW + ((sx + x) & (VW - 1))];
+    for (y = 0; y < h; y++) {
+        const uint16_t *from = gpu_row(sy + y);
+        if (GPU_KEPT && ((dy + y) & (VH - 1)) < GPU_KEPT) continue; /* a picture copied into a picture: the platform's business */
+        for (x = 0; x < w; x++) PX(dx + x, dy + y) = from[(sx + x) & (VW - 1)];
+    }
 }
 
 /* How many words a command takes, from its first word. 0 = until a terminator (polylines). */
@@ -355,7 +369,7 @@ void gpu_gp0(uint32_t w)
     if (load.i < load.n) { /* two pixels per word */
         int k;
         for (k = 0; k < 2 && load.i < load.n; k++, load.i++) {
-            vram[((load.y + load.row) & (VH - 1)) * VW + ((load.x + load.col) & (VW - 1))] = (uint16_t)(w >> (k * 16));
+            PX(load.x + load.col, load.y + load.row) = (uint16_t)(w >> (k * 16));
             if (++load.col == load.w) { load.col = 0; load.row++; }
         }
         return;
@@ -435,7 +449,7 @@ uint32_t gpu_read(void)
     int k;
     if (readback.i >= readback.n) return read_latch;
     for (k = 0; k < 2 && readback.i < readback.n; k++, readback.i++)
-        v |= (uint32_t)vram[((readback.y + readback.i / readback.w) & (VH - 1)) * VW + ((readback.x + readback.i % readback.w) & (VW - 1))] << (k * 16);
+        v |= (uint32_t)gpu_row(readback.y + readback.i / readback.w)[(readback.x + readback.i % readback.w) & (VW - 1)] << (k * 16);
     return v;
 }
 
@@ -444,7 +458,7 @@ static uint32_t polls; /* the interlace bit has to move or the libraries wait fo
 void gpu_snap(void)
 {
     snap_tag("GPU ");
-    snap_u16s(vram, VW * VH);
+    { int y; for (y = 0; y < VH; y++) snap_u16s(y < GPU_KEPT ? spare : vram + (y - GPU_KEPT) * VW, VW); } /* the whole of it in the file, whatever this platform keeps */
     SNAP_ALL(fifo); SNAP(fifo_len);
     SNAP(load.x); SNAP(load.y); SNAP(load.w); SNAP(load.i); SNAP(load.n); SNAP(load.col); SNAP(load.row);
     SNAP(readback.x); SNAP(readback.y); SNAP(readback.w); SNAP(readback.i); SNAP(readback.n);
@@ -470,7 +484,8 @@ void gpu_report(void)
 void gpu_dump(const char *path)
 {
     FILE *f = fopen(path, "wb");
+    int y;
     if (!f) return;
-    fwrite(vram, 1, sizeof vram, f);
+    for (y = 0; y < VH; y++) fwrite(gpu_row(y), 2, VW, f);
     fclose(f);
 }
