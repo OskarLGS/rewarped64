@@ -97,6 +97,55 @@ static void events_report(void)
                    events[i].spec, events[i].mode, events[i].func, events[i].enabled ? "enabled" : "disabled", events[i].delivered, events[i].tested);
 }
 
+static int t2_ev = -1;
+static uint32_t t2_ev_func, t2_ev_addr;
+
+/* Recognise a timer-2 callback that only increments one word in main memory (8003AE70 on USA):
+ *   lui v1, hi; addiu v1, v1, lo; lw v0, 0(v1); nop; addiu v0, v0, 1; jr ra; sw v0, 0(v1) */
+static int is_inc_callback(uint32_t func, uint32_t *counter_out)
+{
+    uint8_t *p = ((func & 3) || !MEM_FAST(func)) ? 0 : mem_ptr(func);
+    uint32_t w0, w1, addr;
+    if (!p || ((func & (RAM_SIZE - 1)) + 28 > RAM_SIZE)) return 0;
+    w0 = ram_r32(p); w1 = ram_r32(p + 4);
+    if ((w0 & 0xFFFF0000u) != 0x3C030000u || (w1 & 0xFFFF0000u) != 0x24630000u) return 0;
+    if (ram_r32(p + 8) != 0x8C620000u || ram_r32(p + 12) != 0x00000000u ||
+        ram_r32(p + 16) != 0x24420001u || ram_r32(p + 20) != 0x03E00008u ||
+        ram_r32(p + 24) != 0xAC620000u) return 0;
+    addr = ((w0 & 0xFFFFu) << 16) + (uint32_t)(int16_t)(w1 & 0xFFFFu);
+    if (!MEM_OK(addr, 4)) return 0;
+    *counter_out = addr;
+    return 1;
+}
+
+uint32_t hw_t2_direct_addr(void)
+{
+    int i;
+    uint32_t addr = 0;
+    if (t2_ev >= 0 && t2_ev < 32 && events[t2_ev].open && events[t2_ev].enabled &&
+        events[t2_ev].cls == 0xF2000002u && events[t2_ev].spec == 2 && events[t2_ev].mode == EV_CALLBACK) {
+        if (events[t2_ev].func == t2_ev_func) return t2_ev_addr;
+        t2_ev_func = events[t2_ev].func;
+        t2_ev_addr = is_inc_callback(t2_ev_func, &addr) ? addr : 0;
+        return t2_ev_addr;
+    }
+    t2_ev = -1; t2_ev_func = 0; t2_ev_addr = 0;
+    for (i = 0; i < 32; i++)
+        if (events[i].open && events[i].enabled && events[i].cls == 0xF2000002u &&
+            events[i].spec == 2 && events[i].mode == EV_CALLBACK) {
+            if (is_inc_callback(events[i].func, &addr)) {
+                t2_ev = i; t2_ev_func = events[i].func; t2_ev_addr = addr;
+                return addr;
+            }
+        }
+    return 0;
+}
+
+void hw_t2_direct_ticked(void)
+{
+    if (t2_ev >= 0 && t2_ev < 32) events[t2_ev].delivered++;
+}
+
 void kernel_snap(void)
 {
     int i;
@@ -108,6 +157,7 @@ void kernel_snap(void)
         SNAP(events[i].cls); SNAP(events[i].spec); SNAP(events[i].mode); SNAP(events[i].func);
         SNAP(events[i].open); SNAP(events[i].enabled); SNAP(events[i].fired);
     }
+    if (snap_loading) { t2_ev = -1; t2_ev_func = 0; t2_ev_addr = 0; }
 }
 
 void kernel_init(void)
@@ -123,6 +173,7 @@ void kernel_vblank(void)
     /* The BIOS pad driver fills the buffers given to InitPAD once per frame. */
     static const uint8_t no_buttons[4] = { 0x00, 0x41, 0xFF, 0xFF }; /* ok, digital pad, nothing pressed */
     uint8_t *p;
+    if (hw_direct) pad_lib_vblank(); /* the game's pad library done directly (n_hw.c) */
     if (!pads_started) return;
     if (mem_byte(pad_buf[0])) mem_put(pad_buf[0], no_buttons, 4);
     if ((p = mem_byte(pad_buf[1])) != 0) p[0] = 0xFF; /* second pad not connected */

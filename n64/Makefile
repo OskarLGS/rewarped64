@@ -9,7 +9,7 @@ include $(N64_INST)/include/n64.mk
 # Extra compiler options go in EXTRA (make -C n64 EXTRA="-DPROFILE=900"). Never N64_CFLAGS+=... on the
 # command line: that replaces the SDK's own options (processor, optimisation, a section per function)
 # instead of adding to them, and the program comes out slower with no warning.
-N64_CFLAGS += -DR64_NEVER_ISOLATED -DR64_SMALL $(EXTRA) $(if $(SNAPSHOT),-DR64_SNAPSHOTS) $(if $(DRIVE),,-DR64_NO_DRIVE)
+N64_CFLAGS += -DR64_NEVER_ISOLATED -DR64_SMALL $(EXTRA) $(if $(SNAPSHOT),-DR64_SNAPSHOTS) $(if $(DRIVE),,-DR64_NO_DRIVE) $(if $(HW),,-DR64_NO_HW)
 
 EXE := $(firstword $(wildcard ../extracted/$(REGION)/S[CL][UEP][SM]_*.* ../extracted/$(REGION)/PAPX_*.*))
 # No CD drive: the CD library's calls are done by hand (runtime/n_cd.c, docs/08). DRIVE=1 puts the drive back, to compare.
@@ -26,7 +26,7 @@ R64_CFLAGS = $(N64_CFLAGS) -Wno-error $(OPT) -I../runtime
 # Objects are rebuilt when the options change (make only looks at file dates otherwise).
 $(BUILD_DIR)/options: FORCE
 	@mkdir -p $(BUILD_DIR)
-	@[ "$$(cat $@ 2>/dev/null)" = "$(EXTRA) $(OPT) $(if $(SNAPSHOT),snapshots) $(if $(DRIVE),drive) $(LEVEL_CODE)" ] || echo "$(EXTRA) $(OPT) $(if $(SNAPSHOT),snapshots) $(if $(DRIVE),drive) $(LEVEL_CODE)" > $@
+	@[ "$$(cat $@ 2>/dev/null)" = "$(EXTRA) $(OPT) $(if $(SNAPSHOT),snapshots) $(if $(DRIVE),drive) $(if $(HW),hw) $(LEVEL_CODE)" ] || echo "$(EXTRA) $(OPT) $(if $(SNAPSHOT),snapshots) $(if $(DRIVE),drive) $(if $(HW),hw) $(LEVEL_CODE)" > $@
 FORCE:
 $(OBJS): $(BUILD_DIR)/options
 

@@ -93,6 +93,13 @@ static void spu_catch_up(void)
     if (spu_clock >= FRAME) { spu_tick((int)(spu_clock / FRAME)); spu_clock %= FRAME; }
 }
 
+static __attribute__((noinline)) void t2_fire(void)
+{
+    uint32_t counter = (hw_direct && (i_mask & (1u << 6)) && (cpu.cop0[12] & 0x401) == 0x401) ? hw_t2_direct_addr() : 0;
+    if (counter) { mem_w32(counter, mem_r32(counter) + 1); hw_t2_direct_ticked(); }
+    else hw_raise(6);
+}
+
 void hw_tick(int cycles)
 {
     uint64_t next;
@@ -112,7 +119,7 @@ void hw_tick(int cycles)
     }
     while (t2_next && now >= t2_next) {
         uint64_t period = t2_period();
-        hw_raise(6);
+        t2_fire();
         t2_next = (period && (t2_mode & 0x40)) ? t2_next + period : 0; /* repeat, or one shot */
     }
     cd_tick(cycles);

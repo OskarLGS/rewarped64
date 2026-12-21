@@ -28,3 +28,13 @@
 80047E40 86db8df293182794c4f6c1ff50e5e4b4 cd_lib_read cd
 80047F44 64c44d8d751db80c40e1bf1a70495b66 cd_lib_read_sync cd
 80045E48 95e8f01d73bdc8f9a8c113546eff7653 cd_lib_data_sync cd
+# The controller library's calls, done without the serial port, its I_STAT/timer-2 polling, or its IRQ handler
+# (runtime/n_hw.c; "hw": switched by hw_direct, not by native_on).
+8004A748 388dcc76b45951698b7aab0d7cdc1c81 pad_lib_init hw
+80048E68 cdb297b0ff64214a812f2c27cc30d669 pad_lib_start hw
+80048E88 bf01241deeeddcc2ac9bfe77bb376535 pad_lib_stop hw
+80048F00 af51da326410657496624f70c303404d pad_lib_state hw
+80048FC0 84e0ec623e45d4e9f783dd1a65f272ac pad_lib_info_mode hw
+80049234 14cc4c6056f7f2ba24d1b42d84891398 pad_lib_set_act_align hw
+8004926C 168bab92d47a478244b4af982edecf2a pad_lib_set_main_mode hw
+800492B4 6c2ca5685f347ff70d717d157b4ec63d pad_lib_set_act hw
