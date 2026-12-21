@@ -341,10 +341,86 @@ static const struct level_unit *level_find(uint32_t pc, uint32_t *base)
 int interp_skip_wait = 1;
 static uint32_t wait_head, wait_counter; /* address of the loop, and of the frame counter it watches */
 
+/* The controller's driver has waits of another kind: it asks a small function whether timer 2 has passed a
+ * time it noted (a pause between two bytes), or whether the controller has answered, and asks again, a few
+ * dozen instructions a turn. What those turns read (the timer, the controller's status, the time noted)
+ * only changes at a tick of the clock, since a device is told of the time gone by only then, and a turn
+ * writes nothing. So when a turn ends where it began, with every register the same and no tick between,
+ * every later turn before the next tick is the same: they are taken at once, the time they cost charged.
+ * The loops are recognised by their call to that function (its first instructions), and checked to store
+ * nothing and call nothing else; the turn is measured, not known in advance. They run inside the frame
+ * interrupt's handler, with other interrupts waiting and the frame's stop flagged: neither can act there.
+ * ponytail: up to the next tick only (the timer moves at every one); four loops at most. */
+static uint32_t idle_head[4], idle_lo, idle_span;
+uint64_t interp_idle_turns; /* taken at once, for the trace's report */
+
+static int stores_or_calls(uint32_t w)
+{
+    uint32_t op = w >> 26, fn = w & 63;
+    return (op >= 0x28 && op <= 0x2E) || op == 0x3A || op == 3 || op == 0x10 || op == 0x12 || (op == 0 && (fn == 9 || fn == 12 || fn == 13));
+}
+
+static void find_idle(void)
+{
+    static const uint32_t check[6] = { 0x3C031F80, 0x94631124, 0x2402FFFF, 0x10620007, 0x3C041F80, 0x34841124 };
+    uint32_t a, b, i, t = 0, n = 0;
+    idle_lo = idle_span = 0;
+    memset(idle_head, 0, sizeof idle_head);
+    for (a = recomp_base; a < recomp_base + recomp_words * 4 && !t; a += 4) {
+        for (i = 0; i < 6 && mem_r32(a + i * 4) == check[i]; i++) {}
+        if (i < 6) continue;
+        for (i = 0; i < 64 && mem_r32(a + i * 4) != 0x03E00008 && !stores_or_calls(mem_r32(a + i * 4)); i++) {}
+        if (i < 64 && mem_r32(a + i * 4) == 0x03E00008 && !stores_or_calls(mem_r32(a + i * 4 + 4))) t = a;
+    }
+    if (!t) return;
+    for (a = recomp_base; a < recomp_base + recomp_words * 4 && n < 4; a += 4) {
+        if (mem_r32(a) != (0x0C000000 | ((t >> 2) & 0x3FFFFFF)) || mem_r32(a + 4) || recomp_code(a) == 0 || recomp_code(a) >= RECOMP_MIDDLE) continue;
+        for (b = a + 8; b < a + 64 && !stores_or_calls(mem_r32(b)) && mem_r32(b) >> 26 != 2 && !(mem_r32(b) >> 26 == 0 && (mem_r32(b) & 63) == 8); b += 4) {
+            uint32_t w = mem_r32(b), op = w >> 26;
+            if ((op == 1 || (op >= 4 && op <= 7)) && b + 4 + (uint32_t)((int32_t)(int16_t)w << 2) == a) {
+                if (stores_or_calls(mem_r32(b + 4))) break;
+                idle_head[n++] = a;
+                break;
+            }
+        }
+    }
+    if (!n) return;
+    idle_lo = idle_head[0]; /* found in order */
+    idle_span = idle_head[n - 1] - idle_lo + 1;
+}
+
+/* At the start of such a loop's first block, after it has been charged: in both engines, every time the block runs. */
+void interp_idle_turn(uint32_t pc, uint64_t room)
+{
+    static uint32_t was_pc, was_r[32], was_hi, was_lo;
+    static uint64_t was_count, was_base;
+    uint64_t count = interp_count, turn = count - was_count, k;
+    if (pc == was_pc && interp_count_base == was_base && turn - 1 < 255) { /* a whole turn since the last visit, in this tick */
+        if (cpu.hi == was_hi && cpu.lo == was_lo && !memcmp(cpu.r, was_r, sizeof was_r)) { /* and it changed nothing */
+            if (interp_skip_wait && interp_left > 0 && !interp_load_reg && !(interp_stop && interp_depth == 1) && !(hw_irq && (cpu.cop0[12] & 0x401) == 0x401) && !interp_cover && !interp_profile) {
+                k = (uint64_t)(interp_left - 1) / turn; /* the turns that end before the tick */
+                if (k > room / turn) k = room / turn;
+                interp_until_tick -= (int)(k * turn);
+                interp_idle_turns += k;
+                was_count = count + k * turn;
+            }
+            return;
+        }
+    }
+    was_pc = pc; was_count = count; was_base = interp_count_base;
+    was_hi = cpu.hi; was_lo = cpu.lo; memcpy(was_r, cpu.r, sizeof was_r);
+}
+
+int interp_is_idle(uint32_t pc)
+{
+    return pc - idle_lo < idle_span && (pc == idle_head[0] || pc == idle_head[1] || pc == idle_head[2] || pc == idle_head[3]);
+}
+
 void interp_find_wait(void)
 {
     static const uint32_t head[8] = { 0x8FA20010, 0, 0x2442FFFF, 0xAFA20010, 0x8FA20010, 0, 0x1443000C, 0 };
     uint32_t a, i;
+    find_idle();
     wait_head = 0;
     for (a = recomp_base; a < recomp_base + recomp_words * 4; a += 4) {
         for (i = 0; i < 8 && mem_r32(a + i * 4) == head[i]; i++) {}
@@ -460,6 +536,7 @@ uint64_t interp_run(uint32_t pc, uint64_t budget)
                 loaded = 0;
                 continue;
             }
+            if (interp_is_idle(pc)) interp_idle_turn(pc, budget - (interp_count - start));
         }
         if ((pc & 3) || !mem_ptr(pc))
             fatal("jump to %08X (ra %08X)", pc, r[RA]);

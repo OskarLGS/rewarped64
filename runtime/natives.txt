@@ -2,11 +2,21 @@
 # function's words, which tools/recomp.py prints when it does not match (another disc, or not that function);
 # its name in C, the file being runtime/n_<name>.c; and, for hand-written code that returns through another
 # register than ra, that register's number; "pc" for one left out of the N64 build (no faster there yet, and
-# the memory it takes costs more: chapter 11).
+# the memory it takes costs more: chapter 11); "whole" for one that never leaves a call to the original, whose
+# translated body the N64 build then leaves out, with the functions after it, which only its own jumps reach.
 800422A0 791dd6b7d0f0f7ae79ce426b31e7cfcb sine_cosine
 8001B7A0 6260a53193f81272f9f992e4aea9a9f1 queue_for_drawing
 80040CD4 d87101e0c9ec99bd4a677473107dfcd2 scale_to_fit
-8001CA68 7407f3872ba36fb5eea9cdc9d673e47e pose_for_drawing
+8001CA68 7407f3872ba36fb5eea9cdc9d673e47e pose_for_drawing whole
+80032710 f8b9439860b19bfca77eab946262ff03 read_property whole 80032A38 80032AAC 80032B20 80032B78 80032C40
+8001D588 e592b05167ba84cdf64fbe2bcdeab669 push_frame whole
+80038C94 f4006e9cf62d96c691257588081091d1 script_operand whole
+80038C24 15b74ec072eecb5d1eb7580bb19a6107 script_operand_address whole
+80032DF8 32792a6502d915ca562933b5fccf84eb property_value whole
+80032EDC 79532ddf9ee0ae4e27f65c363e06f173 property_length whole
+800142B4 44a2ae80a93fac3a573c4e81002231bb find_entry
+8001B524 a8ec16dbc9960f6c88956c7fa0d0ea1b animation_frames
+8001B0BC 31079c559e4ebda5a501e959f827454a object_frame
 80041F18 7ca0472287b7ed05f246147017545e5c multiply_matrix pc
 80041EF0 9e4c8b4b18714059681184c5143c5ad2 load_and_multiply_matrix pc
 80043310 a2afef5a175e3f33347badcc34e1ea75 draw_stars

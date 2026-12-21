@@ -228,6 +228,10 @@ class Function:
             pc += 4
         return n
 
+    def words_sum(self):
+        """What runtime/natives.txt keeps to know the function again."""
+        return hashlib.md5(b"".join(self.exe.word(x).to_bytes(4, "little") for x in sorted(self.addrs))).hexdigest()
+
     def emit(self, out, compiled):
         """compiled: address -> start of the compiled function that has a block there."""
         exe, name = self.exe, f"f_{self.start:08X}"
@@ -254,6 +258,23 @@ class Function:
         # does not take up room in the processor's instruction cache) and the general rule in block_enter.
         doors = {a: f"B_{a:08X}" for a in self.leaders} | {a: f"M_{a:08X}" for a in self.middles}
         first, last = min(doors), max(doors)
+        hand = NATIVES.get(self.start)  # a function rewritten by hand: runtime/n_<name>.c
+        if hand and self.words_sum() != hand[0]:
+            print(f"runtime/natives.txt: {self.start:08X} is not that function here (its sum is {self.words_sum()})")
+            hand = None
+        if self.start in DROPPED:
+            # Reached only through a whole native's own table of jumps: on the N64 the interpreter takes it, if ever.
+            out.append(f"#ifdef R64_SMALL\nuint32_t {name}(uint32_t pc) {{ interp_force = 1; return pc ? pc : 0x{self.start:08X}u; }}\n#else")
+        if hand and hand[4]:
+            # One that always does the whole job: on the N64 its translated body is left out, which frees the
+            # room it took. Coming in anywhere but at its start can only be a jump into its middle, which the
+            # interpreter takes (interp_force), one block at a time.
+            fn, link = hand[1], hand[2]
+            out.append(f"#ifdef R64_SMALL\nuint32_t {name}(uint32_t pc)\n{{\n    int {fn}(void);")
+            out.append(f"    if (!pc) goto L;\n    if (pc != 0x{self.start:08X}u) {{ interp_force = 1; return pc; }}")
+            out.append("    if (block_enter(pc)) return interp_leave;\n    goto B;")
+            out.append(f"slow: if (block_slow(0x{self.start:08X}u)) return interp_leave;\n    goto B;")
+            out.append(f"L: BLOCK(0, {self.block_length(self.start)}); B: {fn}();\n    return R[{link}];\n}}\n#else")
         out.append(f"uint32_t {name}(uint32_t pc)\n{{")  # not static: the functions are spread over PARTS files
         if len(doors) > 1:
             kind = "NEAR_LABEL" if len(self.addrs) < NEAR else "int"
@@ -279,16 +300,21 @@ class Function:
                 out.append("    " + go(prev + 4))
             if pc in self.leaders:
                 wait = "interp_wait_turns(~0ull); " if is_wait_loop(exe, pc) else ""  # see interp.c: the wait-for-frame loop
-                out.append(f"L_{pc:08X}: {wait}BLOCK({(pc - first) // 4}, {self.block_length(pc)}); B_{pc:08X}:;")
+                idle = f" interp_idle_turn(0x{pc:08X}u, ~0ull);" if pc in IDLE_HEADS else ""  # see interp.c: the controller driver's waits
+                out.append(f"L_{pc:08X}: {wait}BLOCK({(pc - first) // 4}, {self.block_length(pc)}); B_{pc:08X}:;{idle}")
                 if is_scenery(exe, pc):  # runtime/world.c can do this routine's work itself
                     out.append(f"    if (native_on && native_world(0x{pc:08X}u)) return R[31];")
-                if pc in NATIVES:  # a function rewritten by hand: runtime/n_<address>.c
-                    # summed over the function, or for a way into the middle of one, from there to its first jr
-                    words = sorted(self.addrs) if pc == self.start else range(pc, next(x for x in range(pc, pc + 0x4000, 4) if exe.word(x) >> 26 == 0 and exe.word(x) & 63 == 8) + 8, 4)
+                if pc == self.start and hand:
+                    _, fn, link, pc_only, _, _ = hand
+                    stub = f"    {{ int {fn}(void); if (native_on && native_call({fn}, 0x{pc:08X}u, {link})) return R[{link}]; }}"
+                    out.append(f"#ifndef R64_SMALL\n{stub}\n#endif" if pc_only else stub)
+                elif pc in NATIVES and pc != self.start:  # a way into the middle of a function rewritten by hand: summed from there to its first jr
+                    exe = self.exe
+                    words = range(pc, next(x for x in range(pc, pc + 0x4000, 4) if exe.word(x) >> 26 == 0 and exe.word(x) & 63 == 8) + 8, 4)
                     sum_ = hashlib.md5(b"".join(exe.word(x).to_bytes(4, "little") for x in words)).hexdigest()
-                    want, name, link, pc_only = NATIVES[pc]
+                    want, fn, link, pc_only = NATIVES[pc][:4]
                     if sum_ == want:
-                        stub = f"    {{ int {name}(void); if (native_on && native_call({name}, 0x{pc:08X}u, {link})) return R[{link}]; }}"
+                        stub = f"    {{ int {fn}(void); if (native_on && native_call({fn}, 0x{pc:08X}u, {link})) return R[{link}]; }}"
                         out.append(f"#ifndef R64_SMALL\n{stub}\n#endif" if pc_only else stub)
                     else:
                         print(f"runtime/natives.txt: {pc:08X} is not that function here (its sum is {sum_})")
@@ -343,7 +369,7 @@ class Function:
         if falls:
             out.append("    " + go(prev + 4))
         out.extend(hooks.values())
-        out.append("}\n")
+        out.append("}\n#endif\n" if hand and hand[4] or self.start in DROPPED else "}\n")
 
 
 WAIT_HEAD = (0x8FA20010, 0, 0x2442FFFF, 0xAFA20010, 0x8FA20010, 0, 0x1443000C, 0)
@@ -354,6 +380,40 @@ def is_wait_loop(exe, pc):
     return exe.has(pc + 0x60) and all(exe.word(pc + 4 * i) == w for i, w in enumerate(WAIT_HEAD)) and exe.word(pc + 0x5C) == 0x1440FFE8
 
 
+TIMER_CHECK = (0x3C031F80, 0x94631124, 0x2402FFFF, 0x10620007, 0x3C041F80, 0x34841124)
+
+
+def stores_or_calls(w):
+    op, fn = w >> 26, w & 63
+    return 0x28 <= op <= 0x2E or op in (0x3A, 3, 0x10, 0x12) or (op == 0 and fn in (9, 12, 13))
+
+
+def idle_heads(exe, leaders):
+    """The heads of the controller driver's waits on timer 2, as interp.c's find_idle finds them: a call to the
+    small function that looks at the timer, in a loop that stores nothing and calls nothing else."""
+    words = range(exe.base, exe.base + 4 * len(exe.words), 4)
+    t = None
+    for a in words:
+        if all(exe.word(a + 4 * i) == w for i, w in enumerate(TIMER_CHECK)):
+            i = next((i for i in range(64) if exe.word(a + 4 * i) == 0x03E00008 or stores_or_calls(exe.word(a + 4 * i))), 64)
+            if i < 64 and exe.word(a + 4 * i) == 0x03E00008 and not stores_or_calls(exe.word(a + 4 * i + 4)):
+                t = a
+                break
+    heads = []
+    for a in words:
+        if t is None or len(heads) == 4 or exe.word(a) != 0x0C000000 | ((t >> 2) & 0x3FFFFFF) or exe.word(a + 4) or a not in leaders:
+            continue
+        for b in range(a + 8, a + 64, 4):
+            w = exe.word(b)
+            if stores_or_calls(w) or w >> 26 == 2 or (w >> 26 == 0 and w & 63 == 8):
+                break
+            if (w >> 26 == 1 or 4 <= w >> 26 <= 7) and b + 4 + ((w & 0xFFFF) - ((w & 0x8000) << 1)) * 4 == a:
+                if not stores_or_calls(exe.word(b + 4)):
+                    heads.append(a)
+                break
+    return heads
+
+
 SCENERY_HEAD = (0x48C02800, 0x48C03000, 0x48C03800, 0x24180555, 0x48D8E800, 0x24180400, 0x48D8F000)
 
 
@@ -361,13 +421,18 @@ def natives():
     """Functions rewritten by hand, from runtime/natives.txt: address, the sum of the function's words (so that
     another disc, where something else lives at that address, keeps its translated code), its name in C (the file
     is runtime/n_<name>.c), and the register that holds where it returns to when that is not ra (hand-written code
-    returns through others too); "pc" keeps one off the N64 (R64_SMALL) until it is measured faster there."""
+    returns through others too); "pc" keeps one off the N64 (R64_SMALL) until it is measured faster there; "whole"
+    says it never leaves a call to the original, so the N64 build need not carry the translated body, and the
+    addresses after it are functions only its own jumps reach, left out too."""
     path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "runtime", "natives.txt")
     lines = [l.split() for l in open(path) if l.strip() and not l.startswith("#")]
-    return {int(p[0], 16): (p[1], p[2], next((int(x) for x in p[3:] if x.isdigit()), 31), "pc" in p[3:]) for p in lines}
+    return {int(p[0], 16): (p[1], p[2], next((int(x) for x in p[3:] if x.isdigit() and len(x) <= 2), 31), "pc" in p[3:], "whole" in p[3:],
+                               [int(x, 16) for x in p[3:] if len(x) == 8]) for p in lines}
 
 
 NATIVES = natives()
+DROPPED = set()  # filled in main()
+IDLE_HEADS = set()  # likewise
 
 
 def is_scenery(exe, pc):
@@ -524,6 +589,11 @@ def main():
     # 36 s for the N64); the tables stay in the named one. Each part keeps its functions in their order.
     decls = [f"uint32_t f_{f.start:08X}(uint32_t pc);" for f in good]
     bodies = []
+    IDLE_HEADS.update(idle_heads(exe, compiled))
+    for f in good:  # the functions that whole natives make unreachable
+        hand = NATIVES.get(f.start)
+        if hand and hand[4] and f.words_sum() == hand[0]:
+            DROPPED.update(hand[5])
     for f in good:
         body = []
         f.emit(body, entries)
