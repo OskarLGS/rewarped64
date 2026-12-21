@@ -1,9 +1,12 @@
 """Packs a disc image into a small file the programs can read in place of the image.
 
-Usage: python -I tools/pack.py <image>.bin <out>.pack [nodemo | only=en|es|fr|de|it]
+Usage: python -I tools/pack.py <image>.bin <out>.pack [nodemo | only=en|es|fr|de|it] [fast]
 
 nodemo also closes the hidden way into the other game's demo, whose files are left out anyway.
 only= does that too and keeps one language of the European disc (see one_language below).
+fast stores entries with aPLib instead of LZMA: about a fifth bigger (USA 62 MB instead of 52), and
+unpacked many times faster, which the N64 needs (a page of LZMA took it 155 ms). It compresses with
+libdragon's mkasset (found through N64_INST, or in C:/n64/toolchain).
 
 What goes in: the game's own files only (the demo of another game and the padding are left
 out: reading them gives zeros). Level files are not stored as files. The game reads them as
@@ -20,13 +23,18 @@ Layout (little-endian words): "R64P", sectors on the disc, extents, pages, entri
   pages:   byte offset of the recipe: table length, entry count, the table, entry numbers
   entries: byte offset, unpacked length (packed length = distance to the next offset;
            equal lengths mean it is stored as it is) with the compressor's settings in the
-           top byte: lc + 9 * (lp + 5 * pb), 0 for the usual 3, 0, 2
+           top byte: lc + 9 * (lp + 5 * pb), 0 for the usual 3, 0, 2; 255 for aPLib
 """
+import os
+import sys
+# A worker process (the proof below) is started with tools/ first in its path, where our dis.py hides
+# Python's: out, before anything imports it. It goes back at the end, as in every tool.
+sys.path[:] = [p for p in sys.path if os.path.abspath(p or ".") != os.path.dirname(os.path.abspath(__file__))]
 import concurrent.futures
 import lzma
-import os
 import struct
-import sys
+import subprocess
+import tempfile
 
 sys.path.append(os.path.dirname(os.path.abspath(__file__)))  # the tools run with python -I. Last: our dis.py is not Python's
 import isols  # noqa: E402
@@ -62,10 +70,86 @@ def squeeze(e):
     return z, len(e) | (0 if (lc, lp, pb) == SETTINGS[0] else lc + 9 * (lp + 5 * pb)) << 24
 
 
+APLIB = 255  # top byte of the length word
+
+
+def squeeze_fast(entries):
+    """aPLib by libdragon's mkasset, all cores at once: each entry and its length word."""
+    tool = os.path.join(os.environ.get("N64_INST", "C:/n64/toolchain"), "bin", "mkasset")
+    with tempfile.TemporaryDirectory() as tmp:
+        for i, e in enumerate(entries):
+            with open(os.path.join(tmp, f"{i:06d}"), "wb") as o:
+                o.write(e)
+        names = [f"{i:06d}" for i in range(len(entries))]
+        lots = [names[i:i + 200] for i in range(0, len(names), 200)]
+        os.mkdir(os.path.join(tmp, "out"))
+        with concurrent.futures.ThreadPoolExecutor(os.cpu_count() or 2) as pool:
+            for r in pool.map(lambda lot: subprocess.run([tool, "-c", "2", "-w", "64", "-o", "out"] + lot, cwd=tmp, capture_output=True), lots):
+                if r.returncode:
+                    sys.exit(f"mkasset failed: {r.stderr.decode(errors='replace')}")
+        out = []
+        for i, e in enumerate(entries):
+            with open(os.path.join(tmp, "out", names[i]), "rb") as f:
+                h = f.read()
+            # libdragon's asset header, 20 bytes, big-endian: "DCA", version, algorithm, flags, packed and unpacked sizes
+            assert h[:3] == b"DCA" and struct.unpack_from(">H", h, 4)[0] in (0, 2) and struct.unpack_from(">I", h, 12)[0] == len(e)
+            z = h[20:20 + struct.unpack_from(">I", h, 8)[0]] if struct.unpack_from(">H", h, 4)[0] == 2 else e
+            out.append((z, len(e) | APLIB << 24) if len(z) < len(e) else (e, len(e)))
+        return out
+
+
+def unaplib(z, size):
+    """aPLib, as libdragon's decoder reads it (src/compress/aplib_dec.c)."""
+    out = bytearray()
+    pos, bits, held = 0, 0, 0
+
+    def bit():
+        nonlocal pos, bits, held
+        if not bits:
+            held, bits, pos = z[pos], 8, pos + 1
+        bits -= 1
+        return held >> bits & 1
+
+    def gamma():
+        v = 1
+        while True:
+            v = v << 1 | bit()
+            if not bit():
+                return v
+    out.append(z[0])
+    pos, nlit, off = 1, 3, 0
+    while len(out) < size:
+        if not bit():
+            out.append(z[pos]); pos += 1; nlit = 3
+            continue
+        if not bit():
+            hi = gamma() - nlit
+            if hi >= 0:
+                off = hi << 8 | z[pos]; pos += 1
+                n = gamma() + (2 if off < 128 or off >= 32000 else 1 if off >= 1280 else 0)
+            else:
+                n = gamma()
+        elif not bit():
+            cmd = z[pos]; pos += 1
+            if not cmd:
+                break
+            off, n = cmd >> 1, 2 + (cmd & 1)
+        else:
+            o = bit() << 3 | bit() << 2 | bit() << 1 | bit()
+            out.append(out[-o] if o else 0); nlit = 3
+            continue
+        for _ in range(n):
+            out.append(out[-off])
+        nlit = 2
+    return bytes(out[:size])
+
+
 def unpack(blob, word):
     size, p = word & 0xFFFFFF, word >> 24
     if len(blob) == size:
         return blob
+    if p == APLIB:
+        return unaplib(blob, size)
     return lzma.decompress(blob, lzma.FORMAT_RAW, filters=filters(*((p % 9, p // 9 % 5, p // 45) if p else SETTINGS[0])))[:size]
 
 
@@ -170,9 +254,11 @@ def one_language(pages, lang):
 
 def main():
     f = open(sys.argv[1], "rb")
-    option = sys.argv[3] if len(sys.argv) > 3 else ""
+    fast = sys.argv[-1] == "fast" and len(sys.argv) > 3
+    args = sys.argv[:-1] if fast else sys.argv
+    option = args[3] if len(args) > 3 else ""
     lang = option[5:] if option.startswith("only=") else ""
-    if len(sys.argv) > 4 or option not in ("", "nodemo") and lang not in LANGUAGES:
+    if len(args) > 4 or option not in ("", "nodemo") and lang not in LANGUAGES:
         sys.exit(__doc__.split("\n\n")[1])
     changed = {}
 
@@ -243,7 +329,7 @@ def main():
         at = lba + n
 
     with concurrent.futures.ThreadPoolExecutor(max(1, (os.cpu_count() or 2) // 2)) as pool:
-        blobs, sizes = zip(*pool.map(squeeze, known))
+        blobs, sizes = zip(*(squeeze_fast(list(known)) if fast else pool.map(squeeze, known)))
     head = 20 + 16 * len(extents) + 4 * len(recipes) + 8 * (len(blobs) + 1)
     out = bytearray(struct.pack("<4s4I", b"R64P", disc_sectors, len(extents), len(recipes), len(blobs)))
     pos = head
@@ -259,7 +345,12 @@ def main():
     out += plain + b"".join(recipes) + b"".join(blobs)
     assert len(out) == pos
 
-    # Proof: every sector below the game's end, rebuilt from the pack alone, against the image.
+    # Proof: every entry unpacked once (all cores) against the entry it came from; then every sector
+    # below the game's end, rebuilt from the recipes and those entries, against the image.
+    entries = list(known)
+    with concurrent.futures.ProcessPoolExecutor(os.cpu_count() or 2) as procs:
+        same = list(procs.map(unpack, blobs, sizes, chunksize=64))
+    assert all(u == e for u, e in zip(same, entries)), "an entry does not unpack to itself"
     cache = {}
     for first, n, kind, where in extents:
         for i in range(n):
@@ -271,7 +362,7 @@ def main():
                     cache.clear()
                     tl, ne = struct.unpack_from("<HH", recipes[p])
                     ids = struct.unpack_from(f"<{ne}I", recipes[p], 4 + tl)
-                    cache[p] = (recipes[p][4:4 + tl] + b"".join(unpack(blobs[k], sizes[k]) for k in ids)).ljust(PAGE, b"\0")
+                    cache[p] = (recipes[p][4:4 + tl] + b"".join(entries[k] for k in ids)).ljust(PAGE, b"\0")
                 got = cache[p][(i % 32) * 2048:(i % 32 + 1) * 2048]
             assert got == sector(first + i), f"sector {first + i} differs"
     covered = set(s for first, n, _, _ in extents for s in range(first, first + n))

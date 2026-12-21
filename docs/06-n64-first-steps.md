@@ -320,6 +320,8 @@ On the console one more saving, this one audible in principle: `spu_half` makes 
 
 The program pushes each frame's samples to the console's audio output and prints, for scripts that cannot hear, how many it made and the loudest value. Measured: the right number of samples, far from silent, at a cost of 5 to 8% of the frame. Nobody has listened yet. And while the game runs at a third of its speed there is a third of the sound it needs: it will come out in bursts, with silence between, until the speed is there.
 
+**The other way round: faster than the console.** Once the speed came, some scenes (the opening's cut scenes) ran at almost 100 frames a second: the program shows a picture as soon as it is drawn, and nothing held the game back. The sound made in those frames was more than the output could play, and what did not fit was dropped: the cut scenes' sound had holes (heard by the author on 21-12-2026). Now the sound is pushed with "wait until there is room" (`audio_push(..., true)`, in `n64/sound.c`), so the output's own clock paces the game: measured, those scenes take 998 ms per 60 frames, and every sample made is taken. When the game is slower than the console the output always has room, and nothing changes.
+
 ### Mixed by the second processor
 
 What is left over is arithmetic: the same few multiplications for every sample of every voice. This console has a processor made for that, the RSP, which does eight at a time. So `spu.c` can now write down what there is to mix instead of mixing it: one entry per *stretch*, a run of samples of one voice in which nothing irregular happens. `n64/rsp_sound.S` does what the list says, and the main processor goes on with the game.

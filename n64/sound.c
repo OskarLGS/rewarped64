@@ -91,7 +91,7 @@ void sound_frame(void)
             /* While the game runs slower than the real thing there is not enough sound, and it comes out in
              * bursts with silence between: nothing to do about that but run faster. */
             const int16_t *out = UncachedAddr(turn[k].out);
-            sound_taken += (unsigned)audio_push(out, turn[k].made / 2, false);
+            sound_taken += (unsigned)audio_push(out, turn[k].made / 2, true);
             sound_made += (unsigned)turn[k].made / 2;
             for (j = 0; j < turn[k].made; j += 16) if (abs(out[j]) > sound_peak) sound_peak = abs(out[j]); /* a look here and there */
         }

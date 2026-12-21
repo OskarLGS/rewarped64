@@ -2,6 +2,9 @@
  * level pages rebuilt from entries that are stored once each, compressed. Tables stay in
  * the file and are looked up there: a cartridge has no seek time, and memory is short.
  * ponytail: one page remembered; the game reads a page's 32 sectors in a row. */
+#ifdef N64
+#include <n64sys.h>
+#endif
 #include "r64.h"
 #include <stdio.h>
 #include <stdlib.h>
@@ -23,86 +26,116 @@ static uint32_t word(void)
 
 /* ---- LZMA, the decoder alone: bits come out of an arithmetic coder,
  * each guessed with a probability that learns; the bits spell literals and "copy n bytes
- * from d bytes back". The output so far is the only history a stream may point into. ---- */
+ * from d bytes back". The output so far is the only history a stream may point into.
+ * The coder's state lives in locals and the steps are macros: kept in globals and passed to
+ * functions, every bit cost a load and a store, and on the N64 a 64 KB page took a quarter of a second. ---- */
 static uint8_t in_buf[2048];
-static uint32_t in_pos, in_len, in_left, rc_range, rc_code;
+static uint32_t in_left;
 static uint16_t probs[1846 + (0x300 << 4)]; /* settings with lc + lp up to 4 */
 enum { IS_MATCH = 0, IS_REP = 192, IS_REP_G0 = 204, IS_REP_G1 = 216, IS_REP_G2 = 228, IS_REP0_LONG = 240,
        POS_SLOT = 432, POS_SPEC = 688, ALIGN = 802, LEN = 818, REP_LEN = 1332, LIT = 1846,
        L_CHOICE = 0, L_CHOICE2 = 1, L_LOW = 2, L_MID = 130, L_HIGH = 258 };
 
-static uint32_t in(void)
+/* The next piece of the stream; zeros past its end (a stream may read a few bytes beyond it). */
+static const uint8_t *fill(const uint8_t **end)
 {
-    if (in_pos == in_len) {
-        in_len = in_left < sizeof in_buf ? in_left : (uint32_t)sizeof in_buf;
-        if (!in_len) return 0; /* a stream may read a few bytes past its end */
-        if (fread(in_buf, 1, in_len, f) != in_len) fatal("packed disc: short read");
-        in_left -= in_len; in_pos = 0;
+    uint32_t n = in_left < sizeof in_buf ? in_left : (uint32_t)sizeof in_buf;
+    if (!n) { memset(in_buf, 0, 8); *end = in_buf + 8; return in_buf; }
+    if (fread(in_buf, 1, n, f) != n) fatal("packed disc: short read");
+    in_left -= n;
+    *end = in_buf + n;
+    return in_buf;
+}
+#define IN() (ip == iend ? (ip = fill(&iend), *ip++) : *ip++)
+#define NORM() do { if (range < (1u << 24)) { range <<= 8; code = code << 8 | IN(); } } while (0)
+#define BIT(p, b) do { uint16_t *p_ = (p); uint32_t bound_ = (range >> 11) * *p_; \
+    if (code < bound_) { range = bound_; *p_ = (uint16_t)(*p_ + ((2048 - *p_) >> 5)); b = 0; } \
+    else { range -= bound_; code -= bound_; *p_ = (uint16_t)(*p_ - (*p_ >> 5)); b = 1; } NORM(); } while (0)
+#define TREE(p, n, v) do { uint16_t *t_ = (p); uint32_t m_ = 1, b_; int i_; \
+    for (i_ = 0; i_ < (n); i_++) { BIT(t_ + m_, b_); m_ = m_ << 1 | b_; } (v) = m_ - (1u << (n)); } while (0)
+#define TREE_BACK(p, n, v) do { uint16_t *t_ = (p); uint32_t m_ = 1, v_ = 0, b_; int i_; \
+    for (i_ = 0; i_ < (n); i_++) { BIT(t_ + m_, b_); m_ = m_ << 1 | b_; v_ |= b_ << i_; } (v) = v_; } while (0)
+#define LENGTH(p, ps, v) do { uint16_t *l_ = (p); uint32_t c_; BIT(l_ + L_CHOICE, c_); \
+    if (!c_) TREE(l_ + L_LOW + (ps) * 8, 3, v); \
+    else { BIT(l_ + L_CHOICE2, c_); if (!c_) { TREE(l_ + L_MID + (ps) * 8, 3, v); (v) += 8; } else { TREE(l_ + L_HIGH, 8, v); (v) += 16; } } } while (0)
+
+/* ---- aPLib (tools/pack.py fast): bits say literal or "copy from d back", no probabilities to
+ * keep, so it unpacks many times faster than LZMA for a fifth more room. As libdragon reads it. ---- */
+static void unaplib(uint8_t *out, uint32_t size)
+{
+    const uint8_t *ip = in_buf, *iend = in_buf;
+    uint32_t o = 1, off = 0, n, held = 0, bits = 0, nlit = 3;
+#define ABIT() (bits ? (--bits, held >> bits & 1) : (held = IN(), bits = 7, held >> 7 & 1))
+    out[0] = (uint8_t)IN();
+    while (o < size) {
+        if (!ABIT()) { out[o++] = (uint8_t)IN(); nlit = 3; continue; }
+        if (!ABIT()) {
+            uint32_t g = 1;
+            do g = g << 1 | ABIT(); while (ABIT());
+            if (g >= nlit) {
+                off = (g - nlit) << 8 | IN();
+                n = 1; do n = n << 1 | ABIT(); while (ABIT());
+                n += off < 128 || off >= 32000 ? 2 : off >= 1280;
+            } else { n = 1; do n = n << 1 | ABIT(); while (ABIT()); }
+        } else if (!ABIT()) {
+            uint32_t cmd = IN();
+            if (!cmd) break;
+            off = cmd >> 1; n = 2 + (cmd & 1);
+        } else {
+            uint32_t d = ABIT() << 3; d |= ABIT() << 2; d |= ABIT() << 1; d |= ABIT();
+            if (d > o) fatal("packed disc: bad data");
+            out[o] = d ? out[o - d] : 0; o++;
+            nlit = 3;
+            continue;
+        }
+        if (!off || off > o || o + n > size) fatal("packed disc: bad data");
+        for (; n; n--, o++) out[o] = out[o - off];
+        nlit = 2;
     }
-    return in_buf[in_pos++];
+#undef ABIT
+    if (o != size) fatal("packed disc: bad data");
 }
-static uint32_t bit(uint16_t *p)
-{
-    uint32_t bound = (rc_range >> 11) * *p, b;
-    if (rc_code < bound) { rc_range = bound; *p = (uint16_t)(*p + ((2048 - *p) >> 5)); b = 0; }
-    else { rc_range -= bound; rc_code -= bound; *p = (uint16_t)(*p - (*p >> 5)); b = 1; }
-    if (rc_range < (1u << 24)) { rc_range <<= 8; rc_code = rc_code << 8 | in(); }
-    return b;
-}
-static uint32_t tree(uint16_t *p, int n)
-{
-    uint32_t m = 1;
-    int i;
-    for (i = 0; i < n; i++) m = m << 1 | bit(p + m);
-    return m - (1u << n);
-}
-static uint32_t tree_back(uint16_t *p, int n)
-{
-    uint32_t m = 1, v = 0, b;
-    int i;
-    for (i = 0; i < n; i++) { b = bit(p + m); m = m << 1 | b; v |= b << i; }
-    return v;
-}
-static uint32_t length(uint16_t *p, uint32_t ps)
-{
-    if (!bit(p + L_CHOICE)) return tree(p + L_LOW + ps * 8, 3);
-    if (!bit(p + L_CHOICE2)) return 8 + tree(p + L_MID + ps * 8, 3);
-    return 16 + tree(p + L_HIGH, 8);
-}
+
 static void unpack(uint8_t *out, uint32_t size, uint32_t packed, uint32_t settings)
 {
     /* what a byte is guessed from: lc bits of the one before, and its place in groups of 2^lp and 2^pb bytes */
     uint32_t lc = settings ? settings % 9 : 3, lp = settings / 9 % 5, pb = settings ? settings / 45 : 2, n_probs = LIT + (0x300u << (lc + lp));
-    uint32_t o = 0, state = 0, rep0 = 0, rep1 = 0, rep2 = 0, rep3 = 0, len, i;
-    in_pos = in_len = 0; in_left = packed;
+    uint32_t o = 0, state = 0, rep0 = 0, rep1 = 0, rep2 = 0, rep3 = 0, len, i, b, range, code;
+    const uint8_t *ip = in_buf, *iend = in_buf;
+    in_left = packed;
     if (packed == size) { if (fread(out, 1, size, f) != size) fatal("packed disc: short read"); return; }
+    if (settings == 255) { unaplib(out, size); return; }
     if (lc + lp > 4 || pb > 4) fatal("packed disc: bad data");
     for (i = 0; i < n_probs; i++) probs[i] = 1024;
-    rc_range = 0xFFFFFFFF; rc_code = 0;
-    for (i = 0; i < 5; i++) rc_code = rc_code << 8 | in();
+    range = 0xFFFFFFFF; code = 0;
+    for (i = 0; i < 5; i++) code = code << 8 | IN();
     while (o < size) {
         uint32_t ps = o & ((1u << pb) - 1);
-        if (!bit(probs + IS_MATCH + (state << 4) + ps)) {
+        BIT(probs + IS_MATCH + (state << 4) + ps, b);
+        if (!b) {
             uint16_t *p = probs + LIT + 0x300 * (((o & ((1u << lp) - 1)) << lc) + (o ? out[o - 1] >> (8 - lc) : 0));
             uint32_t sym = 1;
             if (state >= 7) {
                 uint32_t mb = out[o - rep0 - 1];
                 do {
-                    uint32_t m = (mb >> 7) & 1, b;
+                    uint32_t m = (mb >> 7) & 1;
                     mb <<= 1;
-                    b = bit(p + ((1 + m) << 8) + sym);
+                    BIT(p + ((1 + m) << 8) + sym, b);
                     sym = sym << 1 | b;
                     if (m != b) break;
                 } while (sym < 0x100);
             }
-            while (sym < 0x100) sym = sym << 1 | bit(p + sym);
+            while (sym < 0x100) { BIT(p + sym, b); sym = sym << 1 | b; }
             out[o++] = (uint8_t)sym;
             state = state < 4 ? 0 : state < 10 ? state - 3 : state - 6;
             continue;
         }
-        if (bit(probs + IS_REP + state)) {
-            if (!bit(probs + IS_REP_G0 + state)) {
-                if (!bit(probs + IS_REP0_LONG + (state << 4) + ps)) {
+        BIT(probs + IS_REP + state, b);
+        if (b) {
+            BIT(probs + IS_REP_G0 + state, b);
+            if (!b) {
+                BIT(probs + IS_REP0_LONG + (state << 4) + ps, b);
+                if (!b) {
                     if (rep0 >= o) fatal("packed disc: bad data");
                     state = state < 7 ? 9 : 11;
                     out[o] = out[o - rep0 - 1]; o++;
@@ -110,36 +143,39 @@ static void unpack(uint8_t *out, uint32_t size, uint32_t packed, uint32_t settin
                 }
             } else {
                 uint32_t d;
-                if (!bit(probs + IS_REP_G1 + state)) d = rep1;
+                BIT(probs + IS_REP_G1 + state, b);
+                if (!b) d = rep1;
                 else {
-                    if (!bit(probs + IS_REP_G2 + state)) d = rep2;
+                    BIT(probs + IS_REP_G2 + state, b);
+                    if (!b) d = rep2;
                     else { d = rep3; rep3 = rep2; }
                     rep2 = rep1;
                 }
                 rep1 = rep0; rep0 = d;
             }
-            len = length(probs + REP_LEN, ps);
+            LENGTH(probs + REP_LEN, ps, len);
             state = state < 7 ? 8 : 11;
         } else {
             uint32_t slot;
             rep3 = rep2; rep2 = rep1; rep1 = rep0;
-            len = length(probs + LEN, ps);
+            LENGTH(probs + LEN, ps, len);
             state = state < 7 ? 7 : 10;
-            slot = tree(probs + POS_SLOT + ((len < 4 ? len : 3) << 6), 6);
+            TREE(probs + POS_SLOT + ((len < 4 ? len : 3) << 6), 6, slot);
             if (slot < 4) rep0 = slot;
             else {
                 int direct = (int)(slot >> 1) - 1;
                 rep0 = (2 | (slot & 1)) << direct;
-                if (slot < 14) rep0 += tree_back(probs + POS_SPEC + rep0 - slot, direct);
+                if (slot < 14) { uint32_t v; TREE_BACK(probs + POS_SPEC + rep0 - slot, direct, v); rep0 += v; }
                 else {
                     uint32_t v = 0;
                     for (direct -= 4; direct > 0; direct--) {
-                        rc_range >>= 1;
-                        if (rc_code >= rc_range) { rc_code -= rc_range; v = v << 1 | 1; } else v <<= 1;
-                        if (rc_range < (1u << 24)) { rc_range <<= 8; rc_code = rc_code << 8 | in(); }
+                        range >>= 1;
+                        if (code >= range) { code -= range; v = v << 1 | 1; } else v <<= 1;
+                        NORM();
                     }
                     rep0 += v << 4;
-                    rep0 += tree_back(probs + ALIGN, 4);
+                    TREE_BACK(probs + ALIGN, 4, v);
+                    rep0 += v;
                 }
                 if (rep0 == 0xFFFFFFFF) break; /* an end mark */
             }
@@ -163,9 +199,13 @@ int pack_open(FILE *file)
     return (int)sectors;
 }
 
+uint32_t pack_built, pack_ticks; /* pages unpacked, and on the N64 the processor ticks it took: for the speed report */
 static void build(uint32_t p)
 {
     uint32_t recipe, table, n, i, o;
+#ifdef N64
+    uint32_t t0 = C0_COUNT();
+#endif
     at(20 + 16 * n_extents + 4 * p);
     recipe = word();
     at(recipe);
@@ -186,6 +226,10 @@ static void build(uint32_t p)
         o += size;
     }
     page_no = p;
+    pack_built++;
+#ifdef N64
+    pack_ticks += C0_COUNT() - t0;
+#endif
 }
 
 /* The 2048 data bytes of a sector; zeros where the pack holds nothing. */

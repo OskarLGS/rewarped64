@@ -242,7 +242,7 @@ int main(void)
         sound_frame();
 #else
         {
-            int i, taken = audio_push(spu_out, spu_out_n / 2, false);
+            int i, taken = audio_push(spu_out, spu_out_n / 2, true);
             for (i = 0; i < spu_out_n; i++) if (abs(spu_out[i]) > sound_peak) sound_peak = abs(spu_out[i]);
             sound_made += (unsigned)spu_out_n / 2; sound_taken += (unsigned)taken;
             spu_out_n = 0;
@@ -292,6 +292,7 @@ int main(void)
 #endif
             /* sound, for a script that cannot hear: samples made, how many the output took, the loudest (of 32767) */
             debugf("  sound: %u samples made, %u taken, loudest %d\n", sound_made, sound_taken, sound_peak);
+            { extern uint32_t pack_built, pack_ticks; debugf("  pages unpacked: %lu in %lu ms\n", (unsigned long)pack_built, (unsigned long)(pack_ticks / 46875)); pack_built = pack_ticks = 0; }
             debugf("  memory accesses done the long way: %lu\n", guest_faults); /* (guest.c) many: some function talks to the hardware and the translator did not see it */
             { heap_stats_t h; sys_get_heap_stats(&h); debugf("  memory left: %d KB\n", (h.total - h.used) >> 10); }
             guest_faults = 0;
