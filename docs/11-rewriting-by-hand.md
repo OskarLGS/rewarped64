@@ -88,6 +88,8 @@ Why no gain: on the N64 the translated code reaches the game's memory with a sin
 
 So the three are marked `pc` in `runtime/natives.txt`: the translator puts their call inside `#ifndef R64_SMALL`, and the N64 build keeps its translated code and its 104 KB, exactly as before. On the PC they are on with `R64_NATIVE=1`, as the others.
 
+A last mark, `cd`, is for the seven calls of the game's CD library done without a drive (`runtime/n_cd.c`): they go by a switch of their own and are not compared call by call, because the original waits for a drive and ours does not ([chapter 8](08-fitting-the-cartridge.md), "No drive").
+
 ### The same road to memory as the translated code
 
 That was put right the same day (21-12-2026), and with less than "a host pointer to the object". On the N64 the game's memory is already where the translated code finds it: at the game's own address moved by a fixed amount (`GUEST_HOME`), mapped by the processor's address translation. So the functions rewritten by hand are now built with `HAND` (`n64/Makefile`), and in them `mem_r32` and its brothers become a single load or store at that place, with no test (`r64.h`). Nothing else changes in the functions: on the PC they still go through the checking calls, so `R64_NATIVE=check` compares them as before.

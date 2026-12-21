@@ -9,6 +9,7 @@
  * ponytail: no sound, and the picture is uploaded whole every frame. */
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 #include <SDL.h>
 #include "r64.h"
 
@@ -67,6 +68,7 @@ int main(int argc, char *argv[])
     }
     limit = argc > 3 ? strtoul(argv[3], 0, 10) : 0;
     cd_open(argv[2]);
+    cd_direct = getenv("R64_CD") && !strcmp(getenv("R64_CD"), "direct"); /* no drive: n_cd.c */
     card_open(limit ? 0 : "card1.mcd"); /* raw 128 KB image, the format other emulators use */
     kernel_init();
     spu_init();

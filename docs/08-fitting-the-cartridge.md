@@ -92,6 +92,53 @@ LZMA's saving is spread evenly over the entries: keeping it for the thousand tha
 
 What is left of those 34 to 54 ms is about half reading the cartridge (some 20 ms a page, close to what its bus gives) and half unpacking. libdragon's own aPLib decoder, written in assembly, was tried in its place (unpacking each entry over its own packed bytes, which needs 4 KB more after the page): the page went from 43 to 41 ms, and those 4 KB pushed the game's memory past a 64 KB step, leaving 40 KB free instead of 104. Not kept. Getting rid of the stutter altogether would take spreading the work over the frames, not making it faster.
 
+## No drive
+
+Everything above still pretended to be a CD drive. The game's code includes the CD library its makers linked in, and that library talks to the drive through four hardware registers: it sends a command ("go to this place", "read"), the drive answers with an interrupt, each sector arrives a while after the last one and is copied into memory by DMA, and the game asks now and then how many sectors are still to come. `cdrom.c` played the drive's part, register by register, with made-up delays. On the N64 that is work for nothing: the data is in the cartridge, and the cartridge does not need to be waited for.
+
+**Finding the library.** Its routines print messages when something goes wrong, and the messages name them: "CD_sync", "CD_cw", "CdRead: retry...". Looking for the code that loads the address of each message found the library: a block of about 30 functions near the end of the executable. Then, for every function in that block, the calls into it from outside the block. The game uses seven of them, from seven functions of its own:
+
+| Call | What the game uses it for | What ours does |
+|---|---|---|
+| `CdInit` | once, at start | nothing to set up: answers "ready" |
+| `CdControl`, `CdControlB` | set the position of the next read; seek there in advance; stop | keeps the position; the rest needs nothing |
+| `CdSync` | is the last command finished? | yes |
+| `CdRead` | read so many sectors from that position into memory | reads them all, there and then |
+| `CdReadSync` | how many sectors of the read are still to come? | none |
+| `CdDataSync` | is a copy still on its way? | no |
+
+The game reads in three ways: a whole file at once, waiting for it (the extra code file, for example); a few sectors, waiting; and the level files' 64 KB pages, without waiting, asking at every picture whether the page has arrived. All three go through those seven calls, so taking those seven takes the drive away. A few library functions with no hardware in them stay as they are: turning a sector number into the drive's minutes and seconds, and a switch for its messages.
+
+**Why the library and not the game's functions.** The game's seven callers do more than read: one also asks for memory to read into, others retry when the drive reports an error. The library is the narrowest door, and every read passes through it.
+
+**How they are hooked.** Like the functions rewritten by hand ([chapter 11](11-rewriting-by-hand.md)): a line each in `runtime/natives.txt`, marked `cd`, and the C in `runtime/n_cd.c`. Two differences. They have a switch of their own, `cd_direct` (the trace and the window: `R64_CD=direct`; the N64: always), because the other functions by hand are about drawing and these are about loading, and either may be wanted without the other. And they are not compared with the original at every call (`R64_NATIVE=check`): the original waits for a drive and ours does not, so the two can never agree. The interpreter takes the same seven calls when the switch is on (`cd_hook`, a table the translator writes), so that the two engines still play the same game and can still be compared with each other.
+
+**What the game sees.** The same data in the same places, sooner. Checked on the PC over the reference session (`build/level1b.rec`):
+
+- `R64_CDDATA=1` prints, for every piece of data that lands in memory, where and a sum of its bytes. The first 6,507 sectors arrive in the same order, at the same addresses, with the same contents, with the drive and without it. The drive's run reads 64 sectors more at the end, by which time the two runs are no longer in the same place of the game (below).
+- Reads are asked for up to 35 video frames earlier, and the game catches up at moments of fixed length (a scene that plays for so many frames, a fade): at frames 1,506, 3,805, 10,522 and others the same read is asked for at the same frame in both.
+- Pictures at the same frames show the same place and moment (frames 1,700, 5,000 and 10,600 looked at; at 3,400, in the hub, the hero is a few steps behind and a door has not lit up yet).
+- Memory is not the same, and cannot be: the page cache puts pages in different slots when they arrive at other times. At frame 3,400 some 39,000 of 524,288 words differ, most of them inside pages.
+- Both engines with the switch on: `R64_CD=direct make check ...` gives `E342CB5A445ECF03` in translated code and in the interpreter. Without the switch the reference is untouched: `D7EDB7AB1F403068`.
+- All 42 USA level files: `R64_CD=direct python -I tools/sweep.py ... fast=1`, the same state in both engines and every state different.
+- A recorded game is a person's game: the same button pressed at the same frame, when the game is no longer at the same place, does something else. Over the reference session that never happened (the hero walks through level 1 as recorded). The author's sessions on the PC read the same pages in the same order until frame 8,861 (session 2, 72 of 96 reads) and frame 7,397 (session 3, 89 of 137); from there they go another way.
+
+**On the console.** The N64 program is now built without `cdrom.c` (`make -C n64 DRIVE=1` puts the drive back, to compare). Its place in `hw.c` is taken by checks that stop the program if the game ever touches the drive's registers. A snapshot made on the PC keeps the drive's part only when the drive was in use; the console refuses one that has it (`make snapshot N64=1` now makes them without the drive). Older snapshots stop at once with "made by another version".
+
+Start of level 1 in `level1b.rec`, from a snapshot at frame 3,000, seconds of the console's time per 60 frames:
+
+| Frames | With the drive | Without | Pages unpacked (with / without) |
+|---|---|---|---|
+| 3,000-3,060 | 2.26 | 3.71 | 5 / 25 |
+| 3,060-3,120 | 5.62 | 2.60 | 27 / 7 |
+| Both | 7.87 | 6.31 | 32 / 32 |
+
+1.6 seconds less, and the long stall split over two stretches. What is left is the same 32 pages unpacked (1.5 s) and the game's own work of setting up the level. After the load the speed is the same: a third ROM, with the drive linked but not used, plays the same game as the one without it at the same speed, within the few per cent that moving code and data around always costs or gains (chapter 6, "Where the data sits matters more").
+
+Over the whole session (21,157 frames, played to its end on the console without the drive): 675.7 s of the console's time. The ROM with the drive was stopped at frame 10,800; up to frame 10,200 the two took 323.1 s and 316.9 s, 2% less without it (the rest of the frames differ both ways by a few per cent, the usual noise of a different layout).
+
+Memory: the program is 4.7 KB of code and 2.4 KB of data smaller. The free memory it reports stays at 104 KB, because the game's memory starts at the next multiple of 64 KB (chapter 6); what changed is the room left under that step before it moves: 15 KB instead of 4.
+
 ## Closing the door to the other demo
 
 The pack leaves out the bundled demo of another game, but the game still had a way into it: a sequence of nine buttons on the title screen adds a third line to the menu, and choosing it starts the demo's program. With the files gone, that ended in a black screen for ever.

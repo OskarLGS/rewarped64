@@ -460,6 +460,7 @@ uint64_t interp_run(uint32_t pc, uint64_t budget)
                 loaded = 0;
                 continue;
             }
+            if (cd_direct && code && cd_hook(pc)) { pc = r[RA]; npc = pc + 4; continue; } /* the CD library done by hand (n_cd.c), here too: both engines run the same game */
         }
         if ((pc & 3) || !mem_ptr(pc))
             fatal("jump to %08X (ra %08X)", pc, r[RA]);

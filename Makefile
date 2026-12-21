@@ -112,11 +112,11 @@ check: $(OUT)/trace$(EXE_EXT)
 
 # A snapshot of the machine before frame FRAME of a recording (docs/06): the trace starts from one with
 # R64_SNAPSHOT_IN=<file>, the N64 ROM with make -C n64 SNAPSHOT=<file>. N64=1 makes it the way the console
-# runs the game (our routines handing scenery and objects over, nothing drawn into video memory).
+# runs the game (our routines handing scenery and objects over, nothing drawn into video memory, no CD drive).
 SNAPSHOT = build/$(REGION)/frame$(FRAME)$(if $(N64),-n64).snap
 snapshot: $(OUT)/trace$(EXE_EXT)
 	@test -n "$(IMAGE)" -a -n "$(REC)" -a -n "$(FRAME)" || { echo 'usage: make snapshot IMAGE=<disc image> REC=<recording> FRAME=<n> [N64=1] [SNAPSHOT=<file>]'; exit 2; }
-	$(if $(N64),R64_NATIVE=objects R64_NODRAW=1) R64_SNAPSHOT_OUT="$(SNAPSHOT)" R64_SNAPSHOT_FRAME=$(FRAME) $(OUT)/trace$(EXE_EXT) $(EXE) "$(IMAGE)" 999999 "$(REC)" | grep -a -e '^snapshot' -e '^state'
+	$(if $(N64),R64_NATIVE=objects R64_NODRAW=1 R64_CD=direct) R64_SNAPSHOT_OUT="$(SNAPSHOT)" R64_SNAPSHOT_FRAME=$(FRAME) $(OUT)/trace$(EXE_EXT) $(EXE) "$(IMAGE)" 999999 "$(REC)" | grep -a -e '^snapshot' -e '^state'
 
 clean:
 	rm -rf build/pc build/pc-eur

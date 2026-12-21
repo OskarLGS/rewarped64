@@ -7,3 +7,11 @@
 8001B7A0 6260a53193f81272f9f992e4aea9a9f1 queue_for_drawing
 80040CD4 d87101e0c9ec99bd4a677473107dfcd2 scale_to_fit
 8001CA68 7407f3872ba36fb5eea9cdc9d673e47e pose_for_drawing
+# The CD library's calls, done without the drive (runtime/n_cd.c; "cd": switched by cd_direct, not by native_on).
+80045750 22192a0af5fcde37821076e8739ddc3d cd_lib_init cd
+80045A1C 738311f0ef839c3e60e9476fceca00ed cd_lib_control cd
+80045B54 4b0da30b968e65e66474cbabedd45e73 cd_lib_control cd
+800459AC 3f1785c655d20f2a1e77586858b26896 cd_lib_sync cd
+80047E40 86db8df293182794c4f6c1ff50e5e4b4 cd_lib_read cd
+80047F44 64c44d8d751db80c40e1bf1a70495b66 cd_lib_read_sync cd
+80045E48 95e8f01d73bdc8f9a8c113546eff7653 cd_lib_data_sync cd
