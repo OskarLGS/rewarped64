@@ -53,6 +53,7 @@ Just want to play? The [player guide](docs/guide.md) goes from your disc to a PC
 9. [Drawing with our own code](docs/09-drawing-natively.md): how the game turns a level into a picture, our replacement for the scenery routine, and how both are run side by side to prove it equal.
 10. [Two consoles](docs/10-two-consoles.md): how the two machines differ, what made the game slow on the N64 and what cured it, what a cartridge allows, where the space went, and how much is still translated.
 11. [Rewriting by hand](docs/11-rewriting-by-hand.md): how much of the game runs inside a level, and the one way in for every function written again by hand, compared with the original at every call.
+12. [The first two games](docs/12-the-first-two-games.md): the elder two of the series with the same tools: what was missing for them to start on the PC, and whether they would fit in a cartridge.
 
 Also: [the roadmap](docs/roadmap.md), what comes next step by step, and [decisions and their reasons](docs/decisions.md).
 
