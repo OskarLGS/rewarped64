@@ -16,7 +16,8 @@ lines below, so any machine can make it again, byte for byte (docs/06, "A record
 
 Checked on 21-12-2026: the PC and the console's way of running the game (R64_NATIVE=objects
 R64_CD=direct R64_HW=direct) show the same place at frames 13,400, 14,200 and 15,000.
-Measuring window on the console: a snapshot at frame 14,820, frames 14,880-15,300.
+Measuring window on the console: a snapshot at frame 14,820, the seven lines from frame 14,940 to 15,300
+(the first 60 frames fill the caches).
 """
 import sys
 

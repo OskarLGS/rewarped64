@@ -713,7 +713,7 @@ make snapshot IMAGE="<image>.bin" REC=build/level1s.rec FRAME=14820 N64=1
 make -C n64 SNAPSHOT=../build/usa/frame14820-n64.snap REC=../build/level1s.rec IMAGE=../build/usa/nodemo.pack
 ```
 
-In ares (21-12-2026, the build of that day), level 1 from the snapshot, milliseconds per 60 frames: 1,962 for the first 60 (caches filling), then 2,643, 3,153, 2,474, 2,255, 3,016 and 2,178 up to frame 15,300: 2,620 on average from 14,940 to 15,300. Two runs gave the same numbers to the millisecond. It is another stretch of the level than the one of `level1b.rec` (about 2.0 s that day), and slower: the two series are not to be compared with each other, only each with itself. The ROM plays the whole recording, to frame 17,280, in 150 seconds of ares.
+In ares (21-12-2026, the build of that day), level 1 from the snapshot, milliseconds per 60 frames: 1,962 for the first 60 (caches filling), then 2,643, 3,153, 2,474, 2,255, 3,016, 2,178 and 1,563 up to frame 15,300: 2,469 on average over those seven, from 14,940 to 15,300. Two runs gave the same numbers to the millisecond. It is another stretch of the level than the one of `level1b.rec` (about 2.0 s that day), and slower: the two series are not to be compared with each other, only each with itself. The ROM plays the whole recording, to frame 17,280, in 150 seconds of ares.
 
 ## How busy each processor is
 
