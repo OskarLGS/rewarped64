@@ -11,7 +11,7 @@ lines below, so any machine can make it again, byte for byte (docs/06, "A record
 - frames 3,500-12,800: X every 200 frames, which moves the opening scenes along;
 - frame 13,000: in the first room of the hub, up the stairs (with three jumps) to the five buttons;
 - frame 13,300: onto button 1, then into the portal in the middle; level 1 is loaded by frame 14,800;
-- frames 14,800-17,000: forwards, jumping every 45 frames. Crash falls once, at about frame 15,400,
+- frames 14,800-17,000: forwards, jumping every 45 frames. The hero falls once, at about frame 15,400,
   and starts again from the beginning of the level.
 
 Checked on 21-12-2026: the PC and the console's way of running the game (R64_NATIVE=objects

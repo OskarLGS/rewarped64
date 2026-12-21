@@ -130,7 +130,7 @@ There are two ways to expose Controller Pak saves to the game and the player:
 
 ## Testing in ares
 
-The emulator inspected here is `ares v148` at `/home/ubuntu/.gemini/antigravity-cli/scratch/n64/ares/AppDir/bin/ares`.
+The emulator inspected here is `ares v148`.
 
 ### What ares exposes
 
@@ -146,7 +146,7 @@ From `ares --help` and `ares --dump-all-settings`:
 
 ```sh
 make -C n64 test_cpak.z64
-timeout 60 /home/ubuntu/.gemini/antigravity-cli/scratch/n64/ares/AppDir/bin/ares n64/test_cpak.z64 > out.txt 2>&1
+timeout 60 <ares> n64/test_cpak.z64 > out.txt 2>&1
 ```
 
 `test_cpak.z64` sets `N64_ROM_SAVETYPE = none` and `N64_ROM_CONTROLLER1 = n64,pak=controller`. It builds cleanly (`124,888` bytes text, `24,276` data, `19,256` bss; `168,420` total ELF bytes). It:
