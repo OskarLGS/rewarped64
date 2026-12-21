@@ -478,6 +478,8 @@ On the console, level 1 from the snapshot at frame 4,800, profiler builds (`-DPR
 
 **One ring of entries for the three lists.** Each of the three turns kept room for the longest list ever seen (1,280 entries, 40 KB each). Now they share one ring of twice that: a list starts where the one before ended, and back at the start when less than a whole list is left before the end. Most lists are short, so nobody waits. Just after going back to the start, the lists not mixed yet lie ahead, and the new one gets only the room up to them (about 1,100 entries); what does not fit is not heard, and the program prints how many entries were lost (none over level 1). It must never wait there: a first version did, for the list just sent, and that is waiting for the drawing ("Waiting for nothing", above): 1.4% of the time in `rspq_flush`.
 
+**Where in the ring a list goes** was chosen badly, and the European game showed it (21-12-2026): its frames are longer, 50 a second instead of 60, and its lists too, some 900 entries where it lost sound. Going back to the start as soon as less than a whole list was left before the end threw away up to 1,279 entries there, to land where a list not mixed yet could still be: no room at all, and that frame's changes unheard. Now a list goes where there is more room, at the end or at the start. Same ROM, in Spanish, left alone in ares: 6,449 entries lost by frame 7,980 before, 149 by frame 9,600 after. A ring 512 entries longer was tried for those last ones: it pushes the USA game's memory up a 64 KB step, and the run did not get as far as the place that loses them, so it is not in. The USA game loses none either way.
+
 What is still on the main processor, and why:
 
 - **Envelopes, step by step.** The game reads every level every frame, so the level must be exact at any moment, and decay and sustain fall by a fraction of the level, which has no shortcut. Rising and straight-line envelopes could be handed to the RSP as a formula, as the fade after a note already is; inside level 1 envelope steps are only one cut in seven, so it was not done. In a scene with many notes starting (`build/level3.rec`) they are most of the 1,230 entries of its busiest frame.
@@ -534,7 +536,7 @@ Not tried: Project64, a real cartridge, and the other ways of saving this consol
 
 ### A counter in the corner
 
-Asked by the author on 21-12-2026: the number of pictures the console showed in the last second, in the top left corner, in green digits of seven bars like a digital clock (`draw_counter` in `n64/draw.c`). Each bar is a filled rectangle, so no font is needed and no memory is spent. The game wants 30 pictures a second; at the start of the opening it showed 23 in ares. The counter depends on the real time, so a ROM that replays a recording does not draw it: the pictures of a replay are compared with those of the game that was played, and they must not differ.
+Asked by the author on 21-12-2026: the number of pictures the console showed in the last second, in the top left corner, in green digits of seven bars like a digital clock (`draw_counter` in `n64/draw.c`). Each bar is a filled rectangle, so no font is needed and no memory is spent. The game wants 30 pictures a second; at the start of the opening it showed 23 in ares. The counter depends on the real time, so a ROM that replays a recording does not draw it: the pictures of a replay are compared with those of the game that was played, and they must not differ. To watch a replay with it, build with `EXTRA=-DSHOW_COUNTER`.
 
 ## The first screen
 
@@ -661,6 +663,17 @@ Measured from snapshots (below), seconds per 60 frames, first 60 frames left out
 | Name screen, frames 16,200-16,380 | 4.23 | 3.81 (-9.9%) |
 
 Only the name screen's gain is fully explained by work removed. The checks alone, with no piece linked, gave about 1.4% everywhere; the large piece alone, which neither the hub nor level 1 runs, made them 4-6% faster too. That is where code and data fall in the caches, which this console is sensitive to (see "Where the data sits matters more"): part of the gain in those two places could go away with an unrelated change. The states every 60 frames are those of the ROM without the change, from all three snapshots; on the PC, `make check` and the 42 level files give the usual states. Europe and Japan link no piece (no list for them) and have not been run with the new checks.
+
+**Two more pieces, once there was memory** (21-12-2026). The four were chosen with 104 KB free. The same day the CD drive, half of the video memory and more went away, and over 600 KB were free, but nobody went back to the list. A profile of `level1s.rec` did: the interpreter was at 6.4% of the main processor, and `R64_UNITS` showed that of the six pieces running there, three were not linked, the busiest one among them. Level 1 from the snapshot, frames 14,940 to 15,300, milliseconds per 60 frames:
+
+| Pieces linked | Time | Memory left |
+|---|---|---|
+| The four | 2,486 | 616 KB |
+| And `3DA5FD48...` | 2,362 (-5.0%) | 552 KB |
+| And `9960B547...` | 2,308 (-7.2%) | 488 KB |
+| And `E86C722D...` | 2,413 (-2.9%) | 424 KB |
+
+The sixth hardly runs (3,900 instructions in those seconds), and with it the ROM is slower than without: that can only be where things fall in the caches, so part of the other gains may be too. Two are in. The 17 pictures whose sums the ROM prints are the same as before. A choice made for lack of something is worth looking at again when there is plenty of it.
 
 ### What is left
 

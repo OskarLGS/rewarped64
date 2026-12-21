@@ -281,7 +281,12 @@ int main(void)
         t = C0_COUNT();
         if (gpu_flips != flips) { /* the game shows the buffer it has just drawn: so do we */
             flips = gpu_flips;
-            if (!replaying) { /* pictures shown in the last second, in the corner */
+#ifdef SHOW_COUNTER /* in a replay too, to watch one: its pictures then depend on real time, so they cannot be compared */
+            const int count = 1;
+#else
+            const int count = !replaying;
+#endif
+            if (count) { /* pictures shown in the last second, in the corner */
                 uint32_t ms = get_ticks_ms();
                 counted++;
                 if (ms - count_since >= 1000) { per_second = counted * 1000 / (ms - count_since); counted = 0; count_since = ms; }

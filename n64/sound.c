@@ -5,8 +5,8 @@
  * a frame or two late. With only two, this processor had to stand and wait for the drawing. All of it is written and read past the cache: nothing here is read twice, and
  * the other processor does not look into our cache.
  *
- * The lists share one ring of entries: a frame's list starts where the one before ended, back at the start
- * when fewer than a whole list's worth are left before the end. Most lists are short (about 100 entries in
+ * The lists share one ring of entries: a frame's list starts where the one before ended, or back at the start
+ * when that leaves it more room (begin). Most lists are short (about 100 entries in
  * level 1, the longest seen 1,230), so the ring holds two of the longest instead of each turn keeping that
  * much for itself: 40 KB less.
  *
@@ -39,15 +39,19 @@ DEFINE_RSP_UCODE(rsp_sound);
 
 static void begin(void)
 {
-    int before = (now + TURNS - 1) % TURNS, at = turn[before].at + turn[before].n, room, i;
-    if (at + LIST_STRETCHES > RING) at = 0;
-    /* room up to the end, or up to a list not mixed yet that lies ahead (only just after going back to the
-     * start). Nobody waits for it: that would be waiting for the drawing (see "Waiting for nothing", docs/06). */
-    room = RING - at;
+    int before = (now + TURNS - 1) % TURNS, at = turn[before].at + turn[before].n, room = RING - at, start = RING, i;
+    /* Two places it can go: after the last list, up to the end or to a list not mixed yet that lies ahead; or
+     * back at the start, up to the first list not mixed yet. The larger one. (Going back as soon as fewer than
+     * a whole list's worth were left at the end threw that end away, and a list of the frame before could
+     * still be at the start: at 50 frames a second, with lists of 900 entries, whole frames went unheard.)
+     * Nobody waits for a list to be mixed: that would be waiting for the drawing (see "Waiting for nothing", docs/06). */
     for (i = 1; i < TURNS; i++) {
         int t = (now + i) % TURNS;
-        if (turn[t].made && turn[t].at >= at && turn[t].at - at < room) room = turn[t].at - at;
+        if (!turn[t].made) continue;
+        if (turn[t].at >= at && turn[t].at - at < room) room = turn[t].at - at;
+        if (turn[t].at < start) start = turn[t].at;
     }
+    if (room < LIST_STRETCHES && start > room) at = 0, room = start;
     turn[now].at = at;
     spu_list_start(UncachedAddr(&ring[at]));
     spu_list_room = room < LIST_STRETCHES ? room : LIST_STRETCHES; /* what does not fit is not heard (spu_list_lost) */
