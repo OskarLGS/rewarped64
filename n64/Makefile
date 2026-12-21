@@ -9,7 +9,7 @@ include $(N64_INST)/include/n64.mk
 # Extra compiler options go in EXTRA (make -C n64 EXTRA="-DPROFILE=900"). Never N64_CFLAGS+=... on the
 # command line: that replaces the SDK's own options (processor, optimisation, a section per function)
 # instead of adding to them, and the program comes out slower with no warning.
-N64_CFLAGS += -DR64_NEVER_ISOLATED -DR64_SMALL $(EXTRA)
+N64_CFLAGS += -DR64_NEVER_ISOLATED -DR64_SMALL $(EXTRA) $(if $(SNAPSHOT),-DR64_SNAPSHOTS)
 
 EXE := $(firstword $(wildcard ../extracted/$(REGION)/S[CL][UEP][SM]_*.* ../extracted/$(REGION)/PAPX_*.*))
 RUNTIME = interp bios hw cdrom pack gte gpu pad cardfs spu world objects log natives snapshot $(patsubst ../runtime/%.c,%,$(wildcard ../runtime/n_*.c))
@@ -25,7 +25,7 @@ R64_CFLAGS = $(N64_CFLAGS) -Wno-error $(OPT) -I../runtime
 # Objects are rebuilt when the options change (make only looks at file dates otherwise).
 $(BUILD_DIR)/options: FORCE
 	@mkdir -p $(BUILD_DIR)
-	@[ "$$(cat $@ 2>/dev/null)" = "$(EXTRA) $(OPT)" ] || echo "$(EXTRA) $(OPT)" > $@
+	@[ "$$(cat $@ 2>/dev/null)" = "$(EXTRA) $(OPT) $(if $(SNAPSHOT),snapshots)" ] || echo "$(EXTRA) $(OPT) $(if $(SNAPSHOT),snapshots)" > $@
 FORCE:
 $(OBJS): $(BUILD_DIR)/options
 

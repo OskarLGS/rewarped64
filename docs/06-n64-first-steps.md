@@ -573,6 +573,8 @@ For the console, add `N64=1`: the trace then runs the game the way the N64 does 
 
 A ROM built with the snapshot gets from start to frame 5,400 in about 30 seconds of ares, against some 12 minutes from power-on (building it: 51 s when `EXTRA` changes, a few seconds when only the files do). The times it prints are the console's own and repeat to the millisecond from one run to the next. Leave out the first 60 frames: the caches are being filled. Level 1, frames 4,860 to 5,400, default build: 2.81 s for the first 60 frames, then 2.0 to 2.4, 2.10 on average. `-DSHOW_STATE` adds about half a second to every 60 frames (the state number goes over 3 MB): never measure speed with it.
 
+Only a ROM built with `SNAPSHOT=` has the code that reads a snapshot (`R64_SNAPSHOTS`): in every ROM it pushed the game's memory up a 64 KB step, leaving 40 KB free instead of 104. So a ROM for measuring is laid out a little differently from one for playing: compare speeds only between ROMs built the same way, both with a snapshot or both without.
+
 ## How busy each processor is
 
 The N64 has three workers. The main processor (the CPU) runs the game, translated or by hand, and everything that stands in for the PSX's hardware. The second processor (the RSP) mixes the sound and turns, projects and cuts the scenery's and the objects' triangles, from lists the CPU hands it. The drawing chip (the RDP) fills the triangles with texture and colour. They work at the same time, so a picture takes as long as the busiest of them.
