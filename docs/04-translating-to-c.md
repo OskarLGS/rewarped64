@@ -25,6 +25,8 @@ The last line shows the one MIPS oddity that needs care: the **delay slot**. The
 
 Every guest function becomes one C function, and a call in the game becomes a C call. That much is the obvious design. The interesting part is what happens when things are not so tidy.
 
+Later chapters add one exception: a function rewritten by hand (chapter 11) is called straight by the translated callers that name it in a `jal` or a `j`, without going through its translated twin; the twin is entered only when ours leaves the call to the original, or by callers the translator cannot see.
+
 ## The rule that makes everything else work
 
 **A translated function keeps nothing of the game's state in C variables.** Registers live in the shared register array, the game's stack lives in the game's memory. The only thing a C function "knows" is where in the code it is.

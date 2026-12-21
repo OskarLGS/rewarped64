@@ -236,6 +236,13 @@ class Function:
         """compiled: address -> start of the compiled function that has a block there."""
         exe, name = self.exe, f"f_{self.start:08X}"
 
+        def enter(t):  # into the function at t: straight into ours when it was rewritten by hand (HAND_OK)
+            if t not in HAND_OK or compiled.get(t) != t or t == self.start:
+                return call(t)
+            fn, link, pc_only, whole = HAND_OK[t]
+            how = "NATIVE_PC" if pc_only else "NATIVE_WHOLE" if whole else "NATIVE"
+            return f"({how}({fn}, 0x{t:08X}u, {link}) ? R[{link}] : f_{t:08X}(1))"  # 1: in at the start, without asking ours again
+
         def plain(*what):
             text = globals()["plain"](*what)
             return text.replace("mem_", "any_") if self.hardware else text
@@ -258,10 +265,7 @@ class Function:
         # does not take up room in the processor's instruction cache) and the general rule in block_enter.
         doors = {a: f"B_{a:08X}" for a in self.leaders} | {a: f"M_{a:08X}" for a in self.middles}
         first, last = min(doors), max(doors)
-        hand = NATIVES.get(self.start)  # a function rewritten by hand: runtime/n_<name>.c
-        if hand and self.words_sum() != hand[0]:
-            print(f"runtime/natives.txt: {self.start:08X} is not that function here (its sum is {self.words_sum()})")
-            hand = None
+        hand = NATIVES.get(self.start) if self.start in HAND_OK else None  # a function rewritten by hand: runtime/n_<name>.c
         if self.start in DROPPED:
             # Reached only through a whole native's own table of jumps: on the N64 the interpreter takes it, if ever.
             out.append(f"#ifdef R64_SMALL\nuint32_t {name}(uint32_t pc) {{ interp_force = 1; return pc ? pc : 0x{self.start:08X}u; }}\n#else")
@@ -271,7 +275,7 @@ class Function:
             # interpreter takes (interp_force), one block at a time.
             fn, link = hand[1], hand[2]
             out.append(f"#ifdef R64_SMALL\nuint32_t {name}(uint32_t pc)\n{{\n    int {fn}(void);")
-            out.append(f"    if (!pc) goto L;\n    if (pc != 0x{self.start:08X}u) {{ interp_force = 1; return pc; }}")
+            out.append(f"    if (pc <= 1) goto L;\n    if (pc != 0x{self.start:08X}u) {{ interp_force = 1; return pc; }}")
             out.append("    if (block_enter(pc)) return interp_leave;\n    goto B;")
             out.append(f"slow: if (block_slow(0x{self.start:08X}u)) return interp_leave;\n    goto B;")
             out.append(f"L: BLOCK(0, {self.block_length(self.start)}); B: {fn}();\n    return R[{link}];\n}}\n#else")
@@ -284,7 +288,7 @@ class Function:
             # because the loop itself goes back to the same address for every strip of triangles.
             if is_objects(exe, a):
                 out.append(f"    if (native_on && (pc == 0x{a:08X}u{' || !pc' if a == self.start else ''}) && native_objects(0x{a:08X}u)) return R[31];")
-        out.append(f"    if (!pc) goto L_{self.start:08X};")
+        out.append(f"    if ({'pc <= 1' if hand else '!pc'}) goto L_{self.start:08X};")
         if any(self.tables.get(pc) for pc in self.addrs):
             out.append(f"in: if (pc - 0x{first:08X}u > 0x{last - first:X}u || (pc & 3) || !at[(pc - 0x{first:08X}u) >> 2]) return recomp_jump(pc);")
         out.append("    if (block_enter(pc)) return interp_leave;")
@@ -304,20 +308,11 @@ class Function:
                 out.append(f"L_{pc:08X}: {wait}BLOCK({(pc - first) // 4}, {self.block_length(pc)}); B_{pc:08X}:;{idle}")
                 if is_scenery(exe, pc):  # runtime/world.c can do this routine's work itself
                     out.append(f"    if (native_on && native_world(0x{pc:08X}u)) return R[31];")
-                if pc == self.start and hand:
-                    _, fn, link, pc_only, _, _ = hand
-                    stub = f"    {{ int {fn}(void); if (native_on && native_call({fn}, 0x{pc:08X}u, {link})) return R[{link}]; }}"
-                    out.append(f"#ifndef R64_SMALL\n{stub}\n#endif" if pc_only else stub)
-                elif pc in NATIVES and pc != self.start:  # a way into the middle of a function rewritten by hand: summed from there to its first jr
-                    exe = self.exe
-                    words = range(pc, next(x for x in range(pc, pc + 0x4000, 4) if exe.word(x) >> 26 == 0 and exe.word(x) & 63 == 8) + 8, 4)
-                    sum_ = hashlib.md5(b"".join(exe.word(x).to_bytes(4, "little") for x in words)).hexdigest()
-                    want, fn, link, pc_only = NATIVES[pc][:4]
-                    if sum_ == want:
-                        stub = f"    {{ int {fn}(void); if (native_on && native_call({fn}, 0x{pc:08X}u, {link})) return R[{link}]; }}"
-                        out.append(f"#ifndef R64_SMALL\n{stub}\n#endif" if pc_only else stub)
-                    else:
-                        print(f"runtime/natives.txt: {pc:08X} is not that function here (its sum is {sum_})")
+                if pc in HAND_OK:  # at the start, or a way into the middle of a function rewritten by hand
+                    fn, link, pc_only, _ = HAND_OK[pc]
+                    # pc is 1 when a caller has asked ours already (enter above) and ours left the call to the original
+                    skip = "pc != 1 && " if pc == self.start else ""
+                    out.append(f"    if ({skip}{'NATIVE_PC' if pc_only else 'NATIVE'}({fn}, 0x{pc:08X}u, {link})) return R[{link}];")
             if pc in self.middles:
                 out.append(f"M_{pc:08X}:;")
             w = exe.word(pc)
@@ -342,11 +337,16 @@ class Function:
             elif op == 0 and fn == 9:  # jalr
                 out.append(f"    {{ uint32_t t = {reg(rs)}, p; {assign(rd, f'0x{ret:08X}u')} {slot} p = recomp_call(t); {check} }}")
             elif op == 2:  # j
-                out.append(f"    {slot} {jump((pc & 0xF0000000) | ((w & 0x3FFFFFF) << 2))}")
+                t = (pc & 0xF0000000) | ((w & 0x3FFFFFF) << 2)
+                direct = t in HAND_OK and t not in self.leaders and not self.late(pc + 4, pc)
+                out.append(f"    {slot} {f'return {enter(t)};' if direct else jump(t)}")
                 falls = False
             elif op == 3:  # jal
+                # A function rewritten by hand is called straight, without going through the translated one's
+                # first block, unless the delay slot leaves a load on its way: blocks are where that is dealt with.
                 t = (pc & 0xF0000000) | ((w & 0x3FFFFFF) << 2)
-                out.append(f"    {{ uint32_t p; R[31] = 0x{ret:08X}u; {slot} p = {call(t) if t in compiled else f'0x{t:08X}u'}; {check} }}")
+                to = (enter(t) if not self.late(pc + 4, pc) else call(t)) if t in compiled else f"0x{t:08X}u"
+                out.append(f"    {{ uint32_t p; R[31] = 0x{ret:08X}u; {slot} p = {to}; {check} }}")
             else:  # conditional branches
                 S, T = reg(rs), reg(rt)
                 cond = {4: f"{S} == {T}", 5: f"{S} != {T}", 6: f"(int32_t){S} <= 0", 7: f"(int32_t){S} > 0",
@@ -431,6 +431,26 @@ def natives():
 
 
 NATIVES = natives()
+HAND_OK = {}  # address -> (name, link register, pc only, whole), for the lines of natives.txt whose sum matches: filled in main()
+
+
+def hand_ok(good):
+    """Which lines of natives.txt are the function at their address on this disc. At a function's start the
+    sum is of the whole function; at a way into its middle, from there to the first jr."""
+    for f in good:
+        for pc in sorted(f.leaders):
+            if pc not in NATIVES:
+                continue
+            want, fn, link, pc_only, whole = NATIVES[pc][:5]
+            if pc == f.start:
+                sum_ = f.words_sum()
+            else:
+                words = range(pc, next(x for x in range(pc, pc + 0x4000, 4) if f.exe.word(x) >> 26 == 0 and f.exe.word(x) & 63 == 8) + 8, 4)
+                sum_ = hashlib.md5(b"".join(f.exe.word(x).to_bytes(4, "little") for x in words)).hexdigest()
+            if sum_ != want:
+                print(f"runtime/natives.txt: {pc:08X} is not that function here (its sum is {sum_})")
+            else:
+                HAND_OK[pc] = (fn, link, pc_only, whole and pc == f.start)
 DROPPED = set()  # filled in main()
 IDLE_HEADS = set()  # likewise
 
@@ -520,6 +540,19 @@ HEADER = """/* Generated by tools/recomp.py from the game's executable. Do not e
  * is kept here is the countdown, and the block's number for the rare times it runs out. */
 #define BLOCK(k, n) do { if (__builtin_expect((countdown -= (n)) <= 0, 0)) { pc = k; goto slow; } } while (0)
 
+/* A function rewritten by hand (runtime/natives.c): 1 = it did the whole job. On the PC through native_call,
+ * which counts and, with R64_NATIVE=check, compares; on the N64 ours is called as it is, and one marked
+ * "whole" always does the job, so there is nothing to ask. NATIVE_PC: one left out of the N64 build. */
+#ifdef R64_SMALL
+#define NATIVE(fn, a, link) (native_on && fn())
+#define NATIVE_PC(fn, a, link) 0
+#define NATIVE_WHOLE(fn, a, link) (fn(), 1)
+#else
+#define NATIVE(fn, a, link) (native_on && native_call(fn, a, link))
+#define NATIVE_PC NATIVE
+#define NATIVE_WHOLE NATIVE
+#endif
+
 /* The distance between two places in a function. */
 #ifdef N64
 typedef short NEAR_LABEL;
@@ -590,10 +623,11 @@ def main():
     decls = [f"uint32_t f_{f.start:08X}(uint32_t pc);" for f in good]
     bodies = []
     IDLE_HEADS.update(idle_heads(exe, compiled))
+    hand_ok(good)
     for f in good:  # the functions that whole natives make unreachable
-        hand = NATIVES.get(f.start)
-        if hand and hand[4] and f.words_sum() == hand[0]:
-            DROPPED.update(hand[5])
+        if f.start in HAND_OK and HAND_OK[f.start][3]:
+            DROPPED.update(NATIVES[f.start][5])
+    hand_decls = [f"int {n}(void);" for n in sorted({v[0] for v in HAND_OK.values()})]
     for f in good:
         body = []
         f.emit(body, entries)
@@ -605,7 +639,7 @@ def main():
     stem = sys.argv[2][:-2] if sys.argv[2].endswith(".c") else sys.argv[2]
     for i, part in enumerate(parts):
         with open(f"{stem}_p{i}.c", "w", newline="\n") as f:
-            f.write("\n".join([HEADER] + decls + [""] + part) + "\n")
+            f.write("\n".join([HEADER] + decls + hand_decls + [""] + part) + "\n")
     out = [HEADER] + decls + ["", "void op_mult(uint32_t s, uint32_t t) { int64_t x = (int64_t)(int32_t)s * (int32_t)t; cpu.lo = (uint32_t)x; cpu.hi = (uint32_t)(x >> 32); }",
                                "uint32_t recomp_call(uint32_t t)", "{",
                                "    unsigned code = recomp_code(t);", "    return code && code != 255 ? recomp_run(t) : t;", "}", ""]

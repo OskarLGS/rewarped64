@@ -130,7 +130,7 @@ Then five short functions called very often, all "whole":
 
 0 differences over the recorded session (3.9 million calls of the first, 0.75 of the second, 224,000, 119,000 and 72,000) and over the 42 level files (73 million calls of `script_operand`); each broken on purpose once, each bit (from 18,275 differences to every call).
 
-On the console they gain nothing yet. In the profile their own code takes a fifth of what the translated code took, but the translated function is still entered first, charges its first block and calls ours, and for a function of a dozen instructions that call is most of the cost: `80038C94` went from 0.73% of the time to 0.61% plus 0.17% in ours. Functions this small pay only when the caller calls ours directly, which the translator does not do yet; meanwhile they count for the goal of having everything written by hand, and leave their translated bodies out of the ROM.
+On the console they gain nothing yet. In the profile their own code takes a fifth of what the translated code took, but the translated function is still entered first, charges its first block and calls ours, and for a function of a dozen instructions that call is most of the cost: `80038C94` went from 0.73% of the time to 0.61% plus 0.17% in ours. Functions this small pay only when the caller calls ours directly, which the translator did not do yet (it does now: "Calling ours straight", below); meanwhile they count for the goal of having everything written by hand, and leave their translated bodies out of the ROM.
 
 ### Finding an entry, and an object's frame
 
@@ -141,3 +141,27 @@ The first that pays on the console is a group of three, around the way the game 
 - **`object_frame` (`8001B0BC`)**: brings up to date, every picture and for every object, what its animation shows: the animation's entry, the frames, the frame's model and, for the hero only, its box scaled by the hero's size. It calls the other two; when `find_entry` would have to leave a case to the original, ours finds out before writing anything and leaves the whole call to the original.
 
 None of them is "whole", so the translated bodies stay. 0 differences over the recorded session (219,000, 287,000 and 256 calls) and the 42 level files (3.7 million, 5.9 million and 3,097), each broken on purpose once. On the console, profile at frame 5,100 of level 1: the three took 1.9% of the time translated, 0.8% written by hand (most of it `object_frame`, 0.5%), so about 1% gained. The timing from the snapshot moved the other way (2.349 to 2.370 s per 60 frames), within the noise that placement alone makes.
+
+## Calling ours straight
+
+Until now a rewritten function was reached through the translated one: the caller called the translated function, which charged its first block, asked whether rewritten functions were on, and called `native_call`, which on the console did nothing more than call ours through a pointer. For a function of a dozen instructions that road cost as much as the function.
+
+Now, where the translator knows the callee (a `jal`, or a `j` that leaves for another function, to an address in `runtime/natives.txt`), the caller calls ours itself:
+
+- **On the console** (`R64_SMALL`) the call is plain C: `native_on && script_operand()`. A function marked `whole` is called with no question at all, since it never leaves a call to the original. One marked `pc` is not called.
+- **On the PC** it goes through `native_call` as before, so `R64_NATIVE=check` still runs both and compares, and the counts in the report are the same kind of number.
+- **When ours says "not mine"** the caller enters the translated function with 1 as the place to start: its first block, but without asking ours a second time (asking twice would do the same work twice, and count every such call twice on the PC). The translated function's own question at its start stays, for callers the translator cannot see (jumps through registers, the interpreter).
+- **A function that returns through another register** (`a2`, `t9`: the link number in `natives.txt`) is handled as at the start: the caller takes the address to go on from that register.
+
+Two things change on the way, both of the kind chapter 9 already accepted. The first block of the translated function is no longer charged when ours does the work, so a session with rewritten functions on keeps a little less time than before (they take no time anyway). And an interrupt due at that moment is taken at the caller's next block instead. One case keeps the old road: when the call's delay slot is a load whose register the callee's first instruction reads (a "late" load, chapter 4: that instruction must still see the old value), because block starts are where such a load is put in place. A way into the middle of another function (the matrix products) also keeps the old road; both are PC only.
+
+Checked: `make check` ends in `D7EDB7AB1F403068` (the rewritten functions are off there, and then the caller takes exactly the old road); `R64_NATIVE=check` over the recorded session and over the 42 level files gives 0 differences for all sixteen (71 million calls of `script_operand` over the level files); the fast sweep gives the same states as the build before; `make test` passes. Breaking `script_operand` on purpose (one value in 256 one higher) gives 17,126 differences over the recorded session: the check still sees what the direct calls do.
+
+On the console, snapshots of the recorded session, the same ROM built before and after, seconds per 60 frames:
+
+| | Before | After | |
+|---|---|---|---|
+| Level 1, frames 4,860-5,400 (snapshot at 4,800, mean of 10) | 2.268 | 2.196 | 3.2% faster, every one of the 10 measures faster |
+| Level hub, frames 3,180-3,360 (snapshot at 3,120, mean of 4) | 1.929 | 1.817 | 5.8% faster |
+
+The profile at frame 5,100 says where: the first blocks of `sine_cosine`, `script_operand`, `script_operand_address` and `push_frame` (0.3-0.4% each before) are gone from the list of busiest translated functions. The code is 3.9 KB bigger (the question and the way back at each of the 314 places that call one), which did not move the game's memory: 68 KB left in the ROM for playing, as before.
