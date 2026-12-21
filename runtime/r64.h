@@ -563,6 +563,9 @@ extern uint64_t interp_count_base;
 void interp_tick(void);                     /* the countdown ran out: the clock advances 256 instructions */
 int interp_touched(unsigned left);          /* translated level code, after a memory access that left an interrupt waiting */
 void interp_wait_turns(uint64_t room);      /* at the head of that loop: takes the turns in which nothing can happen */
+void interp_idle_turn(uint32_t pc, uint64_t room); /* at the head of the controller driver's waits: the same, for turns that repeat until the next tick */
+int interp_is_idle(uint32_t pc);
+extern uint64_t interp_idle_turns;
 void interp_find_wait(void);                /* after loading the executable: looks for the library's wait-for-frame loop */
 extern int interp_skip_wait;                /* 0 = run that loop turn by turn, as the console does (same result, slower) */
 /* Our own versions of game routines (world.c), called by the translated code in their place. */
@@ -626,6 +629,7 @@ uint32_t enter_translated(uint32_t pc, uint32_t base, void *fn);
 #define native_cut(a) OUT(native_cut(a))
 #define interp_tick() OUT_VOID(interp_tick())
 #define interp_wait_turns(room) OUT_VOID(interp_wait_turns(room))
+#define interp_idle_turn(pc, room) OUT_VOID(interp_idle_turn(pc, room))
 #define load_waits(reg, v) ({ uint32_t w_ = (v); OUT_VOID(load_waits(reg, w_)); })
 #define sys_call() OUT_VOID(sys_call())
 #define cop0_write(r, v) OUT_VOID(cop0_write(r, v))

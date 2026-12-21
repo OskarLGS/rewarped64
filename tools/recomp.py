@@ -300,7 +300,8 @@ class Function:
                 out.append("    " + go(prev + 4))
             if pc in self.leaders:
                 wait = "interp_wait_turns(~0ull); " if is_wait_loop(exe, pc) else ""  # see interp.c: the wait-for-frame loop
-                out.append(f"L_{pc:08X}: {wait}BLOCK({(pc - first) // 4}, {self.block_length(pc)}); B_{pc:08X}:;")
+                idle = f" interp_idle_turn(0x{pc:08X}u, ~0ull);" if pc in IDLE_HEADS else ""  # see interp.c: the controller driver's waits
+                out.append(f"L_{pc:08X}: {wait}BLOCK({(pc - first) // 4}, {self.block_length(pc)}); B_{pc:08X}:;{idle}")
                 if is_scenery(exe, pc):  # runtime/world.c can do this routine's work itself
                     out.append(f"    if (native_on && native_world(0x{pc:08X}u)) return R[31];")
                 if pc == self.start and hand:
@@ -369,6 +370,40 @@ def is_wait_loop(exe, pc):
     return exe.has(pc + 0x60) and all(exe.word(pc + 4 * i) == w for i, w in enumerate(WAIT_HEAD)) and exe.word(pc + 0x5C) == 0x1440FFE8
 
 
+TIMER_CHECK = (0x3C031F80, 0x94631124, 0x2402FFFF, 0x10620007, 0x3C041F80, 0x34841124)
+
+
+def stores_or_calls(w):
+    op, fn = w >> 26, w & 63
+    return 0x28 <= op <= 0x2E or op in (0x3A, 3, 0x10, 0x12) or (op == 0 and fn in (9, 12, 13))
+
+
+def idle_heads(exe, leaders):
+    """The heads of the controller driver's waits on timer 2, as interp.c's find_idle finds them: a call to the
+    small function that looks at the timer, in a loop that stores nothing and calls nothing else."""
+    words = range(exe.base, exe.base + 4 * len(exe.words), 4)
+    t = None
+    for a in words:
+        if all(exe.word(a + 4 * i) == w for i, w in enumerate(TIMER_CHECK)):
+            i = next((i for i in range(64) if exe.word(a + 4 * i) == 0x03E00008 or stores_or_calls(exe.word(a + 4 * i))), 64)
+            if i < 64 and exe.word(a + 4 * i) == 0x03E00008 and not stores_or_calls(exe.word(a + 4 * i + 4)):
+                t = a
+                break
+    heads = []
+    for a in words:
+        if t is None or len(heads) == 4 or exe.word(a) != 0x0C000000 | ((t >> 2) & 0x3FFFFFF) or exe.word(a + 4) or a not in leaders:
+            continue
+        for b in range(a + 8, a + 64, 4):
+            w = exe.word(b)
+            if stores_or_calls(w) or w >> 26 == 2 or (w >> 26 == 0 and w & 63 == 8):
+                break
+            if (w >> 26 == 1 or 4 <= w >> 26 <= 7) and b + 4 + ((w & 0xFFFF) - ((w & 0x8000) << 1)) * 4 == a:
+                if not stores_or_calls(exe.word(b + 4)):
+                    heads.append(a)
+                break
+    return heads
+
+
 SCENERY_HEAD = (0x48C02800, 0x48C03000, 0x48C03800, 0x24180555, 0x48D8E800, 0x24180400, 0x48D8F000)
 
 
@@ -387,6 +422,7 @@ def natives():
 
 NATIVES = natives()
 DROPPED = set()  # filled in main()
+IDLE_HEADS = set()  # likewise
 
 
 def is_scenery(exe, pc):
@@ -543,6 +579,7 @@ def main():
     # 36 s for the N64); the tables stay in the named one. Each part keeps its functions in their order.
     decls = [f"uint32_t f_{f.start:08X}(uint32_t pc);" for f in good]
     bodies = []
+    IDLE_HEADS.update(idle_heads(exe, compiled))
     for f in good:  # the functions that whole natives make unreachable
         hand = NATIVES.get(f.start)
         if hand and hand[4] and f.words_sum() == hand[0]:

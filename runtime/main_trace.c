@@ -194,6 +194,7 @@ int main(int argc, char **argv)
         if (f) { for (size_t i = 0; i < RAM_SIZE; i++) fputc(ram[i ^ BX], f); for (size_t i = 0; i < sizeof scratch; i++) fputc(scratch[i ^ BX], f); fwrite(&cpu, 1, sizeof cpu, f); fclose(f); } /* then scratchpad and processor */
     }
     if (!getenv("R64_FUZZ")) gpu_dump("build/pc/vram.bin");
+    if (interp_idle_turns) printf("controller waits: %llu turns taken at once\n", (unsigned long long)interp_idle_turns);
     printf("state after %lu frames (%s): %016llX\n", hw_frames, interp_compiled ? "translated code" : "interpreter only", (unsigned long long)state_hash());
     if (interp_pc != RETURN_TO_HOST && !getenv("R64_FUZZ")) {
         /* Where is it spinning, and what is it asking for? Sample a further stretch. */
