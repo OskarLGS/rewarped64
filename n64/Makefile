@@ -120,7 +120,14 @@ $(BUILD_DIR)/test_memory.o: ../runtime/r64.h
 $(BUILD_DIR)/test_memory.elf: $(BUILD_DIR)/test_memory.o $(filter-out $(BUILD_DIR)/main.o,$(OBJS)) $(BUILD_DIR)/n64.ld
 test_memory.z64: N64_ROM_TITLE = "Memory checks"
 
+# Controller Pak checks as a ROM without the game (see test_cpak.c): make -C n64 test_cpak.z64
+$(BUILD_DIR)/test_cpak.o: CFLAGS += -Wno-error
+$(BUILD_DIR)/test_cpak.elf: $(BUILD_DIR)/test_cpak.o $(BUILD_DIR)/n64.ld
+test_cpak.z64: N64_ROM_TITLE = "CPak checks"
+test_cpak.z64: N64_ROM_SAVETYPE = none
+test_cpak.z64: N64_ROM_CONTROLLER1 = n64,pak=controller
+
 clean:
-	rm -rf $(BUILD_DIR) rewarped64.z64 test_sound.z64 test_memory.z64
+	rm -rf $(BUILD_DIR) rewarped64.z64 test_sound.z64 test_memory.z64 test_cpak.z64
 
 -include $(wildcard $(BUILD_DIR)/*.d)
