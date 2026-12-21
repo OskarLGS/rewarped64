@@ -1,6 +1,7 @@
 /* Functions of the game rewritten by hand (runtime/n_<address>.c), called by the translated code in place
  * of the original: tools/recomp.py puts the call at the function's first instruction for every line of
- * runtime/natives.txt. One of them answers 1 when it has done the whole function's work (memory and
+ * runtime/natives.txt, and at every jal or j of translated code that names it (NATIVE in the generated code,
+ * which on the N64 calls ours with no stop here). One of them answers 1 when it has done the whole function's work (memory and
  * registers as the original leaves them, as far as the rules below ask) and 0, having changed nothing,
  * to leave this call to the original.
  *
