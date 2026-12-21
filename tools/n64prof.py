@@ -15,7 +15,7 @@ def main():
     syms = []
     for line in open(sys.argv[2]):
         p = line.split()
-        if len(p) == 3 and p[1] in "tT":
+        if len(p) == 3 and p[1] in "tT" and p[2] != "guest_code":  # a label (n64/code.ld) that shares its address with a function
             syms.append((int(p[0][-8:], 16), p[2]))
     syms.sort()
     addrs = [a for a, _ in syms]

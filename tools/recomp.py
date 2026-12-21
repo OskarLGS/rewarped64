@@ -282,8 +282,10 @@ class Function:
                 out.append(f"L_{pc:08X}: {wait}BLOCK({(pc - first) // 4}, {self.block_length(pc)}); B_{pc:08X}:;")
                 if is_scenery(exe, pc):  # runtime/world.c can do this routine's work itself
                     out.append(f"    if (native_on && native_world(0x{pc:08X}u)) return R[31];")
-                if pc == self.start and pc in NATIVES:  # a function rewritten by hand: runtime/n_<address>.c
-                    sum_ = hashlib.md5(b"".join(exe.word(x).to_bytes(4, "little") for x in sorted(self.addrs))).hexdigest()
+                if pc in NATIVES:  # a function rewritten by hand: runtime/n_<address>.c
+                    # summed over the function, or for a way into the middle of one, from there to its first jr
+                    words = sorted(self.addrs) if pc == self.start else range(pc, next(x for x in range(pc, pc + 0x4000, 4) if exe.word(x) >> 26 == 0 and exe.word(x) & 63 == 8) + 8, 4)
+                    sum_ = hashlib.md5(b"".join(exe.word(x).to_bytes(4, "little") for x in words)).hexdigest()
                     want, name, link, pc_only = NATIVES[pc]
                     if sum_ == want:
                         stub = f"    {{ int {name}(void); if (native_on && native_call({name}, 0x{pc:08X}u, {link})) return R[{link}]; }}"
