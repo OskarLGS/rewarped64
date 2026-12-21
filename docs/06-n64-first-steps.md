@@ -699,6 +699,22 @@ A ROM built with the snapshot gets from start to frame 5,400 in about 30 seconds
 
 Only a ROM built with `SNAPSHOT=` has the code that reads a snapshot (`R64_SNAPSHOTS`): in every ROM it pushed the game's memory up a 64 KB step, leaving 40 KB free instead of 104. So a ROM for measuring is laid out a little differently from one for playing: compare speeds only between ROMs built the same way, both with a snapshot or both without.
 
+### A recording anyone can make
+
+`level1b.rec`, the session most figures of these chapters come from, was played by hand on one computer and lives only there: it is not the game's, but it is not in the repo either, and a second computer has nothing to measure with. `tools/level1s.py` writes one from a few lines of its own, the same bytes on any machine: through the title menu to a new game, X now and then until the opening scenes are over, up the stairs of the hub's first room, onto button 1, into the portal, and then level 1, forwards and jumping. It was found by looking: run the trace up to a frame, turn the video memory into a picture (`tools/vram2png.py`), see where Crash is, change the presses, run again (from a snapshot near the place, a few seconds each time).
+
+Pressing nothing does not get there sooner: X moves the opening scenes along, and without it they take much longer (at frame 10,800 they were still in Crash's house). The hub is reached at about frame 13,000, level 1 is loaded by 14,800, and Crash falls once, at about 15,400, and starts the level again.
+
+The same recording has to bring the console to the same place, and the console runs the game another way (no drive, so pages come sooner; the controller and the timer straight). Checked on the PC both ways, with `R64_NATIVE=objects R64_CD=direct R64_HW=direct` for the console's: different machine states, as chapter 8 says they must be, but the same picture at frames 13,400 (the five buttons), 14,200 (the talking heads of the load) and 15,000 (level 1, the same stretch of path).
+
+```sh
+python3 -I tools/level1s.py build/level1s.rec
+make snapshot IMAGE="<image>.bin" REC=build/level1s.rec FRAME=14820 N64=1
+make -C n64 SNAPSHOT=../build/usa/frame14820-n64.snap REC=../build/level1s.rec IMAGE=../build/usa/nodemo.pack
+```
+
+In ares (21-12-2026, the build of that day), level 1 from the snapshot, milliseconds per 60 frames: 1,962 for the first 60 (caches filling), then 2,643, 3,153, 2,474, 2,255, 3,016 and 2,178 up to frame 15,300: 2,620 on average from 14,940 to 15,300. Two runs gave the same numbers to the millisecond. It is another stretch of the level than the one of `level1b.rec` (about 2.0 s that day), and slower: the two series are not to be compared with each other, only each with itself. The ROM plays the whole recording, to frame 17,280, in 150 seconds of ares.
+
 ## How busy each processor is
 
 The N64 has three workers. The main processor (the CPU) runs the game, translated or by hand, and everything that stands in for the PSX's hardware. The second processor (the RSP) mixes the sound and turns, projects and cuts the scenery's and the objects' triangles, from lists the CPU hands it. The drawing chip (the RDP) fills the triangles with texture and colour. They work at the same time, so a picture takes as long as the busiest of them.
