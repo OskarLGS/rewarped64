@@ -538,6 +538,37 @@ The worst case is worse and everything else much better. Strong glows are still 
 
 Playing, the author found that stepping on a platform to enter a level froze the game for several seconds until the portal appeared. The same happens in the reference session: three stretches of 60 frames took 5.6, 19.2 and 9.5 seconds. The profiler, pointed at the worst one, gave 88% to `memcmp`. Code in level files is recognised by its contents (`level_find` in `runtime/interp.c`), and a piece found before was compared again, whole, every time the game went into it. On the console only the extra code file is translated, 14 KB, and that is the hub's code: the portal runs it thousands of times a frame, and it leaves to the interpreter at every tick of the clock. Now a piece found before is compared again only if memory may have been written in bulk since (a DMA, a kernel call: `mem_epoch`) or a new video frame has begun; otherwise the word where it is entered is enough. Code arrives by DMA, and the game does not write it by hand and run it in the same frame. The two stretches take 2.7 and 2.4 s now. The sweep of the 42 level files and the reference session give the usual states on the PC, where this code runs too. The 5.7 s left is loading level 1: of those, 1.3 s is unpacking 27 pages.
 
+### Code from level files
+
+The machine code inside level files, 57 pieces on the USA disc, is 1.6 MB once translated and compiled for this console. The ROM has about 104 KB of memory to spare, so until 21-12-2026 only the extra code file was linked and the interpreter ran every piece. Which pieces matter was measured on the PC first: `R64_UNITS=<from>,<to>` in the trace counts, between those video frames, how often each piece is entered and how many instructions run inside, and a build linked like the console's says how many it would have interpreted:
+
+| Where (frames) | Level code interpreted per 60 frames | Pieces running |
+|---|---|---|
+| Opening scene (600-1,560 of `level1b.rec`) | 0 | none |
+| Level hub (3,180-3,360) | 9,700 | 5 |
+| Level 1 (4,800-5,400) | 22,500 | 6 |
+| Name of a saved game (16,200-16,380 of the author's third game) | 157,500 | 6 |
+
+The pieces each place needs add up to 90 to 175 KB compiled: none of the three fits whole, and loading them per level from the cartridge would not change that. But a few small pieces carry most of the work. Four were chosen: three that level 1 runs often (8, 6 and 4 KB) and one, 28 KB, that is two thirds of all the level code at the name screen. They are listed by their sums in `n64/Makefile` (`LEVEL_CODE_usa`); `tools/recomp_levels.py ... module=<sum>,<sum>` translates only those, and prints every piece's sum.
+
+The first ROM with them was *slower*, and finding out why gave more than the pieces themselves. A piece found in memory was checked again, whole, every time memory might have changed, and that "might" was every DMA and every kernel call: some 23 times a frame. Each check went over every piece, once for each of its entry points, and also over pieces that were only candidates because an interpreted instruction had the same word as one of their entry points. On the PC trace that was 12 million words compared per 60 frames at the name screen. Three changes brought it down to 0.7 million:
+
+- Only what writes memory moves the count: a DMA into memory (not the drawing list going out), the kernel's copies, fills and file reads, and every new video frame.
+- The answer for a piece at a place, yes or no, is kept until then, instead of being worked out again for each entry point.
+- Before summing, the piece's second word (the level entry's name) must be there: most candidates stop at it.
+
+The check itself is now two sums over the piece's words instead of a comparison with a copy of them: the copies are gone from the ROM (14 KB for the extra code file alone). The table that remembers the answer per address went from 4,096 places to 2,048 (80 KB to 40), with no change in speed; that made room for the pieces below the next 64 KB step of the game's memory, so the playing ROM still has 104 KB free.
+
+Measured from snapshots (below), seconds per 60 frames, first 60 frames left out, against the same ROM without the change:
+
+| | Before | After |
+|---|---|---|
+| Level hub, frames 3,180-3,360 | 1.97 | 1.83 (-7.5%) |
+| Level 1, frames 4,860-5,400 | 2.36 | 2.24 (-4.9%) |
+| Name screen, frames 16,200-16,380 | 4.23 | 3.81 (-9.9%) |
+
+Only the name screen's gain is fully explained by work removed. The checks alone, with no piece linked, gave about 1.4% everywhere; the large piece alone, which neither the hub nor level 1 runs, made them 4-6% faster too. That is where code and data fall in the caches, which this console is sensitive to (see "Where the data sits matters more"): part of the gain in those two places could go away with an unrelated change. The states every 60 frames are those of the ROM without the change, from all three snapshots; on the PC, `make check` and the 42 level files give the usual states. Europe and Japan link no piece (no list for them) and have not been run with the new checks.
+
 ### What is left
 
 Thirty pictures a second need seven times the speed first measured. No tuning gives that. The drawing routines, the coprocessor they drive and the commands they emit are 57% together, and they exist only to feed a graphics chip this console does not have: that block has to be understood and rewritten for the chip it does have. The plan is in [the roadmap](roadmap.md).
