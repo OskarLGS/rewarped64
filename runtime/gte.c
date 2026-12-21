@@ -424,6 +424,64 @@ void gte_multiply(uint32_t op)
     c[FLAG] = 0;
 }
 
+#ifndef R64_SMALL /* ponytail: the third game has no use for them; the N64 build of another one will want them, and a fast road */
+/* Colours by light: Naughty Dog's first two games use one or two of these, the whole family is here because
+ * a test program with a real console's answers goes through it (docs/05). */
+SLOW void light(int v) /* how much of each of three lamps a normal catches */
+{
+    int32_t x = HALF(d + v * 2, 0), y = HALF(d + v * 2, 1), z = HALF(d + v * 2, 2);
+    int i;
+    for (i = 0; i < 3; i++) set_mac(i + 1, (int64_t)matrix(LIGHT, i, 0) * x + (int64_t)matrix(LIGHT, i, 1) * y + (int64_t)matrix(LIGHT, i, 2) * z);
+    for (i = 1; i <= 3; i++) set_ir(i, lm);
+}
+SLOW void lamp_colors(void) /* the lamps' colours by that much, and the light there is everywhere */
+{
+    int32_t x = (int32_t)d[IR1], y = (int32_t)d[IR2], z = (int32_t)d[IR3];
+    int i;
+    for (i = 0; i < 3; i++) set_mac(i + 1, ((int64_t)(int32_t)c[BACKGROUND + i] << 12) + (int64_t)matrix(COLOR, i, 0) * x + (int64_t)matrix(COLOR, i, 1) * y + (int64_t)matrix(COLOR, i, 2) * z);
+    for (i = 1; i <= 3; i++) set_ir(i, lm);
+}
+/* The polygon's own colour under that light; fog: then towards the far colour; own = 0: IR itself towards it. */
+SLOW void lit_color(int own, int fog)
+{
+    int i;
+    for (i = 0; i < 3; i++) {
+        int64_t m = own ? (int64_t)(int32_t)d[IR1 + i] * (int32_t)(d[RGBC] >> (8 * i) & 0xFF) << 4 : (int64_t)(int32_t)d[IR1 + i] << 12;
+        if (fog) {
+            set_mac(i + 1, ((int64_t)(int32_t)c[FAR_COLOR + i] << 12) - m);
+            set_ir(i + 1, 0);
+            m += (int64_t)(int32_t)d[IR1 + i] * (int32_t)d[IR0];
+        }
+        set_mac(i + 1, m);
+    }
+    for (i = 1; i <= 3; i++) set_ir(i, lm);
+    push_color();
+}
+SLOW int lighting(uint32_t op)
+{
+    int v, n = 1;
+    switch (op & 63) {
+    case 0x11: lit_color(0, 1); return 1;                           /* INTPL */
+    case 0x29: lit_color(1, 1); return 1;                           /* DCPL */
+    case 0x14: lamp_colors(); lit_color(1, 1); return 1;            /* CDP */
+    case 0x1C: lamp_colors(); lit_color(1, 0); return 1;            /* CC */
+    case 0x16: case 0x20: case 0x3F: n = 3;                         /* the three normals: NCDT, NCT, NCCT */
+        /* fall through */
+    case 0x13: case 0x1E: case 0x1B:                                /* the first: NCDS, NCS, NCCS */
+        for (v = 0; v < n; v++) {
+            light(v);
+            lamp_colors();
+            if ((op & 63) == 0x1E || (op & 63) == 0x20) push_color();
+            else lit_color(1, (op & 63) == 0x13 || (op & 63) == 0x16);
+        }
+        return 1;
+    }
+    return 0;
+}
+#else
+#define lighting(op) 0
+#endif
+
 /* The commands the game hardly uses, or never: no fast road. */
 void gte_rare(uint32_t op)
 {
@@ -459,6 +517,7 @@ void gte_rare(uint32_t op)
         break;
     }
     default:
+        if (lighting(op)) break;
         log_once(0x67E00000 | (op & 63), "GTE command %02X not implemented", op & 63);
     }
     set_flag(flag);

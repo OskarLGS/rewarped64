@@ -177,6 +177,29 @@ static void multiply_vector(uint32_t op)
     for (i = 1; i <= 3; i++) set_ir(i, lm);
 }
 
+/* The colour commands, one step of the manual after another. */
+static void irs(void) { int i; for (i = 1; i <= 3; i++) set_ir(i, lm); }
+static void by_matrix(int m, int t, int32_t x, int32_t y, int32_t z) /* t: the vector added, or -1 */
+{
+    int i;
+    for (i = 0; i < 3; i++)
+        set_mac(i + 1, (t < 0 ? 0 : (int64_t)(int32_t)c[t + i] * 4096) + (int64_t)matrix(m, i, 0) * x + (int64_t)matrix(m, i, 1) * y + (int64_t)matrix(m, i, 2) * z);
+    irs();
+}
+static void normal_color(int v) /* the lamps on normal v, then their colours; v = -1: only the colours */
+{
+    if (v >= 0) by_matrix(LIGHT, -1, (int16_t)d[v * 2], (int16_t)(d[v * 2] >> 16), (int16_t)d[v * 2 + 1]);
+    by_matrix(COLOR, BACKGROUND, (int16_t)d[IR1], (int16_t)d[IR2], (int16_t)d[IR3]);
+}
+static void own_color(int fog)
+{
+    int64_t r = (int64_t)(d[RGBC] & 0xFF) * (int16_t)d[IR1] * 16, g = (int64_t)(d[RGBC] >> 8 & 0xFF) * (int16_t)d[IR2] * 16, b = (int64_t)(d[RGBC] >> 16 & 0xFF) * (int16_t)d[IR3] * 16;
+    if (fog) { depth_cue(r, g, b); return; }
+    set_mac(1, r); set_mac(2, g); set_mac(3, b);
+    irs();
+    push_color();
+}
+
 static void ref_command(uint32_t op)
 {
     int32_t ir1 = (int16_t)d[IR1], ir2 = (int16_t)d[IR2], ir3 = (int16_t)d[IR3], ir0 = (int16_t)d[IR0];
@@ -230,6 +253,16 @@ static void ref_command(uint32_t op)
         push_color();
         break;
     }
+    case 0x11: depth_cue((int64_t)ir1 * 4096, (int64_t)ir2 * 4096, (int64_t)ir3 * 4096); break; /* INTPL */
+    case 0x29: own_color(1); break;                                 /* DCPL */
+    case 0x14: normal_color(-1); own_color(1); break;               /* CDP */
+    case 0x1C: normal_color(-1); own_color(0); break;               /* CC */
+    case 0x13: normal_color(0); own_color(1); break;                /* NCDS */
+    case 0x16: for (i = 0; i < 3; i++) { normal_color(i); own_color(1); } break; /* NCDT */
+    case 0x1B: normal_color(0); own_color(0); break;                /* NCCS */
+    case 0x3F: for (i = 0; i < 3; i++) { normal_color(i); own_color(0); } break; /* NCCT */
+    case 0x1E: normal_color(0); push_color(); break;                /* NCS */
+    case 0x20: for (i = 0; i < 3; i++) { normal_color(i); push_color(); } break; /* NCT */
     default:
         log_once(0x67E00000 | (op & 63), "GTE command %02X not implemented", op & 63);
     }
