@@ -228,6 +228,10 @@ class Function:
             pc += 4
         return n
 
+    def words_sum(self):
+        """What runtime/natives.txt keeps to know the function again."""
+        return hashlib.md5(b"".join(self.exe.word(x).to_bytes(4, "little") for x in sorted(self.addrs))).hexdigest()
+
     def emit(self, out, compiled):
         """compiled: address -> start of the compiled function that has a block there."""
         exe, name = self.exe, f"f_{self.start:08X}"
@@ -254,6 +258,23 @@ class Function:
         # does not take up room in the processor's instruction cache) and the general rule in block_enter.
         doors = {a: f"B_{a:08X}" for a in self.leaders} | {a: f"M_{a:08X}" for a in self.middles}
         first, last = min(doors), max(doors)
+        hand = NATIVES.get(self.start)  # a function rewritten by hand: runtime/n_<name>.c
+        if hand and self.words_sum() != hand[0]:
+            print(f"runtime/natives.txt: {self.start:08X} is not that function here (its sum is {self.words_sum()})")
+            hand = None
+        if self.start in DROPPED:
+            # Reached only through a whole native's own table of jumps: on the N64 the interpreter takes it, if ever.
+            out.append(f"#ifdef R64_SMALL\nuint32_t {name}(uint32_t pc) {{ interp_force = 1; return pc ? pc : 0x{self.start:08X}u; }}\n#else")
+        if hand and hand[4]:
+            # One that always does the whole job: on the N64 its translated body is left out, which frees the
+            # room it took. Coming in anywhere but at its start can only be a jump into its middle, which the
+            # interpreter takes (interp_force), one block at a time.
+            fn, link = hand[1], hand[2]
+            out.append(f"#ifdef R64_SMALL\nuint32_t {name}(uint32_t pc)\n{{\n    int {fn}(void);")
+            out.append(f"    if (!pc) goto L;\n    if (pc != 0x{self.start:08X}u) {{ interp_force = 1; return pc; }}")
+            out.append("    if (block_enter(pc)) return interp_leave;\n    goto B;")
+            out.append(f"slow: if (block_slow(0x{self.start:08X}u)) return interp_leave;\n    goto B;")
+            out.append(f"L: BLOCK(0, {self.block_length(self.start)}); B: {fn}();\n    return R[{link}];\n}}\n#else")
         out.append(f"uint32_t {name}(uint32_t pc)\n{{")  # not static: the functions are spread over PARTS files
         if len(doors) > 1:
             kind = "NEAR_LABEL" if len(self.addrs) < NEAR else "int"
@@ -282,14 +303,10 @@ class Function:
                 out.append(f"L_{pc:08X}: {wait}BLOCK({(pc - first) // 4}, {self.block_length(pc)}); B_{pc:08X}:;")
                 if is_scenery(exe, pc):  # runtime/world.c can do this routine's work itself
                     out.append(f"    if (native_on && native_world(0x{pc:08X}u)) return R[31];")
-                if pc == self.start and pc in NATIVES:  # a function rewritten by hand: runtime/n_<address>.c
-                    sum_ = hashlib.md5(b"".join(exe.word(x).to_bytes(4, "little") for x in sorted(self.addrs))).hexdigest()
-                    want, name, link, pc_only = NATIVES[pc]
-                    if sum_ == want:
-                        stub = f"    {{ int {name}(void); if (native_on && native_call({name}, 0x{pc:08X}u, {link})) return R[{link}]; }}"
-                        out.append(f"#ifndef R64_SMALL\n{stub}\n#endif" if pc_only else stub)
-                    else:
-                        print(f"runtime/natives.txt: {pc:08X} is not that function here (its sum is {sum_})")
+                if pc == self.start and hand:
+                    _, fn, link, pc_only, _, _ = hand
+                    stub = f"    {{ int {fn}(void); if (native_on && native_call({fn}, 0x{pc:08X}u, {link})) return R[{link}]; }}"
+                    out.append(f"#ifndef R64_SMALL\n{stub}\n#endif" if pc_only else stub)
             if pc in self.middles:
                 out.append(f"M_{pc:08X}:;")
             w = exe.word(pc)
@@ -341,7 +358,7 @@ class Function:
         if falls:
             out.append("    " + go(prev + 4))
         out.extend(hooks.values())
-        out.append("}\n")
+        out.append("}\n#endif\n" if hand and hand[4] or self.start in DROPPED else "}\n")
 
 
 WAIT_HEAD = (0x8FA20010, 0, 0x2442FFFF, 0xAFA20010, 0x8FA20010, 0, 0x1443000C, 0)
@@ -359,13 +376,17 @@ def natives():
     """Functions rewritten by hand, from runtime/natives.txt: address, the sum of the function's words (so that
     another disc, where something else lives at that address, keeps its translated code), its name in C (the file
     is runtime/n_<name>.c), and the register that holds where it returns to when that is not ra (hand-written code
-    returns through others too); "pc" keeps one off the N64 (R64_SMALL) until it is measured faster there."""
+    returns through others too); "pc" keeps one off the N64 (R64_SMALL) until it is measured faster there; "whole"
+    says it never leaves a call to the original, so the N64 build need not carry the translated body, and the
+    addresses after it are functions only its own jumps reach, left out too."""
     path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "runtime", "natives.txt")
     lines = [l.split() for l in open(path) if l.strip() and not l.startswith("#")]
-    return {int(p[0], 16): (p[1], p[2], next((int(x) for x in p[3:] if x.isdigit()), 31), "pc" in p[3:]) for p in lines}
+    return {int(p[0], 16): (p[1], p[2], next((int(x) for x in p[3:] if x.isdigit() and len(x) <= 2), 31), "pc" in p[3:], "whole" in p[3:],
+                               [int(x, 16) for x in p[3:] if len(x) == 8]) for p in lines}
 
 
 NATIVES = natives()
+DROPPED = set()  # filled in main()
 
 
 def is_scenery(exe, pc):
@@ -522,6 +543,10 @@ def main():
     # 36 s for the N64); the tables stay in the named one. Each part keeps its functions in their order.
     decls = [f"uint32_t f_{f.start:08X}(uint32_t pc);" for f in good]
     bodies = []
+    for f in good:  # the functions that whole natives make unreachable
+        hand = NATIVES.get(f.start)
+        if hand and hand[4] and f.words_sum() == hand[0]:
+            DROPPED.update(hand[5])
     for f in good:
         body = []
         f.emit(body, entries)
