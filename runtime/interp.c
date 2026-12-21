@@ -157,6 +157,18 @@ void interp_attend(void)
     interp_held = held;
 }
 
+/* Between frames: no call of the interpreter is under way. The countdown is kept as it truly is (interp_left). */
+void interp_snap(void)
+{
+    int left = interp_left;
+    snap_tag("INTP");
+    SNAP(left);
+    SNAP(interp_event.b.stop); SNAP(interp_event.b.load_reg); SNAP(interp_event.b.irq);
+    SNAP(interp_load_val); SNAP(interp_force); SNAP(interp_pc); SNAP(interp_count_base);
+    if (!snap_loading && interp_depth) fatal("a snapshot can only be made between frames");
+    if (snap_loading) { interp_until_tick = left; interp_held = 0; interp_attend(); }
+}
+
 void load_waits(int reg, uint32_t v)
 {
     interp_load_reg = (uint8_t)reg;

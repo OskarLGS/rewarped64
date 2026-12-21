@@ -264,6 +264,8 @@ Scene *scene_at(uint32_t addr)
     return 0;
 }
 void scene_done(void) { scenes_out++; }
+/* After a snapshot is loaded: no polygon is known, and a list on its way is dropped (one picture without its scenery). */
+void scene_forget(void) { memset(known, 0, sizeof known); memset(pieces, 0, sizeof pieces); scenes_out = scenes_in; }
 /* A new list, empty. */
 static Scene *begin(uint32_t table, uint32_t screen)
 {

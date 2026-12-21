@@ -252,9 +252,28 @@ static int card_byte(uint8_t v)
     return 0;
 }
 
+static int kind, gone; /* the controller in the slot (it does not change halfway through a conversation), and for how many more conversations it is empty */
+
+void pad_snap(void)
+{
+    uint8_t b[SECTOR];
+    unsigned i;
+    snap_tag("PAD ");
+    SNAP(ctrl); SNAP(mode); SNAP(baud); SNAP(rx); SNAP(rx_full); SNAP(ack_flag); SNAP(ack_delay); SNAP(device); SNAP(step);
+    SNAP(kind); SNAP(gone);
+    SNAP(dual.cmd); SNAP(dual.kind); SNAP(dual.config); SNAP(dual.config_next); SNAP(dual.sticks_on);
+    snap_bytes(dual.use, sizeof dual.use); snap_bytes(dual.reply, sizeof dual.reply); snap_bytes(dual.sent, sizeof dual.sent);
+    snap_bytes(pad_motors, sizeof pad_motors);
+    SNAP(card_flag); SNAP(card_cmd); SNAP(card_sum); SNAP(card_prev); snap_bytes(card_buf, sizeof card_buf); SNAP(card_sector);
+    for (i = 0; i < CARD_SIZE / SECTOR; i++) { /* the card. A platform that keeps it itself keeps its own */
+        if (!snap_loading) memcpy(b, card_get(i), SECTOR);
+        snap_bytes(b, SECTOR);
+        if (snap_loading && !card_fetch && card) memcpy(card + i * SECTOR, b, SECTOR);
+    }
+}
+
 void sio_write(uint32_t reg, uint32_t v)
 {
-    static int kind, gone; /* the controller in the slot (it does not change halfway through a conversation), and for how many more conversations it is empty */
     int ack = 0;
 
     switch (reg) {

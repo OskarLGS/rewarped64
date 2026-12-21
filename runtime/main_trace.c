@@ -101,9 +101,23 @@ int main(int argc, char **argv)
         cpu.r[RA] = RETURN_TO_HOST;
         budget = 1; /* one video frame at most */
     }
+    if (getenv("R64_SNAPSHOT_IN")) { /* start where a snapshot left off; a recording and its sticks are played from that frame on */
+        FILE *f = fopen(getenv("R64_SNAPSHOT_IN"), "rb");
+        if (!f) fatal("cannot open %s", getenv("R64_SNAPSHOT_IN"));
+        snapshot_load(f);
+        fclose(f);
+        if (rec) fseek(rec, 2L * (long)hw_frames, SEEK_SET);
+        if (sticks) fseek(sticks, 5L * (long)hw_frames, SEEK_SET);
+        printf("started from %s at frame %lu\n", getenv("R64_SNAPSHOT_IN"), hw_frames);
+    }
     while (n < budget && interp_pc != RETURN_TO_HOST) { /* same stepping as the window, frame by frame */
         unsigned long frame = hw_frames;
         uint8_t b[2];
+        if (getenv("R64_SNAPSHOT_OUT") && hw_frames == strtoul(getenv("R64_SNAPSHOT_FRAME") ? getenv("R64_SNAPSHOT_FRAME") : "0", 0, 10)) {
+            snapshot_save(getenv("R64_SNAPSHOT_OUT")); /* R64_SNAPSHOT_OUT=<file> R64_SNAPSHOT_FRAME=<n>: the machine before frame n, and the run ends */
+            printf("snapshot of frame %lu written to %s\n", hw_frames, getenv("R64_SNAPSHOT_OUT"));
+            break;
+        }
         pad_buttons = 0xFFFF;
         if (rec) {
             if (fread(b, 1, 2, rec) != 2) break; /* the recorded session ends here */

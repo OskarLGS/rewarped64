@@ -7,6 +7,7 @@
 void fatal(const char *fmt, ...) { printf("fatal: %s\n", fmt); exit(1); }
 
 unsigned long hw_frames;
+SNAP_NOTHING
 static int acks;
 enum { SWAP = 10 }; /* as in pad.c */
 void hw_raise(int irq) { if (irq == 7) acks++; }

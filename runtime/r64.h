@@ -561,6 +561,20 @@ int native_call(int (*fn)(void), uint32_t start, int link); /* link: the registe
 void natives_report(void);
 extern uint32_t native_also;
 uint64_t state_hash(void);                  /* memory, processor and video memory in one number, the same on any host */
+/* Snapshots (snapshot.c): the whole machine between two video frames, in a file any host reads. */
+void snapshot_save(const char *path);
+void snapshot_load(FILE *f);
+/* Each part of the machine walks what it keeps with these; the same walk saves and loads. */
+extern int snap_loading;
+uint64_t snap_num(uint64_t v);
+void snap_bytes(void *p, size_t n), snap_u16s(uint16_t *p, size_t n), snap_guest(uint8_t *mem, uint32_t n), snap_tag(const char *tag);
+#define SNAP(x) ((x) = (__typeof__(x))snap_num((uint64_t)(x))) /* a number of any size */
+/* in a test that takes one part of the machine alone, and never saves it */
+#define SNAP_NOTHING int snap_loading; uint64_t snap_num(uint64_t v) { return v; } void snap_bytes(void *p, size_t n) { (void)p; (void)n; } \
+    void snap_u16s(uint16_t *p, size_t n) { (void)p; (void)n; } void snap_tag(const char *t) { (void)t; }
+#define SNAP_ALL(a) do { size_t i_; for (i_ = 0; i_ < sizeof (a) / sizeof (a)[0]; i_++) SNAP((a)[i_]); } while (0)
+void interp_snap(void), kernel_snap(void), hw_snap(void), cd_snap(void), pad_snap(void), cardfs_snap(void), spu_snap(void), gpu_snap(void);
+void scene_forget(void), objects_forget(void); /* what world.c and objects.c keep to go faster: gone */
 uint32_t recomp_bad(uint32_t pc);           /* translated code entered where no block starts: stops the program */
 
 static inline unsigned recomp_code(uint32_t pc)
