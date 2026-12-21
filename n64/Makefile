@@ -62,7 +62,8 @@ $(BUILD_DIR)/recomp_p%.o: ../build/$(REGION)/recomp_p%.c ../runtime/r64.h $(BUIL
 # All of it is 1.6 MB compiled for this console: no room. Chosen by what runs most for the
 # memory it takes (R64_UNITS in the trace; docs/06, "Code from level files").
 LEVEL_CODE ?= $(LEVEL_CODE_$(REGION))
-LEVEL_CODE_usa =
+# USA: the four pieces that run most in level 1 and at the name screen for the memory they take
+LEVEL_CODE_usa = CA97828C857AB33D,1E05AD9BF2584824,C2ACB4F64055B621,F350BCAA6FD08697
 $(BUILD_DIR)/recomp_module.c: ../tools/recomp_levels.py ../tools/recomp.py $(BUILD_DIR)/options
 	@mkdir -p $(BUILD_DIR)
 	$(PYTHON) -I ../tools/recomp_levels.py ../extracted/$(REGION) $@ module=$(LEVEL_CODE)
