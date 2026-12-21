@@ -65,7 +65,7 @@ How to measure, always the same way: `make -C n64 IMAGE=../build/usa/disc.pack R
 9. **A settings screen on the console, with two looks to choose from** (asked by the author on 20-12-2026, for later):
    - *As on the PSX*: the original resolution, corners on whole pixels (they tremble), textures stretched without regard to depth (they warp), no filter. Nearly free: textures are drawn that way today, and only the corners that go through the RSP, now placed to a quarter of a pixel, have to be rounded.
    - *The most of the N64*: the enhancements of step 8, resolution included.
-   Each thing can also be switched by itself, and the choice is kept in the cartridge's save memory, without touching the game's own saves. Done when: both looks can be chosen without building another ROM. How fast each one is has to be measured; the resolution also has to fit in memory.
+   Each thing can also be switched by itself, and the choice is kept in the cartridge's save memory, without touching the game's own saves. Every setting can be changed while playing (asked 21-12-2026): filter, anti-aliasing, the trembling and warping, resolution included, from a menu of our own drawn over the game's pause screen and opened with buttons the game does not use (L+R+Start, for example), since the game's own pause menu is its script and is not ours to extend. Filter and anti-aliasing apply from the next picture; resolution needs its pictures made again, and the room for the largest one kept free. Done when: both looks can be chosen without building another ROM. How fast each one is has to be measured; the resolution also has to fit in memory.
 
 ## Phase 3: the cartridge, all discs
 
