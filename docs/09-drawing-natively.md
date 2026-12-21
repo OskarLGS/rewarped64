@@ -90,6 +90,22 @@ The hero's shadow is made in two steps. First the game draws him again as a flat
 
 `gpu.c` now looks at where the game has told the chip to draw. If it is below the picture on display, the drawing is a texture in the making: the software version of the chip draws it into our copy of video memory, and the tiles made from that area are forgotten. The software drawing of triangles also got cheaper, since now it runs on the console: the test of which side of each edge a pixel lies on is carried along the row by additions instead of being worked out afresh. On the PC, video memory at five points of the reference session is identical before and after.
 
+## A picture used again
+
+The scene before level 1, two talking heads in front of a swirl, ended on the console in a mess: every second picture without the heads, and a dark diamond under them that turned black as the scene faded. On the PC it was right.
+
+The scene is not drawn to the end. From some frame on, the game stops drawing the heads and the swirl and instead **reuses the picture it showed last**. Each new picture is made with seven commands: a copy of the whole picture on display into the one being drawn (a copy inside video memory), a dark see-through diamond in the middle, and four textured quadrilaterals whose texture is the picture on display, turned and a little smaller. Picture after picture, the last one twists into the middle and darkens: the whirl into the level.
+
+On the original, pictures live in video memory like everything else, so this is ordinary drawing. On the console, our pictures are drawn by its own hardware into its own buffers, and the game's video memory never sees them. So the copy copied nothing (what the console's buffer held was whatever an older picture had left there: with three buffers and the game's two, one picture in two still had the heads) and the texture read a black part of video memory.
+
+Now `n64/draw.c` remembers the last two pictures it finished, and which part of the game's video memory each stands for:
+
+- **A copy** from one of them into the picture being drawn goes from buffer to buffer, after waiting for the hardware to finish what it was sent before.
+- **A four-sided textured polygon** whose texture is one of them is drawn straight from that picture. Through our usual road it would have been a single tile: a quarter of the picture is 256 by 120 texels and a tile holds 32 by 32, so it was shrunk eight times, and the whirl came out in big blocks that, each picture sampling the last one again at the same coarse grid, hardly moved. Instead the polygon is cut into pieces of 32 by 32 texels, each loaded from the picture into the hardware's texture memory and drawn as two triangles; the corners of each piece come from the polygon's own corners (taken as a parallelogram: the four of the whirl are, near enough). On the original a black texel is not drawn, and that is what makes the middle go dark: the picture's black pixels are given the see-through bit first, once per picture.
+- **Any other primitive** textured with a picture puts that picture back into video memory first, in the game's colours, once per picture; the tiles made from that part are forgotten whenever a newer picture takes its place. Not seen so far, kept for safety.
+
+Also, a texture of direct colours (no palette) whose texels mostly carry no see-through mark is now drawn solid, as the original does with those texels and as was already done for textures with a palette. A copy from anywhere other than a picture (a texture copied onto the screen) is still not drawn: not seen so far.
+
 ## The objects
 
 The hero, the crates and the enemies are drawn by another loop, replaced by `runtime/objects.c`. A model is a list of words, one per corner, that form strips and fans: each new corner makes a triangle with the two before it. The work is in the corners.

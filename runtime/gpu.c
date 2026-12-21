@@ -313,7 +313,7 @@ static void execute(void)
         if (gpu_draw && !for_texture(op)) { gpu_draw(cmd, cmd_len, off_x, off_y, clip_x0, clip_y0); return; } /* the platform's own graphics hardware */
         if (gpu_nodraw) return;
     } /* tests of the game's code do not need the picture */
-    if (gpu_draw && op == 0xE1) gpu_draw(cmd, cmd_len, off_x, off_y, clip_x0, clip_y0); /* it needs to know the texture page too */
+    if (gpu_draw && (op == 0xE1 || (op >= 0x80 && op < 0xA0))) gpu_draw(cmd, cmd_len, off_x, off_y, clip_x0, clip_y0); /* it needs to know the texture page too, and copies: one may take a picture it drew (below too) */
     if (gpu_written && op >= 0x80 && op < 0xC0) /* a copy inside video memory, or pixels about to arrive */
         gpu_written((int)(cmd[op < 0xA0 ? 2 : 1] & 0x3FF), (int)((cmd[op < 0xA0 ? 2 : 1] >> 16) & 0x1FF),
                     (int)(((cmd[op < 0xA0 ? 3 : 2] - 1) & 0x3FF) + 1), (int)((((cmd[op < 0xA0 ? 3 : 2] >> 16) - 1) & 0x1FF) + 1));
