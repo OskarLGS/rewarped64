@@ -610,7 +610,7 @@ Only a ROM built with `SNAPSHOT=` has the code that reads a snapshot (`R64_SNAPS
 
 The N64 has three workers. The main processor (the CPU) runs the game, translated or by hand, and everything that stands in for the PSX's hardware. The second processor (the RSP) mixes the sound and turns, projects and cuts the scenery's and the objects' triangles, from lists the CPU hands it. The drawing chip (the RDP) fills the triangles with texture and colour. They work at the same time, so a picture takes as long as the busiest of them.
 
-The profiler (`EXTRA=-DPROFILE=<frame>`) looks about 100 times a second at what the CPU is doing, and at the same moments whether the RSP and the RDP are working. Measured on 21-12-2026, 60 frames from the frame given:
+The profiler (`EXTRA=-DPROFILE=<frame>`; in a ROM built with `SNAPSHOT=` its 76 KB of tables do not fit, so there the objects' memory is made 96 KB instead of 192, `OBJECT_MEMORY` in `r64.h`) looks about 100 times a second at what the CPU is doing, and at the same moments whether the RSP and the RDP are working. Measured on 21-12-2026, 60 frames from the frame given:
 
 | Where | CPU | RSP | RDP |
 |---|---|---|---|
@@ -624,7 +624,7 @@ The screen for a saved game's name is the exception, and it is the RDP's: 16,000
 
 **What could move from the CPU to the RSP**, with its share of the CPU inside level 1 and in the hub:
 
-- The rest of the 3D coprocessor's work: the game's hand-written drawing routines (sprites, particles, the talking head, the water's reflections) still ask it for one point at a time (`gte_project`, `gte_point`, `gte_multiply` and their helpers: about 5% in level 1, 10% in the hub). Rewriting those routines by hand is the moment to write them for the RSP.
+- The rest of the 3D coprocessor's work: the game's hand-written drawing routines (sprites, particles, the talking head, the water's reflections) still ask it for one point at a time (`gte_project`, `gte_point`, `gte_multiply` and their helpers: about 5% in level 1, 10% in the hub). Rewriting those routines by hand is the moment to write them for the RSP. Counted by caller (chapter 9, "Who still asks the coprocessor"), it is a handful of small routines and the objects still drawn the old way; the biggest, the stars of the hub and the opening, is now ours, on the main processor (hub 7% faster, the opening 17%).
 - Choosing the scenery's polygons for the lists: which records, their depth and whether they are off the screen (`hand_over`, `look_up`, `take_apart`, `record`: about 14% in level 1, 6% in the hub). Looked into on 21-12-2026 (chapter 9, "Choosing the polygons"): the processor needs each depth in the same picture, so it stays here; most of the time was polygons with textures of several sizes reading their corners from the game's memory, now kept in a record (3.4% less inside level 1).
 - The sound's envelopes and voice bookkeeping (`spu_tick`: 4%).
 - Converting textures from the PSX's layout to the N64's (`convert`: 2%).

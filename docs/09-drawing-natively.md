@@ -361,6 +361,52 @@ Measured in the emulator, unthrottled, with the same person's game in the ROM, s
 
 Two stretches gain a lot, and the water level loses 3%. A loss that small may be no more than where code and data fall in the console's caches (chapter 6), and it was not looked into: the build that measures where the time goes no longer had the memory to start.
 
+## Who still asks the coprocessor, one point at a time
+
+After the scenery and the objects, the console's profile still gave the emulated 3D coprocessor about 5% of the time inside level 1 and 10% at the level hub: `gte_point`, `gte_project`, `gte_multiply` and their helpers. The profile says which of our functions is busy, not who called it, so the trace program counted, for each caller, how often it asked for each command, running the game the way the N64 does (`R64_NATIVE=objects R64_NODRAW=1`, from snapshots, 600 video frames of level 1 and 300 of the hub). The answer was not the one expected:
+
+| Asked for | Level 1 (frames 4,800-5,400) | Hub (3,060-3,360) |
+|---|---|---|
+| One corner, `gte_point` | 1.16 million: 1.07 of them the PC's own drawing of the lists, which the RSP does on the console; 89,000 the objects still drawn the old way (the shadow and the polished kinds, see above) | 366,000, the same split |
+| A matrix product, `gte_multiply` | 75,000: 72,000 from one routine, three per call (below) | 11,000 |
+| A projection, `gte_project` | 15,000, from three small routines that draw flat things (`8003D470`, `8003DEF4`, `8003E39C`) | 79,000: **68,000 from the stars** |
+
+The hand-written routines are not one big user, then, but a handful of small ones, each worth one or two percent at most. One stands out at the hub, and the profile had hidden it: the first translated function in the console's program shares its address with a label of `n64/code.ld` (`guest_code`), and `tools/n64prof.py` printed the label's name. It now leaves that label out.
+
+### The stars
+
+The hub and the opening have a starry sky, drawn by a hand-written routine (`80043310`, USA) that is a quarter of all the translated instructions run at the hub. Each star is a dot of one pixel, in a shade of grey, all of them hung from one place of the ordering table. 501 of them, every picture.
+
+The sky never changes. The stars come from a small random number generator that starts from the same two numbers at every call: for each star three numbers for a direction (the second made positive, so all are above the horizon) and a fourth for the brightness. The direction is scaled to a length of about 4,096 with a cheap estimate of its length (the largest of the three plus a quarter of each of the others) and one division. Then the coprocessor projects it with the translation set to zero, so that the stars stay put however far the camera goes, and only turn with it. A star is left out if the coprocessor had to cut its depth (behind the camera), or if it falls below the picture or right of it; left of it and above it are left to the graphics chip, which clips.
+
+`runtime/n_draw_stars.c` does the same:
+
+- **The sky is worked out once**, for a given number of stars and the two parameters that shape it, and kept (4 KB, taken from the heap on first use: 8 bytes a star): direction, depth and colour of each star, and what the original leaves in `v0`, `hi` and `lo`.
+- **Behind the camera is one row.** With no translation the depth is the third row of the rotation times the direction; below zero (or past 65,535) the coprocessor would cut it and the star is dropped without projecting it. Half the sky is behind the camera at any moment.
+- **The rest go through `gte_point`**, which leaves nothing in the coprocessor. Only the last four stars go the coprocessor's own way, because the original leaves the coprocessor's queues full of the last stars: the queue of depths holds four, the one of places three.
+
+Checked with `R64_NATIVE=check` (commands, ordering table, coprocessor and registers compared at every call): 0 differences over `level1b.rec` (1,602 calls) and over the 42 USA level files played by the automatic player (12,267 calls). Broken on purpose: one of the shade's bits (every call different), the bottom edge one row up (1 call in 135 at the hub), the depth test a little wrong (23 in 135), all stars projected the short way, and only the last three or two the coprocessor's way (in each case every call differs, in the coprocessor's queues). A first version that sent stars behind the camera to `gte_point` too did not show the last of those: `gte_point` takes the long way for them and fills the queue itself, and at the hub the fourth-last star is behind the camera.
+
+On the console, from the snapshot of the hub, milliseconds per 60 video frames, the same code with and without the line in `runtime/natives.txt`:
+
+| Frames | Without | With |
+|---|---|---|
+| 3,120-3,180 | 1,819 | 1,691 |
+| 3,180-3,240 | 2,436 | 2,302 |
+| 3,240-3,300 | 1,791 | 1,661 |
+| 3,300-3,360 | 1,695 | 1,567 |
+| Level 1, 4,860-5,400, where there are no stars (mean) | 2,261 | 2,217 |
+
+6.7% less at the hub, against 1.9% in level 1 where the routine never runs: that much is only where code falls in the caches. The opening has the same sky. From a snapshot at frame 600, the stretch from 780 to 1,560 took 1,380 ms per 60 frames on average without and 1,147 with, 17% less; and that understates it, because the console now reaches full speed in most of that stretch, where the ROM waits for the sound and every 60 frames take one second.
+
+The first version kept 12 bytes a star (6 KB) and stopped the ROM made from the opening's snapshot at frame 800: "packed disc: no memory". A ROM built with a snapshot has 40 KB left before the first page is unpacked, and the unpacker then wants 28 KB of it in one piece. At 8 bytes a star it runs. The ROM for playing, from power-on, has 68 KB left from frame 120 on, against 76 without the stars (the rest is code, and the heap's own bookkeeping).
+
+### A matrix product that gained nothing
+
+The busiest user of `gte_multiply` was a routine of 46 instructions (`80041F18`, and `80041EF0`, which first loads the rotation from memory): the coprocessor's rotation times another matrix, which becomes the rotation. Every object is drawn after a few of them (its turn, the camera's, a tilt), some forty times a picture. It is entered in the middle of a translated function, where `scale_to_fit` (chapter 11) jumps into it at its end, so the translator now accepts a line of `runtime/natives.txt` for a way into the middle of a function too (summed from that address to its first return). `runtime/n_multiply_matrix.c` does the three columns in plain sums and sets every register the original leaves; 0 differences over `level1b.rec` (346,619 and 115,626 calls) and the 42 level files (4.3 and 1.4 million).
+
+On the console it was 0.6% *slower* in level 1 (2,247 against 2,261 ms per 60 frames) and the same at the hub (1,936 and 1,935). The profiles of both ROMs say where it went: `gte_multiply` fell from 1.3% to under 0.8%, and our sums (`column`) took 1.5%, for some 2,400 calls in 60 frames. Hundreds of cycles a call for three short sums is not arithmetic: most likely it is the cost of bringing code into the instruction cache, which ours, new and called from all over, pays as much as the old one did (not proven). So it is marked `pc` and stays out of the N64 build, like the first logic functions of chapter 11 were.
+
 ## What comes next
 
-The depth of every corner, which the original throws away and which correct perspective needs, can now travel with our own polygons. And the three kinds of object left out, and the last copy of the loop (`8003EC88`), still go the old way. Reflections and cut models are made on the main processor: on the RSP, like the other objects, that work would leave the processor (not tried).
+The depth of every corner, which the original throws away and which correct perspective needs, can now travel with our own polygons. And the three kinds of object left out, and the last copy of the loop (`8003EC88`), still go the old way; the shadow and the polished kinds are also what still asks the coprocessor for most single corners in level 1 (above). Reflections and cut models are made on the main processor: on the RSP, like the other objects, that work would leave the processor (not tried).
