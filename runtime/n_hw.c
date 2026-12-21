@@ -25,7 +25,7 @@ static uint32_t pad_buf1, pad_buf2;
 static uint32_t pad_act_buf, pad_act_len;
 static uint8_t pad_act_align[6];
 static int pad_direct_active;
-static unsigned long pad_direct_reads;
+static unsigned long pad_direct_reads, motor_frames[2]; /* motor_frames: frames with each motor asked to move */
 
 /* PadInitDirect(buf1, buf2): record both 34-byte buffers and mark them disconnected until the first frame. */
 int pad_lib_init(void)
@@ -147,12 +147,14 @@ void pad_lib_vblank(void)
     }
     pad_motors[0] = m0;
     pad_motors[1] = m1;
+    motor_frames[0] += m0 != 0; motor_frames[1] += m1 != 0;
     if (pad_buf2 && MEM_FAST(pad_buf2)) mem_w8(pad_buf2, 0xFF); /* slot 2 absent */
 }
 
 void hw_direct_report(void)
 {
     if (hw_direct) printf("pad without the serial port: read %lu times\n", pad_direct_reads);
+    if (hw_direct && pad_kind) printf("vibration: the small motor asked for in %lu frames, the big one in %lu\n", motor_frames[0], motor_frames[1]);
 }
 
 /* Snapshot support: keep the direct pad state consistent with the build mode. */

@@ -173,6 +173,8 @@ Checks:
 - `make check` with `hw_direct` off prints `D7EDB7AB1F403068` in both engines (PC reference untouched).
 - `R64_HW=direct make check` prints `1C2F9892D5F0D01D` in both engines.
 - `R64_HW=direct python -I tools/sweep.py ... fast=1`: 42 USA levels, 0 differences, 42 distinct states.
+- With the CD done the same way too (`R64_CD=direct R64_HW=direct`), both engines give `D24317B1E5EA9A8F` over `build/level1b.rec`.
+- Vibration on this road: with the controller with motors (`R64_DUALPAD=1`) and the game of `tools/autoplay.py` (12,000 frames, seed 1) sent into level 1 (`R64_POKE=80014BC8,5,0B,1`), the big motor is asked for in 30 frames, the small one in none; the trace prints it (`motor_frames`). Through the serial port the same game asks for it in 10 readings, one frame in four being a reading. The two games are not the same game after a while (the timing differs), so this shows the motors are reached, not the same moments. The sticks have not been checked on this road.
 
 On the N64 (ares, `usa-fast.pack`, `frame4800` snapshot with `level1b.rec`, mean of frames 4,920–5,400):
 
