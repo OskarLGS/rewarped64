@@ -20,3 +20,11 @@
 80041F18 7ca0472287b7ed05f246147017545e5c multiply_matrix pc
 80041EF0 9e4c8b4b18714059681184c5143c5ad2 load_and_multiply_matrix pc
 80043310 a2afef5a175e3f33347badcc34e1ea75 draw_stars
+# The CD library's calls, done without the drive (runtime/n_cd.c; "cd": switched by cd_direct, not by native_on).
+80045750 22192a0af5fcde37821076e8739ddc3d cd_lib_init cd
+80045A1C 738311f0ef839c3e60e9476fceca00ed cd_lib_control cd
+80045B54 4b0da30b968e65e66474cbabedd45e73 cd_lib_control cd
+800459AC 3f1785c655d20f2a1e77586858b26896 cd_lib_sync cd
+80047E40 86db8df293182794c4f6c1ff50e5e4b4 cd_lib_read cd
+80047F44 64c44d8d751db80c40e1bf1a70495b66 cd_lib_read_sync cd
+80045E48 95e8f01d73bdc8f9a8c113546eff7653 cd_lib_data_sync cd

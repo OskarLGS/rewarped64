@@ -1,9 +1,9 @@
 /* CD-ROM drive replacement: answers the drive commands the CD library sends and
- * serves sectors from a raw disc image (2352 bytes per sector).
+ * serves sectors from the disc (pack.c: an image or a pack).
  *
  * Works at the hardware register level so the original library runs unmodified.
  * ponytail: data track only, no audio, no error conditions, and much faster than
- * a real drive. The N64 port will want to replace the library calls instead. */
+ * a real drive. The N64 does without it: the library's calls are done by hand (n_cd.c). */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -15,9 +15,6 @@ enum { INT_DATA = 1, INT_DONE = 2, INT_ACK = 3, INT_ERROR = 5 };
 
 typedef struct { int delay; uint8_t irq, n, bytes[8]; } Response;
 
-static FILE *disc;
-static uint32_t disc_sectors;
-static int packed; /* the file is a packed disc (pack.c), not an image */
 static uint8_t index_reg, int_enable = 0x1F /* as the BIOS leaves it */, int_flag, stat = 0x02 /* motor on */, mode;
 static uint8_t param[16], nparam, resp[8], nresp, rpos;
 static uint8_t sector[2352];
@@ -29,15 +26,6 @@ static int qhead, qcount;
 
 static uint8_t bcd(uint32_t v) { return (uint8_t)((v / 10) << 4 | v % 10); }
 static uint32_t unbcd(uint8_t v) { return (v >> 4) * 10u + (v & 15); }
-
-void cd_open(const char *path)
-{
-    disc = fopen(path, "rb");
-    if (!disc) fatal("cannot open disc image %s", path);
-    if ((disc_sectors = (uint32_t)pack_open(disc)) != 0) { packed = 1; return; }
-    fseek(disc, 0, SEEK_END);
-    disc_sectors = (uint32_t)(ftell(disc) / 2352);
-}
 
 static void respond(int delay, int irq, const uint8_t *bytes, int n)
 {
@@ -69,9 +57,10 @@ void cd_report(void)
 {
     printf("CD: %lu commands (last %02X), %lu sectors read, interrupt flag %02X, enable %02X, %d responses waiting\n",
            commands, last_command, sectors_read, int_flag, int_enable, qcount);
+    if (cd_direct) { extern unsigned long cd_direct_reads, cd_direct_sectors; printf("CD without the drive: %lu reads, %lu sectors\n", cd_direct_reads, cd_direct_sectors); }
 }
 
-void cd_snap(void)
+void cd_drive_snap(void)
 {
     int i, at = data ? (int)(data - sector) : -1;
     snap_tag("CD  ");
@@ -81,7 +70,6 @@ void cd_snap(void)
     SNAP(at); SNAP(data_len); SNAP(data_pos); SNAP(reading); SNAP(read_delay); SNAP(seek_lba); SNAP(read_lba);
     for (i = 0; i < 8; i++) { SNAP(queue[i].delay); SNAP(queue[i].irq); SNAP(queue[i].n); snap_bytes(queue[i].bytes, sizeof queue[i].bytes); }
     SNAP(qhead); SNAP(qcount); SNAP(commands); SNAP(sectors_read); SNAP(last_command);
-    snap_bytes(cd_loaded, sizeof cd_loaded);
     if (snap_loading) data = at < 0 ? 0 : sector + at;
 }
 
@@ -119,7 +107,7 @@ static void command(uint8_t c)
     case 0x13: b[1] = 1; b[2] = 1; respond(ACK_DELAY, INT_ACK, b, 3); goto done; /* GetTN: one track */
     case 0x14: {                                             /* GetTD */
         uint8_t t[3];
-        msf(param[0] ? 0 : disc_sectors, t);
+        msf(param[0] ? 0 : disc_size(), t);
         b[1] = t[0]; b[2] = t[1];
         respond(ACK_DELAY, INT_ACK, b, 3); goto done;
     }
@@ -154,16 +142,7 @@ void cd_tick(int cycles)
         }
     } else if (reading && (read_delay -= cycles) <= 0) {
         uint8_t s = stat;
-        memset(sector, 0, sizeof sector);
-        if (packed) { /* data only: the sector's address is made up, its sub-header and error codes are left zero */
-            memset(sector + 1, 0xFF, 10);
-            msf(read_lba, sector + 12);
-            sector[15] = 2;
-            pack_sector(read_lba, sector + 24);
-        } else if (disc && read_lba < disc_sectors) {
-            fseek(disc, (long)read_lba * 2352, SEEK_SET);
-            if (fread(sector, 1, sizeof sector, disc) != sizeof sector) log_once(0xCDEE0000, "short read from disc image");
-        }
+        disc_sector(read_lba, sector);
         read_lba++;
         sectors_read++;
         read_delay = cd_sector_delay;
@@ -209,13 +188,14 @@ void cd_write(int reg, uint32_t v)
     }
 }
 
-uint8_t cd_loaded[32];
 void cd_dma(uint32_t addr, uint32_t bytes)
 {
-    cd_loaded[(addr & (RAM_SIZE - 1)) >> 16]++;
-    if (bytes) cd_loaded[((addr + bytes - 1) & (RAM_SIZE - 1)) >> 16]++;
+    cd_landed(addr, bytes);
     uint32_t have = data_pos < data_len ? (uint32_t)(data_len - data_pos) : 0;
     if (have > bytes) have = bytes;
+#ifndef R64_SMALL
+    { void cd_data_log(uint32_t addr, const uint8_t *p, uint32_t n); if (have) cd_data_log(addr, data + data_pos, have); } /* n_cd.c: R64_CDDATA */
+#endif
     /* the usual case in one go: a stretch of the sector into plain memory */
     if (have && MEM_FAST(addr) && MEM_WRITABLE && (addr & (RAM_SIZE - 1)) + have <= RAM_SIZE) {
         mem_put(addr, data + data_pos, have);

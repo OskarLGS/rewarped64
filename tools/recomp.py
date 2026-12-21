@@ -308,6 +308,8 @@ class Function:
                 out.append(f"L_{pc:08X}: {wait}BLOCK({(pc - first) // 4}, {self.block_length(pc)}); B_{pc:08X}:;{idle}")
                 if is_scenery(exe, pc):  # runtime/world.c can do this routine's work itself
                     out.append(f"    if (native_on && native_world(0x{pc:08X}u)) return R[31];")
+                if pc == self.start and pc in CD_HOOKS:  # the CD library done by hand (n_cd.c): a switch of its own, never compared call by call
+                    out.append(f"    {{ int {CD_HOOKS[pc]}(void); if (cd_direct && {CD_HOOKS[pc]}()) return R[31]; }}")
                 if pc in HAND_OK:  # at the start, or a way into the middle of a function rewritten by hand
                     fn, link, pc_only, _ = HAND_OK[pc]
                     # pc is 1 when a caller has asked ours already (enter above) and ours left the call to the original
@@ -423,11 +425,12 @@ def natives():
     is runtime/n_<name>.c), and the register that holds where it returns to when that is not ra (hand-written code
     returns through others too); "pc" keeps one off the N64 (R64_SMALL) until it is measured faster there; "whole"
     says it never leaves a call to the original, so the N64 build need not carry the translated body, and the
-    addresses after it are functions only its own jumps reach, left out too."""
+    addresses after it are functions only its own jumps reach, left out too; "cd" is a call of the CD library,
+    done without the drive when cd_direct is on (runtime/n_cd.c), never compared call by call."""
     path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "runtime", "natives.txt")
     lines = [l.split() for l in open(path) if l.strip() and not l.startswith("#")]
     return {int(p[0], 16): (p[1], p[2], next((int(x) for x in p[3:] if x.isdigit() and len(x) <= 2), 31), "pc" in p[3:], "whole" in p[3:],
-                               [int(x, 16) for x in p[3:] if len(x) == 8]) for p in lines}
+                               [int(x, 16) for x in p[3:] if len(x) == 8], "cd" in p[3:]) for p in lines}
 
 
 NATIVES = natives()
@@ -449,10 +452,14 @@ def hand_ok(good):
                 sum_ = hashlib.md5(b"".join(f.exe.word(x).to_bytes(4, "little") for x in words)).hexdigest()
             if sum_ != want:
                 print(f"runtime/natives.txt: {pc:08X} is not that function here (its sum is {sum_})")
+            elif NATIVES[pc][6]:
+                if pc == f.start:
+                    CD_HOOKS[pc] = fn
             else:
                 HAND_OK[pc] = (fn, link, pc_only, whole and pc == f.start)
 DROPPED = set()  # filled in main()
 IDLE_HEADS = set()  # likewise
+CD_HOOKS = {}  # the CD library's calls hooked in this executable: the interpreter takes them too (cd_hook, interp.c)
 
 
 def is_scenery(exe, pc):
@@ -664,6 +671,7 @@ def main():
     out.append("const uint8_t recomp_map[] = {" + ",".join(map(str, codes)) + "};")
     out.append("const uint16_t recomp_index[] = {" + ",".join(map(str, index)) + "};")
     out.append("const RecompFn recomp_fns[] = {" + ",".join(f"f_{f.start:08X}" for f in good) + "};")
+    out.append("int cd_hook(uint32_t pc) { switch (pc) {" + "".join(f" case 0x{a:08X}u: {{ int {n}(void); return {n}(); }}" for a, n in sorted(CD_HOOKS.items())) + " default: return 0; } }")
     with open(sys.argv[2], "w", newline="\n") as f:
         f.write("\n".join(out) + "\n")
     n_instr = sum(len(f.addrs) for f in good)

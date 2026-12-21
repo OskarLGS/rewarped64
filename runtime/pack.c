@@ -252,3 +252,39 @@ void pack_sector(uint32_t lba, uint8_t *out)
         return;
     }
 }
+
+/* ---- The disc, whichever file holds it: a raw image (2352 bytes a sector) or a pack. Read by the drive
+ * (cdrom.c) and by the CD library rewritten by hand (n_cd.c), which the N64 uses with no drive at all. ---- */
+static FILE *disc;
+static uint32_t disc_sectors;
+static int packed;
+
+void cd_open(const char *path)
+{
+    disc = fopen(path, "rb");
+    if (!disc) fatal("cannot open disc image %s", path);
+    if ((disc_sectors = (uint32_t)pack_open(disc)) != 0) { packed = 1; return; }
+    fseek(disc, 0, SEEK_END);
+    disc_sectors = (uint32_t)(ftell(disc) / 2352);
+}
+
+uint32_t disc_size(void) { return disc_sectors; }
+
+/* A whole sector as the drive reads it. From a pack, data only: the sector's address is made up, its
+ * sub-header and error codes are left zero. Past the end of an image, zeros. */
+void disc_sector(uint32_t lba, uint8_t *raw)
+{
+    memset(raw, 0, 2352);
+    if (packed) {
+        uint32_t a = lba + 150;
+        memset(raw + 1, 0xFF, 10);
+        raw[12] = (uint8_t)(a / 4500 / 10 << 4 | a / 4500 % 10);
+        raw[13] = (uint8_t)(a / 75 % 60 / 10 << 4 | a / 75 % 60 % 10);
+        raw[14] = (uint8_t)(a % 75 / 10 << 4 | a % 75 % 10);
+        raw[15] = 2;
+        pack_sector(lba, raw + 24);
+    } else if (disc && lba < disc_sectors) {
+        fseek(disc, (long)lba * 2352, SEEK_SET);
+        if (fread(raw, 1, 2352, disc) != 2352) fatal("short read from disc image"); /* cannot happen: the size was taken from the file */
+    }
+}

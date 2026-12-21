@@ -12,6 +12,14 @@
  * tuned for a real console where each turn takes much longer than here. */
 enum { FRAME = 380000 };
 
+#ifdef R64_NO_DRIVE /* built without the CD drive (N64): the library's calls are done by hand (n_cd.c), and nothing may knock at the drive's door */
+#define cd_tick(n) ((void)0)
+#define cd_next() 0x7FFFFFFF
+#define cd_read(reg) (fatal("the game read the CD drive, and this build has none (make -C n64 DRIVE=1 has one)"), 0u)
+#define cd_write(reg, v) fatal("the game wrote to the CD drive, and this build has none (make -C n64 DRIVE=1 has one)")
+#define cd_dma(addr, bytes) fatal("the game asked the CD drive for data, and this build has none (make -C n64 DRIVE=1 has one)")
+#endif
+
 static uint8_t io[0x2000]; /* 0x1F801000-0x1F802FFF */
 static uint32_t i_stat, i_mask, dicr;
 static uint64_t now, next_vblank = FRAME;

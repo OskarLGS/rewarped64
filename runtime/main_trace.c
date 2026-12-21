@@ -70,6 +70,7 @@ int main(int argc, char **argv)
     spu_mute = getenv("R64_MUTE") != NULL;
     spu_half = getenv("R64_HALF") != NULL; /* every second sample, as the N64 asks for */
     if (getenv("R64_CDDELAY")) cd_sector_delay = atoi(getenv("R64_CDDELAY"));
+    cd_direct = getenv("R64_CD") && !strcmp(getenv("R64_CD"), "direct"); /* the CD library's calls done without the drive, as on the N64 (n_cd.c) */
     if (getenv("R64_LIST")) spu_list_start(list = malloc(sizeof *list)); /* mixed from lists, the way the N64's second processor does it */
     spu_slow = getenv("R64_SPUSLOW") != NULL; /* sound sample by sample always: to compare its output with the quick road's */
     if (getenv("R64_NATIVE")) { native_on = 1; native_check = !strcmp(getenv("R64_NATIVE"), "check"); if (!strcmp(getenv("R64_NATIVE"), "scene") || !strcmp(getenv("R64_NATIVE"), "objects")) scene_reference(getenv("R64_NATIVE")[0] == 'o'); } /* our own drawing routines; "check" compares them with the game's at every call, "scene" takes the scenery as a list, the way the N64 does, "objects" the objects too */
