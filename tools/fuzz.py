@@ -56,7 +56,7 @@ def levels(trace, exe, image, options, seeds, first):
     """The same for the code that comes from level files: every instruction that can be entered."""
     with open(options["levels"]) as f:
         text = f.read()
-    counts = [int(c) for c in re.findall(r"\{w_\d+,(\d+),g_\d+\}", text)]
+    counts = [int(c) for c in re.findall(r"\{WORDS\(w_\d+\),(\d+),g_\d+,", text)]
     homes = [int(h, 16) or 0x80100000 for h in re.search(r"/\* homes: ([\w,]+) \*/", text).group(1).split(",")]
     keys = [(int(u), int(o)) for u, o in re.findall(r"\{0x\w+,(\d+),(\d+)\}", re.search(r"level_keys\[\] = \{(.*?)\};", text).group(1))]
     ran, bad, errors, skipped = [0] * len(counts), 0, 0, 0

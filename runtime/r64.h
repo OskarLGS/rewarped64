@@ -521,12 +521,14 @@ extern const RecompFn recomp_fns[];
 /* The same for the machine code inside level files (tools/recomp_levels.py). It has no fixed
  * address, so each piece carries its own words and is recognised in memory by them. */
 typedef uint32_t (*LevelFn)(uint32_t pc, uint32_t base);
-struct level_unit { const uint32_t *words; uint32_t count; LevelFn fn; };
+struct level_unit { const uint32_t *words; uint32_t count; LevelFn fn; uint64_t sum; uint32_t second; }; /* words: not on the N64 (R64_SMALL); sum: checksum() in the tool */
 struct level_key { uint32_t word; uint16_t unit, off; }; /* every entry point, sorted by its instruction word */
 extern uint32_t mem_epoch;                /* moved on by DMA and kernel calls: level code may have changed (interp.c) */
 extern const struct level_unit level_units[];
 extern const struct level_key level_keys[];
 extern const uint32_t level_nkeys;
+extern unsigned long units_from, units_to;   /* R64_UNITS (interp.c) */
+extern uint64_t units_in[1024], units_ran[1024];
 extern int interp_depth;                    /* 1 in the main run, more inside calls made by the kernel */
 extern int interp_compiled;                 /* 0 = interpret everything (the reference) */
 extern int interp_until_tick;

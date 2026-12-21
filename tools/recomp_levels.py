@@ -1,6 +1,10 @@
 """Translate the native code found inside the level files from MIPS to C.
 
-Usage: python -I tools/recomp_levels.py <dir with extracted files> <output.c>
+Usage: python -I tools/recomp_levels.py <dir with extracted files> <output.c> [module | module=<sum>,<sum>...]
+
+"module" keeps only the extra code file (WARP*.BIN); "module=" also the pieces of level files
+with those sums (the N64, which has no memory for all of them: docs/06). Each piece's sum is
+printed and written in the output; R64_UNITS in the trace says which pieces run how much.
 
 The game's objects are driven by a bytecode of its own, stored in "GOOL" entries of the
 level files. That bytecode can switch to real MIPS instructions and back: a marker word,
@@ -44,6 +48,16 @@ def gool_entries(folder):
                 if len(entry) >= 16 and struct.unpack_from("<I", entry)[0] == 0x100FFFF and struct.unpack_from("<I", entry, 8)[0] == GOOL:
                     seen.setdefault(entry[:len(entry) & ~3], None)
     return [struct.unpack(f"<{len(e) // 4}I", e) for e in seen]
+
+
+def checksum(words):
+    """The sum of the words and the sum of the running sums, 32 bits each (the second sees the
+    order): what level_find compares memory with (runtime/interp.c)."""
+    a = b = 0
+    for w in words:
+        a = (a + w) & 0xFFFFFFFF
+        b = (b + a) & 0xFFFFFFFF
+    return b << 32 | a
 
 
 def translatable(w, i):
@@ -202,7 +216,12 @@ class Unit:
 
 
 EXTRA = """
-#define W(x) MEMWC(x) /* the pieces' own words, as memory keeps them: they are compared with it directly */
+#define W(x) MEMWC(x) /* the pieces' own words, as memory keeps them (only tools/fuzz.py needs them) */
+#ifdef R64_SMALL
+#define WORDS(w) 0 /* the N64 keeps only the sums: memory */
+#else
+#define WORDS(w) w
+#endif
 /* Level-file code is charged one instruction at a time by the interpreter, with a possible
  * stop before any of them. Translated, a run of instructions is charged at once, which gives
  * the same result as long as nothing could have stopped it inside: no clock tick falls in the
@@ -251,11 +270,14 @@ def module(path):
 
 def main():
     units = {}
-    # a third argument, "module", leaves the level files out: only the extra code file (for the N64, until memory allows more)
-    for words in gool_entries(sys.argv[1]) if sys.argv[3:] != ["module"] else ():
+    # a third argument, "module", leaves the level files out: only the extra code file; "module=<sum>,..."
+    # keeps those pieces of level files too (the N64: all of them do not fit in its memory)
+    only = sys.argv[3].partition("=")[2] if sys.argv[3:] else None
+    keep = {int(x, 16) for x in only.split(",") if x} if only is not None else None
+    for words in gool_entries(sys.argv[1]):
         lo, hi = (words[4 + 1] // 4, words[4 + 2] // 4) if words[3] > 1 else (0, 0)  # the second item holds the bytecode
         u = Unit(words, lo, hi, [i + 1 for i in range(lo, hi) if words[i] == MARKER])
-        if u.code:
+        if u.code and (keep is None or checksum(u.words) in keep):
             units.setdefault(u.words, u)  # the same code in several entries is translated once
     units = list(units.values())
     for path in sorted(glob.glob(os.path.join(sys.argv[1], "**", "WARP*.BIN"), recursive=True)):
@@ -264,16 +286,20 @@ def main():
 
     out = [HEADER.replace("tools/recomp.py from the game's executable", "tools/recomp_levels.py from the game's level files"), EXTRA]
     for n, u in enumerate(units):
+        out.append("#ifndef R64_SMALL")
         out.append(f"static const uint32_t w_{n}[] = {{" + ",".join(f"W(0x{w:X})" for w in u.words) + "};")
+        out.append("#endif")
         u.emit(out, f"g_{n}")
     keys = sorted((u.words[i], n, i) for n, u in enumerate(units) for i in u.heads)
-    out.append("const struct level_unit level_units[] = {" + ",".join(f"{{w_{n},{len(u.words)},g_{n}}}" for n, u in enumerate(units)) + "};")
+    out.append("const struct level_unit level_units[] = {" + ",".join(f"{{WORDS(w_{n}),{len(u.words)},g_{n},0x{checksum(u.words):X}ull,0x{u.words[1]:X}}}" for n, u in enumerate(units)) + "};")
     out.append("const struct level_key level_keys[] = {" + ",".join(f"{{0x{w:X},{n},{i}}}" for w, n, i in keys) + "};")
     out.append(f"const uint32_t level_nkeys = {len(keys)};")
     # For tools/fuzz.py: where each piece must sit to be itself (0 = anywhere).
     out.append("/* homes: " + ",".join(f"{u.home:X}" for u in units) + " */")
     with open(sys.argv[2], "w", newline="\n") as f:
         f.write("\n".join(out) + "\n")
+    for n, u in enumerate(units):
+        print(f"piece {n}: sum {checksum(u.words):016X}, {len(u.words)} words")
     print(f"{len(units)} pieces of machine code from the level files translated: "
           f"{sum(len(u.code) + len(u.slots - u.code) for u in units)} instructions, {len(keys)} entry points")
 

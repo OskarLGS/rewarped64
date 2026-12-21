@@ -45,6 +45,7 @@ int main(int argc, char **argv)
         return 2;
     }
     cd_open(argv[2]);
+    if (getenv("R64_UNITS")) sscanf(getenv("R64_UNITS"), "%lu,%lu", &units_from, &units_to); /* see interp.c */
     card_open(getenv("R64_CARD")); /* by default a fresh card that is never saved */
     kernel_init();
     spu_init();
@@ -126,6 +127,11 @@ int main(int argc, char **argv)
         }
         interp_compiled = !getenv("R64_INTERPRET") && !interp_poke[0]; /* a poke is waited for in the interpreter; both engines keep the same time */
         while (hw_frames == frame && interp_pc != RETURN_TO_HOST) n += interp_run(interp_pc, ~0ull); /* always whole frames */
+        if (units_to) { /* and how much level code was interpreted meanwhile */
+            static uint64_t was;
+            if (hw_frames == units_from) was = interp_slow[2];
+            if (hw_frames == units_to) printf("frames %lu-%lu: %llu instructions of level code interpreted\n", units_from, units_to, (unsigned long long)(interp_slow[2] - was));
+        }
         if (getenv("R64_WATCH")) { /* R64_WATCH=addr,addr: report when those words of memory change, frame by frame */
             static uint32_t was[8];
             const char *p = getenv("R64_WATCH");
@@ -158,6 +164,9 @@ int main(int argc, char **argv)
     spu_report();
     if (list) printf("sound lists: at most %d entries in a frame; %lu did not fit\n", list_most, spu_list_lost);
     native_report(); native_objects_report(); natives_report();
+    for (int i = 0; i < 1024; i++)
+        if (units_in[i]) printf("level code piece %016llX (%u words): entered %llu times, %llu instructions\n", (unsigned long long)level_units[i].sum,
+                                (unsigned)level_units[i].count, (unsigned long long)units_in[i], (unsigned long long)units_ran[i]);
     printf("interpreted: %.2f%% of %llu instructions (kernel area %llu, executable %llu, level files %llu)\n",
            100.0 * (double)(interp_slow[0] + interp_slow[1] + interp_slow[2]) / (double)(interp_count ? interp_count : 1), (unsigned long long)interp_count,
            (unsigned long long)interp_slow[0], (unsigned long long)interp_slow[1], (unsigned long long)interp_slow[2]);

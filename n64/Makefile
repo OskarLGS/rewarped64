@@ -25,7 +25,7 @@ R64_CFLAGS = $(N64_CFLAGS) -Wno-error $(OPT) -I../runtime
 # Objects are rebuilt when the options change (make only looks at file dates otherwise).
 $(BUILD_DIR)/options: FORCE
 	@mkdir -p $(BUILD_DIR)
-	@[ "$$(cat $@ 2>/dev/null)" = "$(EXTRA) $(OPT)" ] || echo "$(EXTRA) $(OPT)" > $@
+	@[ "$$(cat $@ 2>/dev/null)" = "$(EXTRA) $(OPT) $(LEVEL_CODE)" ] || echo "$(EXTRA) $(OPT) $(LEVEL_CODE)" > $@
 FORCE:
 $(OBJS): $(BUILD_DIR)/options
 
@@ -56,11 +56,15 @@ $(BUILD_DIR)/recomp_p%.o: ../build/$(REGION)/recomp_p%.c ../runtime/r64.h $(BUIL
 	@mkdir -p $(BUILD_DIR)
 	$(CC) -c $(R64_CFLAGS) -Os -Wno-unused-label -o $@ $<
 
-# ponytail: of the code in level files only the extra code file is translated here; all of it
-# does not fit in 8 MB until it is loaded per level. The interpreter runs the rest, same result.
-$(BUILD_DIR)/recomp_module.c: ../tools/recomp_levels.py ../tools/recomp.py
+# Of the code in level files, the extra code file and the pieces listed here (by sum, as
+# tools/recomp_levels.py prints them) are translated; the interpreter runs the rest, same result.
+# All of it is 1.6 MB compiled for this console: no room. Chosen by what runs most for the
+# memory it takes (R64_UNITS in the trace; docs/06, "Code from level files").
+LEVEL_CODE ?= $(LEVEL_CODE_$(REGION))
+LEVEL_CODE_usa =
+$(BUILD_DIR)/recomp_module.c: ../tools/recomp_levels.py ../tools/recomp.py $(BUILD_DIR)/options
 	@mkdir -p $(BUILD_DIR)
-	$(PYTHON) -I ../tools/recomp_levels.py ../extracted/$(REGION) $@ module
+	$(PYTHON) -I ../tools/recomp_levels.py ../extracted/$(REGION) $@ module=$(LEVEL_CODE)
 $(BUILD_DIR)/recomp_module.o: $(BUILD_DIR)/recomp_module.c ../runtime/r64.h
 	$(CC) -c $(R64_CFLAGS) -Os -Wno-unused-label -o $@ $<
 

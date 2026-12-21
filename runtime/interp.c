@@ -253,9 +253,28 @@ int block_slow(uint32_t addr)
  * word at pc is looked up among all entry points, and a candidate counts only if the whole
  * piece is in memory around it, word for word. The last answer for each address is kept,
  * and checked again every time, because pages come and go.
- * The check compares memory as it is kept here, so the pieces' own words are written that
- * way too (MEMWC in the generated tables). */
+ * The check is two 32-bit sums of the words in memory (their sum, and the sum of the running sums,
+ * which sees order) against the piece's own (checksum() in tools/recomp_levels.py): the N64 has
+ * no room for the pieces' words. The answer for a piece at a place, yes or no, is kept until
+ * mem_epoch moves, not summed again for each of its entry points or each instruction whose word
+ * matches one of them: that made the summing cost more than the code it let run translated. */
 uint32_t mem_epoch; /* moved on by whatever writes memory in bulk (a DMA, a kernel call: memcpy) and by every video frame */
+static int level_here(uint32_t base, const struct level_unit *u)
+{
+    static struct { const struct level_unit *u; uint32_t base, epoch, yes; } seen[256];
+    __typeof__(&seen[0]) s = &seen[((u - level_units) * 37 + (base >> 2)) & 255];
+    const uint8_t *p = mem_ptr(base);
+    uint32_t a = 0, b = 0;
+    if (ram_r32(p + 4) != u->second) return 0; /* the second word, a level entry's name: most candidates go here, unsummed */
+    if (s->u == u && s->base == base && s->epoch == mem_epoch) return s->yes;
+    for (uint32_t i = 0; i < u->count; i++) { a += ram_r32(p + 4 * i); b += a; } /* no multiplying: it is done often */
+    s->u = u; s->base = base; s->epoch = mem_epoch;
+    return s->yes = ((uint64_t)b << 32 | a) == u->sum;
+}
+/* R64_UNITS=<from>,<to> in the trace: how often each piece of level code is entered between those
+ * video frames, and the instructions run inside (with whatever it calls), to choose the pieces the N64 keeps */
+unsigned long units_from, units_to;
+uint64_t units_in[1024], units_ran[1024];
 static const struct level_unit *level_find(uint32_t pc, uint32_t *base)
 {
     static struct { uint32_t pc, base, word, epoch; const struct level_unit *u; } cache[4096], *c; /* 80 KB on the N64: no more (memory, docs/06) */
@@ -269,7 +288,7 @@ static const struct level_unit *level_find(uint32_t pc, uint32_t *base)
          * level hub, where the 14 KB extra code file is entered thousands of times a frame (19 s for 60
          * frames). Code arrives by DMA; the game would not write it by hand and run it in the same frame. */
         else if (c->word == w && c->epoch == mem_epoch) { *base = c->base; return c->u; }
-        else if (!memcmp(mem_ptr(c->base), c->u->words, c->u->count * 4)) { c->word = w; c->epoch = mem_epoch; *base = c->base; return c->u; }
+        else if (level_here(c->base, c->u)) { c->word = w; c->epoch = mem_epoch; *base = c->base; return c->u; }
     }
     c->pc = pc; c->word = w; c->u = 0; c->epoch = mem_epoch;
     while (lo < hi) {
@@ -280,7 +299,7 @@ static const struct level_unit *level_find(uint32_t pc, uint32_t *base)
         const struct level_unit *u = &level_units[level_keys[lo].unit];
         uint32_t off = (uint32_t)level_keys[lo].off * 4;
         if (pc - off < 0x80000000u + (recomp_base & 0xFFFFFF) || (u->count * 4 - off) > room) continue;
-        if (!memcmp(mem_ptr(pc - off), u->words, u->count * 4)) { c->base = *base = pc - off; return c->u = u; }
+        if (level_here(pc - off, u)) { c->base = *base = pc - off; return c->u = u; }
     }
     return 0;
 }
@@ -404,7 +423,14 @@ uint64_t interp_run(uint32_t pc, uint64_t budget)
                 uint32_t base; /* above the executable: perhaps code from a level file */
                 const struct level_unit *u = level_find(pc, &base);
                 if (u) {
+#ifndef R64_SMALL
+                    uint64_t before = interp_count;
+                    int counted = hw_frames >= units_from && hw_frames < units_to;
                     pc = ENTER(u->fn, pc, base);
+                    if (counted) { units_in[u - level_units]++; units_ran[u - level_units] += interp_count - before; }
+#else
+                    pc = ENTER(u->fn, pc, base);
+#endif
                     npc = pc + 4;
                     continue;
                 }
