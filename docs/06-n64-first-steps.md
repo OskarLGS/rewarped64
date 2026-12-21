@@ -439,6 +439,10 @@ At first the program also kept a copy of the whole card in memory, as it does on
 
 Not tried: Project64, a real cartridge, and the other ways of saving this console has (a Controller Pak).
 
+### A counter in the corner
+
+Asked by the author on 21-12-2026: the number of pictures the console showed in the last second, in the top left corner, in green digits of seven bars like a digital clock (`draw_counter` in `n64/draw.c`). Each bar is a filled rectangle, so no font is needed and no memory is spent. The game wants 30 pictures a second; at the start of the opening it showed 23 in ares. The counter depends on the real time, so a ROM that replays a recording does not draw it: the pictures of a replay are compared with those of the game that was played, and they must not differ.
+
 ## The first screen
 
 Before the game, the ROM shows the project's logo and what somebody reporting a problem would be asked: which version of the code it was built from (with a `+` if there were changes not saved in git), from which disc, with which options, whether the console has the Expansion Pak, and what is plugged into the controller (Rumble Pak, Controller Pak...). It lasts three seconds. **A** goes on at once, **B** stops the clock so that everything can be read, and then A goes on.

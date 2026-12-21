@@ -434,6 +434,22 @@ static void box(int x, int y, int w, int h, uint32_t c)
     rdpq_fill_rectangle(x, y, x + w, y + h);
 }
 
+/* A number in the top left corner, in digits of seven bars like a clock's: the pictures shown
+ * last second. No font, so no memory. */
+void draw_counter(unsigned n)
+{
+    static const uint8_t bars[10] = { 0x3F, 0x06, 0x5B, 0x4F, 0x66, 0x6D, 0x7D, 0x07, 0x7F, 0x6F }; /* a top, b c right, d bottom, e f left, g middle */
+    static const int8_t at[7][4] = { {1,0,4,1}, {5,1,1,4}, {5,6,1,4}, {1,10,4,1}, {0,6,1,4}, {0,1,1,4}, {1,5,4,1} };
+    int digits = n >= 100 ? 3 : n >= 10 ? 2 : 1, d, b, x0 = 8, y0 = top + 8, k = 2; /* k: size of one unit, in pixels */
+
+    rdpq_set_scissor(0, 0, screen_w, screen_h);
+    busy = 1; mode = -1; /* whatever the second processor left set up */
+    box(x0 - k, y0 - k, digits * 8 * k + k, 13 * k, 0x000000);
+    for (d = digits - 1; d >= 0; d--, n /= 10)
+        for (b = 0; b < 7; b++)
+            if (bars[n % 10] >> b & 1) box(x0 + d * 8 * k + at[b][0] * k, y0 + at[b][1] * k, at[b][2] * k, at[b][3] * k, 0x40FF40);
+}
+
 /* All of a polygon but its places: the corners, the mode it needs and its tile (0: no texture).
  * Inline by force: on its own it fell outside the part of the cache that code.ld keeps for commands, and they got 10% slower. */
 static inline __attribute__((always_inline)) const Tile *make_up(const uint32_t *f, int corners, int step, Corner *p, int *m)

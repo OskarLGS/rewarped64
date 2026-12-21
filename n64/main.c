@@ -10,6 +10,7 @@
 #include "sound.h"
 
 void draw_begin(surface_t *fb);
+void draw_counter(unsigned n);
 void draw_command(const uint32_t *words, int n, int off_x, int off_y, int clip_x, int clip_y);
 void draw_written(int x, int y, int w, int h);
 void draw_prepare(uint32_t *words, int corners);
@@ -169,6 +170,8 @@ int main(void)
     uint32_t t_run = 0, t_show = 0, t_sound = 0, t;
     uint16_t pad_before = 0xFFFF;
     FILE *rec, *sticks;
+    int replaying;
+    uint32_t counted = 0, count_since = 0, per_second = 0;
     int dumped = 0;
     extern uint32_t draw_stat[6];
 
@@ -202,6 +205,8 @@ int main(void)
     spu_half = 1; /* every second sample: half the mixing, and the console's output is no finer than that anyway */
     cd_open("rom:/disc.bin");
     rec = fopen("rom:/pad.rec", "rb"); /* empty unless the ROM was built with REC= */
+    replaying = rec && getc(rec) != EOF; /* the counter of pictures depends on the real time: not in replays, whose pictures are compared */
+    if (rec) rewind(rec);
     sticks = fopen("rom:/pad.sticks", "rb"); /* STICKS=: with it, 5 bytes a frame as the PC writes them (pad_kind, pad_sticks) */
     open_saves();
     guest_map();
@@ -262,6 +267,12 @@ int main(void)
         t = C0_COUNT();
         if (gpu_flips != flips) { /* the game shows the buffer it has just drawn: so do we */
             flips = gpu_flips;
+            if (!replaying) { /* pictures shown in the last second, in the corner */
+                uint32_t ms = get_ticks_ms();
+                counted++;
+                if (ms - count_since >= 1000) { per_second = counted * 1000 / (ms - count_since); counted = 0; count_since = ms; }
+                draw_counter(per_second);
+            }
 #ifdef DUMP_PICTURE /* -DDUMP_COUNT=<n>: that many pictures in a row from that frame on, to see something that moves */
 #ifndef DUMP_COUNT
 #define DUMP_COUNT 1
