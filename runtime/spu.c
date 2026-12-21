@@ -30,22 +30,24 @@
 enum { SPU_RAM = 0x80000, BLOCK = 28 << 12 };
 enum { ATTACK, DECAY, SUSTAIN, RELEASE, OFF };
 
-static uint8_t sram[SPU_RAM];
+uint8_t spu_ram[SPU_RAM] __attribute__((aligned(16)));
+uint32_t spu_ram_at FAR_AREA;             /* where whoever mixes a list finds spu_ram (on the N64, its physical address) */
+uint32_t spu_dirty_lo FAR_AREA, spu_dirty_hi FAR_AREA; /* the part of it written since the platform last looked (spu_dirty_lo >= hi: none) */
 static uint16_t reg[0x100];        /* 0x1F801C00-0x1F801DFF as 16-bit registers */
 static uint32_t transfer;          /* where the next uploaded byte goes */
 static uint32_t endx;              /* voices that have reached an end block */
-static struct {
+static struct { /* what every call of the quick road looks at comes first: two lines of the N64's data cache */
     uint32_t addr, loop, pos;      /* block being played, loop point, position in the block (20.12) */
-    int16_t pcm[30];               /* the last sample of the previous block, then the block, expanded (and one to make whole words) */
-    int old, older;                /* the filter's memory */
     int phase, level, wait;        /* envelope: phase, level 0-0x7FFF, samples until the next step */
     int vol[2], vol_wait[2];       /* left and right volume while it sweeps */
     int out;                       /* what the voice last played, for the next voice's pitch modulation */
-} voice[24];
+    int old, older;                /* the filter's memory */
+    int16_t pcm[30];               /* the last sample of the previous block, then the block, expanded (and one to make whole words) */
+} voice[24] __attribute__((aligned(16)));
 static int main_vol[2], main_wait[2];
 static int noise_level, noise_timer;
 static unsigned asked;             /* extras the program has used: 1 noise, 2 pitch modulation, 4 volume sweep */
-static unsigned long n_keyon, n_ended, n_uploaded;
+static unsigned long n_keyon, n_ended, n_uploaded, n_over;
 
 unsigned long spu_quick_n, spu_slow_n; /* samples taken by each road */
 #ifdef R64_SMALL
@@ -62,6 +64,7 @@ void spu_report(void)
     int i, on = 0;
     for (i = 0; i < 24; i++) on += voice[i].phase != OFF;
     printf("sound: %lu bytes uploaded, %lu voices started, %lu ran to their end, %d playing now\n", n_uploaded, n_keyon, n_ended, on);
+    printf("uploads over a voice that was playing: %lu\n", n_over);
     printf("reverb: %s, voices %06X, output volume %04X %04X\n", (reg[0x1AA / 2] & 0x80) ? "on" : "off",
            (unsigned)(reg[0x198 / 2] | (uint32_t)reg[0x19A / 2] << 16), reg[0x184 / 2], reg[0x186 / 2]);
     printf("samples made the quick way: %lu, sample by sample: %lu\n", spu_quick_n, spu_slow_n);
@@ -69,20 +72,91 @@ void spu_report(void)
 }
 
 static SoundList *list;
-int spu_list_n;
+int spu_list_n, spu_list_room FAR_AREA; /* room: set by spu_list_start */
 unsigned long spu_list_lost;
+static int resync; /* the mixer knows nothing of the voices that are playing: after a snapshot, or a list after none */
+
+void spu_settle(void);
 
 void spu_list_start(SoundList *l)
 {
+    spu_settle(); /* what is owed goes to the list it was owed to */
+    if (l && !list) resync = 1;
     list = l;
     spu_list_n = 0;
+    spu_list_room = LIST_STRETCHES;
 }
 
 /* Written in one go: on the N64 the list is memory the cache does not cover, where every write counts. */
 static void list_add(const Stretch *s, int keep) /* keep: entries to leave free */
 {
-    if (spu_list_n < LIST_STRETCHES - keep) list->stretch[spu_list_n++] = *s;
+    if (spu_list_n < spu_list_room - keep) list->stretch[spu_list_n++] = *s;
     else spu_list_lost++;
+}
+
+/* The mixer reads the recordings in spu_ram itself, a block at a time, as the samples it is asked for
+ * need them: so a stretch can run over many blocks, and this processor never sends a block. It only has
+ * to say where a voice starts and where it jumps (the end of a block that loops back). A stretch's place
+ * `at` counts from the block the mixer has for that voice when it gets there; `behind` is how many
+ * blocks the voice has gone on since then. While a voice is being written, its last stretch is kept
+ * here (`pend`) and grown for as long as the next piece only continues it. */
+static Stretch pend;
+static int pend_voice;     /* its voice, plus one; 0: none */
+static int16_t behind[24];
+
+static void flush(void)
+{
+    int i = pend_voice - 1;
+    if (i < 0) return;
+    list_add(&pend, 64); /* room for the ends of 64 chunks */
+    behind[i] = (int16_t)(behind[i] - (int)((pend.at + (uint32_t)(pend.n - 1) * pend.stride) / BLOCK)); /* the mixer is now at the block of its last sample */
+    pend_voice = 0;
+}
+
+static void control(int i, int kind, uint32_t addr) /* kind: MIX_START, MIX_JUMP, MIX_ON (see Stretch in r64.h) */
+{
+    Stretch d;
+    flush();
+    memset(&d, 0, sizeof d);
+    d.pcm = (uint32_t)i * 64; d.at = (uint32_t)kind; d.n = LIST_UNPACK;
+    addr = (addr & (SPU_RAM - 16)) + spu_ram_at; /* the chip reads the block a voice is in from a multiple of 16 */
+    memcpy(d.vol, &addr, 4);
+    list_add(&d, 64);
+}
+
+static int continues(const Stretch *d) /* whether d only carries on the stretch kept in pend */
+{
+    const Stretch *p = &pend;
+    uint32_t g = p->gone + (uint32_t)p->n * p->turn, mask = (1u << p->slow) - 1;
+    if (d->stride != p->stride || d->to != p->to + p->n || d->at != p->at + (uint32_t)p->n * p->stride || memcmp(d->vol, p->vol, sizeof d->vol)) return 0;
+    if (d->slow != p->slow || d->down != p->down || d->turn != p->turn) return 0;
+    if (p->slow == 15) return d->level == p->level; /* a level that stays */
+    /* a falling one: the same steps at the same times */
+    return (g & mask) == (d->gone & mask) && (int)p->level - (int)((g >> p->slow) << p->down) == (int)d->level - (int)(((uint32_t)d->gone >> p->slow) << p->down);
+}
+
+static void piece(int i, Stretch *d) /* d.at: from the voice's block */
+{
+    if (pend_voice == i + 1) {
+        uint32_t at = d->at;
+        d->at = at + (uint32_t)behind[i] * BLOCK;
+        if (continues(d)) { pend.n = (uint8_t)(pend.n + d->n); return; }
+        flush();
+        d->at = at;
+    }
+    flush();
+    d->at += (uint32_t)behind[i] * BLOCK;
+    pend = *d;
+    pend_voice = i + 1;
+}
+
+static void moved_on(int i, int jumped) /* the voice has gone on to another block */
+{
+    if (!jumped) { behind[i]++; return; }
+    flush();
+    for (; behind[i] > 0; behind[i]--) control(i, MIX_ON, 0); /* blocks nobody heard still shape the next one */
+    control(i, MIX_JUMP, voice[i].addr);
+    behind[i] = 1;
 }
 
 static int clamp16(int v) { return v < -32768 ? -32768 : v > 32767 ? 32767 : v; }
@@ -93,24 +167,17 @@ int spu_mute;
 
 static int sample_by_sample; /* on the slow road, which mixes here even with a list in place */
 
-static void load_block(int i, int starts)
+static void load_block(int i)
 {
     static const int f0[8] = { 0, 60, 115, 98, 122, 0, 0, 0 }, f1[8] = { 0, 0, -52, -55, -60, 0, 0, 0 };
-    const uint8_t *b = sram + (voice[i].addr & (SPU_RAM - 16));
+    const uint8_t *b = spu_ram + (voice[i].addr & (SPU_RAM - 16));
     int shift = b[0] & 15, filter = (b[0] >> 4) & 7, k;
 
     if (shift > 12) shift = 9;
     if (b[1] & 4) voice[i].loop = voice[i].addr;
-    if (list) { /* whoever mixes unpacks too */
-        Stretch d;
-        memset(&d, 0, sizeof d);
-        d.pcm = (uint32_t)i * 64; d.at = (uint32_t)starts; d.n = LIST_UNPACK;
-        memcpy((uint8_t *)&d + offsetof(Stretch, vol), b, 16); /* a copy: the program may write over it before it is mixed */
-        list_add(&d, 64);
-        /* ponytail: coming back from a list to the slow road, what came before the block is not known here, and a voice
-         * may click once. This game never takes the slow road. */
-        if (!sample_by_sample) return;
-    }
+    /* whoever mixes a list unpacks too. ponytail: coming back from a list to the slow road, what came before
+     * the block is not known here, and a voice may click once. This game never takes the slow road. */
+    if (list && !sample_by_sample) return;
     for (k = 0; k < 28; k++) {
         int nibble = (b[2 + k / 2] >> ((k & 1) * 4)) & 15;
         int s = (int16_t)(nibble << 12) >> shift;
@@ -201,12 +268,12 @@ static uint32_t rv_addr(uint32_t offset, int back) /* a register's place in the 
     uint32_t base = (uint32_t)reg[0x1A2 / 2] << 3, size = SPU_RAM - base;
     return base + (rv_pos + ((offset << 3) % size) + size - (uint32_t)back) % size;
 }
-static int rv_get(uint32_t a) { return (int16_t)(sram[a] | sram[a + 1] << 8); }
+static int rv_get(uint32_t a) { return (int16_t)(spu_ram[a] | spu_ram[a + 1] << 8); }
 static void rv_put(uint32_t a, int v)
 {
     if (!(reg[0x1AA / 2] & 0x80)) return; /* the program can freeze the buffer */
     v = clamp16(v);
-    sram[a] = (uint8_t)v; sram[a + 1] = (uint8_t)(v >> 8);
+    spu_ram[a] = (uint8_t)v; spu_ram[a + 1] = (uint8_t)(v >> 8);
 }
 static int rv_mul(int v, uint16_t factor) { return (v * (int16_t)factor) >> 15; }
 
@@ -250,7 +317,8 @@ static void step(int i, uint32_t pitch)
 
     voice[i].pos += pitch;
     if (voice[i].pos >= BLOCK) { /* the block is finished: on to the next one */
-        uint8_t flags = sram[(voice[i].addr + 1) & (SPU_RAM - 1)];
+        uint8_t flags = spu_ram[(voice[i].addr + 1) & (SPU_RAM - 1)];
+        uint32_t was = voice[i].addr;
         voice[i].pos -= BLOCK;
         voice[i].pcm[0] = voice[i].pcm[28];
         voice[i].addr = (voice[i].addr + 16) & (SPU_RAM - 1);
@@ -259,7 +327,8 @@ static void step(int i, uint32_t pitch)
             voice[i].addr = voice[i].loop;
             if (!(flags & 2)) { voice[i].phase = OFF; voice[i].level = 0; n_ended++; }
         }
-        load_block(i, 0);
+        if (list && voice[i].phase != OFF) moved_on(i, voice[i].addr != was + 16);
+        load_block(i);
     }
 }
 
@@ -280,16 +349,21 @@ enum { CHUNK = 128 }; /* small: the sums of a chunk are gone over once per voice
 int spu_slow, spu_half;
 static int odd; /* with spu_half: whether the next sample is one of those left out */
 
+static int plain = -1; /* what the registers say below, worked out again after one of them is written; -1: not known */
+static uint32_t playing = 0xFFFFFF; /* voices that may be playing: those not in it are not (a bit is cleared once quick() sees the voice off) */
+
 static int quick_ok(void)
 {
     int i;
     if (spu_slow || (reg[0x190 / 2] | reg[0x192 / 2])) return 0;
     if (spu_mute) return 1;
+    if (plain >= 0) return plain;
+    plain = 0;
     if (reg[0x194 / 2] | reg[0x196 / 2]) return 0;                               /* noise */
     if ((reg[0x1AA / 2] & 0x80) || reg[0x184 / 2] || reg[0x186 / 2]) return 0;   /* the room is being fed, or heard */
     if ((reg[0x180 / 2] | reg[0x182 / 2]) & 0x8000) return 0;
     for (i = 0; i < 24; i++) if ((reg[i * 8] | reg[i * 8 + 1]) & 0x8000) return 0; /* a gliding volume */
-    return 1;
+    return plain = 1;
 }
 
 static int between(const int16_t *pcm, uint32_t at) /* the recording at a place between two of its samples */
@@ -306,18 +380,32 @@ static void quick(int n)
 
     spu_quick_n += (unsigned long)n;
     sample_by_sample = 0;
+    if (list && resync) { /* ponytail: the mixer starts these blocks again with nothing before them: a voice may click once */
+        for (i = 0; i < 24; i++) if (voice[i].phase != OFF) { control(i, MIX_START, voice[i].addr); behind[i] = 1; }
+        resync = 0;
+    }
     if (!spu_mute && !list) memset(sum, 0, (size_t)((n + sh) >> sh) * 2 * sizeof sum[0]);
     for (i = 0; i < 24; i++) {
-        uint32_t pitch = reg[i * 8 + 2] > 0x4000 ? 0x4000 : reg[i * 8 + 2];
-        int vl = volume(reg[i * 8]), vr = volume(reg[i * 8 + 1]);
+        uint32_t pitch;
+        int vl, vr;
         int held = 0;  /* once the envelope has stopped moving: how many samples apart its idle steps are */
         int room = -1; /* samples left before the one that ends the block; -1 = not worked out (a division: once per block) */
+        uint32_t limit;
+        if (!(playing & (1u << i))) continue;
+        pitch = reg[i * 8 + 2] > 0x4000 ? 0x4000 : reg[i * 8 + 2];
+        vl = volume(reg[i * 8]); vr = volume(reg[i * 8 + 1]);
         if (!spu_mute) { voice[i].vol[0] = vl; voice[i].vol[1] = vr; }
         for (s = 0; s < n; ) {
             uint32_t pos = voice[i].pos;
             int len, every, slow = 0, down = 0, gone; /* each `every` samples (a power of two, 1 << slow) the level falls by 1 << down; every = 0: not that simple */
-            if (voice[i].phase == OFF) { voice[i].out = 0; break; }
-            if (room < 0) room = pitch ? (int)((BLOCK - 1 - pos) / pitch) : n;
+            if (voice[i].phase == OFF) { voice[i].out = 0; playing &= ~(1u << i); break; }
+            if (room < 0) {
+                /* With a list, blocks that neither end the recording nor mark a loop point are gone through without a
+                 * stop: the mixer finds them by itself, and only the voice's place moves (below). */
+                uint32_t a = voice[i].addr, far = pos + pitch * (uint32_t)(n - s); /* no further than this call goes */
+                for (limit = BLOCK; list && limit <= far && a + 32 <= SPU_RAM && !(spu_ram[a + 1] & 1) && !(spu_ram[a + 17] & 4); a += 16) limit += BLOCK;
+                room = pitch ? (int)((limit - 1 - pos) / pitch) : n;
+            }
             /* a stretch in which nothing changes: up to the end of the block or the envelope's next step */
             every = held;
             len = held ? room : voice[i].wait;
@@ -348,7 +436,7 @@ static void quick(int n)
                     if (every && !held) { d.slow = (uint8_t)slow; d.down = (uint8_t)down; d.gone = (uint16_t)t; d.turn = (uint16_t)(1 << sh); }
                     d.vol[0] = (int16_t)vl; d.vol[1] = (int16_t)-(vl < 0); d.vol[2] = (int16_t)vr; d.vol[3] = (int16_t)-(vr < 0);
                     d.unused = 0;
-                    list_add(&d, 64); /* room for the ends of 64 chunks */
+                    piece(i, &d);
                 } else if (every && !held) for (; to < end; to += 2, at += stride, t += 1 << sh) {
                     x = between(pcm, at) * (level - (t >> slow << down)) >> 15;
                     to[0] += (x * vl) >> 15;
@@ -364,6 +452,7 @@ static void quick(int n)
             if (!room) { step(i, pitch); room = -1; continue; } /* this sample ends the block: the slow road's own step deals with that */
             room -= len;
             voice[i].pos = pos + pitch * (uint32_t)len;
+            for (; voice[i].pos >= BLOCK; voice[i].pos -= BLOCK) voice[i].addr += 16, behind[i]++; /* blocks gone through (see room) */
             if (every) { /* the steps passed over */
                 gone += len;
                 if (!held) voice[i].level -= gone >> slow << down;
@@ -374,6 +463,7 @@ static void quick(int n)
                 if (voice[i].level == level && voice[i].phase == phase) held = voice[i].wait;
             }
         }
+        flush();
     }
     if (spu_mute) return;
     main_vol[0] = volume(reg[0x180 / 2]); main_vol[1] = volume(reg[0x182 / 2]);
@@ -400,8 +490,9 @@ static int echo_l, echo_r, half; /* the room's last output, held for two samples
 void spu_snap(void)
 {
     int i;
+    spu_settle();
     snap_tag("SPU ");
-    snap_bytes(sram, sizeof sram);
+    snap_bytes(spu_ram, sizeof spu_ram);
     SNAP_ALL(reg);
     SNAP(transfer); SNAP(endx);
     for (i = 0; i < 24; i++) {
@@ -410,13 +501,20 @@ void spu_snap(void)
     }
     SNAP_ALL(main_vol); SNAP_ALL(main_wait); SNAP(noise_level); SNAP(noise_timer); SNAP(asked); SNAP(rv_pos); SNAP(odd);
     SNAP(sample_by_sample); SNAP(echo_l); SNAP(echo_r); SNAP(half);
+    plain = -1; playing = 0xFFFFFF; /* worked out again */
+    resync = 1;
 }
 
-void spu_tick(int samples) /* 44100 samples make a second */
+/* With a list, the samples are only owed until something could tell: the program reading what a voice
+ * has done, writing what changes one, the frame ending (spu_settle). Each call goes over every voice
+ * that plays, so fewer and longer calls are cheaper, and their result is the same. */
+static int owed;
+
+static void run(int samples)
 {
     /* The quick road, taken whenever its result is the same as the slow one's below. */
     while (samples > 0 && quick_ok()) {
-        int most = list && !spu_half ? CHUNK / 2 : CHUNK; /* a list counts on no more than 64 sums at a time */
+        int most = list ? (spu_half ? 256 : 128) : CHUNK; /* a list counts on no more than 128 sums at a time (n64/rsp_sound.S) */
         int n = samples > most ? most : samples;
         quick(n);
         samples -= n;
@@ -461,15 +559,41 @@ void spu_tick(int samples) /* 44100 samples make a second */
     }
 }
 
+void spu_settle(void)
+{
+    int n = owed;
+    owed = 0;
+    if (n) run(n);
+}
+
+void spu_tick(int samples) /* 44100 samples make a second */
+{
+    if (list && quick_ok()) { owed += samples; return; }
+    spu_settle();
+    run(samples);
+}
+
 uint32_t spu_read(uint32_t off)
 {
     int v = (int)(off >> 4);
+    if ((off < 0x180 && (off & 0xC) == 0xC) || off == 0x19C || off == 0x19E) spu_settle(); /* what moves by itself */
     if (off < 0x180 && (off & 0xF) == 0xC) return (uint32_t)voice[v].level; /* current envelope level */
     if (off < 0x180 && (off & 0xF) == 0xE) return voice[v].loop >> 3;
     if (off == 0x19C) return endx & 0xFFFF;
     if (off == 0x19E) return endx >> 16;
     if (off == 0x1AE) return reg[0x1AA / 2] & 0x3F; /* status mirrors the low control bits; never busy */
     return reg[off / 2];
+}
+
+/* Whoever mixes a list reads the recordings later (on the N64 a frame or two): a voice that is playing
+ * what is written over would be heard with the new data a little early. Counted, never seen yet. */
+static void written(uint32_t at, uint32_t bytes)
+{
+    int i;
+    if (at + bytes > SPU_RAM) at = 0, bytes = SPU_RAM;
+    if (at < spu_dirty_lo) spu_dirty_lo = at;
+    if (at + bytes > spu_dirty_hi) spu_dirty_hi = at + bytes;
+    if (bytes > 2) for (i = 0; i < 24; i++) if (voice[i].phase != OFF && voice[i].addr - at < bytes) n_over++;
 }
 
 static void key(uint32_t bits, int on)
@@ -485,9 +609,11 @@ static void key(uint32_t bits, int on)
         voice[i].pos = 0;
         voice[i].pcm[0] = 0; voice[i].old = voice[i].older = 0;
         voice[i].phase = ATTACK;
+        playing |= 1u << i;
         voice[i].level = 0;
         voice[i].wait = 0;
-        load_block(i, 1);
+        if (list) { control(i, MIX_START, voice[i].addr); behind[i] = 1; }
+        load_block(i);
         endx &= ~(1u << i);
         n_keyon++;
     }
@@ -495,7 +621,12 @@ static void key(uint32_t bits, int on)
 
 void spu_write(uint32_t off, uint32_t v)
 {
+    /* Writes that change nothing the quick road does: voices to the room (heard only on the slow road, which
+     * owes nothing), where the next upload goes, and starting or stopping no voice at all (this game writes
+     * those every frame). Any other may: the voices are brought up to date first. */
+    if (!(off == 0x198 || off == 0x19A || off == 0x1A6 || (off >= 0x188 && off <= 0x18E && !(v & 0xFFFF)))) spu_settle();
     reg[off / 2] = (uint16_t)v;
+    if (off >= 0x180 || (off & 0xF) < 4) plain = -1; /* quick_ok() looks at it */
     if ((off == 0x194 || off == 0x196) && (v & 0xFFFF)) asked |= 1;
     if ((off == 0x190 || off == 0x192) && (v & 0xFFFF)) asked |= 2;
     if (((off < 0x180 && (off & 0xF) < 4) || off == 0x180 || off == 0x182) && (v & 0x8000)) asked |= 4;
@@ -507,8 +638,9 @@ void spu_write(uint32_t off, uint32_t v)
     case 0x18E: key((v & 0xFF) << 16, 0); break;
     case 0x1A6: transfer = (v & 0xFFFF) << 3; break;
     case 0x1A8: /* one word of sample data, written by hand */
-        sram[transfer & (SPU_RAM - 1)] = (uint8_t)v;
-        sram[(transfer + 1) & (SPU_RAM - 1)] = (uint8_t)(v >> 8);
+        written(transfer & (SPU_RAM - 2), 2);
+        spu_ram[transfer & (SPU_RAM - 1)] = (uint8_t)v;
+        spu_ram[(transfer + 1) & (SPU_RAM - 1)] = (uint8_t)(v >> 8);
         transfer += 2; n_uploaded += 2;
         break;
     }
@@ -517,9 +649,11 @@ void spu_write(uint32_t off, uint32_t v)
 void spu_dma(uint32_t addr, uint32_t bytes, int to_chip)
 {
     uint32_t i;
+    spu_settle();
+    if (to_chip) written(transfer & (SPU_RAM - 1), bytes);
     for (i = 0; i < bytes; i++, transfer++) {
-        if (to_chip) sram[transfer & (SPU_RAM - 1)] = mem_r8(addr + i);
-        else mem_w8(addr + i, sram[transfer & (SPU_RAM - 1)]);
+        if (to_chip) spu_ram[transfer & (SPU_RAM - 1)] = mem_r8(addr + i);
+        else mem_w8(addr + i, spu_ram[transfer & (SPU_RAM - 1)]);
     }
     if (to_chip) n_uploaded += bytes;
 }
@@ -528,5 +662,6 @@ void spu_init(void)
 {
     int i;
     odd = 0;
+    plain = -1; playing = 0;
     for (i = 0; i < 24; i++) voice[i].phase = OFF;
 }

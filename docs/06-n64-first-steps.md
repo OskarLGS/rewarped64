@@ -410,7 +410,7 @@ The memory it takes came from the copy of the memory card that used to be kept t
 
 The recordings are packed: sixteen bytes for 28 samples, four bits each, and every sample is those four bits, scaled, plus a guess made from the two samples before it. The main processor still undid that, and it was as dear as keeping all the envelopes. Games written for this console had the RSP do it.
 
-Now an entry of the list can also say "this voice goes on to its next block", and carries the sixteen bytes as they are. The RSP keeps for each voice the block it is in, expanded: 1.5 KB in all, where the lists used to carry every expanded block of two frames. So the lists are 33 KB smaller as well.
+Now an entry of the list can also say "this voice goes on to its next block", and carries the sixteen bytes as they are. The RSP keeps for each voice the block it is in, expanded: 1.5 KB in all, where the lists used to carry every expanded block of two frames. So the lists are 33 KB smaller as well. (Since 21-12-2026 not even the sixteen bytes travel: see "Straight to the RSP", below.)
 
 One sample needs the two before it, so eight at a time is out of the question. But this processor's multiplier adds up products as it goes and cuts the result to 16 bits by itself, which is the whole formula, rounding included, in four instructions. `Unpack` in `n64/rsp_sound.S` explains which numbers go in how.
 
@@ -443,6 +443,45 @@ With three lists nobody waits, and then the longer queue pays. Sound may come ou
 Twice that queue gives the same; a fourth list, 1%, which is within what luck with the caches does, for 45 KB. The program now prints the time of the sound as well, so that it cannot hide again. Two lessons: the parts of a measurement must add up to the whole, and "it gained nothing" needs an explanation as much as a gain does.
 
 The comparison also found an old mistake of ours: many loud voices together passed what 32 bits hold, and the sum came out with the wrong sign. The reference session never gets that loud.
+
+### Straight to the RSP
+
+The plan for the N64 (roadmap, phase 1b) is to stop imitating the PSX where the player cannot tell. For sound that meant asking first what the game actually wants from its sound chip. The trace answers it over the reference session:
+
+- **Recordings**, uploaded with the chip's DMA: 45 transfers, 2.8 MB in all over the session, into the chip's 512 KB. Then left alone: no upload ever lands on a voice that is playing.
+- **Notes**: start and stop a set of voices, and for each voice where its recording starts, its speed, its two volumes and the four numbers of its envelope.
+- **Questions**: every frame, the level of the envelope of all 24 voices and which voices have reached their end. This is how the game knows a voice is free, and how it waits for speech to finish.
+- Never: reverb, noise, one voice bending another, gliding volumes.
+
+So the chip's registers are not something to get rid of: they *are* the game's requests, written by its own sound library. What could go is the imitation behind them, and most of it now has.
+
+**The RSP reads the recordings itself.** Until now every block of 28 samples a voice reached travelled in the list: 16 bytes copied by the main processor, an entry of its own, and a cut in the voice's stretch. Now the list only says where a voice starts and where it jumps back (a recording that loops). The RSP keeps, with each voice's expanded block, the address of the next one, and fetches it from the chip's memory with its own DMA when the samples it is asked for run past the end (`Cross` in `n64/rsp_sound.S`). A stretch can therefore run over any number of blocks. The 512 KB stay: they are the table of recordings, uploaded once by the game, and the only copy; what went is the second, partial copy that travelled every frame. The main processor still walks through each block's flag byte (end of recording, loop point), because the game can tell when a voice ends.
+
+**Only voices that play are visited.** A mask of the voices that may be playing; before, each call looked at all 24.
+
+**Chunks of 128 sums instead of 64.** The RSP adds a chunk of the output at a time in its own 4 KB of memory; a call longer than a chunk is cut, and each cut is an entry for every voice. 128 still fits.
+
+**Samples owed until somebody could tell.** The clock owes the sound chip its samples and the chip used to be brought up to date at every access to it, which with one list is several calls a frame over all the voices. Now (with a list) the samples are made only when the game reads something that moves by itself (an envelope's level, the voices that ended), writes something that changes a voice, uploads, or the frame ends. Writes that change nothing on this road wait: starting or stopping no voice at all, where the next upload goes, which voices feed the reverb. The game cannot tell the difference: the states are the same.
+
+Over the reference session (21,157 frames; the trace with `R64_LIST=1 R64_HALF=1`, that is, the console's way):
+
+| | Before | After |
+|---|---|---|
+| Calls over the voices, a frame | 10.4 | 6.8 |
+| Stretches taken one by one, a frame | 166 | 111 |
+| List entries, a frame | 355 | 90 |
+| Most in one frame | 1,093 | 552 |
+
+The sound is the same to the last bit: the trace writes the same file as before (`R64_WAV`, 31 MB), `make test` (whose chance test now also makes calls longer than 64 sums), `test_sound.z64`, and `-DSOUND_CHECK` inside the game: 529,200 values of the RSP equal to the C reference in level 1 (frames 4,800 to 5,400, from a snapshot) and 1,323,000 from power-on through the opening, none different.
+
+On the console, level 1 from the snapshot at frame 4,800, profiler builds (`-DPROFILE=5100`), milliseconds per 60 frames from 4,920 to 5,400: 2,448 before, 2,297 after (6% less; part of that may be luck with the caches). The sound code's share of the main processor went from 5.1% to about 3% (`spu_tick` alone was 4.2%; its loop, now `run`, 2.3%). Free memory: from 60 KB to 124 KB in that build, because of the ring below.
+
+**One ring of entries for the three lists.** Each of the three turns kept room for the longest list ever seen (1,280 entries, 40 KB each). Now they share one ring of twice that: a list starts where the one before ended, and back at the start when less than a whole list is left before the end. Most lists are short, so nobody waits. Just after going back to the start, the lists not mixed yet lie ahead, and the new one gets only the room up to them (about 1,100 entries); what does not fit is not heard, and the program prints how many entries were lost (none over level 1). It must never wait there: a first version did, for the list just sent, and that is waiting for the drawing ("Waiting for nothing", above): 1.4% of the time in `rspq_flush`.
+
+What is still on the main processor, and why:
+
+- **Envelopes, step by step.** The game reads every level every frame, so the level must be exact at any moment, and decay and sustain fall by a fraction of the level, which has no shortcut. Rising and straight-line envelopes could be handed to the RSP as a formula, as the fade after a note already is; inside level 1 envelope steps are only one cut in seven, so it was not done. In a scene with many notes starting (`build/level3.rec`) they are most of the 1,230 entries of its busiest frame.
+- **The registers.** The game's sound library still writes the imitated chip. Replacing the library itself, so that the game asks for a note and the RSP gets it, is the roadmap's "libraries out" (phase 1, step 2).
 
 ## The controller
 
@@ -639,7 +678,7 @@ Some things are left out on purpose:
 
 - **What our own routines keep to go faster**: the records of scenery and the models and poses of objects (`world.c`, `objects.c`), the console's textures made from video memory (`n64/draw.c`, told through `gpu_written` that all of it changed). They are thrown away on loading and made again from memory as the game goes on. The cost is in the first 60 frames: 2.8 s of the console's time instead of 2.1.
 - **The memory card, on the N64.** The console keeps it in the cartridge's save memory; loading a snapshot leaves that alone rather than overwrite somebody's saved games. The PC takes the card from the snapshot.
-- **Sound already decoded by the second processor.** A voice that is half way through a block of its recording plays the rest of that block (at most 28 samples) as silence.
+- **What the second processor knows about each voice** (the block it is in, expanded). After loading, it is told to start every voice that plays again at the block it is in, with nothing before it: a voice may click once.
 - **A list of scenery made but not drawn yet.** One picture may come out without its scenery.
 
 ### Making one and starting from it
@@ -680,7 +719,7 @@ The screen for a saved game's name is the exception, and it is the RDP's: 16,000
 
 - The rest of the 3D coprocessor's work: the game's hand-written drawing routines (sprites, particles, the talking head, the water's reflections) still ask it for one point at a time (`gte_project`, `gte_point`, `gte_multiply` and their helpers: about 5% in level 1, 10% in the hub). Rewriting those routines by hand is the moment to write them for the RSP. Counted by caller (chapter 9, "Who still asks the coprocessor"), it is a handful of small routines and the objects still drawn the old way; the biggest, the stars of the hub and the opening, is now ours, on the main processor (hub 7% faster, the opening 17%).
 - Choosing the scenery's polygons for the lists: which records, their depth and whether they are off the screen (`hand_over`, `look_up`, `take_apart`, `record`: about 14% in level 1, 6% in the hub). Looked into on 21-12-2026 (chapter 9, "Choosing the polygons"): the processor needs each depth in the same picture, so it stays here; most of the time was polygons with textures of several sizes reading their corners from the game's memory, now kept in a record (3.4% less inside level 1).
-- The sound's envelopes and voice bookkeeping (`spu_tick`: 4%).
+- The sound's envelopes and voice bookkeeping (`spu_tick`: 4%; about 2.3% since "Straight to the RSP", where it is called `run`).
 - Converting textures from the PSX's layout to the N64's (`convert`: 2%).
 
 Not to the RSP: the game's logic, which is one decision after another, and the interpreter (7.5% in level 1, 8% in the hub, 15% on the name screen), which goes away when the level files' code is translated or rewritten.

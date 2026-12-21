@@ -110,6 +110,7 @@ void hw_tick(int cycles)
     spu_clock += (uint64_t)cycles * FRAME_SAMPLES;
     if (now >= next_vblank) {
         spu_catch_up(); /* the platform takes the frame's samples after this */
+        spu_settle();
         next_vblank += FRAME;
         hw_frames++;
         mem_epoch++; /* level code is looked at again once a frame (interp.c, level_find) */

@@ -336,8 +336,8 @@ int main(void)
                 debugf("prof: waiting for the queue in %lu, the RSP stopped in %lu of those\n", (unsigned long)prof_wait_n, (unsigned long)prof_wait_idle);
                 for (k = 0; k < 6; k++) for (i = 0; i < 1024; i++) if (prof_rsp[k][i]) debugf("rsp %08lX %03X %u\n", (unsigned long)prof_first[k], i * 4, prof_rsp[k][i]); }
 #endif
-            /* sound, for a script that cannot hear: samples made, how many the output took, the loudest (of 32767) */
-            debugf("  sound: %u samples made, %u taken, loudest %d\n", sound_made, sound_taken, sound_peak);
+            /* sound, for a script that cannot hear: samples made, how many the output took, the loudest (of 32767), stretches there was no room for */
+            debugf("  sound: %u samples made, %u taken, loudest %d; list entries lost so far %lu\n", sound_made, sound_taken, sound_peak, spu_list_lost);
             { extern uint32_t pack_built, pack_ticks; debugf("  pages unpacked: %lu in %lu ms\n", (unsigned long)pack_built, (unsigned long)(pack_ticks / 46875)); pack_built = pack_ticks = 0; }
             debugf("  memory accesses done the long way: %lu\n", guest_faults); /* (guest.c) many: some function talks to the hardware and the translator did not see it */
             { heap_stats_t h; sys_get_heap_stats(&h); debugf("  memory left: %d KB\n", (h.total - h.used) >> 10); }
