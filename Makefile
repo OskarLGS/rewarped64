@@ -10,11 +10,15 @@ REGION = usa
 EXE = $(firstword $(wildcard extracted/$(REGION)/S[CL][A-Z][A-Z]_[0-9][0-9][0-9].[0-9][0-9] extracted/$(REGION)/PAPX_[0-9][0-9][0-9].[0-9][0-9]))
 RECOMP = build/$(REGION)/recomp.c
 LEVELS = build/$(REGION)/recomp_levels.c
-OUT = build/pc$(if $(filter usa,$(REGION)),,-$(REGION))$(if $(FLIP),-flip)
+OUT = build/pc$(if $(filter usa,$(REGION)),,-$(REGION))$(if $(FLIP),-flip)$(if $(FEW),-few)
 # make FLIP=1: keep the game's memory the way the N64 build does (see r64.h), in its own folder.
 # Slower; it exists so that the tests here check the layout the console runs.
 ifdef FLIP
 CFLAGS += -DR64_FLIP
+endif
+# make FEW=1: block starts that ask as little as the N64's (tools/recomp.py, few_checks), in its own folder.
+ifdef FEW
+CFLAGS += -DR64_FEW
 endif
 # MSYS2 has no Python of its own unless you install one: point this at yours.
 PYTHON = $(firstword $(wildcard /c/Python3*/python.exe) python3)

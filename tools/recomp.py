@@ -198,6 +198,41 @@ class Function:
                 run = 1
         self.leaders = leaders
         self.middles = set()  # filled by middles()
+        self.wanted = set()   # places other code may come in at: filled by ways_in()
+        self.quick = set()    # leaders that only charge their time under R64_FEW; and
+        self.closed = set()   # those that nobody comes in at from outside: both filled by few_checks()
+
+    def few_checks(self):
+        """With R64_FEW (docs/04) a block start asks whether the countdown ran out only where a loop closes, at the
+        function's start and where a load may be on its way; and only the places somebody may come in at have a
+        door. Without a question and a door there, the compiler can keep the program's registers in real ones from
+        one block to the next: a door is a jump from anywhere, so at each one everything is read from memory again."""
+        exe, own = self.exe, self.own
+        if self.hardware or any(exe.word(pc) == 0x0000000C or exe.word(pc) >> 26 == 0x10 for pc in self.addrs):
+            return  # what waits for the hardware or touches the interrupt mask keeps every question
+        asks, doors = {self.start}, set(self.wanted)
+        for pc in self.addrs:
+            w = exe.word(pc)
+            op, fn = w >> 26, w & 63
+            if not is_control(w):
+                if self.late(pc):
+                    asks.add(pc + 4)
+                continue
+            t = None
+            if op == 2:
+                t = (pc & 0xF0000000) | ((w & 0x3FFFFFF) << 2)
+            elif op in (1, 4, 5, 6, 7):
+                t = pc + 4 + simm(w) * 4
+                if self.late(pc + 4, pc):
+                    asks.update((t, pc + 8))
+            if t is not None and t <= pc:
+                asks.add(t)
+            if op == 3 or (op == 0 and fn == 9) or (op == 1 and (w >> 16) & 0x10):
+                doors.add(pc + 8)  # a callee that did not come back here is passed up, and comes in again
+            asks.update(self.tables.get(pc, ()))
+        asks.update(a for a in self.leaders if is_objects(exe, a) or is_scenery(exe, a) or is_wait_loop(exe, a) or a in HAND_OK)
+        self.quick = self.leaders - asks
+        self.closed = self.quick - doors
 
     def late(self, pc, slot_of=None):
         """Must the load at pc keep its value waiting? Yes if any instruction that can run next
@@ -250,7 +285,12 @@ class Function:
             text = globals()["plain"](*what)
             return text.replace("mem_", "any_") if self.hardware else text
 
-        def call(t):  # 0 stands for the function's first block, the usual way in: shorter to pass, and no need to look it up
+        def call(t):
+            if compiled[t] != t:
+                self.reached.add(t)
+            return call_(t)
+
+        def call_(t):  # 0 stands for the function's first block, the usual way in: shorter to pass, and no need to look it up
             return f"f_{compiled[t]:08X}({'0' if compiled[t] == t else f'0x{t:08X}u'})"
 
         def go(t):  # leave this function for address t
@@ -285,7 +325,7 @@ class Function:
         out.append(f"uint32_t {name}(uint32_t pc)\n{{")  # not static: the functions are spread over PARTS files
         if len(doors) > 1:
             kind = "NEAR_LABEL" if len(self.addrs) < NEAR else "int"
-            out.append(f"    static const {kind} at[] DOORS = {{" + ",".join(f"&&{doors[a]}-&&go" if a in doors else "0" for a in range(first, last + 4, 4)) + "};")
+            out.append(f"    static const {kind} at[] DOORS = {{" + ",".join((f"DOOR(&&{doors[a]}-&&go)" if a in self.closed and a not in self.middles else f"&&{doors[a]}-&&go") if a in doors else "0" for a in range(first, last + 4, 4)) + "};")
         for a in sorted(self.leaders):
             # runtime/objects.c can do the object loop's work. Asked on the way in and not at the label,
             # because the loop itself goes back to the same address for every strip of triangles.
@@ -294,6 +334,8 @@ class Function:
         out.append(f"    if ({'pc <= 1' if hand else '!pc'}) goto L_{self.start:08X};")
         if any(self.tables.get(pc) for pc in self.addrs):
             out.append(f"in: if (pc - 0x{first:08X}u > 0x{last - first:X}u || (pc & 3) || !at[(pc - 0x{first:08X}u) >> 2]) return recomp_jump(pc);")
+        if self.closed - self.middles:
+            out.append(f"    NO_DOOR(at[(pc - 0x{first:08X}u) >> 2])")
         out.append("    if (block_enter(pc)) return interp_leave;")
         out.append(f"go: goto *(&&go + at[(pc - 0x{first:08X}u) >> 2]);" if len(doors) > 1 else f"go: goto {doors[first]};")
         out.append(f"slow: pc = 0x{first:08X}u + pc * 4; if (block_slow(pc)) return interp_leave; goto go;")
@@ -308,7 +350,7 @@ class Function:
             if pc in self.leaders:
                 wait = "interp_wait_turns(~0ull); " if is_wait_loop(exe, pc) else ""  # see interp.c: the wait-for-frame loop
                 idle = f" interp_idle_turn(0x{pc:08X}u, ~0ull);" if pc in IDLE_HEADS else ""  # see interp.c: the controller driver's waits
-                out.append(f"L_{pc:08X}: {wait}BLOCK({(pc - first) // 4}, {self.block_length(pc)}); B_{pc:08X}:;{idle}")
+                out.append(f"L_{pc:08X}: {wait}{'QUICK' if pc in self.quick else 'BLOCK'}({(pc - first) // 4}, {self.block_length(pc)}); B_{pc:08X}:;{idle}")
                 if is_scenery(exe, pc):  # runtime/world.c can do this routine's work itself
                     out.append(f"    if (native_on && native_world(0x{pc:08X}u)) return R[31];")
                 if pc == self.start and pc in CD_HOOKS:  # the CD library done by hand (n_cd.c): a switch of its own, never compared call by call
@@ -329,6 +371,8 @@ class Function:
                 out.append("    " + plain(w, pc, self.late(pc)))
                 continue
             slot = plain(exe.word(pc + 4), pc + 4, self.late(pc + 4, pc))
+            if op == 0 and slot.startswith("load_waits"):  # to an address in a register: nobody knows what it reads first
+                slot = slot.replace("load_waits", "LOAD_WAITS", 1)
             ret = pc + 8
             prev = pc + 4
             # After a call, execution goes on at ret, in this function, only if the callee really
@@ -581,6 +625,21 @@ HEADER = """/* Generated by tools/recomp.py from the game's executable. Do not e
  * is kept here is the countdown, and the block's number for the rare times it runs out. */
 #define BLOCK(k, n) do { if (__builtin_expect((countdown -= (n)) <= 0, 0)) { pc = k; goto slow; } } while (0)
 
+/* R64_FEW (the N64; make FEW=1 on the PC): most blocks only charge their time, and have no way in from outside
+ * (Function.few_checks). The interpreter knows which (RECOMP_QUICK), so both engines still agree. A load in
+ * the delay slot of a jump through a register lands at once: nothing the game runs looks at the old value. */
+#ifdef R64_FEW
+#define QUICK(k, n) ((void)(countdown -= (n)))
+#define DOOR(at) 0
+#define NO_DOOR(at) if (!(at)) { interp_force = 1; return pc; }
+#define LOAD_WAITS(reg, v) R[reg] = (v)
+#else
+#define QUICK BLOCK
+#define DOOR(at) at
+#define NO_DOOR(at)
+#define LOAD_WAITS load_waits
+#endif
+
 /* A function rewritten by hand (runtime/natives.c): 1 = it did the whole job. On the PC through native_call,
  * which counts and, with R64_NATIVE=check, compares; on the N64 ours is called as it is, and one marked
  * "whole" always does the job, so there is nothing to ask. NATIVE_PC: one left out of the N64 build. */
@@ -675,6 +734,13 @@ def main():
         if f.start in HAND_OK and HAND_OK[f.start][3]:
             DROPPED.update(NATIVES[f.start][5])
     hand_decls = [f"int {n}(void);" for n in sorted({v[0] for v in HAND_OK.values()})]
+    reached = set()  # places inside a function that others jump to
+    for f in good:
+        f.reached = reached
+        f.emit([], entries)
+    for f in good:
+        f.wanted = (kept | reached) & f.leaders
+        f.few_checks()
     for f in good:
         body = []
         f.emit(body, entries)
@@ -705,7 +771,7 @@ def main():
             codes[(a - exe.base) // 4] = 255
         for a in f.leaders:
             codes[(a - exe.base) // 4] = f.block_length(a)
-            index[(a - exe.base) // 4] = n | (0x8000 if a == f.start else 0) | (0x2000 if a in returns else 0)
+            index[(a - exe.base) // 4] = n | (0x8000 if a == f.start else 0) | (0x4000 if a in f.quick else 0) | (0x2000 if a in returns else 0)
         for a in f.middles:
             codes[(a - exe.base) // 4] = MIDDLE
             index[(a - exe.base) // 4] = n
@@ -720,7 +786,7 @@ def main():
     with open(sys.argv[2], "w", newline="\n") as f:
         f.write("\n".join(out) + "\n")
     n_instr = sum(len(f.addrs) for f in good)
-    print(f"{len(good)} of {len(funcs)} functions translated: {n_instr} instructions in {len(compiled)} blocks, {len(entries) - len(compiled)} entries inside blocks")
+    print(f"{len(good)} of {len(funcs)} functions translated: {n_instr} instructions in {len(compiled)} blocks ({sum(len(f.quick) for f in good)} quick, {sum(len(f.closed) for f in good)} closed), {len(entries) - len(compiled)} entries inside blocks")
     if os.environ.get("RECOMP_LIST"):
         print("special:", ",".join(f"{f.start:08X}" for f in good if f.foreign or f.leaders & f.slots))
     left = [f for f in funcs if not f.ok]

@@ -244,6 +244,11 @@ int block_enter(uint32_t addr)
     if (n == 0 || n == 255) recomp_bad(addr);
     interp_leave = addr;
     if (n == RECOMP_MIDDLE) return interp_load_reg && load_in_the_way(addr); /* inside a block: nothing to charge or to stop for */
+    if (recomp_quick(addr)) { /* no questions here, as when the code falls into it */
+        if (interp_load_reg && load_in_the_way(addr)) return 1;
+        interp_until_tick -= (int)n;
+        return 0;
+    }
     if (interp_stop && interp_depth == 1) return 1;
     if (interp_load_reg && load_in_the_way(addr)) return 1;
     interp_until_tick -= (int)n;
@@ -441,7 +446,7 @@ void interp_wait_turns(uint64_t room)
     uint32_t slot = cpu.r[SP] + 0x10, t, k;
     int ticks = hw_idle() >> 8; /* of 256 cycles, with nothing in them */
     if (ticks < 0) ticks = 0;
-    if (interp_event.any || cpu.r[3] != 0xFFFFFFFFu || interp_cover || interp_profile) return;
+    if (interp_left <= 0 || interp_event.any || cpu.r[3] != 0xFFFFFFFFu || interp_cover || interp_profile) return;
     if ((slot & 3) || !MEM_FAST(slot) || !MEM_WRITABLE || !MEM_FAST(wait_counter)) return;
     if (((slot ^ wait_counter) & (RAM_SIZE - 4)) == 0) return;                   /* the time-out must not be the counter itself */
     if ((slot & (RAM_SIZE - 1)) - (wait_head & (RAM_SIZE - 1)) < 0x64) return;   /* nor the loop's own instructions */
@@ -500,7 +505,8 @@ uint64_t interp_run(uint32_t pc, uint64_t budget)
             if (!code && (--interp_until_tick, interp_left <= 0)) interp_tick();
         } else if (code != 255) {
             unsigned n = code ? code : 1;
-            if ((interp_stop && interp_depth == 1) || interp_count - start >= budget)
+            int quick = code && recomp_quick(pc);
+            if (!quick && ((interp_stop && interp_depth == 1) || interp_count - start >= budget))
                 break;
             if (interp_load_reg) interp_attend(); /* translated code may be next, and would not know */
             if (code && interp_compiled && !interp_force) {
@@ -529,8 +535,8 @@ uint64_t interp_run(uint32_t pc, uint64_t budget)
             if (!code) interp_slow[pc < recomp_base ? 0 : (pc - recomp_base) >> 2 < recomp_words ? 1 : 2]++;
             if (interp_profile && (!code || !interp_compiled)) { uint32_t i = (pc & 0x1FFFFF) >> 2; interp_profile[i] += n; /* interpreting everything: a whole block, counted at its start */ interp_profile[0x80000 + i] = mem_r32(pc); }
             interp_until_tick -= (int)n;
-            if (interp_left <= 0) interp_tick();
-            if (hw_irq && (cpu.cop0[12] & 0x401) == 0x401) {
+            if (!quick && interp_left <= 0) interp_tick();
+            if (!quick && hw_irq && (cpu.cop0[12] & 0x401) == 0x401) {
                 pc = exception_enter(pc);
                 npc = pc + 4;
                 loaded = 0;

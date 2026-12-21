@@ -588,7 +588,7 @@ extern const uint32_t recomp_base, recomp_words, recomp_sum;
 extern const uint8_t recomp_map[];          /* per instruction: 0 not translated, 255 inside a block, 254 (MIDDLE) the same but with a way in, else block length */
 enum { RECOMP_MIDDLE = 254 };
 extern const uint16_t recomp_index[];       /* per block start: which function, and RECOMP_START if it is the function's first */
-enum { RECOMP_START = 0x8000, RECOMP_RETURN = 0x2000 }; /* RETURN: a call comes back there */
+enum { RECOMP_START = 0x8000, RECOMP_QUICK = 0x4000, RECOMP_RETURN = 0x2000 }; /* QUICK: under R64_FEW that block only charges its time; RETURN: a call comes back there */
 extern const RecompFn recomp_fns[];
 /* The same for the machine code inside level files (tools/recomp_levels.py). It has no fixed
  * address, so each piece carries its own words and is recognised in memory by them. */
@@ -663,6 +663,12 @@ static inline unsigned recomp_code(uint32_t pc)
     uint32_t i = (pc - recomp_base) >> 2;
     return (i < recomp_words && !(pc & 3)) ? recomp_map[i] : 0;
 }
+
+#ifdef R64_FEW /* does this block start only charge its time? (Function.few_checks, tools/recomp.py) pc: a block start */
+#define recomp_quick(pc) (recomp_index[((pc) - recomp_base) >> 2] & RECOMP_QUICK)
+#else
+#define recomp_quick(pc) 0
+#endif
 
 /* Translated code asks for the countdown to the next clock tick at every block, so on the N64 it keeps
  * it in a register of its own, s8, from the moment it is entered (enter_translated, n64/mem.S) to the
