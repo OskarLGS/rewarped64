@@ -151,6 +151,21 @@ static inline void mem_w8(uint32_t a, uint32_t v) { if (MEM_FAST(a) && MEM_WRITA
 static inline void mem_w16(uint32_t a, uint32_t v) { if (MEM_OK(a, 2) && MEM_WRITABLE) { MEM_NOTE(a); ram_w16(MEM_AT(a ^ HX), v); } else mem_w16_slow(a, v); }
 static inline void mem_w32(uint32_t a, uint32_t v) { if (MEM_OK(a, 4) && MEM_WRITABLE) { MEM_NOTE(a); ram_w32(MEM_AT(a), v); } else mem_w32_slow(a, v); }
 
+/* Functions rewritten by hand (runtime/n_*.c, built with HAND) reach the game's memory on the N64 the way translated
+ * code does (see GUEST_AT below): at its own address moved by GUEST_HOME, in one instruction and with no test,
+ * where the calls above take a dozen. Only for main memory and the scratchpad: any other address stops the
+ * instruction, and here the compiler may have put it where it cannot be taken up again.
+ * ponytail: no way out for hardware addresses; a native that may get one uses the calls (mem_r32_slow and friends). */
+#if defined N64 && defined HAND
+#define HAND_AT(t, a, x) (*(t *)((((uint32_t)(a)) ^ (x)) + GUEST_HOME))
+#define mem_r8(a) ((uint32_t)HAND_AT(uint8_t, a, BX))
+#define mem_r16(a) ((uint32_t)HAND_AT(uint16_t, a, HX))
+#define mem_r32(a) HAND_AT(uint32_t, a, 0)
+#define mem_w8(a, v) (HAND_AT(uint8_t, a, BX) = (uint8_t)(v))
+#define mem_w16(a, v) (HAND_AT(uint16_t, a, HX) = (uint16_t)(v))
+#define mem_w32(a, v) (HAND_AT(uint32_t, a, 0) = (uint32_t)(v))
+#endif
+
 #if defined N64 && defined TRANSLATED
 register int32_t countdown __asm__("$30");
 #else

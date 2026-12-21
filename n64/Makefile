@@ -43,6 +43,7 @@ $(BUILD_DIR)/splash.o: CFLAGS += -I../runtime -I$(BUILD_DIR)
 all: rewarped64.z64
 
 $(BUILD_DIR)/main.o $(BUILD_DIR)/draw.o $(BUILD_DIR)/guest.o: CFLAGS += -I../runtime
+$(BUILD_DIR)/rt_n_%.o: R64_CFLAGS += -DHAND # functions rewritten by hand: straight to the game's memory (r64.h)
 $(BUILD_DIR)/rt_%.o: ../runtime/%.c ../runtime/r64.h
 	@mkdir -p $(BUILD_DIR)
 	$(CC) -c $(R64_CFLAGS) -o $@ $<

@@ -87,3 +87,11 @@ No gain inside level 1 (0.2% slower, well inside the 11% that the placement of c
 Why no gain: on the N64 the translated code reaches the game's memory with a single load or store, through the processor's address translation (chapter 6, "Memory without a call"). A rewritten function in C goes through `mem_r32` and friends, which check every address and swap bytes where needed: a dozen instructions where the translated code has one. What it saves (the block starts, the copies of registers) it spends there. To be faster it would have to look the object up once and then read its fields straight from a host pointer, with the stack in the scratchpad handled apart.
 
 So the three are marked `pc` in `runtime/natives.txt`: the translator puts their call inside `#ifndef R64_SMALL`, and the N64 build keeps its translated code and its 104 KB, exactly as before. On the PC they are on with `R64_NATIVE=1`, as the others.
+
+### The same road to memory as the translated code
+
+That was put right the same day (21-12-2026), and with less than "a host pointer to the object". On the N64 the game's memory is already where the translated code finds it: at the game's own address moved by a fixed amount (`GUEST_HOME`), mapped by the processor's address translation. So the functions rewritten by hand are now built with `HAND` (`n64/Makefile`), and in them `mem_r32` and its brothers become a single load or store at that place, with no test (`r64.h`). Nothing else changes in the functions: on the PC they still go through the checking calls, so `R64_NATIVE=check` compares them as before.
+
+The limit: only main memory and the scratchpad are behind that address. A hardware address would stop the instruction, which in translated code is caught and done the long way, but the compiler may have put it where it cannot be taken up again. None of the functions rewritten so far is ever handed one.
+
+With that the three are on in the N64 build too (`pc` removed). Same recorded session, level 1, frames 4,800-5,400, seconds per 60 frames: 2.54 without them, 2.40 with them, 5.5% faster. The code is smaller as well (6 KB for the four, against 7.5 KB for three before), and the game's memory stays where it was: 104 KB left.

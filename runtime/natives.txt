@@ -4,6 +4,6 @@
 # register than ra, that register's number; "pc" for one left out of the N64 build (no faster there yet, and
 # the memory it takes costs more: chapter 11).
 800422A0 791dd6b7d0f0f7ae79ce426b31e7cfcb sine_cosine
-8001B7A0 6260a53193f81272f9f992e4aea9a9f1 queue_for_drawing pc
-80040CD4 d87101e0c9ec99bd4a677473107dfcd2 scale_to_fit pc
-8001CA68 7407f3872ba36fb5eea9cdc9d673e47e pose_for_drawing pc
+8001B7A0 6260a53193f81272f9f992e4aea9a9f1 queue_for_drawing
+80040CD4 d87101e0c9ec99bd4a677473107dfcd2 scale_to_fit
+8001CA68 7407f3872ba36fb5eea9cdc9d673e47e pose_for_drawing

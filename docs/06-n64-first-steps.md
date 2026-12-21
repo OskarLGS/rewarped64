@@ -572,3 +572,29 @@ For the console, add `N64=1`: the trace then runs the game the way the N64 does 
 ### Measuring with it
 
 A ROM built with the snapshot gets from start to frame 5,400 in about 30 seconds of ares, against some 12 minutes from power-on (building it: 51 s when `EXTRA` changes, a few seconds when only the files do). The times it prints are the console's own and repeat to the millisecond from one run to the next. Leave out the first 60 frames: the caches are being filled. Level 1, frames 4,860 to 5,400, default build: 2.81 s for the first 60 frames, then 2.0 to 2.4, 2.10 on average. `-DSHOW_STATE` adds about half a second to every 60 frames (the state number goes over 3 MB): never measure speed with it.
+
+## How busy each processor is
+
+The N64 has three workers. The main processor (the CPU) runs the game, translated or by hand, and everything that stands in for the PSX's hardware. The second processor (the RSP) mixes the sound and turns, projects and cuts the scenery's and the objects' triangles, from lists the CPU hands it. The drawing chip (the RDP) fills the triangles with texture and colour. They work at the same time, so a picture takes as long as the busiest of them.
+
+The profiler (`EXTRA=-DPROFILE=<frame>`) looks about 100 times a second at what the CPU is doing, and at the same moments whether the RSP and the RDP are working. Measured on 21-12-2026, 60 frames from the frame given:
+
+| Where | CPU | RSP | RDP |
+|---|---|---|---|
+| Level 1 (`level1b.rec`, frame 5,100) | always | 27% | 55% |
+| Level hub (`level1b.rec`, frame 3,180) | always | 14% | 10% |
+| Typing a name for a saved game (a person's game, frame 16,200) | always | 21% | 93% |
+
+The CPU never waits for the others ("waiting for the queue" was 0 in all three): it is the one that sets the pace. The RSP is idle most of the time.
+
+The screen for a saved game's name is the exception, and it is the RDP's: 16,000 texture loads in 60 frames, where a level needs about 200, and 4,800 changes of drawing mode. `n64/draw.c` keeps one texture tile loaded at a time, and the letters on that screen come from tiles taken in turns. Keeping several tiles in the RDP's texture memory at once is the fix.
+
+**What could move from the CPU to the RSP**, with its share of the CPU inside level 1 and in the hub:
+
+- The rest of the 3D coprocessor's work: the game's hand-written drawing routines (sprites, particles, the talking head, the water's reflections) still ask it for one point at a time (`gte_project`, `gte_point`, `gte_multiply` and their helpers: about 5% in level 1, 10% in the hub). Rewriting those routines by hand is the moment to write them for the RSP.
+- Choosing the scenery's polygons for the lists: which records, their depth and whether they are off the screen (`hand_over`, `look_up`, `take_apart`, `record`: about 14% in level 1, 6% in the hub). The same sums for every polygon: the RSP's kind of work.
+- The sound's envelopes and voice bookkeeping (`spu_tick`: 4%).
+- Converting textures from the PSX's layout to the N64's (`convert`: 2%).
+
+Not to the RSP: the game's logic, which is one decision after another, and the interpreter (7.5% in level 1, 8% in the hub, 15% on the name screen), which goes away when the level files' code is translated or rewritten.
+
