@@ -5,6 +5,10 @@
 # every voice, and it arrives here written down in a list (SoundList, Stretch: runtime/r64.h). The result
 # is the same to the last bit as runtime/spu_list.h gives, which is the place to read what a list means.
 #
+# The recordings are read here, straight from the sound chip's memory, a block of 16 bytes at a time as
+# the samples asked for need them (Cross). Each voice has 64 bytes of its own in the pool: the block it
+# is in, expanded (bytes 0 to 57), and the address of the next one (60).
+#
 # A stretch is done in two passes. Looking samples up cannot be done eight at a time, so the first pass
 # does that one by one, and leaves what it found in four arrays. The second goes over those arrays eight
 # samples at a time: in between two samples of the recording, by the envelope, by the two volumes, and
@@ -21,7 +25,7 @@
 
 #define STRETCH     32            /* bytes in an entry */
 #define FETCHED     8             /* entries brought in at a time */
-#define PLACES      72            /* sums of a chunk: 64, one more when it starts at number 1, up to a multiple of 8 */
+#define PLACES      136           /* sums of a chunk: 128, one more when it starts at number 1, up to a multiple of 8 */
 
 	.data
 	RSPQ_BeginOverlayHeader
@@ -31,13 +35,15 @@
 
 	.align 4
 ONES:    .half 1, 0xFFFF, 2, 32, 0xF000, 16, 0, 0
-	# the sound chip's five ways of guessing a sample from the two before it, in 64ths: << 8 and << 9 (see Unpack)
+	# the sound chip's five ways of guessing a sample from the two before it, in 64ths: << 8 and << 9 (see Cross)
 FILTERS: .half 0, 0,  60 << 8, 0,  115 << 8, -52 << 9,  98 << 8, -55 << 9,  122 << 8, -60 << 9,  0, 0,  0, 0,  0, 0
 
 	.bss
 	.align 4
 ENTRIES: .ds.b STRETCH * FETCHED
-BLOCK:   .ds.b 80                 # 64, and what Unpack writes past the end
+BLOCK:   .ds.b 80                 # the voice's 64 bytes from the pool, and what Cross writes past the end
+PACKED:  .ds.b 32                 # a block of a recording as it is stored
+SAVE:    .ds.b 48                 # Cross keeps the registers of the stretch here (48: what follows must start at a multiple of 16)
 	# what the first pass finds for each sample, and the second reads as vectors
 BEFORE:  .ds.b PLACES * 2         # the sample of the recording before the place we are at
 AFTER:   .ds.b PLACES * 2         # the one after it
@@ -56,6 +62,8 @@ OUT:     .ds.b PLACES * 4
 #define entries_end s6
 #define block       s5            /* the block that is in BLOCK */
 #define last        k0            /* the last pair put out */
+#define dirty       k1            /* BLOCK has changed since it came from the pool */
+#define span        fp            /* 28 << 12: a block's samples, in the units of a stretch's place */
 
 #define v_before    $v01
 #define v_after     $v02
@@ -95,6 +103,9 @@ Sound_Mix:
 	bne t0, t1, 1b
 	nop
 	li block, -1
+	move dirty, zero
+	lui span, 1
+	ori span, 0xC000
 	move last, zero
 	move entry, zero
 	move entries_end, zero
@@ -119,19 +130,23 @@ Have:
 	lw t4, 4(entry)                 # where in the block
 	beqz t3, Complete
 	lbu t6, 10(entry)               # number of the first one
-	li t0, 0xFF
-	beq t3, t0, Unpack
+	beq s1, block, 2f               # the voice's 64 bytes: those of another go back first
 	nop
-
-	beq s1, block, Fetch
-	nop
-	move block, s1
+	beqz dirty, 1f
+	addu s0, pool, block
+	li t0, DMA_SIZE(64, 1)
+	jal DMAOut
+	li s4, %lo(BLOCK)
+1:	move block, s1
+	move dirty, zero
 	addu s0, pool, s1
 	li t0, DMA_SIZE(64, 1)
 	jal DMAIn
 	li s4, %lo(BLOCK)
+2:	li t0, 0xFF
+	beq t3, t0, Control
+	nop
 
-Fetch:
 	lhu t5, 8(entry)                # from one to the next
 	lhu t7, 12(entry)               # the envelope: level, and how it falls
 	lbu t8, 14(entry)
@@ -141,11 +156,18 @@ Fetch:
 	sll t6, 1
 	sll t3, 1
 	addu t3, t6                     # from here on numbers are offsets into the arrays
-	andi s1, t6, 0xF0
+	andi s1, t6, 0x1F0
 	addiu s2, s1, %lo(BEFORE)
 	sqv vzero, LEVEL-BEFORE,s2      # places of the first eight that come before ours
 1:
-	srl s3, t4, 11
+	sltu t0, t4, span               # past the end of the block: the next one
+	bnez t0, 2f
+	nop
+	jal Cross
+	subu t4, span
+	b 1b
+	nop
+2:	srl s3, t4, 11
 	andi s3, 0x3E
 	lh s0, %lo(BLOCK)(s3)
 	lh s4, %lo(BLOCK)+2(s3)
@@ -205,7 +227,25 @@ Fetch:
 	j Next
 	addiu entry, STRETCH
 
-	# A voice goes on to its next block. Every sample is four bits, scaled, plus a guess made from the two
+	# Something about the voice, by t4: MIX_JUMP (0) its next block is the one at the address in the entry,
+	# MIX_START (1) the same, with nothing before it, MIX_ON (2) expand the next block now.
+Control:
+	lw t0, 16(entry)
+	li t1, 2
+	beq t4, t1, 2f
+	li dirty, 1
+	beqz t4, 1f
+	sw t0, %lo(BLOCK)+60
+	sh zero, %lo(BLOCK)+54
+	sh zero, %lo(BLOCK)+56
+1:	j Next
+	addiu entry, STRETCH
+2:	jal Cross
+	nop
+	j Next
+	addiu entry, STRETCH
+
+	# The voice goes on to its next block. Every sample is four bits, scaled, plus a guess made from the two
 	# samples before it, so they can only be made one after the other; but each takes four instructions:
 	#     (older * f1 + old * f0 + 32) / 64 + bits * scale, cut to 16 bits
 	# in the accumulator, where the results count from bit 16 up. vmulf and vmacf double, and vmulf adds the
@@ -227,22 +267,27 @@ Fetch:
 	Sample \to, 6, \to\().e4, \to\().e5, v_even.e\b3
 	Sample \to, 7, \to\().e5, \to\().e6, v_odd.e\b3
 	.endm
-Unpack:
-	beq s1, block, 1f               # the block before this one, for its last two samples
-	addu s0, pool, s1
-	move block, s1
-	li t0, DMA_SIZE(64, 1)
+Cross:
+	sw t3, %lo(SAVE)+0
+	sw t5, %lo(SAVE)+4
+	sw t6, %lo(SAVE)+8
+	sw t7, %lo(SAVE)+12
+	sw t8, %lo(SAVE)+16
+	sw t9, %lo(SAVE)+20
+	sw s2, %lo(SAVE)+24
+	sw ra, %lo(SAVE)+28
+	lw s0, %lo(BLOCK)+60
+	addiu t0, s0, 16
+	sw t0, %lo(SAVE)+32             # the one after (what is expanded below runs over byte 60)
+	li t0, DMA_SIZE(16, 1)
 	jal DMAIn
-	li s4, %lo(BLOCK)
-1:	li s3, %lo(BLOCK)
-	lsv v_other.e6, 54,s3
+	li s4, %lo(PACKED)
+	li s3, %lo(BLOCK)
+	lsv v_other.e6, 54,s3           # the last two samples of the block before
 	lsv v_other.e7, 56,s3
 	lh t5, 56(s3)
-	beqz t4, 2f
-	lbu t6, 16(entry)               # how the block is packed: scale, filter
-	vxor v_other, v_other, v_other  # a voice that starts: nothing before
-	move t5, zero
-2:	sh t5, 0(s3)
+	sh t5, 0(s3)
+	lbu t6, %lo(PACKED)             # how the block is packed: scale, filter
 	andi t7, t6, 15
 	sltiu t0, t7, 13
 	bnez t0, 3f
@@ -259,7 +304,7 @@ Unpack:
 	mtc2 t8, v_f0.e0
 	mtc2 t9, v_f1.e0
 	mtc2 t0, v_scale.e0
-	addiu s2, entry, 18
+	li s2, %lo(PACKED) + 2
 	vor v_f0, vzero, v_f0.e0
 	vor v_f1, vzero, v_f1.e0
 	vor v_scale, vzero, v_scale.e0
@@ -281,12 +326,19 @@ Unpack:
 	addiu s3, 32
 	bnez t3, 4b
 	addiu s2, 8
-	addu s0, pool, s1
-	li t0, DMA_SIZE(64, 1)
-	jal DMAOut
-	li s4, %lo(BLOCK)
-	j Next
-	addiu entry, STRETCH
+	lw t0, %lo(SAVE)+32
+	sw t0, %lo(BLOCK)+60
+	li dirty, 1
+	lw t3, %lo(SAVE)+0
+	lw t5, %lo(SAVE)+4
+	lw t6, %lo(SAVE)+8
+	lw t7, %lo(SAVE)+12
+	lw t8, %lo(SAVE)+16
+	lw t9, %lo(SAVE)+20
+	lw s2, %lo(SAVE)+24
+	lw ra, %lo(SAVE)+28
+	jr ra
+	nop
 
 	# The sums under the main volume, cut to 16 bits, left and right side by side, and out they go.
 Complete:
@@ -353,6 +405,11 @@ Skip:
 	addiu entry, STRETCH
 
 Finished:
-	j RSPQ_Loop
+	beqz dirty, 1f
+	addu s0, pool, block
+	li t0, DMA_SIZE(64, 1)
+	jal DMAOut
+	li s4, %lo(BLOCK)
+1:	j RSPQ_Loop
 	nop
 	.endfunc

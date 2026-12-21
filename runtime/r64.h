@@ -418,15 +418,23 @@ typedef struct {
 } __attribute__((aligned(8))) Stretch;
 /* With n = 0: the sums so far are complete. Those from `to` (0 or 1) up to, not including, `at` are put out,
  * under the main volumes vol[0] and vol[1], to the place for number 0: `pcm` bytes into the output. */
-/* With n = LIST_UNPACK: the voice whose place is `pcm` goes on to another block of its recording, and the
- * sixteen bytes from vol on are that block, still packed. The mixer expands it where the one before was:
- * an entry speaks of the block its voice is in at that point of the list. at = 1: a voice that starts. */
-#ifdef R64_SMALL /* the N64 makes half the samples: at most 1,093 entries seen */
+/* The mixer keeps, for each voice, the block of its recording it is in, expanded, and the address of the
+ * one after it. A stretch's `at` counts from the start of that block; at or past its end (28 << 12) the
+ * mixer expands the next block, in spu_ram, and takes 28 << 12 off. With n = LIST_UNPACK the entry says
+ * something about the voice whose place is `pcm`, by `at`: MIX_START, it starts at the block whose address
+ * is in vol[0] and vol[1] (as one 32-bit word: spu_ram_at plus the place in spu_ram), with nothing before
+ * it; MIX_JUMP, its next block is that one (a recording that loops back); MIX_ON, expand the next block
+ * now (one the voice went through without a sample being asked of it). */
+#ifdef R64_SMALL /* the N64 makes half the samples: at most 1,275 entries seen (build/level3.rec), most of them envelopes rising */
 enum { LIST_STRETCHES = 1280, LIST_UNPACK = 255 };
 #else
 enum { LIST_STRETCHES = 1664, LIST_UNPACK = 255 };
 #endif
+enum { MIX_JUMP, MIX_START, MIX_ON };
 typedef struct { Stretch stretch[LIST_STRETCHES]; } SoundList;
+extern uint8_t spu_ram[0x80000];        /* the sound chip's memory, where the mixer reads the recordings */
+extern uint32_t spu_ram_at;             /* where the mixer finds it: 0, or its physical address on the N64 */
+extern uint32_t spu_dirty_lo, spu_dirty_hi; /* written since the platform last looked (lo > hi: nothing); it sets them back */
 void spu_list_start(SoundList *list); /* a new, empty list from now on; NULL: mix here again */
 extern int spu_list_n;                  /* what is in it so far */
 extern unsigned long spu_list_lost;     /* stretches there was no room for: not heard */

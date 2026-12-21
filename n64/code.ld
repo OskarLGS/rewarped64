@@ -21,7 +21,7 @@
         *rt_world.o(.text.hand_over .text.look_up .text.native_world)
         *draw.o(.text.scene_still .text.scene_draw)
         *rt_gpu.o(.text.gpu_scene)
-        *rt_spu.o(.text.spu_tick .text.ramp .text.load_block)
+        *rt_spu.o(.text.spu_tick .text.ramp .text.load_block .text.flush .text.control)
 
         . = ALIGN(. - 0x1400, 0x4000) + 0x1400;
         *rt_objects.o(.text.corner .text.next_corner .text.take .text.texture .text.color .text.native_objects)

@@ -25,6 +25,7 @@ int main(void)
 {
     debug_init_isviewer();
     rspq_init();
+    spu_ram_at = PhysicalAddr(spu_ram);
     checks();
     debugf("sound: all checks passed\n");
     for (;;) {}

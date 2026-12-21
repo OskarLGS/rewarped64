@@ -43,14 +43,21 @@ static void begin(void)
 void sound_mix(const SoundList *l, int n, int16_t *out)
 {
     static int open;
-    if (!open++) overlay = rspq_overlay_register(&rsp_sound);
+    if (!open++) { /* the other processor's pool: our cache must not hold lines of it that could be written back over its work */
+        overlay = rspq_overlay_register(&rsp_sound);
+        data_cache_hit_writeback_invalidate(pcm, sizeof pcm);
+    }
+    if (spu_dirty_lo < spu_dirty_hi) { /* recordings uploaded since the last list: the other processor reads them from memory */
+        data_cache_hit_writeback(spu_ram + spu_dirty_lo, spu_dirty_hi - spu_dirty_lo);
+        spu_dirty_lo = sizeof spu_ram; spu_dirty_hi = 0;
+    }
     rspq_write(overlay, 0, PhysicalAddr(l->stretch), n, PhysicalAddr(pcm), PhysicalAddr(out));
 }
 
 void sound_open(void)
 {
+    spu_ram_at = PhysicalAddr(spu_ram); /* before the first list is written: it carries addresses in it */
     data_cache_hit_writeback_invalidate(turn, sizeof turn);
-    data_cache_hit_writeback_invalidate(pcm, sizeof pcm);
     begin();
 }
 
