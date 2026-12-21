@@ -58,7 +58,7 @@ export N64_INST=/c/n64/toolchain
 make -C n64          # writes n64/rewarped64.z64 (131 KB)
 ```
 
-The memory line is there for a reason. The console shipped with 4 MB; an accessory, the Expansion Pak, doubles it. The game's own memory is 2 MB, its video memory another megabyte, and the translated code a few more, so this port needs the 8 MB. The program asks the console and says so.
+The memory line is there for a reason. The console shipped with 4 MB; an accessory, the Expansion Pak, doubles it. The game's own memory is 2 MB, its video memory another megabyte (half of it, on the console, since chapter 9's "Only the half of video memory that holds textures"), and the translated code a few more, so this port needs the 8 MB. The program asks the console and says so.
 
 ## Checking it without looking
 
@@ -628,7 +628,7 @@ The profiler (`EXTRA=-DPROFILE=<frame>`; in a ROM built with `SNAPSHOT=` its 76 
 
 The CPU never waits for the others ("waiting for the queue" was 0 in all three): it is the one that sets the pace. The RSP is idle most of the time.
 
-The screen for a saved game's name is the exception, and it is the RDP's: 16,000 texture loads in 60 frames, where a level needs about 200, and 4,800 changes of drawing mode. `n64/draw.c` keeps one texture tile loaded at a time, and the letters on that screen come from tiles taken in turns. Keeping several tiles in the RDP's texture memory at once is the fix.
+The screen for a saved game's name is the exception, and it is the RDP's: 16,000 texture loads in 60 frames, where a level needs about 200, and 4,800 changes of drawing mode. `n64/draw.c` keeps one texture tile loaded at a time, and the letters on that screen come from tiles taken in turns. Looked into on 21-12-2026 (chapter 9, end of "Only the half of video memory that holds textures"): the letters' tiles are a font's 64 by 32 tile and its two halves, and almost every letter follows a list of objects that refills the RDP's texture memory with its own. Using the big tile for the halves took 15% of the loads away and changed nothing in the time: the CPU, not the RDP, sets the pace on that screen too.
 
 **What could move from the CPU to the RSP**, with its share of the CPU inside level 1 and in the hub:
 

@@ -390,7 +390,19 @@ uint32_t gpu_read(void), gpu_status(void);
 void gpu_report(void);
 void gpu_dump(const char *path); /* raw video memory, for tools/vram2png.py */
 enum { GPU_VRAM_W = 1024, GPU_VRAM_H = 512 };
-const uint16_t *gpu_vram(void);                     /* 15-bit pixels, red in the low bits */
+#ifdef R64_SMALL
+#define GPU_KEPT 256  /* N64: video memory is kept only from this row down, under the pictures (gpu.c). A macro: gpu.c tests it with #if */
+#else
+#define GPU_KEPT 0
+#endif
+const uint16_t *gpu_vram(void);                     /* 15-bit pixels, red in the low bits: the rows from GPU_KEPT down */
+extern uint16_t gpu_kept[];                         /* the same, here for gpu_row */
+extern const uint16_t gpu_black[];                  /* a row of nothing */
+static inline const uint16_t *gpu_row(int y)        /* a row of video memory, any row (black above GPU_KEPT) */
+{
+    y &= GPU_VRAM_H - 1;
+    return y >= GPU_KEPT ? gpu_kept + (y - GPU_KEPT) * GPU_VRAM_W : gpu_black;
+}
 void gpu_display(int *x, int *y, int *w, int *h);   /* the part of video memory on screen */
 extern unsigned long gpu_flips;                     /* times the program changed that part */
 

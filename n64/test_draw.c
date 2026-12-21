@@ -15,13 +15,13 @@
 #include <math.h>
 
 /* ---- the stand-ins ---- */
-typedef struct { void *buffer; int width, height; } surface_t;
+typedef struct { void *buffer; int width, height, stride; } surface_t;
 typedef struct { uint8_t r, g, b, a; } color_t;
 typedef uint64_t rdpq_combiner_t;
 typedef int rdpq_tile_t;
 enum { FMT_RGBA16 = 2, FMT_CI4 = 8, FMT_CI8 = 9, FMT_IA16 = 14, FMT_I4 = 16, TLUT_NONE = 0, TLUT_RGBA16 = 2, TLUT_IA16 = 3 };
 enum { RDPQ_CMD_TRI = 8, RDPQ_CMD_TRIANGLE = 0x1E, RDPQ_CMD_TRIANGLE_DATA = 0x1F, RDPQ_CMD_SYNC_LOAD = 0x26, RDPQ_CMD_SYNC_PIPE = 0x27,
-       RDPQ_CMD_LOAD_TLUT = 0x30, RDPQ_CMD_LOAD_BLOCK = 0x33, RDPQ_CMD_SET_TEXTURE_IMAGE = 0x3D };
+       RDPQ_CMD_LOAD_TLUT = 0x30, RDPQ_CMD_LOAD_BLOCK = 0x33, RDPQ_CMD_LOAD_TILE = 0x34, RDPQ_CMD_SYNC_TILE = 0x28, RDPQ_CMD_SET_TEXTURE_IMAGE = 0x3D };
 #define RDPQ_OVL_ID 0xC0000000u
 #define RDPQ_COMBINER_SHADE 1
 #define RDPQ_COMBINER_TEX_SHADE 2
@@ -67,8 +67,9 @@ static void rspq_flush(void) {}
 static bool rspq_syncpoint_check(int s) { (void)s; return true; }
 static rspq_syncpoint_t rspq_syncpoint_new(void);
 
-static uint16_t vram[512 * 1024];
-const uint16_t *gpu_vram(void) { return vram; }
+uint16_t gpu_kept[512 * 1024];
+const uint16_t gpu_black[1024];
+#define vram gpu_kept
 struct SceneHooks scene_hooks;
 void log_once(uint32_t key, const char *f, ...) { (void)key; (void)f; }
 struct ObjectHooks object_hooks; /* the way to the second processor is not tested here */
@@ -164,6 +165,11 @@ static void check_tile(const Tile *t, uint32_t page, uint32_t clut, int mixed)
     int quick = s == 0 && d < 2 && cu + w <= 256 && (int)(page & 15) * 64 + ((cu + w) >> (2 - d)) <= 1024, i, j, marked = 0, others = 0, how = page >> 5 & 3, dark;
     uint16_t *pal = (uint16_t *)t->palette;
     for (i = 0; d < 2 && i < (d ? 256 : 16); i++) { uint16_t c = vram[(clut >> 6 & 511) * 1024 + (((clut & 63) * 16 + i) & 1023)]; if (c & 0x8000) marked++; else others += c != 0; }
+    if (t->kind == 2) /* direct colours: counted over its own texels */
+        for (j = 0; j < h; j++) for (i = 0; i < w; i++) {
+            uint16_t c = vram[((page >> 4 & 1) * 256 + ((cv + (j << s)) & 255)) * 1024 + (((page & 15) * 64 + ((cu + (i << s)) & 255)) & 1023)];
+            if (c & 0x8000) marked++; else others += c != 0;
+        }
     if (t->solid != (others > marked)) fail("solid");
     dark = !mixed || !how ? 0 : t->solid ? 1 : how & 1 ? 3 + t->twice : d < 2 ? 2 : 1;
     for (i = 0; d < 2 && i < (d ? 256 : 16); i++)
