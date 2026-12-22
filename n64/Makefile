@@ -15,7 +15,7 @@ ifneq (,$(filter usa1 usa2,$(REGION)))
 DRIVE = 1
 HW = 1
 N64_CFLAGS += -DR64_FIRST_GAMES$(if $(filter usa1,$(REGION)), -DR64_OLD_PAGES)
-N64_RSPASFLAGS += $(if $(filter usa2,$(REGION)),-DR64_SECOND_GAME) # rsp_object.S
+N64_RSPASFLAGS += $(if $(filter usa2,$(REGION)),-DR64_SECOND_GAME) -DR64_FIRST_GAMES # rsp_object.S, rsp_sound.S
 endif
 N64_CFLAGS += -DR64_NEVER_ISOLATED -DR64_SMALL $(EXTRA) $(if $(SNAPSHOT),-DR64_SNAPSHOTS) $(if $(DRIVE),,-DR64_NO_DRIVE) $(if $(HW),,-DR64_NO_HW) $(if $(CHECKS),,-DR64_FEW)
 
@@ -75,6 +75,8 @@ $(BUILD_DIR)/recomp_p%.o: ../build/$(REGION)/recomp_p%.c ../runtime/r64.h $(BUIL
 LEVEL_CODE ?= $(LEVEL_CODE_$(REGION))
 # USA: the pieces that run most in level 1 and at the name screen for the memory they take (128 KB the last two)
 LEVEL_CODE_usa = CA97828C857AB33D,1E05AD9BF2584824,C2ACB4F64055B621,F350BCAA6FD08697,3DA5FD489A65704B,9960B547BA8BF882
+# Second game (USA): the pieces that run most in the river demo (second1.rec frames 8,520-8,880)
+LEVEL_CODE_usa2 = BD03D2000AEB1F23,6AA42A2AE2D8587B,09500265BF23D465,EE40ADAA5F75527A,57D55E77A1EC89CB
 $(BUILD_DIR)/recomp_module.c: ../tools/recomp_levels.py ../tools/recomp.py $(BUILD_DIR)/options
 	@mkdir -p $(BUILD_DIR)
 	$(PYTHON) -I ../tools/recomp_levels.py ../extracted/$(REGION) $@ module=$(LEVEL_CODE)

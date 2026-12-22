@@ -127,10 +127,17 @@ static void control(int i, int kind, uint32_t addr) /* kind: MIX_START, MIX_JUMP
 static int continues(const Stretch *d) /* whether d only carries on the stretch kept in pend */
 {
     const Stretch *p = &pend;
-    uint32_t g = p->gone + (uint32_t)p->n * p->turn, mask = (1u << p->slow) - 1;
+    uint32_t g = p->gone + (uint32_t)p->n * p->turn, mask = (1u << (p->slow & 0x7F)) - 1;
     if (d->stride != p->stride || d->to != p->to + p->n || d->at != p->at + (uint32_t)p->n * p->stride || memcmp(d->vol, p->vol, sizeof d->vol)) return 0;
     if (d->slow != p->slow || d->down != p->down || d->turn != p->turn) return 0;
     if (p->slow == 15) return d->level == p->level; /* a level that stays */
+#ifdef R64_FIRST_GAMES
+    if (p->slow & 0x80) { /* an exponential falling one: same phase and level after the steps */
+        uint32_t steps = g >> (p->slow & 0x7F), lvl = p->level;
+        while (steps--) lvl -= lvl >> p->down;
+        return (g & mask) == (d->gone & mask) && lvl == d->level;
+    }
+#endif
     /* a falling one: the same steps at the same times */
     return (g & mask) == (d->gone & mask) && (int)p->level - (int)((g >> p->slow) << p->down) == (int)d->level - (int)(((uint32_t)d->gone >> p->slow) << p->down);
 }
@@ -409,6 +416,9 @@ static void quick(int n)
             /* a stretch in which nothing changes: up to the end of the block or the envelope's next step */
             every = held;
             len = held ? room : voice[i].wait;
+#ifdef R64_FIRST_GAMES
+            int is_exp = 0;
+#endif
             if (!held && voice[i].phase == RELEASE && !(reg[i * 8 + 5] & 0x20)) {
                 int shift = reg[i * 8 + 5] & 31, steps;
                 down = shift < 11 ? 14 - shift : 3;
@@ -417,6 +427,19 @@ static void quick(int n)
                 if (shift < 19 && steps > 0 && len > 0 && len <= (every = 1 << slow)) len += steps * every - 1;
                 else every = 0;
             }
+#ifdef R64_FIRST_GAMES
+            else if (!held && voice[i].phase == RELEASE && (reg[i * 8 + 5] & 0x20) && list) {
+                /* Exponential release (bit 7 of slow): v -= v >> down every 1 << slow samples.
+                 * Never reaches 0 for down >= 1, so the phase cannot change to OFF inside the stretch. */
+                int shift = reg[i * 8 + 5] & 31;
+                if (shift < 19 && voice[i].level > 0 && len > 0 && len <= (every = 1 << (shift > 11 ? shift - 11 : 0))) {
+                    slow = shift > 11 ? shift - 11 : 0;
+                    down = shift < 11 ? shift + 1 : 12;
+                    is_exp = 1;
+                    len = room < n - s ? room : n - s;
+                } else every = 0;
+            }
+#endif
             if (len > room) len = room;
             if (len > n - s) len = n - s;
             if (len < 1) len = 1;
@@ -433,6 +456,15 @@ static void quick(int n)
                     d.pcm = (uint32_t)i * 64; d.at = at; d.stride = (uint16_t)stride;
                     d.to = (uint8_t)((to - sum) / 2 + first); d.n = (uint8_t)((end - to) / 2);
                     d.level = (uint16_t)level; d.slow = 15; d.down = 0; d.gone = 0; d.turn = 0; /* a level that stays */
+#ifdef R64_FIRST_GAMES
+                    if (is_exp) {
+                        int pre = t >> slow, k;
+                        for (k = 0; k < pre; k++) level -= level >> down;
+                        d.level = (uint16_t)level;
+                        d.slow = (uint8_t)(0x80 | slow); d.down = (uint8_t)down;
+                        d.gone = (uint16_t)(t & (every - 1)); d.turn = (uint16_t)(1 << sh);
+                    } else
+#endif
                     if (every && !held) { d.slow = (uint8_t)slow; d.down = (uint8_t)down; d.gone = (uint16_t)t; d.turn = (uint16_t)(1 << sh); }
                     d.vol[0] = (int16_t)vl; d.vol[1] = (int16_t)-(vl < 0); d.vol[2] = (int16_t)vr; d.vol[3] = (int16_t)-(vr < 0);
                     d.unused = 0;
@@ -455,6 +487,12 @@ static void quick(int n)
             for (; voice[i].pos >= BLOCK; voice[i].pos -= BLOCK) voice[i].addr += 16, behind[i]++; /* blocks gone through (see room) */
             if (every) { /* the steps passed over */
                 gone += len;
+#ifdef R64_FIRST_GAMES
+                if (is_exp) {
+                    int steps = gone >> slow, k;
+                    for (k = 0; k < steps; k++) voice[i].level -= voice[i].level >> down;
+                } else
+#endif
                 if (!held) voice[i].level -= gone >> slow << down;
                 voice[i].wait = every - (gone & (every - 1));
             } else if ((voice[i].wait -= len) <= 0) { /* a step that leaves level and phase alone will do so for ever: its rules only change between calls */

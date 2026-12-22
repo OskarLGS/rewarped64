@@ -159,6 +159,11 @@ Have:
 	andi s1, t6, 0x1F0
 	addiu s2, s1, %lo(BEFORE)
 	sqv vzero, LEVEL-BEFORE,s2      # places of the first eight that come before ours
+#ifdef R64_FIRST_GAMES
+	andi t0, t8, 0x80
+	bnez t0, ExpLoop
+	nop
+#endif
 1:
 	sltu t0, t4, span               # past the end of the block: the next one
 	bnez t0, 2f
@@ -184,6 +189,47 @@ Have:
 	addiu t6, 2
 	bne t6, t3, 1b
 	addu v0, v1
+#ifdef R64_FIRST_GAMES
+	b 9f
+	nop
+ExpLoop:
+	andi t8, 0x7F                   # slow
+3:
+	sltu t0, t4, span
+	bnez t0, 4f
+	nop
+	jal Cross
+	subu t4, span
+	b 3b
+	nop
+4:	srl s3, t4, 11
+	andi s3, 0x3E
+	lh s0, %lo(BLOCK)(s3)
+	lh s4, %lo(BLOCK)+2(s3)
+	sll t0, t4, 4
+	sh t0, %lo(PART)(t6)
+	sll t0, t7, 1
+	sh t0, %lo(LEVEL)(t6)
+	sh s0, %lo(BEFORE)(t6)
+	sh s4, %lo(AFTER)(t6)
+	addu v0, v1                     # ph += turn
+	srlv t0, v0, t8                 # steps = ph >> slow
+	beqz t0, 6f
+	nop
+	li s0, 1
+	sllv s0, s0, t8
+	addiu s0, -1                    # mask = (1 << slow) - 1
+	and v0, v0, s0                  # ph &= mask
+5:	srlv s0, t7, t9                 # lvl -= lvl >> down
+	addiu t0, -1
+	bnez t0, 5b
+	subu t7, t7, s0
+6:	addu t4, t5
+	addiu t6, 2
+	bne t6, t3, 3b
+	nop
+9:
+#endif
 
 	addiu t0, t3, %lo(LEVEL)
 	sqv vzero, 0x00,t0              # and those after: an unaligned store stops at the end of its sixteen bytes

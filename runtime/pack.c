@@ -16,6 +16,7 @@ static uint32_t n_extents, n_pages, n_entries, *extents;
 #ifdef R64_OLD_PAGES
 static uint8_t page[PAGE + 64]; /* zeros behind: see pack_old.c */
 uint32_t pack_old_squeeze(const uint8_t *in, uint32_t n, uint8_t *out);
+uint32_t pack_old_fast(const uint8_t *in, uint32_t n, uint8_t *out);
 #else
 static uint8_t page[PAGE];
 #endif
@@ -264,7 +265,11 @@ static void old_sector(uint32_t table, uint32_t from, uint8_t *out)
             if (compressed) {
                 uint32_t size = end - start, used, head[3] = { 0x1235, compressed, 0 };
                 if (!made && !(made = malloc(2 * PAGE))) fatal("packed disc: no memory");
+#ifdef N64
+                used = pack_old_fast(page, compressed, made + 12);
+#else
                 used = pack_old_squeeze(page, compressed, made + 12);
+#endif
                 head[2] = size - 12 - used - (PAGE - compressed);
                 if (head[2] > 63) fatal("packed disc: a compressed page came out of another size");
                 for (i = 0; i < 12; i++) made[i] = (uint8_t)(head[i / 4] >> 8 * (i % 4));
