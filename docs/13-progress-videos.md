@@ -22,7 +22,7 @@ What is filmed is in a small file, and everything comes out in a folder beside i
 `tools/compare.py` puts the same moment side by side in two or three pictures, whole and with a part enlarged: the original, the console before the fix, and after it.
 
 ```sh
-python3 tools/compare.py shadow.png 180,120,150,95 "The hero's shadow" "Original"=pc.png "Nintendo 64, before"=before.png "Nintendo 64, now"=now.png
+python3 tools/compare.py shadow.png 180,120,150,95 "The hero's shadow" "Original"=pc.png "N64, before"=before.png "N64, now"=now.png
 ```
 
 The console's pictures come from a ROM built with `EXTRA=-DDUMP_PICTURE=<frame>`; the original's from the PC's trace over the same recording up to that frame. That one is drawn by our own imitation of the PSX's graphics chip, not filmed from a PSX: for a claim about the original, it is as good as that imitation. **Keep the "before" before the fix goes in**; afterwards an old version has to be built again.
