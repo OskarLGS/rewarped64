@@ -1,5 +1,7 @@
 # Saving on a Controller Pak (design)
 
+**Put off** (the author, 22-12-2026): the first version shows the player the original game one to one, and this needs menus of our own. The questions at the end stay open until then; nothing here is to be built before.
+
 The N64 build already saves games in the cartridge's 128 KB SRAM (`sram1m`), which holds one full PSX memory card of 15 blocks ([chapter 6](06-n64-first-steps.md), "Saving"). This page designs **optional extra storage on a Controller Pak** (roadmap phase 2, item 6), so a player can keep more saved games than one card holds, move saves between consoles or flashcarts, or carry backups.
 
 Nothing here is wired into the game yet. A standalone test ROM without the game (`n64/test_cpak.c`) exists to verify Controller Pak access in an emulator and on real hardware before any game integration begins.
