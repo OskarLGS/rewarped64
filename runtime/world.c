@@ -669,7 +669,8 @@ static RARE int hand_over(const Section *sec, uint32_t list, int32_t n, uint32_t
 {
     uint32_t sizes[SECOND_ROOM], names_now[8], slot = SLOTS - 1, i, k;
     int pos = SCENE_MAX, waving = ripple.on != 0;
-    int64_t middle[8];  /* of each piece of scenery: how far it is, before the coprocessor's shift. FAR_OFF: not one for the short way */
+    int64_t middle[8][2]; /* of each piece of scenery: how far it is, times the corners that count (of three, of four), before the coprocessor's shift. FAR_OFF: not one for the short way */
+    uint32_t held = 0;  /* the last texture found in its place: often the next polygon's too */
     int32_t steep;
     Scene *sc;
 #ifdef R64_FIRST_GAMES
@@ -699,7 +700,11 @@ static RARE int hand_over(const Section *sec, uint32_t list, int32_t n, uint32_t
         int32_t most = p[0] > p[1] ? p[0] : p[1];
         room[i] = (0x7FFF - (most > p[2] ? most : p[2])) >> 4;
 #endif
-        middle[i] = (!SECOND && (p[0] > 0x4000 || p[1] > 0x4000 || p[2] > 0x4000)) || (p[1] & 1) ? FAR_OFF : (int64_t)(r31 * p[0]) + r32 * p[1] + r33 * p[2];
+        middle[i][0] = middle[i][1] = FAR_OFF;
+        if ((SECOND || (p[0] <= 0x4000 && p[1] <= 0x4000 && p[2] <= 0x4000)) && !(p[1] & 1)) {
+            int64_t m = (int64_t)(r31 * p[0]) + r32 * p[1] + r33 * p[2] + ((int64_t)tz << 12);
+            middle[i][0] = m * COUNTED(3); middle[i][1] = m * COUNTED(4);
+        }
     }
 
     for (; n > 0; n--) { /* from the nearest to the farthest */
@@ -754,12 +759,12 @@ static RARE int hand_over(const Section *sec, uint32_t list, int32_t n, uint32_t
          * the depth: the whole projection, with its division, only where it matters (below). */
         if (e->kind != MOVING && e->key) {
             v[0] = ~0u; /* not taken apart */
-            if (middle[number] != FAR_OFF && ROOM) {
+            if (middle[number][corners_n - 3] != FAR_OFF && ROOM) {
                 /* The short way: the coprocessor cuts each corner's depth to a whole number and the game adds those up. The sum
                  * of all of them before cutting is one sum instead of four, and more than theirs by 3 at most: nine times
                  * in ten that is the same place. (Nor may any of them be cut for being behind the camera or too far.) */
                 int32_t spread = (steep * e->reach >> 12) + 8, counted = (int32_t)COUNTED(corners_n), most, least;
-                most = counted * tz + (int32_t)(((int64_t)counted * middle[number] + STEP * (int64_t)(r31 * e->x + r32 * e->y + r33 * e->z)) >> 12);
+                most = (int32_t)((middle[number][corners_n - 3] + STEP * (int64_t)(r31 * e->x + r32 * e->y + r33 * e->z)) >> 12);
                 least = most - counted + 1;
                 if (e->reach != 0xFFFF && least > spread && most + spread < 0x30000) {
                     uint32_t nearest = AVERAGE((uint32_t)least, corners_n);
@@ -837,11 +842,12 @@ static RARE int hand_over(const Section *sec, uint32_t list, int32_t n, uint32_t
 #endif
         } else {
             where = e->sub;
-            if (!scene_hooks.still(e->what)) { /* its texture has lost its place: again */
+            if (e->what != held && !scene_hooks.still(e->what)) { /* its texture has lost its place: again */
                 uint32_t size = e->size, tex = take_apart(s, item >> 11 & 3, item & 0x7FF, v), t = tex ? s->coords + 12 * tex - 12 : 0;
                 if (size) t = s->coords + 12 * ((mem_r32(s->info + 4 * (tex & 0x7FF)) & 0x7FF) + size - 1) - 12;
                 e->what = known[where].info = record(&scene_hooks.records[where], s, item >> 11 & 3, v, t, 0);
             }
+            held = e->what;
         }
         pos--;
         sc->items[pos] = (scene_hooks.records_at + where * (uint32_t)sizeof(SceneRecord)) | number | (slot & 7) << 3 | slot >> 3 << 24;
