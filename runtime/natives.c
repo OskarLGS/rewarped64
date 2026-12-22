@@ -60,6 +60,14 @@ void mem_dirty_note(uint32_t a)
     memcpy(backup + p * PAGE, ram + p * PAGE, PAGE);
 }
 
+#ifndef R64_SMALL
+/* The clock held while the original runs to be compared: the sound chip, for one, would go on, and what it answers with
+ * it. The countdown is put far off and what was charged is given back after (interp_count: what has been charged). */
+enum { HELD = 1 << 28 };
+static uint64_t clock_held(void) { interp_until_tick += HELD; return interp_count; }
+static void clock_goes_on(uint64_t since) { interp_until_tick += (int)(interp_count - since) - HELD; }
+#endif
+
 int native_call(int (*fn)(void), uint32_t start, int link)
 {
 #ifndef R64_SMALL
@@ -68,6 +76,7 @@ int native_call(int (*fn)(void), uint32_t start, int link)
     uint8_t scratch_before[sizeof scratch], scratch_ours[sizeof scratch];
     uint32_t gte_before[64], gte_mine[64], sp = cpu.r[29] & (RAM_SIZE - 1), bad = 0, a, i;
     const char *what = "memory";
+    uint64_t since;
     int k, mine_n, j;
 
     if (busy) return 0; /* inside the original's run of another one: the game's own code only */
@@ -104,7 +113,9 @@ int native_call(int (*fn)(void), uint32_t start, int link)
     cpu = was;
     cpu.r[link] = RETURN_TO_HOST; /* where it returns to: ra, or another register for hand-written code */
     cpu.cop0[12] &= ~1u; /* no interrupt in the middle: what its handler did would count as the function's */
+    since = clock_held();
     interp_run(start, ~0ull);
+    clock_goes_on(since);
     interp_flush_load();
     cpu.r[link] = was.r[link];
     for (i = 0; i < sizeof scratch; i += 4) if (ram_r32(scratch + i) == RETURN_TO_HOST && ram_r32(scratch_ours + i) == was.r[link]) ram_w32(scratch + i, was.r[link]); /* some keep it there */
@@ -154,8 +165,8 @@ int native_part(uint32_t (*fn)(uint32_t pc), uint32_t at, int start, uint32_t *n
     uint8_t scratch_before[sizeof scratch], scratch_ours[sizeof scratch];
     uint32_t gte_before[64], gte_mine[64], pc = at, t, a, i;
     union interp_event event = interp_event;
-    int until = interp_until_tick, held = interp_held, compiled = interp_compiled, k, mine_n, j, args, near = 0, left = 0;
-    uint64_t base = interp_count_base;
+    int compiled = interp_compiled, k, mine_n, j, args, near = 0, left = 0;
+    uint64_t since;
     long step;
     char bad[200] = "";
 
@@ -193,7 +204,7 @@ int native_part(uint32_t (*fn)(uint32_t pc), uint32_t at, int start, uint32_t *n
 
     cpu.cop0[12] &= ~1u;
     interp_compiled = 0;
-    interp_until_tick += 1 << 28;
+    since = clock_held();
     for (step = 0; step < 400000; step++) {
         interp_run(pc, 1);
         pc = interp_pc;
@@ -230,7 +241,9 @@ out:
     memcpy(scratch, scratch_before, sizeof scratch);
     memcpy(gte_reg, gte_before, sizeof gte_before);
     cpu = was;
-    interp_compiled = compiled; interp_until_tick = until; interp_held = held; interp_count_base = base; interp_event = event;
+    clock_goes_on(since);
+    interp_compiled = compiled; interp_event = event;
+    interp_attend();
 back:
     busy = 0; mem_dirty_on = 0; interp_force = 0;
     for (j = 0; j < n_dirty; j++) dirty[dirty_list[j]] = 0;

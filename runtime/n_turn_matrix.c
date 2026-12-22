@@ -42,14 +42,15 @@ void turn_matrix(int order, uint32_t to, uint32_t angles, uint32_t scales, uint3
     if (order == 0) turn(m, 0, 1, z);
     else if (order != 2) turn(m, 0, 2, order == 1 ? y - z : y);
 
-    for (i = 0; i < 3; i++) {
+    for (i = 0, j = 0; i < 3; i++) {
         w = r32(scales + i * 4);
         if (more) w = (uint32_t)((int32_t)(r32(more + i * 4) * w) >> 12);
         w32(to + 0x14 + i * 4, w);
-        if (w != 0x1000) for (j = i; j < 9; j += 3) { /* cut to 16 bits, as the coprocessor's answers are */
-            v = times(m[j], (int16_t)w) >> 12;
-            m[j] = v < -0x8000 ? -0x8000 : v > 0x7FFF ? 0x7FFF : v;
-        }
+        j |= i < 2 ? w & 0xFFFF : w;
+    }
+    if (j != 0x1000) for (j = 0; j < 9; j++) { /* not all three one (nor one of them, and the others 0: the original looks no further) */
+        v = times(m[j], i16(to + 0x14 + j % 3 * 4)) >> 12;
+        m[j] = v < -0x8000 ? -0x8000 : v > 0x7FFF ? 0x7FFF : v; /* as the coprocessor's answers are */
     }
     for (i = 0; i < 5; i++) {
         w = i == 4 ? (uint32_t)m[8] : (uint32_t)(uint16_t)m[i * 2] | (uint32_t)m[i * 2 + 1] << 16;

@@ -278,7 +278,7 @@ class Function:
 
         def enter(t):  # into the function at t: straight into ours when it was rewritten by hand (HAND_OK)
             if t in IN_PARTS_AT and compiled.get(t) == t and t != self.start:
-                return f"IN_PARTS({IN_PARTS_AT[t][0]}, f_{t:08X})"
+                return f"f_{t:08X}(0)" if IN_PARTS_AT[t][2] else f"IN_PARTS({IN_PARTS_AT[t][0]}, f_{t:08X})"
             if t not in HAND_OK or t not in compiled or compiled[t] == self.start:
                 return call(t)
             fn, link, pc_only, whole = HAND_OK[t]
@@ -319,7 +319,7 @@ class Function:
             # Reached only through a whole native's own table of jumps: on the N64 the interpreter takes it, if ever.
             out.append(f"#ifdef R64_SMALL\nuint32_t {name}(uint32_t pc) {{ interp_force = 1; return pc ? pc : 0x{self.start:08X}u; }}\n#else")
         parts = IN_PARTS_AT.get(self.start)
-        if parts:
+        if parts and not parts[2]:
             # One that calls the game's functions and comes in again where they return (runtime/parts.h): on the N64
             # it is all there is. Coming in at any other place (a snapshot made elsewhere, or where ours leaves the
             # rest to the original) is the interpreter's work, a block at a time, until it returns or reaches one of ours.
@@ -382,7 +382,8 @@ class Function:
                     out.append(f"    if ({skip}{'NATIVE_PC' if pc_only else 'NATIVE'}({fn}, 0x{pc:08X}u, {link})) return {onward(link)};")
                 if parts and (pc == self.start or pc in parts[1]):
                     skip = "pc != 1 && " if pc == self.start else ""
-                    out.append(f"    {{ uint32_t t; if ({skip}native_on && native_part({parts[0]}, 0x{pc:08X}u, {int(pc == self.start)}, &t)) return t; }}")
+                    ask = f"    {{ uint32_t t; if ({skip}native_on && native_part({parts[0]}, 0x{pc:08X}u, {int(pc == self.start)}, &t)) return t; }}"
+                    out.append(f"#ifndef R64_SMALL\n{ask}\n#endif" if parts[2] else ask)
             if pc in self.middles:
                 out.append(f"M_{pc:08X}:;")
             w = exe.word(pc)
@@ -446,7 +447,7 @@ class Function:
         if falls:
             out.append("    " + go(prev + 4))
         out.extend(hooks.values())
-        out.append("}\n#endif\n" if hand and hand[4] or parts or self.start in DROPPED else "}\n")
+        out.append("}\n#endif\n" if hand and hand[4] or parts and not parts[2] or self.start in DROPPED else "}\n")
 
 
 WAIT_HEAD = (0x8FA20010, 0, 0x2442FFFF, 0xAFA20010, 0x8FA20010, 0, 0x1443000C, 0)
@@ -514,7 +515,7 @@ def natives():
 
 
 NATIVES = natives()
-IN_PARTS_AT = {}  # address -> (name, the places it comes in again), for the lines marked "parts": filled in main() too
+IN_PARTS_AT = {}  # address -> (name, the places it comes in again, PC only), for the lines marked "parts": filled in main() too
 HAND_OK = {}  # address -> (name, link register, pc only, whole), for the lines of natives.txt whose sum matches: filled in main()
 
 
@@ -541,7 +542,7 @@ def hand_ok(good):
                     HW_HOOKS[pc] = fn
             elif NATIVES[pc][8]:
                 if pc == f.start and all(a in f.leaders for a in NATIVES[pc][5]):
-                    IN_PARTS_AT[pc] = (fn, NATIVES[pc][5])
+                    IN_PARTS_AT[pc] = (fn, NATIVES[pc][5], pc_only)
             else:
                 HAND_OK[pc] = (fn, link, pc_only, whole)
 DROPPED = set()  # filled in main()
@@ -798,7 +799,7 @@ def main():
     for f in good:  # the functions that whole natives make unreachable
         if f.start in HAND_OK and HAND_OK[f.start][3]:
             DROPPED.update(NATIVES[f.start][5])
-    hand_decls = [f"int {n}(void);" for n in sorted({v[0] for v in HAND_OK.values()})] + [f"uint32_t {n}(uint32_t pc);" for n, _ in IN_PARTS_AT.values()]
+    hand_decls = [f"int {n}(void);" for n in sorted({v[0] for v in HAND_OK.values()})] + [f"uint32_t {n}(uint32_t pc);" for n, _, _ in IN_PARTS_AT.values()]
     reached = set()  # places inside a function that others jump to
     for f in good:
         f.reached = reached

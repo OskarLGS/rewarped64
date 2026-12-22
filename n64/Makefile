@@ -58,7 +58,7 @@ $(BUILD_DIR)/first_obj.o: CFLAGS += -DHAND
 $(BUILD_DIR)/main.o $(BUILD_DIR)/draw.o $(BUILD_DIR)/first_obj.o $(BUILD_DIR)/guest.o: CFLAGS += -I../runtime
 $(BUILD_DIR)/rt_n_%.o: R64_CFLAGS += -DHAND # functions rewritten by hand: straight to the game's memory (r64.h)
 # once a picture for each object, and by then gone from the instruction cache: what they cost is being brought in, so small is fast (docs/11)
-$(patsubst %,$(BUILD_DIR)/rt_n_%.o,object_frame queue_for_drawing pose_for_drawing push_frame animation_frames find_entry draw_list script_steps sound_voices tree_search list_changes object_turn movement object_box turn_matrix touch_box follow_path matrix math): R64_CFLAGS += -Os
+$(patsubst %,$(BUILD_DIR)/rt_n_%.o,object_frame queue_for_drawing pose_for_drawing push_frame animation_frames find_entry draw_list script_steps sound_voices tree_search list_changes walls object_turn movement object_box turn_matrix touch_box follow_path matrix math): R64_CFLAGS += -Os
 $(BUILD_DIR)/rt_%.o: ../runtime/%.c $(wildcard ../runtime/*.h)
 	@mkdir -p $(BUILD_DIR)
 	$(CC) -c $(R64_CFLAGS) -o $@ $<

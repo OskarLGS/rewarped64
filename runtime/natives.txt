@@ -96,6 +96,8 @@
 8003C990 006afba8df5a7000a1a4befce74c0511 piece_at whole
 80039E3C 75ca610eda8f22c31b5d064ab8a50da2 list_forwards whole
 8003A234 147a2cb229c0a755110e048c89597acb list_backwards
+8003B874 56f27389a78ed8cf07e243b8457947d4 walls_on_plan pc
+8002EC2C a4ae0736c1e5e60a06b4ec7bf8909024 walls_around pc parts 8002ED70 8002ED8C
 # The first game (SCUS-94900, docs/12).
 80035438 278ddf5122f9d1a5f43845a567027b71 first_scenery
 8003460C 1248e997d8bda521f00ebd01ebcb204e first_object
