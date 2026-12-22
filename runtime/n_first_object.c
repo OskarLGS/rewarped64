@@ -30,6 +30,9 @@ static uint32_t colored(uint32_t material, const int16_t *light)
     return (material & 0xFF000000u) | (r > 255 ? 255 : r) | (g > 255 ? 255 : g) << 8 | (b > 255 ? 255 : b) << 16;
 }
 
+#ifdef R64_FIRST_GAMES
+int (*first_object_draw_hook)(uint32_t pose, uint32_t table, uint32_t face, uint32_t model, uint32_t side, uint32_t bias, uint32_t uvs, uint32_t extremes);
+#endif
 int first_object(void)
 {
     uint32_t pose = cpu.r[A0], table = cpu.r[A1], face = cpu.r[A2], model = cpu.r[A3], sp = cpu.r[SP];
@@ -42,6 +45,11 @@ int first_object(void)
     if (n - 1 >= 0x4000 || !gte_light(0, 0, 0, probe)) return 0;
     if (!(++stamp & 0xFFFF)) { memset(corners, 0, sizeof corners); stamp = 1; }
     for (i = 0; i < 16; i++) mem_w32(PAD + 4 * i, i == 15 && native_check ? RETURN_TO_HOST : cpu.r[16 + i]); /* kept here by the original */
+    if (!native_check && first_object_draw_hook && first_object_draw_hook(pose, table, face, model, side, bias, uvs, extremes)) {
+        cpu.r[V0] = (uint32_t)oy;
+        cpu.r[V1] = (uint32_t)oz;
+        return 1;
+    }
 
     for (; n; n--, face += 8) {
         uint32_t w0 = mem_r32(face), w1 = mem_r32(face + 4), at[3], xy[3], z[3], color[3], what, material, kind, depth, to;

@@ -374,6 +374,10 @@ extern struct SceneHooks {     /* all zero: this platform takes commands */
 enum { SCENE_KEPT = 4096, SCENE_PASSING = 2048, SCENE_RECORDS = SCENE_KEPT + SCENE_PASSING };
 Scene *scene_at(uint32_t addr); /* the list still to be drawn whose table has that place in it, or 0 */
 int first_hand_over(uint32_t list, uint32_t n, uint32_t table, uint32_t bias, uint32_t moves, uint32_t uvs, uint32_t *last, uint32_t *lowest); /* the first game's scenery as a list (n_first_scenery.c); 0: no */
+#ifdef R64_FIRST_GAMES
+extern int (*first_object_draw_hook)(uint32_t pose, uint32_t table, uint32_t face, uint32_t model, uint32_t side, uint32_t bias, uint32_t uvs, uint32_t extremes);
+void gpu_drawing_offset(int *x, int *y);
+#endif
 void scene_done(void);         /* the last one found is drawn */
 void gpu_scene(Scene *s, int end, int slot); /* draws it up to there (not included), and its objects up to that place of the table */
 Scene *scene_now(uint32_t table, uint32_t screen); /* the one being made for that table, or a new one; 0: this platform takes commands */

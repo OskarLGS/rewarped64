@@ -1315,5 +1315,10 @@ void draw_scenes(void)
     object_hooks.texture = object_texture;
     object_hooks.paint = object_paint;
     object_hooks.draw = object_draw;
+#ifdef R64_FIRST_GAMES
+    extern void first_obj_init(uint8_t *, uint32_t, void (*)(int16_t *, const int32_t *, uint32_t),
+                               void (*)(ObjectTexture *, uint32_t, const uint32_t *, uint32_t, uint32_t *)) __attribute__((weak));
+    if (first_obj_init) first_obj_init(ready, HEADS_BYTES + READY_BYTES, view_of, object_texture);
+#endif
 #endif
 }
