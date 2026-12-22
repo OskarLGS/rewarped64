@@ -733,6 +733,12 @@ enum { SHADED = 0xC000 | (RDPQ_CMD_TRI | 4) << 8, TEXTURED = SHADED | 2 << 8 }; 
  * to follow the colours, not be a constant.
  * ponytail: two-pass drawing (solid texels, then marked ones) if it shows. */
 enum { WHITER = 1 };
+#ifdef R64_FIRST_GAMES
+static int true_light; /* the light's own colour, with no white in it: add_to_ground does better */
+#define WHITEN (true_light ? 0 : WHITER)
+#else
+#define WHITEN WHITER
+#endif
 static uint32_t paint(uint32_t c, int tint, const Tile *t)
 {
     uint32_t r = c & 255, g = (c >> 8) & 255, b = (c >> 16) & 255, a = 255;
@@ -740,7 +746,7 @@ static uint32_t paint(uint32_t c, int tint, const Tile *t)
     if (tint & 4) {
         if (tint & 1) r = g = b = 128; /* "raw": the texture alone */
 #ifdef R64_FIRST_GAMES
-        if (!overbright && !(bl && t->twice)) { r = r > 127 ? 255 : r * 2; g = g > 127 ? 255 : g * 2; b = b > 127 ? 255 : b * 2; }
+        if (!overbright && !(bl && t->twice) && !(true_light && (how == 1 || how == 3))) { r = r > 127 ? 255 : r * 2; g = g > 127 ? 255 : g * 2; b = b > 127 ? 255 : b * 2; }
 #else
         if (!(bl && t->twice)) { r = r > 127 ? 255 : r * 2; g = g > 127 ? 255 : g * 2; b = b > 127 ? 255 : b * 2; }
 #endif
@@ -753,7 +759,7 @@ static uint32_t paint(uint32_t c, int tint, const Tile *t)
         else if (a) {
             uint32_t k = 65280 / a; /* so that the strongest of the three becomes 255 */
             r = r * k >> 8; g = g * k >> 8; b = b * k >> 8;
-            r += (255 - r) * WHITER / 4; g += (255 - g) * WHITER / 4; b += (255 - b) * WHITER / 4;
+            r += (255 - r) * WHITEN / 4; g += (255 - g) * WHITEN / 4; b += (255 - b) * WHITEN / 4;
             if (how == 3) a >>= 2;
         }
     }
@@ -1117,6 +1123,41 @@ static int first_rect_quad(const uint32_t *f, int off_x, int off_y)
     }
     return 1;
 }
+
+/* A polygon that adds light. The blender gives front * a + back * (1 - a); if the front's colour is the light's plus the
+ * back's, that is light * a + back: a true sum, whatever each texel's a. So the back is needed here too, and is read
+ * from an earlier picture at each corner (corners shared by two polygons get the same). Where the sum passes white the colour stops there
+ * and the result falls short of it: a small light (a spark) then gets a bigger a, and what does not fit in a goes in a second layer
+ * (its amounts in more; 0: there is none). Not a big one: those come many on top of each other, and would hide what is behind. */
+static __attribute__((noinline)) int add_to_ground(const uint32_t *f, int corners, int step, int off_x, int off_y, Corner *p, const Tile *t, uint32_t *more)
+{
+    enum { SMALL_LIGHT = 32, MOST = 640 }; /* pixels; times a, of 256 */
+    const Shown *q = &shown[1];
+    int k, i, any = 0, small = 1;
+    for (k = 1; k < corners; k++) if (abs(sx11(f[1 + k * step]) - sx11(f[1])) > SMALL_LIGHT || abs(sx11(f[1 + k * step] >> 16) - sx11(f[1] >> 16)) > SMALL_LIGHT) small = 0;
+    for (k = 0; k < corners; k++) {
+        int x = (sx11(f[1 + k * step]) + off_x) & ~3, y = sx11(f[1 + k * step] >> 16) + off_y;
+        uint32_t light[3] = { p[k].rgba >> 24, p[k].rgba >> 16 & 255, p[k].rgba >> 8 & 255 }, back[3] = { 0, 0, 0 };
+        uint32_t a = (p[k].rgba & 255) << (t && !t->twice), times = 256, c = 0; /* times: of 256 */
+        uint64_t four;
+        if (q->px) {
+            x = x < 0 ? 0 : x + 4 > screen_w ? screen_w - 4 : x;
+            y = y < top ? top : y >= top + window_h ? top + window_h - 1 : y;
+            four = *(const Eight *)(const void *)&q->px[y * q->stride + x];
+            for (i = 0; i < 4; i++, four >>= 16) { back[0] += (uint32_t)four >> 10 & 62; back[1] += (uint32_t)four >> 5 & 62; back[2] += (uint32_t)four & 62; } /* a quarter of eight times five bits: twice */
+        }
+        for (i = 0; small && i < 3; i++) if (light[i] + back[i] > 255) {
+            uint32_t need = back[i] > 200 ? MOST : light[i] * 256 / (255 - back[i]);
+            if (need > times) times = need > MOST ? MOST : need;
+        }
+        for (i = 0; i < 3; i++) { uint32_t v = light[i] + back[i]; c = c << 8 | (v > 255 ? 255 : v); }
+        a = a * times >> 8;
+        more[k] = a <= 255 ? 0 : a > 510 ? 255 : a - 255;
+        any |= more[k];
+        p[k].rgba = c << 8 | (a > 255 ? 255 : a);
+    }
+    return any;
+}
 #endif
 
 static void command(const uint32_t *f, int n, int off_x, int off_y, int clip_x, int clip_y)
@@ -1136,14 +1177,18 @@ static void command(const uint32_t *f, int n, int off_x, int off_y, int clip_x, 
         if (textured && corners == 4 && !(op & 0x10) && (f[4] >> 23 & 3) == 2 && from_picture(f, step, off_x, off_y)) return; /* only plain textured quads of direct colours are looked at */
 #ifdef R64_FIRST_GAMES
         if (corners == 4 && first_rect_quad(f, off_x, off_y)) return;
-        allow_overbright = 1;
+        uint32_t more[4];
+        int again;
+        allow_overbright = true_light = 1;
         t = make_up(f, corners, step, p, &m);
-        allow_overbright = 0;
+        allow_overbright = true_light = 0;
+        again = bl && (texpage & 0x20) && add_to_ground(f, corners, step, off_x, off_y, p, t, more);
         if (t && bl && (texpage >> 5 & 3) == 2) take_from_ground(f, corners, step, off_x, off_y, p);
 #else
         t = make_up(f, corners, step, p, &m);
 #endif
 #ifdef R64_FIRST_GAMES
+    layer:
         if (run && run_room()) { /* modes 8 and 9 carry doubled brightness in rsp_scene.S */
 #else
         if (run && run_room() && !DOUBLED(m)) { /* a run knows eight modes, all taken: the doubled one goes through the queue */
@@ -1152,6 +1197,9 @@ static void command(const uint32_t *f, int n, int off_x, int off_y, int clip_x, 
             for (k = 0; k < 3 || k < corners; k++) { uint32_t at = f[1 + k * step]; xy[k] = pair((sx11(at) + off_x) * 4, (sx11(at >> 16) + off_y) * 4); rgba[k] = p[k].rgba; st[k] = p[k].st; }
             run_add(m, t, tag, xy, rgba, st, 0);
             if (corners == 4) run_add(m, t, tag, xy, rgba, st, 3);
+#ifdef R64_FIRST_GAMES
+            if (again) goto more_light;
+#endif
             return;
         }
         draw_flush();
@@ -1159,6 +1207,14 @@ static void command(const uint32_t *f, int n, int off_x, int off_y, int clip_x, 
         if (t) use(t);
         for (k = 0; k < corners; k++) p[k].xy = pair((sx11(f[1 + k * step]) + off_x) * 4, (sx11(f[1 + k * step] >> 16) + off_y) * 4);
         polygon(t ? TEXTURED | t->kind : SHADED, p, corners);
+#ifdef R64_FIRST_GAMES
+        if (again) {
+        more_light:
+            again = 0;
+            for (k = 0; k < corners; k++) p[k].rgba = (p[k].rgba & ~255u) | more[k];
+            goto layer;
+        }
+#endif
     } else if (op == 0xE1) texpage = f[0] & 0x1FF;
     else if (op >= 0x80 && op < 0xA0) copy_into(f, clip_x, clip_y);
     else if (draw_flush(), op == 0x02) { /* fill: its coordinates are places in video memory, not on the screen */
