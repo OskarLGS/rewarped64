@@ -5,7 +5,10 @@ Usage: mips64-elf-nm -S -n build/n64/rewarped64.elf > symbols.txt
        python -I tools/n64layout.py symbols.txt
 
 The linker says nothing about a name that does not exist (renamed, or inlined by the compiler),
-nor when a group grows until it goes over the shared functions. This does, and fails."""
+nor when a group grows until it goes over the shared functions. This does, and fails.
+
+A program placed by n64/code_usa.ld (the third game's, unless LAYOUT=hand) has no such groups: there only the data is
+looked at here, and `tools/cachetrace/layout.py check` says whether the functions are in their places."""
 import os
 import re
 import sys
@@ -21,6 +24,11 @@ script = re.sub(r"/\*.*?\*/", "", script, flags=re.S)
 groups = [re.findall(r"\.text\.([\w.]+)", g) for g in re.split(r"\. = ALIGN\([^;]*;", script)[1:]]
 with open(sys.argv[1]) as f:
     symbols = [(int(p[0][-8:], 16), int(p[1], 16), p[3]) for p in map(str.split, f) if len(p) == 4 and p[2] in "tT"]
+with open(sys.argv[1]) as f:
+    where = {p[-1]: int(p[0][-8:], 16) for p in map(str.split, f) if p}
+if where["guest_code"] < where["block_slow"]:  # there it is the first of all (docs/06, "Placed from what really happens")
+    print("the functions are placed by n64/code_usa.ld")
+    groups = []
 
 bad, at = 0, 0
 for n, names in enumerate(groups):

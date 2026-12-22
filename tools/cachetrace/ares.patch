@@ -1,0 +1,72 @@
+--- a/ares/n64/cpu/cpu.cpp
++++ b/ares/n64/cpu/cpu.cpp
+@@ -162,6 +162,8 @@
+     }
+   }
+ 
++  auto trace_clock = Thread::clock;
++  auto trace_pc = ipu.pc;
+   auto data = fetch(access);
+   if (!data) return true;
+   pipeline.begin();
+@@ -169,6 +171,7 @@
+   decoderEXECUTE(*data);
+   instructionEpilogue<0>();
+   pipeline.end();
++  if(trace_on) trace_step(trace_pc, Thread::clock - trace_clock);
+   return true;
+ }
+ 
+--- a/ares/n64/cpu/cpu.hpp
++++ b/ares/n64/cpu/cpu.hpp
+@@ -200,6 +200,7 @@
+ 
+       auto fill(u32 paddr, CPU& cpu) -> void {
+         cpu.step(48 * 2);
++        trace_code(paddr);
+         const u32 tag = paddr & ~0x0000'0fffu;
+         tagKey = tag;
+         setValid(true);
+--- a/ares/n64/cpu/dcache.cpp
++++ b/ares/n64/cpu/dcache.cpp
+@@ -5,6 +5,7 @@
+ 
+ auto CPU::DataCache::Line::fill(u32 paddr) -> void {
+   cpu.step(40 * 2);
++  trace_data(paddr, cpu.ipu.pc);
+   const u32 tag = paddr & ~0x0000'0fffu;
+   dirty  = 0;
+   tagKey = tag;
+@@ -14,6 +15,7 @@
+ 
+ auto CPU::DataCache::Line::writeBack() -> void {
+   cpu.step(40 * 2);
++  trace_back(cpu.ipu.pc);
+   const u32 tag = tagKey & ~0x0000'0fffu;
+   dirty = 0;
+   cpu.busWriteBurst<DCache>(tag | index, words);
+--- a/ares/n64/n64.hpp
++++ b/ares/n64/n64.hpp
+@@ -39,6 +39,9 @@
+ #include <gb/gb.hpp>
+ #endif
+ 
++extern bool trace_on;
++void trace_code(unsigned at), trace_data(unsigned at, unsigned pc), trace_back(unsigned pc), trace_step(unsigned pc, unsigned clocks);
++
+ namespace ares::Nintendo64 {
+   auto enumerate() -> std::vector<string>;
+   auto load(Node::System& node, string name) -> bool;
+--- a/ares/n64/system/system.cpp
++++ b/ares/n64/system/system.cpp
+@@ -79,10 +79,6 @@
+ }
+ 
+ auto System::run() -> void {
+-  if(_vulkanNeedsLoad) {
+-    vulkan.load(node);
+-    _vulkanNeedsLoad = false;
+-  }
+   cpu.main();
+ }
+ 
