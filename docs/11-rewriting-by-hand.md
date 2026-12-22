@@ -227,6 +227,29 @@ Broken on purpose to see it bite: an addition one too high when one operand is 2
 
 The first ROM stopped at once with a read from an address the console's memory does not have. Scripts point at objects through links, and a link that is not there gives an address of 0 or a little above: the original reads and writes there too (the PSX's memory repeats itself at address 0), and translated code is stopped by the processor and does it the long way (chapter 6). A function rewritten by hand reaches memory in one instruction with no way back (`HAND`), so ours looks at every address it did not make itself: main memory and the scratchpad go straight, anything else through the slow calls. In the first 6,000 frames of the recorded session that happens 52 times.
 
+### Cheaper dispatch on the N64
+
+On 22-12-2026 a profile of level 1 (`level1s.rec` after the sound work) showed `runtime/n_script.c` taking 5.33% of the main processor (`run` 4.47%, `finish` 0.27%, `script_operand` 0.27%, `script_operand_address` 0.17%, `place` 0.10%, `towards_start` 0.02%, `script_run` 0.02%). Over half of `run`'s samples were not script instructions at all, but four overheads around them:
+
+- Checking the full main-memory-and-scratchpad test (`PLAIN`) on every instruction fetch, handler-table read, and write to `s0 + 0xC0`.
+- Entering through `switch (at)` across the nine entry points and saving ten registers one `PLAIN`-checked store at a time.
+- Searching the 49 handler addresses in a binary search (`switch (h)`) on every instruction.
+- Writing `r[A1]`, `r[S5]`, `r[A0]`, and `r[A3]` before every instruction even though only handovers and a handful of handlers read them.
+
+In `runtime/n_script.c`, `loop()` now dispatches through a dense jump table on the opcode byte (`0x00..0x51`, `.rodata.loop.isra.0` = 316 bytes) whenever the active table matches `op_off[]` (checked whenever the table pointer changes: the game switches between its RAM copy at `8005D120` and a scratchpad copy at `1F800060`), keeps `s0` and `s5` in local variables, checks `RAM_OK(s0 + 0xC0)` once on entry so the per-instruction update is a single store, reads the table pointer directly from `1F80005C` when `fp == 1F800000`, uses `get_ram`/`put_ram` for `s5` and the stack, defers `h` and `r[A1..A3]` until handover (keeping `r[A1] = w` before `finish()` so leaving matches `80038EAC`), and on `R64_SMALL` enters directly from each of the nine entry points instead of through `switch (at)`. Keeping the full 16-register script state in locals and inlining the operand helpers was tried first and made the loop grow to 13.5 KB (spilling to a 248-byte stack frame): 22–35 ms slower on the console. The leaner version shrank `loop.isra.0` to 8,816 bytes.
+
+Level 1 from the snapshot (`level1s.rec`, frames 14,940 to 15,300), four placements of the translated code:
+
+| Placement | Before | After | Change |
+|---|---:|---:|---:|
+| `+0x0000` | 1,332.0 ms | 1,318.1 ms | -13.9 ms (-1.04%) |
+| `+0x0C00` | 1,309.0 ms | 1,298.4 ms | -10.6 ms (-0.81%) |
+| `+0x1800` | 1,288.7 ms | 1,276.6 ms | -12.1 ms (-0.94%) |
+| `+0x2800` | 1,337.9 ms | 1,325.9 ms | -12.0 ms (-0.90%) |
+| **Mean of four** | **1,316.9 ms** | **1,304.8 ms** | **-12.1 ms (-0.92%)** |
+
+Memory left stays 384 KB in level 1, all 36 picture sums across the four placements match the baseline, and the profile (`+0x0000`, 4,067 samples) matches the measured gain almost exactly: `n_script.c` fell from 5.33% to 4.40% (`loop.isra.0` 2.19%, `script_run` 0.98%, `ready` 0.32%, `finish` 0.30%, `script_operand` 0.30%). Compiling `rt_n_script.o` with `-Os` was also tried (4,784 bytes for `loop.isra.0`, 1,330.3 ms vs 1,322.4 ms at `-O2` on `+0x0000` with the previous revision) and not used. Notice how `R64_NATIVE=check` caught one missing `r[A1] = w` before `finish()` when leaving a script via `op 0x31` (13,171 differences before the fix, 0 after).
+
 ## Emitting a shaded triangle (`8003CB24` and `80040B10`)
 
 A second profile on the console, inside the scripted recording of level 1 (`build/level1s.rec`, frame 15,000, 6,473 samples; the second processor running in 25.3% of them, the drawing chip in 75.7%, and the main processor waiting for the queue in 2.2%), gave this order for the translated code (24.6% in all):
