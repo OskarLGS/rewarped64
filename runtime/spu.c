@@ -72,7 +72,8 @@ void spu_report(void)
 }
 
 static SoundList *list;
-int spu_list_n, spu_list_room FAR_AREA; /* room: set by spu_list_start */
+int spu_list_n, spu_list_room; /* room: set by spu_list_start (kept next to spu_list_n: flush() reads it every stretch) */
+static int env_held[24];       /* idle envelope step interval per voice (0: not idle); outside voice[] so each voice stays 112 bytes */
 unsigned long spu_list_lost;
 static int resync; /* the mixer knows nothing of the voices that are playing: after a snapshot, or a list after none */
 
@@ -107,9 +108,12 @@ static int16_t behind[24];
 static void flush(void)
 {
     int i = pend_voice - 1;
+    uint32_t end_pos;
     if (i < 0) return;
     list_add(&pend, 64); /* room for the ends of 64 chunks */
-    behind[i] = (int16_t)(behind[i] - (int)((pend.at + (uint32_t)(pend.n - 1) * pend.stride) / BLOCK)); /* the mixer is now at the block of its last sample */
+    end_pos = pend.at + (uint32_t)(pend.n - 1) * pend.stride;
+    if (end_pos >= BLOCK)
+        behind[i] = (int16_t)(behind[i] - (int)(end_pos / BLOCK)); /* the mixer is now at the block of its last sample */
     pend_voice = 0;
 }
 
@@ -195,6 +199,12 @@ static void load_block(int i)
     }
 }
 
+/* Fast block advance on the list road: avoids calling cold load_block() when the mixer unpacks. */
+static inline void load_block_list(int i)
+{
+    if (spu_ram[(voice[i].addr & (SPU_RAM - 16)) + 1] & 4) voice[i].loop = voice[i].addr;
+}
+
 /* One step of a level that moves by itself, 0 to 0x7FFF. Rates are a shift and a step; slow
  * rates wait several samples between steps, exponential ones scale the step by the level. */
 static int ramp(int v, int shift, int step, int exponential, int *wait)
@@ -222,9 +232,9 @@ static void envelope(int i)
     default: return;
     }
     voice[i].level = v = ramp(voice[i].level, shift, step, exponential, &voice[i].wait);
-    if (voice[i].phase == ATTACK && v >= 0x7FFF) voice[i].phase = DECAY;
-    else if (voice[i].phase == DECAY && v <= (int)((lo & 15) + 1) * 0x800) voice[i].phase = SUSTAIN;
-    else if (voice[i].phase == RELEASE && v == 0) voice[i].phase = OFF;
+    if (voice[i].phase == ATTACK && v >= 0x7FFF) { voice[i].phase = DECAY; env_held[i] = 0; }
+    else if (voice[i].phase == DECAY && v <= (int)((lo & 15) + 1) * 0x800) { voice[i].phase = SUSTAIN; env_held[i] = 0; }
+    else if (voice[i].phase == RELEASE && v == 0) { voice[i].phase = OFF; env_held[i] = 0; }
 }
 
 /* The sum of all voices under the main volume. In 64 bits: many loud voices together pass what 32 hold,
@@ -335,7 +345,8 @@ static void step(int i, uint32_t pitch)
             if (!(flags & 2)) { voice[i].phase = OFF; voice[i].level = 0; n_ended++; }
         }
         if (list && voice[i].phase != OFF) moved_on(i, voice[i].addr != was + 16);
-        load_block(i);
+        if (list && !sample_by_sample) load_block_list(i);
+        else load_block(i);
     }
 }
 
@@ -373,15 +384,230 @@ static int quick_ok(void)
     return plain = 1;
 }
 
+static inline int quick_fast(void)
+{
+    if (plain == 1 && !spu_slow && !spu_mute) return 1;
+    return quick_ok();
+}
+
 static int between(const int16_t *pcm, uint32_t at) /* the recording at a place between two of its samples */
 {
     const int16_t *p = pcm + (at >> 12);
     return p[0] + (((p[1] - p[0]) * (int)(at & 0xFFF)) >> 12);
 }
 
+static int32_t quick_sum[2 * CHUNK];
+static int chunk_s;       /* samples already committed into the open list chunk (0..most) */
+static int v_at[24];      /* how far each voice has been advanced inside the open list chunk */
+
+/* List-only hot path: no quick_sum loop, no spu_mute checks, 6 register args (fits in a0..a5 on N64 o64). */
+static void run_voice_list(int i, int s0, int s1, int up, int sh, int first)
+{
+    uint32_t pitch;
+    int vl, vr, s, held, room = -1;
+    int16_t v0, v1, v2, v3;
+    uint32_t limit;
+    if (!(playing & (1u << i)) || s0 >= s1) return;
+    held = env_held[i];
+    pitch = reg[i * 8 + 2] > 0x4000 ? 0x4000 : reg[i * 8 + 2];
+    vl = volume(reg[i * 8]); vr = volume(reg[i * 8 + 1]);
+    voice[i].vol[0] = vl; voice[i].vol[1] = vr;
+    v0 = (int16_t)vl; v1 = (int16_t)-(vl < 0); v2 = (int16_t)vr; v3 = (int16_t)-(vr < 0);
+    for (s = s0; s < s1; ) {
+        uint32_t pos = voice[i].pos;
+        int len, every, slow = 0, down = 0, gone, phase = voice[i].phase;
+#ifdef R64_FIRST_GAMES
+        int is_exp = 0;
+#endif
+        if (phase == OFF) { voice[i].out = 0; env_held[i] = 0; playing &= ~(1u << i); return; }
+        if (room < 0) {
+            uint32_t far = pos + pitch * (uint32_t)(s1 - s);
+            if (far < BLOCK) room = s1 - s + 1;
+            else {
+                uint32_t a = voice[i].addr;
+                for (limit = BLOCK; limit <= far && a + 32 <= SPU_RAM && !(spu_ram[a + 1] & 1) && !(spu_ram[a + 17] & 4); a += 16) limit += BLOCK;
+                if (pitch == 0x1000) room = (int)((limit - 1 - pos) >> 12);
+                else room = pitch ? (int)((limit - 1 - pos) / pitch) : (s1 - s + 1);
+            }
+        }
+        every = held;
+        len = held ? room : voice[i].wait;
+        if (!held && phase == RELEASE) {
+            uint32_t hi = reg[i * 8 + 5];
+            if (!(hi & 0x20)) {
+                int shift = hi & 31, steps;
+                down = shift < 11 ? 14 - shift : 3;
+                slow = shift > 11 ? shift - 11 : 0;
+                steps = (voice[i].level - 1) >> down;
+                if (shift < 19 && steps > 0 && len > 0 && len <= (every = 1 << slow)) len += steps * every - 1;
+                else every = 0;
+            }
+#ifdef R64_FIRST_GAMES
+            else {
+                int shift = hi & 31;
+                if (shift < 19 && voice[i].level > 0 && len > 0 && len <= (every = 1 << (shift > 11 ? shift - 11 : 0))) {
+                    slow = shift > 11 ? shift - 11 : 0;
+                    down = shift < 11 ? shift + 1 : 12;
+                    is_exp = 1;
+                    len = room < s1 - s ? room : s1 - s;
+                } else every = 0;
+            }
+#endif
+        }
+        if (len > room) len = room;
+        if (len > s1 - s) len = s1 - s;
+        if (len < 1) len = 1;
+        gone = every - voice[i].wait;
+        {
+            int t_to = (s + up) >> sh, t_end = (s + len + up) >> sh;
+            if (t_to != t_end) {
+                uint32_t at = pos;
+                int level = voice[i].level, t = gone;
+                Stretch d;
+                if ((s + odd) & sh) at += pitch, t++;
+                d.pcm = (uint32_t)i * 64; d.at = at; d.stride = (uint16_t)(pitch << sh);
+                d.to = (uint8_t)(t_to + first); d.n = (uint8_t)(t_end - t_to);
+                d.level = (uint16_t)level; d.slow = 15; d.down = 0; d.gone = 0; d.turn = 0;
+#ifdef R64_FIRST_GAMES
+                if (is_exp) {
+                    int pre = t >> slow, k;
+                    for (k = 0; k < pre; k++) level -= level >> down;
+                    d.level = (uint16_t)level;
+                    d.slow = (uint8_t)(0x80 | slow); d.down = (uint8_t)down;
+                    d.gone = (uint16_t)(t & (every - 1)); d.turn = (uint16_t)(1 << sh);
+                } else
+#endif
+                if (every && !held) { d.slow = (uint8_t)slow; d.down = (uint8_t)down; d.gone = (uint16_t)t; d.turn = (uint16_t)(1 << sh); }
+                d.vol[0] = v0; d.vol[1] = v1; d.vol[2] = v2; d.vol[3] = v3;
+                d.unused = 0;
+                piece(i, &d);
+            }
+        }
+        s += len;
+        if (!room) { step(i, pitch); held = env_held[i]; room = -1; continue; }
+        room -= len;
+        voice[i].pos = pos + pitch * (uint32_t)len;
+        for (; voice[i].pos >= BLOCK; voice[i].pos -= BLOCK) voice[i].addr += 16, behind[i]++;
+        if (every) {
+            gone += len;
+#ifdef R64_FIRST_GAMES
+            if (is_exp) {
+                int steps = gone >> slow, k;
+                for (k = 0; k < steps; k++) voice[i].level -= voice[i].level >> down;
+            } else
+#endif
+            if (!held) voice[i].level -= gone >> slow << down;
+            voice[i].wait = every - (gone & (every - 1));
+        } else if ((voice[i].wait -= len) <= 0) {
+            int level = voice[i].level;
+            envelope(i);
+            if (voice[i].level == level && voice[i].phase == phase) held = voice[i].wait;
+            else held = 0;
+        }
+    }
+    env_held[i] = held;
+}
+
+static void run_voice_mix(int i, int s0, int s1, int up, int sh)
+{
+    uint32_t pitch;
+    int vl, vr, s, held = env_held[i], room = -1;
+    if (!(playing & (1u << i)) || s0 >= s1) return;
+    pitch = reg[i * 8 + 2] > 0x4000 ? 0x4000 : reg[i * 8 + 2];
+    vl = volume(reg[i * 8]); vr = volume(reg[i * 8 + 1]);
+    if (!spu_mute) { voice[i].vol[0] = vl; voice[i].vol[1] = vr; }
+    for (s = s0; s < s1; ) {
+        uint32_t pos = voice[i].pos;
+        int len, every, slow = 0, down = 0, gone, phase = voice[i].phase;
+        if (phase == OFF) { voice[i].out = 0; env_held[i] = 0; playing &= ~(1u << i); return; }
+        if (room < 0) {
+            uint32_t far = pos + pitch * (uint32_t)(s1 - s);
+            if (far < BLOCK) room = s1 - s + 1;
+            else room = pitch ? (int)((BLOCK - 1 - pos) / pitch) : (s1 - s + 1);
+        }
+        every = held;
+        len = held ? room : voice[i].wait;
+        if (!held && phase == RELEASE && !(reg[i * 8 + 5] & 0x20)) {
+            int shift = reg[i * 8 + 5] & 31, steps;
+            down = shift < 11 ? 14 - shift : 3;
+            slow = shift > 11 ? shift - 11 : 0;
+            steps = (voice[i].level - 1) >> down;
+            if (shift < 19 && steps > 0 && len > 0 && len <= (every = 1 << slow)) len += steps * every - 1;
+            else every = 0;
+        }
+        if (len > room) len = room;
+        if (len > s1 - s) len = s1 - s;
+        if (len < 1) len = 1;
+        gone = every - voice[i].wait;
+        if (!spu_mute) {
+            int t_to = (s + up) >> sh, t_end = (s + len + up) >> sh;
+            uint32_t at = pos, stride = pitch << sh;
+            int level = voice[i].level, t = gone, x;
+            const int16_t *pcm = voice[i].pcm;
+            int32_t *to = quick_sum + t_to * 2, *end = quick_sum + t_end * 2;
+            if ((s + odd) & sh) at += pitch, t++;
+            if (every && !held) for (; to < end; to += 2, at += stride, t += 1 << sh) {
+                x = between(pcm, at) * (level - (t >> slow << down)) >> 15;
+                to[0] += (x * vl) >> 15;
+                to[1] += (x * vr) >> 15;
+            } else for (; to < end; to += 2, at += stride) {
+                x = between(pcm, at) * level >> 15;
+                to[0] += (x * vl) >> 15;
+                to[1] += (x * vr) >> 15;
+            }
+        }
+        s += len;
+        if (!room) { step(i, pitch); held = env_held[i]; room = -1; continue; }
+        room -= len;
+        voice[i].pos = pos + pitch * (uint32_t)len;
+        if (every) {
+            gone += len;
+            if (!held) voice[i].level -= gone >> slow << down;
+            voice[i].wait = every - (gone & (every - 1));
+        } else if ((voice[i].wait -= len) <= 0) {
+            int level = voice[i].level;
+            envelope(i);
+            if (voice[i].level == level && voice[i].phase == phase) held = voice[i].wait;
+            else held = 0;
+        }
+    }
+    env_held[i] = held;
+}
+
+static void finish_chunk(void)
+{
+    int i, n = chunk_s, sh = spu_half ? 1 : 0, up = odd ? 0 : sh, first = (spu_out_n / 2) & 1;
+    uint32_t m = playing;
+    if (n <= 0) return;
+    spu_quick_n += (unsigned long)n;
+    while (m) {
+        i = __builtin_ctz(m);
+        m &= m - 1;
+        if (v_at[i] < n) {
+            if (spu_mute) run_voice_mix(i, v_at[i], n, up, sh);
+            else run_voice_list(i, v_at[i], n, up, sh, first);
+        }
+        v_at[i] = 0;
+    }
+    flush();
+    chunk_s = 0;
+    if (spu_mute) { odd = (odd + n) & 1; return; }
+    main_vol[0] = volume(reg[0x180 / 2]); main_vol[1] = volume(reg[0x182 / 2]);
+    {
+        int made = (n + up) >> sh;
+        Stretch d;
+        memset(&d, 0, sizeof d);
+        d.pcm = (uint32_t)(spu_out_n / 2 - first) * 4; d.to = (uint8_t)first; d.at = (uint32_t)(first + made);
+        d.vol[0] = (int16_t)main_vol[0]; d.vol[1] = (int16_t)main_vol[1];
+        if (spu_out_n + 2 * (made + 1) > spu_out_max) d.at = 0; /* nobody listening: drop */
+        else spu_out_n += 2 * made;
+        if (made) list_add(&d, 0);
+    }
+    odd = (odd + n) & 1;
+}
+
 static void quick(int n)
 {
-    static int32_t sum[2 * CHUNK];
     int i, s, sh = spu_half ? 1 : 0, up = odd ? 0 : sh; /* the sums of the samples made sit side by side: the one for sample s, or the next one made, is at (s + up) >> sh */
     int first = (spu_out_n / 2) & 1; /* in a list, the number of the first sum: output then always starts at a multiple of 8 bytes, as the N64 wants */
 
@@ -391,117 +617,11 @@ static void quick(int n)
         for (i = 0; i < 24; i++) if (voice[i].phase != OFF) { control(i, MIX_START, voice[i].addr); behind[i] = 1; }
         resync = 0;
     }
-    if (!spu_mute && !list) memset(sum, 0, (size_t)((n + sh) >> sh) * 2 * sizeof sum[0]);
+    if (!spu_mute && !list) memset(quick_sum, 0, (size_t)((n + sh) >> sh) * 2 * sizeof quick_sum[0]);
     for (i = 0; i < 24; i++) {
-        uint32_t pitch;
-        int vl, vr;
-        int held = 0;  /* once the envelope has stopped moving: how many samples apart its idle steps are */
-        int room = -1; /* samples left before the one that ends the block; -1 = not worked out (a division: once per block) */
-        uint32_t limit;
         if (!(playing & (1u << i))) continue;
-        pitch = reg[i * 8 + 2] > 0x4000 ? 0x4000 : reg[i * 8 + 2];
-        vl = volume(reg[i * 8]); vr = volume(reg[i * 8 + 1]);
-        if (!spu_mute) { voice[i].vol[0] = vl; voice[i].vol[1] = vr; }
-        for (s = 0; s < n; ) {
-            uint32_t pos = voice[i].pos;
-            int len, every, slow = 0, down = 0, gone; /* each `every` samples (a power of two, 1 << slow) the level falls by 1 << down; every = 0: not that simple */
-            if (voice[i].phase == OFF) { voice[i].out = 0; playing &= ~(1u << i); break; }
-            if (room < 0) {
-                /* With a list, blocks that neither end the recording nor mark a loop point are gone through without a
-                 * stop: the mixer finds them by itself, and only the voice's place moves (below). */
-                uint32_t a = voice[i].addr, far = pos + pitch * (uint32_t)(n - s); /* no further than this call goes */
-                for (limit = BLOCK; list && limit <= far && a + 32 <= SPU_RAM && !(spu_ram[a + 1] & 1) && !(spu_ram[a + 17] & 4); a += 16) limit += BLOCK;
-                room = pitch ? (int)((limit - 1 - pos) / pitch) : n;
-            }
-            /* a stretch in which nothing changes: up to the end of the block or the envelope's next step */
-            every = held;
-            len = held ? room : voice[i].wait;
-#ifdef R64_FIRST_GAMES
-            int is_exp = 0;
-#endif
-            if (!held && voice[i].phase == RELEASE && !(reg[i * 8 + 5] & 0x20)) {
-                int shift = reg[i * 8 + 5] & 31, steps;
-                down = shift < 11 ? 14 - shift : 3;
-                slow = shift > 11 ? shift - 11 : 0;
-                steps = (voice[i].level - 1) >> down; /* those that do not reach silence: the one that does is envelope()'s */
-                if (shift < 19 && steps > 0 && len > 0 && len <= (every = 1 << slow)) len += steps * every - 1;
-                else every = 0;
-            }
-#ifdef R64_FIRST_GAMES
-            else if (!held && voice[i].phase == RELEASE && (reg[i * 8 + 5] & 0x20) && list) {
-                /* Exponential release (bit 7 of slow): v -= v >> down every 1 << slow samples.
-                 * Never reaches 0 for down >= 1, so the phase cannot change to OFF inside the stretch. */
-                int shift = reg[i * 8 + 5] & 31;
-                if (shift < 19 && voice[i].level > 0 && len > 0 && len <= (every = 1 << (shift > 11 ? shift - 11 : 0))) {
-                    slow = shift > 11 ? shift - 11 : 0;
-                    down = shift < 11 ? shift + 1 : 12;
-                    is_exp = 1;
-                    len = room < n - s ? room : n - s;
-                } else every = 0;
-            }
-#endif
-            if (len > room) len = room;
-            if (len > n - s) len = n - s;
-            if (len < 1) len = 1;
-            gone = every - voice[i].wait; /* samples since the last step */
-            if (!spu_mute) {
-                const int16_t *pcm = voice[i].pcm;
-                int32_t *to = sum + ((s + up) >> sh) * 2, *end = sum + ((s + len + up) >> sh) * 2;
-                uint32_t at = pos, stride = pitch << sh;
-                int level = voice[i].level, t = gone, x;
-                if ((s + odd) & sh) at += pitch, t++; /* the first of them is left out */
-                if (list) {
-                    Stretch d;
-                    if (to == end) goto mixed;
-                    d.pcm = (uint32_t)i * 64; d.at = at; d.stride = (uint16_t)stride;
-                    d.to = (uint8_t)((to - sum) / 2 + first); d.n = (uint8_t)((end - to) / 2);
-                    d.level = (uint16_t)level; d.slow = 15; d.down = 0; d.gone = 0; d.turn = 0; /* a level that stays */
-#ifdef R64_FIRST_GAMES
-                    if (is_exp) {
-                        int pre = t >> slow, k;
-                        for (k = 0; k < pre; k++) level -= level >> down;
-                        d.level = (uint16_t)level;
-                        d.slow = (uint8_t)(0x80 | slow); d.down = (uint8_t)down;
-                        d.gone = (uint16_t)(t & (every - 1)); d.turn = (uint16_t)(1 << sh);
-                    } else
-#endif
-                    if (every && !held) { d.slow = (uint8_t)slow; d.down = (uint8_t)down; d.gone = (uint16_t)t; d.turn = (uint16_t)(1 << sh); }
-                    d.vol[0] = (int16_t)vl; d.vol[1] = (int16_t)-(vl < 0); d.vol[2] = (int16_t)vr; d.vol[3] = (int16_t)-(vr < 0);
-                    d.unused = 0;
-                    piece(i, &d);
-                } else if (every && !held) for (; to < end; to += 2, at += stride, t += 1 << sh) {
-                    x = between(pcm, at) * (level - (t >> slow << down)) >> 15;
-                    to[0] += (x * vl) >> 15;
-                    to[1] += (x * vr) >> 15;
-                } else for (; to < end; to += 2, at += stride) {
-                    x = between(pcm, at) * level >> 15;
-                    to[0] += (x * vl) >> 15;
-                    to[1] += (x * vr) >> 15;
-                }
-            }
-        mixed:
-            s += len;
-            if (!room) { step(i, pitch); room = -1; continue; } /* this sample ends the block: the slow road's own step deals with that */
-            room -= len;
-            voice[i].pos = pos + pitch * (uint32_t)len;
-            for (; voice[i].pos >= BLOCK; voice[i].pos -= BLOCK) voice[i].addr += 16, behind[i]++; /* blocks gone through (see room) */
-            if (every) { /* the steps passed over */
-                gone += len;
-#ifdef R64_FIRST_GAMES
-                if (is_exp) {
-                    int steps = gone >> slow, k;
-                    for (k = 0; k < steps; k++) voice[i].level -= voice[i].level >> down;
-                } else
-#endif
-                if (!held) voice[i].level -= gone >> slow << down;
-                voice[i].wait = every - (gone & (every - 1));
-            } else if ((voice[i].wait -= len) <= 0) { /* a step that leaves level and phase alone will do so for ever: its rules only change between calls */
-                int level = voice[i].level, phase = voice[i].phase;
-                envelope(i);
-                if (voice[i].level == level && voice[i].phase == phase) held = voice[i].wait;
-            }
-        }
-        flush();
+        if (list && !spu_mute) { run_voice_list(i, 0, n, up, sh, first); flush(); }
+        else run_voice_mix(i, 0, n, up, sh);
     }
     if (spu_mute) return;
     main_vol[0] = volume(reg[0x180 / 2]); main_vol[1] = volume(reg[0x182 / 2]);
@@ -516,8 +636,8 @@ static void quick(int n)
         if (made) list_add(&d, 0);
     } else for (s = 0; s < (n + up) >> sh; s++) {
         if (spu_out_n < spu_out_max - 1) { /* nobody listening: drop */
-            spu_out[spu_out_n++] = mastered(sum[s * 2], main_vol[0]);
-            spu_out[spu_out_n++] = mastered(sum[s * 2 + 1], main_vol[1]);
+            spu_out[spu_out_n++] = mastered(quick_sum[s * 2], main_vol[0]);
+            spu_out[spu_out_n++] = mastered(quick_sum[s * 2 + 1], main_vol[1]);
         }
     }
     odd = (odd + n) & 1;
@@ -536,10 +656,12 @@ void spu_snap(void)
     for (i = 0; i < 24; i++) {
         SNAP(voice[i].addr); SNAP(voice[i].loop); SNAP(voice[i].pos); SNAP_ALL(voice[i].pcm); SNAP(voice[i].old); SNAP(voice[i].older);
         SNAP(voice[i].phase); SNAP(voice[i].level); SNAP(voice[i].wait); SNAP_ALL(voice[i].vol); SNAP_ALL(voice[i].vol_wait); SNAP(voice[i].out);
+        env_held[i] = 0;
     }
     SNAP_ALL(main_vol); SNAP_ALL(main_wait); SNAP(noise_level); SNAP(noise_timer); SNAP(asked); SNAP(rv_pos); SNAP(odd);
     SNAP(sample_by_sample); SNAP(echo_l); SNAP(echo_r); SNAP(half);
     plain = -1; playing = 0xFFFFFF; /* worked out again */
+    chunk_s = 0; memset(v_at, 0, sizeof v_at);
     resync = 1;
 }
 
@@ -551,7 +673,7 @@ static int owed;
 static void run(int samples)
 {
     /* The quick road, taken whenever its result is the same as the slow one's below. */
-    while (samples > 0 && quick_ok()) {
+    while (samples > 0 && quick_fast()) {
         int most = list ? (spu_half ? 256 : 128) : CHUNK; /* a list counts on no more than 128 sums at a time (n64/rsp_sound.S) */
         int n = samples > most ? most : samples;
         quick(n);
@@ -599,14 +721,54 @@ static void run(int samples)
 
 void spu_settle(void)
 {
-    int n = owed;
+    int n;
+    if (chunk_s > 0) {
+        int most = spu_half ? 256 : 128;
+        while (owed > 0) {
+            int take = owed > most - chunk_s ? most - chunk_s : owed;
+            chunk_s += take; owed -= take;
+            finish_chunk();
+            if (!owed || !quick_fast()) break;
+        }
+        if (chunk_s > 0) finish_chunk();
+    }
+    n = owed;
     owed = 0;
     if (n) run(n);
 }
 
+/* On the list road, reading or changing one voice only needs to bring that voice up to date inside the
+ * current chunk instead of cutting and flushing all 24 voices for a single owed sample. */
+static void sync_voices(uint32_t mask)
+{
+    int most, sh, up, first;
+    uint32_t m;
+    if (!owed && !chunk_s) return;
+    if (!list || spu_mute || resync || !quick_fast()) { spu_settle(); return; }
+    most = spu_half ? 256 : 128;
+    while (chunk_s + owed > most) {
+        int take = most - chunk_s;
+        chunk_s = most; owed -= take;
+        finish_chunk();
+    }
+    if (owed) { chunk_s += owed; owed = 0; }
+    sample_by_sample = 0;
+    m = mask & playing;
+    if (!m) return;
+    sh = spu_half ? 1 : 0; up = odd ? 0 : sh; first = (spu_out_n / 2) & 1;
+    while (m) {
+        int i = __builtin_ctz(m);
+        m &= m - 1;
+        if (v_at[i] < chunk_s) {
+            run_voice_list(i, v_at[i], chunk_s, up, sh, first);
+            v_at[i] = chunk_s;
+        }
+    }
+}
+
 void spu_tick(int samples) /* 44100 samples make a second */
 {
-    if (list && quick_ok()) { owed += samples; return; }
+    if (list && quick_fast()) { owed += samples; return; }
     spu_settle();
     run(samples);
 }
@@ -614,7 +776,8 @@ void spu_tick(int samples) /* 44100 samples make a second */
 uint32_t spu_read(uint32_t off)
 {
     int v = (int)(off >> 4);
-    if ((off < 0x180 && (off & 0xC) == 0xC) || off == 0x19C || off == 0x19E) spu_settle(); /* what moves by itself */
+    if (off < 0x180 && (off & 0xC) == 0xC) sync_voices(1u << v); /* what moves by itself: only this voice */
+    else if (off == 0x19C || off == 0x19E) sync_voices(0xFFFFFFu);
     if (off < 0x180 && (off & 0xF) == 0xC) return (uint32_t)voice[v].level; /* current envelope level */
     if (off < 0x180 && (off & 0xF) == 0xE) return voice[v].loop >> 3;
     if (off == 0x19C) return endx & 0xFFFF;
@@ -640,7 +803,7 @@ static void key(uint32_t bits, int on)
     for (i = 0; i < 24; i++) {
         if (!(bits & (1u << i))) continue;
         if (!on) {
-            if (voice[i].phase != OFF) { voice[i].phase = RELEASE; voice[i].wait = 0; }
+            if (voice[i].phase != OFF) { voice[i].phase = RELEASE; voice[i].wait = 0; env_held[i] = 0; }
             continue;
         }
         voice[i].addr = voice[i].loop = (uint32_t)reg[i * 8 + 3] << 3;
@@ -648,8 +811,10 @@ static void key(uint32_t bits, int on)
         voice[i].pcm[0] = 0; voice[i].old = voice[i].older = 0;
         voice[i].phase = ATTACK;
         playing |= 1u << i;
+        v_at[i] = chunk_s;
         voice[i].level = 0;
         voice[i].wait = 0;
+        env_held[i] = 0;
         if (list) { control(i, MIX_START, voice[i].addr); behind[i] = 1; }
         load_block(i);
         endx &= ~(1u << i);
@@ -661,9 +826,20 @@ void spu_write(uint32_t off, uint32_t v)
 {
     /* Writes that change nothing the quick road does: voices to the room (heard only on the slow road, which
      * owes nothing), where the next upload goes, and starting or stopping no voice at all (this game writes
-     * those every frame). Any other may: the voices are brought up to date first. */
-    if (!(off == 0x198 || off == 0x19A || off == 0x1A6 || (off >= 0x188 && off <= 0x18E && !(v & 0xFFFF)))) spu_settle();
+     * those every frame). Voice registers and key on/off only need those voices brought up to date inside
+     * the current list chunk; anything else settles everything first. */
+    if (off == 0x198 || off == 0x19A || off == 0x1A6 || (off >= 0x188 && off <= 0x18E && !(v & 0xFFFF)))
+        ;
+    else if (off < 0x180 && !(((off & 0xF) < 4) && (v & 0x8000)))
+        sync_voices(1u << (off >> 4));
+    else if (off == 0x188 || off == 0x18C)
+        sync_voices(v & 0xFFFF);
+    else if (off == 0x18A || off == 0x18E)
+        sync_voices((v & 0xFF) << 16);
+    else
+        spu_settle();
     reg[off / 2] = (uint16_t)v;
+    if (off < 0x180 && ((off & 0xF) == 8 || (off & 0xF) == 10)) env_held[off >> 4] = 0;
     if (off >= 0x180 || (off & 0xF) < 4) plain = -1; /* quick_ok() looks at it */
     if ((off == 0x194 || off == 0x196) && (v & 0xFFFF)) asked |= 1;
     if ((off == 0x190 || off == 0x192) && (v & 0xFFFF)) asked |= 2;
@@ -699,7 +875,7 @@ void spu_dma(uint32_t addr, uint32_t bytes, int to_chip)
 void spu_init(void)
 {
     int i;
-    odd = 0;
+    odd = 0; chunk_s = 0; owed = 0;
     plain = -1; playing = 0;
-    for (i = 0; i < 24; i++) voice[i].phase = OFF;
+    for (i = 0; i < 24; i++) { voice[i].phase = OFF; env_held[i] = 0; v_at[i] = 0; }
 }

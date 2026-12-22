@@ -318,7 +318,7 @@ static int level_here(uint32_t base, const struct level_unit *u)
     __typeof__(&seen[0]) s = &seen[((u - level_units) * 37 + (base >> 2)) & 255];
     const uint8_t *p = mem_ptr(base);
     uint32_t a = 0, b = 0;
-    if (ram_r32(p + 4) != u->second) return 0; /* the second word, a level entry's name: most candidates go here, unsummed */
+    if (ram_r32(p + 4 * u->sign_at) != u->sign) return 0; /* most candidates go here, unsummed */
     if (s->u == u && s->base == base && s->epoch == mem_epoch) return s->yes;
     for (uint32_t i = 0; i < u->count; i++) { a += ram_r32(p + 4 * i); b += a; } /* no multiplying: it is done often */
     s->u = u; s->base = base; s->epoch = mem_epoch;

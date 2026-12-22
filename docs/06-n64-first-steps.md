@@ -500,6 +500,27 @@ What is still on the main processor, and why:
 - **Envelopes, step by step.** The game reads every level every frame, so the level must be exact at any moment, and decay and sustain fall by a fraction of the level, which has no shortcut. Rising and straight-line envelopes could be handed to the RSP as a formula, as the fade after a note already is; inside level 1 envelope steps are only one cut in seven, so it was not done. In a scene with many notes starting (`build/level3.rec`) they are most of the 1,230 entries of its busiest frame.
 - **The registers.** The game's sound library still writes the imitated chip. Replacing the library itself, so that the game asks for a note and the RSP gets it, is the roadmap's "libraries out" (phase 1, step 2).
 
+### Less work per voice on the main processor
+
+On 22-12-2026 a profile of level 1 (`level1s.rec` from the snapshot at frame 14,820) showed the sound chip's C code still taking 7.92% of the main processor (`run` 4.44%, `step` 0.72%, `quick_ok` 0.53%, `envelope` 0.50%, `flush` 0.29%, `ramp` 0.24%; excluding `sound.c`'s `take` and `begin`, 7.35%). Four cuts in `runtime/spu.c` removed work that was being done twice when the RSP mixes from a list:
+
+- **Catch up only the voice that was touched.** Reading an envelope or writing one voice's register used to settle all 24 voices and close the open chunk, even when only one voice changed. Now `sync_voices()` advances only the touched voice(s) inside the open chunk (`v_at[24]`, `chunk_s`), and `finish_chunk()` advances the rest when the chunk closes.
+- **Remember an idle envelope interval.** Once an envelope step changes neither level nor phase, its interval stays in `env_held[24]` (kept outside `voice[]` so each voice stays 112 bytes, leaving `data.ld` with 1,024 bytes to spare) until the phase changes, a key event arrives, or an envelope register is written.
+- **Skip divisions that cannot cross a block.** `run_voice_list()` skips the division when `pos + pitch * (s1 - s) < BLOCK` and uses a shift when `pitch == 0x1000`; `flush()` skips dividing by `BLOCK` when the stretch ends inside the current block.
+- **Split the list road out, and keep its hot path together.** `run_voice_list()` drops the software mixer loop, `spu_mute` checks, and the seventh argument (`full_n`), shrinking from 2,696 bytes (240-byte stack frame) to 2,252 bytes (216-byte frame). `step()` checks the loop flag inline instead of calling cold `load_block()` on the list road, `quick_fast()` checks `plain == 1 && !spu_slow && !spu_mute` inline, and `spu_list_room` moved out of `FAR_AREA` into `.sbss` next to `spu_list_n` (moving it stopped a 1% stall in `flush`). All hot list functions sit together in group 2 of `n64/code.ld` (1,248 bytes to spare).
+
+Level 1 from the snapshot (`level1s.rec`, frames 14,940 to 15,300), four placements of the translated code:
+
+| Placement | Before | After | Change |
+|---|---:|---:|---:|
+| `+0x0000` | 1,370.7 ms | 1,332.0 ms | -38.7 ms (-2.82%) |
+| `+0x0C00` | 1,343.0 ms | 1,309.0 ms | -34.0 ms (-2.53%) |
+| `+0x1800` | 1,324.7 ms | 1,288.7 ms | -36.0 ms (-2.72%) |
+| `+0x2800` | 1,356.3 ms | 1,337.9 ms | -18.4 ms (-1.36%) |
+| **Mean of four** | **1,348.7 ms** | **1,316.9 ms** | **-31.8 ms (-2.36%)** |
+
+Memory left stays 384 KB in level 1 (356 KB later in the run), with 0 list entries lost, all picture sums matching across all four placements, and every `sound:` sample count and peak matching verbatim. In the `spu3` profile (`+0x0000`, 4,052 samples), `run_voice_list` fell from 4.44% to 2.64%, `load_block` from 0.12% to 0.02%, `quick_ok` from 0.53% to 0.15%, `envelope` from 0.50% to 0.17%, the hot SPU subtotal from 5.69% (`run` + `step` + `flush` + `ramp`) to 4.49% (`run_voice_list` + `finish_chunk` + `sync_voices` + `flush` + `step` + `ramp`), and total SPU/sound from 7.92% to 6.00% (excluding `take` and `begin`: 7.35% to 5.38%). Verified with `make test`, `make check` (normal and `FEW=1`), `R64_NATIVE=check` over `level1s.rec` (0 different), power-on WAV comparison (`LIST+HALF == QUICK+HALF`, 24.99 MB; `LIST+FULL == SLOW+FULL`, 49.98 MB), and `-DSOUND_CHECK` on the N64 (132,300 values identical, 0 not). Writing the sound ring through the cache instead of `UncachedAddr` was also tried in `n64/sound.c` and reverted: flushing it cost 0.80% (+2–3 ms per 60 frames in `sound_frame`).
+
 ## The controller
 
 The game reads its pad through the controller port we imitate (`pad.c`), which wants 16 bits from the platform, one per button, clear when pressed, and the position of the sticks. On the PC the keyboard fills them in; on the console, `read_pad` in `n64/main.c` does, once per frame, from the first controller.
@@ -690,6 +711,18 @@ Only the name screen's gain is fully explained by work removed. The checks alone
 
 The sixth hardly runs (3,900 instructions in those seconds), and with it the ROM is slower than without: that can only be where things fall in the caches, so part of the other gains may be too. Two are in. The 17 pictures whose sums the ROM prints are the same as before. A choice made for lack of something is worth looking at again when there is plenty of it.
 
+**Rechecked on 22-12-2026 (`E86C722D...` stays out).** Running `R64_UNITS=14940,15300` on `level1s.rec` (and `14820,17000` over the whole snapshot) confirmed that the five linked pieces already cover almost all level code running in level 1 (`3DA5FD489A65704B`: 183,454 instructions; `CA97828C857AB33D`: 141,968; `C2ACB4F64055B621`: 52,815; `1E05AD9BF2584824`: 32,666; `9960B547BA8BF882`: 28,011). The only unlinked piece seen was `E86C722D39377422` (1,217 words): 136 entries and 6,422 instructions in frames 14,940 to 15,300 (397 entries and 18,824 over 14,820 to 17,000, under 1% of level code), and only 281 instructions remained interpreted across all 2,180 frames. Inspecting `interp_run` (2.83% in `spu2`, 2.2% in `spu3`) showed its hottest lines are not interpreting missing code but entering and leaving compiled code (`recomp_code`, `recomp_quick`, `interp_event`, returning from `recomp_run`/`ENTER`, and the `level_find` cache-hit check), largely from the 51,576 entries into inline machine code inside scripts (`op 49`). Measured across four placements of the translated code (`level1s.rec`, frames 14,940 to 15,300):
+
+| Placement | Without `E86C722D...` | With `E86C722D...` | Change | Memory left (level 1) |
+|---|---:|---:|---:|---:|
+| `+0x0000` | 1,332.0 ms | 1,342.6 ms | +10.6 ms (+0.79%) | 384 KB |
+| `+0x0C00` | 1,309.0 ms | 1,299.4 ms | -9.6 ms (-0.73%) | 320 KB |
+| `+0x1800` | 1,288.7 ms | 1,319.9 ms | +31.1 ms (+2.42%) | 320 KB |
+| `+0x2800` | 1,337.9 ms | 1,276.9 ms | -61.0 ms (-4.56%) | 320 KB |
+| **Mean of four** | **1,316.9 ms** | **1,309.7 ms** | **-7.2 ms (-0.55%)** | **320 KB** |
+
+The mean gain (-0.55%) is well under 2% with large cache-placement swings (+2.42% to -4.56%), and three of the four placements drop 64 KB (384 KB to 320 KB in level 1, which falls below 300 KB later in the run). `E86C722D39377422` was not added to `LEVEL_CODE_usa`.
+
 **Checked only where something was written** (22-12-2026). With the interpreter's share down, the next profile had the check itself at 3.5% of level 1: every piece in use summed again after each write in bulk, wherever it went, and in every video frame. Most of those writes go nowhere near code: the ordering table emptied, sound, a few bytes copied. Now whoever writes says where (`level_written`), the pieces found since the last check are kept in a short list, and only a write over one of them makes all be summed again. In case the game ever wrote code by hand, which has not been seen, there is still a check now and then (every eighth frame at first). Level 1 went from 2,126 to 2,050 ms per 60 frames, the 3.5% the profile promised.
 
 How often is now and then? Even eight times in 60 frames, that check was 1.7% of level 1. So the trace was made to work out the sums at every single entry into level code, with no check by time at all, and to say when the remembered answer was out of date: never, in the session to level 1 (102,000 entries) nor in the 42 level files played by the automatic player (6.3 million entries). It is now made once in 64 frames, a little more than once a second.
@@ -828,6 +861,25 @@ It is for the third game's American disc, whose functions it names. The others, 
 - **A better translation.** Of the instructions the translated code runs, a quarter are the program's registers going to and from memory. The compiler already keeps them in real ones between two calls; what is left has to be there for whoever is called. Dropping what nobody reads would need knowing what every function reads, and even with a tenth of the instructions gone it would be some 20 ms.
 
 And one that is not the game's: 19 of the 1,060 ms are the sum of a whole picture that a ROM with a recording works out every 30 pictures, to compare builds. A person's game does not have it.
+### All the levels, at last
+
+For two days every figure was of level 1. On the evening of 22-12-2026 all 42 level files were timed on the console, entered as in chapter 5 and played by the automatic player, at two moments each (six seconds from frames 6,120 and 9,120). Taking the worse of the two, in milliseconds per 60 frames (1,000 is full speed):
+
+| Up to 1,200 | 1,200 to 1,500 | 1,500 to 2,000 | Over 2,000 |
+|---|---|---|---|
+| 14 files | 11 | 4 | 13 |
+
+The slowest were the planes (`13` 3,370, `1F` 2,788, `17` 2,598), the jet skis, the two under water and three of the bosses. Level 1 (`0B`) was among the good ones. No level left less than 352 KB of memory.
+
+The list of what the planes waited for (`tools/cachetrace/misses.py`) had two names on top that level 1 hardly knows: `level_here`, a third of the time, and the interpreter. `level_here` makes sure that a piece of level code in memory is the one we translated, by summing its words, and before that looks at one word, so that most places are given up at once. That word was the piece's second. For one of the pieces the second word is 0, the instruction that does nothing, and memory is full of zeros: some 180 places in every picture passed and had 1,690 words summed. Two explanations were tried first and changed nothing (that the list of pieces in use was too short; that every read from the cartridge had them all summed again, which was true and is mended too). What found it was counting inside the console which piece was summed, and where. Now the tool gives each piece its rarest word (`sign` in `recomp_levels.py`):
+
+| Level file | Before | After |
+|---|---|---|
+| `13` | 3,309 | 2,653 |
+| `1F` | 2,788 | 2,301 |
+| `02`, `0D` | 1,879, 1,990 | 1,866, 1,965 |
+
+The interpreter's part is code of those levels that is not in the ROM translated: six pieces of 57 are linked, and all of them do not fit in memory at once.
 
 ## How busy each processor is
 

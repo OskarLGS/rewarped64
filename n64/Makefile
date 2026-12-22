@@ -14,7 +14,7 @@ include $(N64_INST)/include/n64.mk
 ifneq (,$(filter usa1 usa2,$(REGION)))
 DRIVE = 1
 HW = 1
-N64_CFLAGS += -DR64_FIRST_GAMES$(if $(filter usa1,$(REGION)), -DR64_OLD_PAGES)
+N64_CFLAGS += -DR64_FIRST_GAMES$(if $(filter usa1,$(REGION)), -DR64_OLD_PAGES, -DR64_SECOND_GAME)
 N64_RSPASFLAGS += $(if $(filter usa2,$(REGION)),-DR64_SECOND_GAME) -DR64_FIRST_GAMES # rsp_object.S, rsp_sound.S
 endif
 # The SDK fills every variable that the C leaves unset with a pattern, to show mistakes: here it is code and time
