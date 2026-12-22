@@ -787,6 +787,38 @@ Half of those were two stacks. The console's own starts at the top of its 8 MB; 
 
 4.1% less, the same pictures.
 
+### Placed from what really happens
+
+The same list of misses, kept for the instruction cache too, gave the biggest number of all: in level 1, 465 of every 1,350 ms went on bringing code from memory, more than on running it (409). The functions placed by hand in `n64/code.ld` were fine; the trouble was everything else, some 600 functions that run in every picture wherever the linker had left them. The translated game, a quarter of the time, was hardly ever running: 58 ms of instructions and 223 of waiting for them. (That is also why rewriting one of its functions by hand gains so little: ours has to be brought in just the same.)
+
+No hand can place 600 functions, but the question is simple when the order in which they run is known. This cache has 512 lines of 32 bytes and each address has one place in it, so a line is still there the next time unless something else with the same place ran in between. `tools/cachetrace` does it in three steps:
+
+1. **What ran.** `cachetrace` is ares's N64 alone, without its window (`build.sh` builds it from ares's sources and a patch of 60 lines). It runs a ROM and writes down each run of instructions, in order. Its times are those of ares to 0.2%, so it also serves to measure, several at once.
+2. **Where each goes.** `place` counts, for every pair of lines, how many times one ran between two runs of the other: what it would cost to give them the same place. Then it puts each function, the busiest first, where it costs least, and goes on moving them while that improves. 40 to 50% of the misses go away. That is as many as with a cache of the same size in which anything could go anywhere, and which always threw out what had waited longest. A function for which one place is as good as another gets none.
+3. **The order.** `layout.py` writes `n64/code_usa.ld`: the functions one after another, each time the one whose place comes next, and in the holes the ones that did not run. There are plenty of those, so the program is not bigger; it is 18 KB smaller than with the turns of `code.ld`, which leave their ends empty.
+
+`sh tools/cachetrace/again.sh` does all of it, in four minutes, and **has to be run again after changing the program**. If it is not, little happens: each function's distance from the start is written down, and when something has grown past it everything goes on a turn of the cache farther, in its place again, for 16 KB of memory (three times at most). With another branch's sound code, much changed, the old order gave 1,091 ms, 14 above its own. `python3 -I tools/cachetrace/layout.py check build/n64/rewarped64.map` says how many functions are out of place.
+
+A list that comes from one stretch of one level could be good for that stretch only. So it takes two seconds of level 1 and one each of level files `03`, `0A`, `1C` and `20`, entered as in chapter 5 and played by the automatic player, and was tried on others it had not seen. Milliseconds per 60 frames, level 1 at frames 14,940 to 15,300 and the others at 6,120 to 6,480:
+
+| | By hand (`LAYOUT=hand`) | From the lists | |
+|---|---|---|---|
+| Level 1, mean of four placements | 1,220 | 1,076 | -11.8% |
+| Level file `03` | 1,545 | 1,347 | -12.8% |
+| `0A` | 1,439 | 1,324 | -8.0% |
+| `1C` | 2,628 | 1,861 | -29.2% |
+| `20` | 1,192 | 1,068 | -10.4% |
+| `05`, not in the lists | 2,409 | 2,287 | -5.1% |
+| `11`, not in the lists | 1,216 | 1,098 | -9.7% |
+| `16`, not in the lists | 998 | 998 | already at full speed |
+| `25`, not in the lists | 1,409 | 1,081 | -23.3% |
+
+The three last lines of level 1 are now at 987 to 990 ms: full speed, the picture waiting for the screen. And the luck of the placement is over: with the translated code pushed by 0, 0xC00, 0x1800 and 0x2800 bytes the four means are 1,076 to 1,077. The same pictures, the same 384 KB left.
+
+It is for the third game's American disc, whose functions it names. The others, and the first two games, go on with `n64/code.ld`, which `LAYOUT=hand` brings back; `tools/n64layout.py` looks at that one, and at the data in both. The model of the cache is ares's: 48 cycles a line, which is about what a real console takes. Not tried on one.
+
+`python3 -I tools/cachetrace/misses.py` prints a report by function: running, waiting for code, waiting for data, writing back.
+
 ## How busy each processor is
 
 The N64 has three workers. The main processor (the CPU) runs the game, translated or by hand, and everything that stands in for the PSX's hardware. The second processor (the RSP) mixes the sound and turns, projects and cuts the scenery's and the objects' triangles, from lists the CPU hands it. The drawing chip (the RDP) fills the triangles with texture and colour. They work at the same time, so a picture takes as long as the busiest of them.

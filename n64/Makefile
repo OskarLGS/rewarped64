@@ -112,9 +112,19 @@ $(BUILD_DIR)/rewarped64.dfs: $(EXE) ../assets/logo.png ../tools/splash.py $(BUIL
 
 # Where code sits matters on this console (docs/06): code.ld says what goes where, and is put inside the SDK's linker script.
 N64_LDFLAGS := $(subst -Tn64.ld,-T$(BUILD_DIR)/n64.ld,$(N64_LDFLAGS))
-$(BUILD_DIR)/n64.ld: $(N64_LIBDIR)/n64.ld code.ld data.ld Makefile
+# The third game's (USA) goes by the order in code_usa.ld instead, unless LAYOUT=hand: worked out from what really runs (docs/06,
+# "Placed from what really happens"); sh tools/cachetrace/again.sh makes it again after a change. AT(n) there: go on at n bytes
+# from the start. If the program has grown past it, a whole turn of the instruction cache farther (16 KB), where everything
+# has its place again; three turns at most, or it stays where it falls.
+LAYOUT ?= $(if $(filter usa,$(REGION)),traced,hand)
+CODE_LD = $(if $(filter traced,$(LAYOUT)),code_$(REGION).ld,code.ld)
+$(BUILD_DIR)/code.ld: FORCE
 	@mkdir -p $(BUILD_DIR)
-	sed -e '/\*(\.boot)/r code.ld' -e '/^ *\.bss : {/r data.ld' -e 's/^ *\.sdata : {/    . = ALIGN(0x2000);\n&/' -e 's/^ *_gp = .*/&\n        *(.sdata.first)/' \
+	@sed -e 's/^AT(\(0x[0-9A-F]*\))/. = ALIGN(32); . = . <= \1 ? \1 : . <= \1 + 0x4000 ? \1 + 0x4000 : . <= \1 + 0x8000 ? \1 + 0x8000 : . <= \1 + 0xC000 ? \1 + 0xC000 : .;/' $(CODE_LD) > $@.new
+	@cmp -s $@.new $@ && rm $@.new || mv $@.new $@
+$(BUILD_DIR)/n64.ld: $(N64_LIBDIR)/n64.ld $(BUILD_DIR)/code.ld data.ld Makefile
+	@mkdir -p $(BUILD_DIR)
+	sed -e '/\*(\.boot)/r $(BUILD_DIR)/code.ld' -e '/^ *\.bss : {/r data.ld' -e 's/^ *\.sdata : {/    . = ALIGN(0x2000);\n&/' -e 's/^ *_gp = .*/&\n        *(.sdata.first)/' \
 	  -e '/^ *__bss_end = \.;/d' -e 's/^ *end = \.;/    .guest_ram (NOLOAD) : { *(.guest_ram) } :main\n    __bss_end = .;\n&/' $< > $@
 $(BUILD_DIR)/rewarped64.elf: $(OBJS) $(BUILD_DIR)/n64.ld
 $(BUILD_DIR)/rewarped64.elf: N64_LDFLAGS += --wrap sbrk  # memory for the start-up screen on a console with 4 MB (splash.c)
