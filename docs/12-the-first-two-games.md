@@ -64,7 +64,7 @@ Both start in ares, drawn by the console's own hardware, with the CD drive and t
 | First, jungle demo (`jungle7800.snap`, frames 7,920 to 8,100) | 2.16 | 1.24 (frames down to 1.04) |
 | First, first level (frames 3,120 to 3,660 of a scripted game, from a snapshot) | 3.24 | 1.31 (1.82 before RSP objects) |
 | Second, opening scenes | up to 9.5 | 2.6 to 5.2 |
-| Second, its own demo of a river level (frames 8,520 to 8,880, from a snapshot) | 3.88 | 2.65 |
+| Second, its own demo of a river level (frames 8,520 to 8,880, from a snapshot) | 3.88 | 2.53 (2.65 before level code) |
 
 The second one's first gain came from the translator: its busiest drawing loop, 400 bytes that only a table in the data points at, had been left to the interpreter. What made the third game fast is tied to its own routines, which the elder two have in other versions. For the first game the work has progressed across the title menu, the jungle demo, and level 1:
 
@@ -89,7 +89,17 @@ The second one's first gain came from the translator: its busiest drawing loop, 
 
 With the lit objects on the second processor, the first game's jungle demo (`jungle7800.snap`) dropped from **2.16 s to ~1.24 s** per 60 frames (individual windows down to **1.04 s**; RDP busy fell from 84.3% to 49.9% with zero queue waits), level 1 (`frame3000.snap`, `first1.rec`, frames 3,120–3,660) dropped from **1.82 s to 1.31 s** average (frame 3,360 hits **0.98 s**), and the title menu (`demo.snap`, frames 6,780–7,200) dropped from **2.47 s to 2.33 s** (**2.47× faster** than the 5.74 s baseline).
 
-Left in the first: sound mixing (`spu.c`, now 17.4% of CPU in the jungle demo, with ~20,000 list entries lost in voice bursts), caching `FirstFace`/`FirstTex` per model in `n64/first_obj.c` (`first_obj_draw` + `object_texture` take 10.2% in the jungle demo), and the first game's script interpreter (`f_800201DC`, 4.4%).
+**Missing rows in the jungle demo letters.** At frame 9,800 of the first game's jungle demo, both the title logo's second line and the `PRESS START` label lost rows or shifted on the N64, for two separate reasons in `n64/draw.c`:
+- The title logo is drawn as three upright 8-bit indexed quads (`64×64`, `64×64`, and `32×64`), taller than the console's `64×32` 8-bit tile (`kind 1`). `tile_for()` shrank them 2×2 (`s = 1`), dropping every other row and column and turning the second line into doubled chunky rows.
+- `PRESS START` uses two upright 4-bit quads (`63×15` on the left, `64×15` on the right). The right half matched the PC, while the left half's RSP triangle setup shifted most rows right by one pixel (rows 213–214 and 216–221; rows 212, 215, and 222 did not shift).
+
+Under `R64_FIRST_GAMES`, `first_rect_quad()` in `n64/draw.c` sends upright flat-shaded textured quads as RDP texture rectangles (`rdpq_texture_rectangle_scaled`) and splits tall 8-bit indexed quads (`32 <= dv < 64`, `du < 64`) into 32-row strips so they stay at full resolution (`s = 0`). Compared with the PC at frame 9,800, every row of both `PRESS START` and the title logo's second line now matches pixel for pixel, with no speed loss.
+
+**A 19-second stall when loading pages.** In the beach recording (`first1.rec`), frames 5,580 to 5,640 took **18,913 ms** of console time (`game 18,687 ms`, of which `pages unpacked: 13 in 2,099 ms`). Profiling that window showed **79.1%** of it inside `pack_old_squeeze()` (`remember` 69.5%, `forget` 5.0%, `pack_old_squeeze` 2.3%, `take_over` 2.3%) — the recursive 40 KB binary tree that re-compresses the first game's `0x1235` pages, which had been in `runtime/pack_old.c` since before the branch. The game's own decompressor checks no checksum and skips any `header[2]` padding bytes. Under `#ifdef N64`, `pack_old_fast()` in `runtime/pack_old.c` replaces the tree with a 24 KB hash-chain LZ77 (8,192-entry hash table, 4,096-entry chain, distance-1 RLE fast path, and a 64-byte endpoint check once a match reaches 9 bytes). It produces the exact same compressed size and lossless output on all 857 of the USA disc's compressed pages, saves 16 KB of RAM, and cuts frame 5,640 from **18,913 ms to 7,062 ms** (11,004 ms before the 9-byte endpoint check; 2.1 s of what remains is `build()` unpacking the 13 pages). PC builds keep `pack_old_squeeze()` for byte-exact `packcheck`.
+
+**Lost sound entries in the jungle demo.** Measuring `demo.snap + none.rec` (frames 6,720 to 10,668) showed **1,199,052** sound-list entries in total, with 47 frames overflowing the 1,216-entry usable cap (peak **1,893** at frame 10,002; 7,547 entries lost in that estimate, matching the ~20,000 lost over a longer run). **90%** of all entries (`1,047,748`) and **98%** of every overflowing frame were **exponential `RELEASE` envelopes** (shifts 11–14), which emitted one `Stretch` every 1–4 samples because `runtime/spu.c` only collapsed *linear* release. On PSX hardware, exponential decrease is bit-exact `v -= v >> down` (with `down = shift < 11 ? shift + 1 : 12`). Under `R64_FIRST_GAMES`, bit 7 of `slow` in `Stretch` encodes exponential release in `runtime/spu.c`, `runtime/spu_list.h`, and `n64/rsp_sound.S`, using zero extra memory and leaving the third game untouched. In the jungle demo, total entries fell **6.75×** (`1,199,052 -> 177,675`), exponential release entries fell **40.9×** (`1,047,748 -> 25,621`), the peak frame dropped from **1,893 to 417**, and lost entries dropped to **0**. `test_spu` (300 random runs with `-DR64_FIRST_GAMES`) and N64 `SOUND_CHECK` (frames 9,700–9,960: **220,500 values identical, 0 different**) agree to the bit; jungle demo frames 9,840 and 9,900 also ran **54–67 ms faster** per 60 frames (`1,159 ms` and `1,131 ms`).
+
+Left in the first: caching `FirstFace`/`FirstTex` per model in `n64/first_obj.c` (`first_obj_draw` + `object_texture` take 10.2% in the jungle demo), the first game's script interpreter (`f_800201DC`, 4.4%), and unpacking the 13 pages in `build()` during level loads (2.1 s at frame 5,640).
 
 ### The second game: one routine, two editions
 
@@ -138,12 +148,15 @@ Seconds for 60 frames of the river demo, mean of the seven lines from 8,520 to 8
 | The objects too | 2.83 |
 | Objects cut along the water, by hand but still as commands | 2.69 |
 | With what else changed in the shared code meanwhile | 2.65 |
+| With the 5 hot river-demo level-code pieces linked (`LEVEL_CODE_usa2`) | 2.53 |
+
+Profiling frames 8,580–8,640 of `second1.rec` (5,846 samples; 2,756 ms mean with the profile timer enabled) showed the translated game code at **20.6%**, the shared scenery road in `runtime/world.c` at **22.0%** (`hand_over` 11.1%, `record` 7.0%, `look_up` 2.7%, `take_apart` 1.2%), drawing and tile preparation at **9.6%**, **`interp_run` at 5.6%**, and the water-cut object loop in `runtime/objects.c` at **3.8%** (`second_shades` 1.5%, `second_piece` 1.2%, `second_cut` 1.1%). Because `n64/Makefile` had no `LEVEL_CODE_usa2`, all level-file machine code ran in the interpreter. `R64_UNITS=8520,8880` identified 5 hot pieces totaling 1.31M instructions (`BD03D2000AEB1F23` alone is only 141 words for 538,806 instructions). Linking them brings the 7-window river mean from **2.65 s to 2.53 s** (2,249, 2,328, 2,034, 2,399, 2,428, 2,867, and 3,428 ms), with every picture sum unchanged and **456 KB** free.
 
 The pictures of the console were looked at beside the PC's (frame 8,700 and those around it, and 8,880): the same scene, the same places. Two differences are there with our routines off too, so they belong to `n64/draw.c`: the shadow under the hero is lighter than it should be, as in the first game, and the letters and figures on the screen are darker.
 
 The third game pays nothing: its two files compile to the same code as before, byte for byte, its translated code is the same, and its level takes the same time with the same memory left.
 
-Left in the second: the levels with lamps as lists; the objects drawn in two other ways (the ones at the title and in the hub, among others); the ones in the water as lists.
+Left in the second: the shared scenery road (`runtime/world.c`, being redesigned separately), the levels with lamps as lists, the objects drawn in two other ways (the ones at the title and in the hub, among others), and the ones cut along the water as lists.
 
 ## The other regions
 
