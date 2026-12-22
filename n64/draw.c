@@ -576,7 +576,7 @@ static const Tile *tile_for(uint32_t page, uint32_t clut, int u0, int v0, int u1
 #define WHITENED(colour) RDPQ_COMBINER1((1, colour, TEX0, colour), (TEX0, 0, colour, 0))
 #ifdef R64_FIRST_GAMES
 /* Bit 32: 2 * TEX0 * SHADE in 2-cycle mode (raw PSX vertex colour 0..255 = 0..2.0x), clamped cleanly to 1.0. */
-static int overbright, allow_overbright;
+static int overbright, allow_overbright; /* allow: 1: if the colours need it; 2: whatever they are (the second game's objects, whose colours come later) */
 #define DOUBLED(m) ((m) & 32)
 #define DOUBLED_TEX_SHADE RDPQ_COMBINER2((TEX0, 0, SHADE, 0), (TEX0, 0, SHADE, 0), (COMBINED, 0, ENV, COMBINED), (0, 0, 0, COMBINED))
 #else
@@ -843,6 +843,7 @@ static inline __attribute__((always_inline)) const Tile *make_up(const uint32_t 
         overbright = 0;
         if (allow_overbright && !(op & 1) && !(*m & 24)) {
             int nchk = (op & 0x10) ? corners : 1;
+            if (allow_overbright == 2) { overbright = 1; *m |= 32; nchk = 0; }
             for (k = 0; k < nchk; k++) {
                 uint32_t c = q[k * step - 1];
                 if ((c & 0x808080u) && ((c & 255) > 128 || (c >> 8 & 255) > 128 || (c >> 16 & 255) > 128)) { overbright = 1; *m |= 32; break; }
@@ -1394,7 +1395,14 @@ static uint32_t scene_make(SceneRecord *r, const uint32_t *f, int corners)
     uint32_t page = texpage, tag;
     int k, mode_needed;
     Corner p[4];
-    const Tile *t = make_up(f, corners, f[0] >> 24 & 4 ? 3 : 2, p, &mode_needed);
+    const Tile *t;
+#ifdef R64_FIRST_GAMES
+    allow_overbright = 1;
+#endif
+    t = make_up(f, corners, f[0] >> 24 & 4 ? 3 : 2, p, &mode_needed);
+#ifdef R64_FIRST_GAMES
+    allow_overbright = 0;
+#endif
     texpage = page; /* that one is the drawing commands' */
     for (k = 0; k < corners; k++) { r->rgba[k] = p[k].rgba; r->st[k] = p[k].st; }
     r->how = (uint16_t)((t ? TEXTURED | t->kind : SHADED) | mode_code(mode_needed) << 3);
@@ -1484,7 +1492,13 @@ static void object_texture(ObjectTexture *o, uint32_t code, const uint32_t *uv, 
     const Tile *t;
     for (k = 0; k < 3; k++) { f[k * step] = far; f[k * step + 1] = 0; if (code & 4) f[k * step + 2] = uv[k]; }
     f[0] |= code << 24;
+#ifdef R64_SECOND_GAME
+    allow_overbright = 2; /* its splinters and insects are grey textures in colours up to twice as bright: all its solid objects are drawn that way */
+#endif
     t = make_up(f, 3, step, p, &m);
+#ifdef R64_FIRST_GAMES
+    allow_overbright = 0;
+#endif
     for (k = 0; k < 3; k++) o->st[k] = p[k].st;
     o->far = p[0].rgba;
     o->tints = bl && (texpage & 0x20) ? 0 : ~0u; /* light: paint has put how much there is in "a" and left the colour at its brightest. Fog on both would dim it twice */
@@ -1505,6 +1519,9 @@ static void object_paint(uint32_t *rgba, const uint32_t *colors, uint32_t code, 
     int k;
     texpage = uv[1] >> 16 & 0x1FF;
     bl = (code & 2) && !(t && t->solid);
+#ifdef R64_SECOND_GAME
+    overbright = t && !bl; /* as object_texture chose */
+#endif
     for (k = 0; k < 3; k++) p[k].rgba = paint(colors[k], (int)(code & 4), t);
     same_light(p, 3);
     for (k = 0; k < 3; k++) rgba[k] = p[k].rgba;

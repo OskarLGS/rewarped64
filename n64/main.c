@@ -295,11 +295,14 @@ int main(void)
                 if (ms - count_since >= 1000) { per_second = counted * 1000 / (ms - count_since); counted = 0; count_since = ms; }
                 draw_counter(per_second);
             }
-#ifdef DUMP_PICTURE /* -DDUMP_COUNT=<n>: that many pictures in a row from that frame on, to see something that moves */
+#ifdef DUMP_PICTURE /* -DDUMP_COUNT=<n>: that many pictures in a row from that frame on, to see something that moves; -DDUMP_STEP=<frames>: one every so many, to go through a whole level */
 #ifndef DUMP_COUNT
 #define DUMP_COUNT 1
 #endif
-            int dump = hw_frames >= DUMP_PICTURE && dumped < DUMP_COUNT;
+#ifndef DUMP_STEP
+#define DUMP_STEP 0
+#endif
+            int dump = hw_frames >= DUMP_PICTURE + dumped * DUMP_STEP && dumped < DUMP_COUNT;
 #else
             int dump = 0;
 #endif
