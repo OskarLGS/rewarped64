@@ -210,7 +210,7 @@ typedef struct { uint32_t id, tint; } State; /* of a texture: which one it is no
 static Model models[256];
 static KeptPose poses[512];
 uint32_t object_given;
-static unsigned long n_handed, n_walked, n_unpacked, n_painted, n_refused;
+static unsigned long n_handed, n_walked, n_unpacked, n_painted, n_refused, n_sil_fast;
 #define KEPT(type, at) ((type *)(void *)(object_hooks.memory + (at)))
 #define FRESH(given) (object_given - (given) < OBJECT_MEMORY / 2)
 
@@ -507,6 +507,93 @@ static SMALL uint32_t put_command(uint32_t out, uint32_t slot, const uint32_t *w
     return out + 4 + 4 * len;
 }
 
+static KeptPose *find_pose(int i, uint32_t packing, uint32_t n)
+{
+    uint32_t at = pose[i].at, loads = loads_at(at, packing, at + 3 * n);
+    KeptPose *e = &poses[(at * 2654435761u >> 24) * 2];
+    if (e->at != at || e->n != n || e->packing != packing) e++;
+    if (e->at == at && e->packing == packing && e->n == n && e->loads == loads && e->given && FRESH(e->given) && (!packing || e->first == pose[i].last))
+        return e;
+    return 0;
+}
+
+/* Fast path for SILHOUETTE (the hero's shadow): when the model and its poses are already cached in
+ * object_hooks.memory by hand_object, decode straight from the SoA pose blocks, skip colours and
+ * textures, keep the ordering table head in a local variable, and write 4-word packets inline. */
+static RARE int sil_draw(uint32_t edge)
+{
+    uint32_t sil_xy[OBJECT_CORNERS] __attribute__((uninitialized)); /* skip libdragon's pattern fill on every shadow */
+    const uint32_t *r = cpu.r;
+    uint32_t list = r[S2], table = r[FP] + 0x20, out = ram_r32(PAD(P_OUT)), head;
+    uint32_t flags = ram_r32(PAD(P_FLAGS)), ox = model.origin_xy, oz = model.origin_z, k;
+    Model *m = &models[(list * 2654435761u >> 25) * 2];
+    KeptPose *p[2];
+    const ObjectFace *faces;
+    int i;
+
+    if (!r[T9] || model.mask != (model.poses == 1 ? 0x1FE01FE0u : 0x00FF00FFu)) return 0;
+    if (m->list != list) m++;
+    if (m->list != list || ram_r32(MEM_AT(list - 4)) != r[T0] || !m->n_faces || m->n_faces >= 2047 || m->faces == ~0u || !FRESH(m->at)
+        || (m->loads & 0xFFu) != cd_loaded[list >> 16 & 31]) return 0;
+    for (i = 0; i < model.poses; i++) {
+        p[i] = find_pose(i, r[GP], m->n_corners);
+        if (!p[i]) return 0;
+    }
+
+    faces = KEPT(ObjectFace, m->faces);
+    head = ram_r32(MEM_AT(table));
+    for (k = 0; k < m->n_parts; k++) {
+        uint32_t first = m->part[k].corner, nc = m->part[k].n_corners;
+        uint32_t f_end = (uint32_t)m->part[k].face + m->part[k].n, f_i, c_i;
+        const uint8_t *b0 = object_hooks.memory + p[0]->place + (first / 8) * 24u;
+        const uint8_t *b1 = model.poses == 2 ? object_hooks.memory + p[1]->place + (first / 8) * 24u : b0;
+
+        n_corners += nc;
+        n_projected += nc;
+        for (c_i = 0; c_i < nc; c_i += 8, b0 += 24, b1 += 24) {
+            uint32_t n8 = nc - c_i < 8 ? nc - c_i : 8, j;
+            for (j = 0; j < n8; j++) {
+                uint32_t x = ((uint32_t)b0[j] + b1[j]) << 4, y = ((uint32_t)b0[8 + j] + b1[8 + j]) << 4;
+                uint32_t z = (((uint32_t)b0[16 + j] + b1[16 + j]) << 4) + oz, sz;
+                gte_point(((x | y << 16) + ox) & 0xFFFEFFFFu, z, &sil_xy[c_i + j], &sz);
+            }
+        }
+
+        for (f_i = m->part[k].face; f_i < f_end; f_i++) {
+            const ObjectFace *f = &faces[f_i];
+            uint32_t a_xy = sil_xy[f->corner[0] >> 2], b_xy = sil_xy[f->corner[1] >> 2], c_xy = sil_xy[f->corner[2] >> 2];
+            uint32_t all, some;
+            n_triangles++;
+            if (f->how & FACE_ONE_SIDED) {
+                int32_t ax = (int16_t)a_xy, ay = (int32_t)a_xy >> 16;
+                int32_t bx = (int16_t)b_xy, by = (int32_t)b_xy >> 16;
+                int32_t cx = (int16_t)c_xy, cy = (int32_t)c_xy >> 16;
+                int32_t area = ax * (by - cy) + bx * (cy - ay) + cx * (ay - by);
+                int32_t side = (int32_t)((uint32_t)area ^ flags ^ ((f->how & FACE_TURNED) ? 0x80000000u : 0u));
+                if (!area || side <= 0) continue;
+            }
+            all = a_xy & b_xy & c_xy;
+            some = (a_xy - edge) | (b_xy - edge) | (c_xy - edge);
+            if ((all | ~some) & 0x80008000u) continue;
+            n_drawn++;
+            about_to_fill(MEM_AT(out), 20);
+            PUT(out, head | 0x04000000u);
+            PUT(out + 4, 0x20204088u);
+            PUT(out + 8, a_xy);
+            PUT(out + 12, b_xy);
+            PUT(out + 16, c_xy);
+            head = out & 0xFFFFFFu;
+            out += 20;
+        }
+    }
+    PUT(table, head);
+    ram_w32(PAD(P_OUT), out);
+    if (r[GP]) for (i = 0; i < model.poses; i++) ram_w32(PAD(P_LAST + 4 * i), p[i]->last);
+    cpu.r[RA] = ram_r32(PAD(P_RETURN));
+    n_sil_fast++;
+    return 1;
+}
+
 /* Returns 0, having changed nothing, if this call is not one it knows how to do. */
 static int draw(uint32_t start)
 {
@@ -533,6 +620,7 @@ static int draw(uint32_t start)
         glints = (mem_r32(at) << 16) + (uint32_t)(int16_t)mem_r32(at + 4);
     }
     if (object_hooks.draw && (emit == NORMAL || emit == TWO_BASES) && hand_object(emit == TWO_BASES, (uint32_t)average, edge, 0, 0, ~0u, 0)) return 1;
+    if (object_hooks.draw && emit == SILHOUETTE && sil_draw(edge)) return 1;
     if (!++now) { memset(kept_in, 0, sizeof kept_in); now = 1; }
 
     if (r[T9]) for (;;) {
@@ -1052,6 +1140,7 @@ void native_objects_report(void)
            n_calls, n_left[LEFT_FETCH] + n_left[LEFT_EMIT] + n_left[LEFT_OTHER], n_left[LEFT_FETCH], n_left[LEFT_EMIT], n_left[LEFT_OTHER], native_check ? "" : "not compared, ", n_wrong);
     printf("native objects: %lu triangles, %lu drawn; %lu corners, %lu projected\n", n_triangles, n_drawn, n_corners, n_projected);
     if (n_handed + n_refused) printf("native objects: %lu handed over, %lu could not be; %lu models prepared, %lu painted, %lu poses unpacked, %lu KB of memory given out\n", n_handed, n_refused, n_walked, n_painted, n_unpacked, (unsigned long)(object_given >> 10));
+    if (n_sil_fast) printf("native objects: %lu silhouettes drawn from cache\n", n_sil_fast);
     for (i = 0; i < 8 && unknown[i].n; i++) printf("native objects: command routine at %+d left %lu times\n", (int)(int32_t)unknown[i].at, unknown[i].n);
     if (n_rcalls + n_ccalls) printf("native reflections: %lu calls, objects cut along the water: %lu calls; %lu left to the translated loops, %s%lu and %lu different\n",
                                     n_rcalls, n_ccalls, n_rleft, native_check ? "" : "not compared, ", n_rwrong, n_cwrong);
