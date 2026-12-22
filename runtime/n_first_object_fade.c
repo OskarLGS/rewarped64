@@ -38,6 +38,8 @@ static void run_dpcs(uint32_t material, const uint32_t rgb[3][3], uint32_t color
     }
 }
 
+int (*first_object_fade_draw_hook)(uint32_t pose, uint32_t table, uint32_t face, uint32_t model, uint32_t side, uint32_t bias, uint32_t uvs, uint32_t shift);
+
 int first_object_fade(void)
 {
     uint32_t pose = cpu.r[A0], table = cpu.r[A1], face = cpu.r[A2], model = cpu.r[A3], sp = cpu.r[SP];
@@ -51,6 +53,11 @@ int first_object_fade(void)
     if (n - 1 >= 0x4000) return 0;
     if (!(++stamp & 0xFFFF)) { memset(corners, 0, sizeof corners); stamp = 1; }
     for (i = 0; i < 16; i++) mem_w32(PAD + 4 * i, i == 15 && native_check ? RETURN_TO_HOST : cpu.r[16 + i]);
+    if (!native_check && first_object_fade_draw_hook && first_object_fade_draw_hook(pose, table, face, model, side, bias, uvs, shift)) {
+        cpu.r[V0] = (uint32_t)oy;
+        cpu.r[V1] = (uint32_t)oz;
+        return 1;
+    }
     mem_w32(PAD + 0xEC, shift);
     mem_w32(PAD + 0xF0, mask);
     for (i = 0; i < 3; i++) { saved_fc[i] = gte_read(32 + 21 + (int)i); mem_w32(PAD + 0xE0 + 4 * i, saved_fc[i]); }
