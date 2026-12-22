@@ -7,7 +7,7 @@
  * Checked: every triangle, word by word; the texels and palette of its tile, against video
  * memory read in the plainest way; what adding light gives over every background, against the
  * software graphics chip's sum; and that no tile is written over before the hardware,
- * which runs behind, has read it. */
+ * which runs behind, has read it. In one picture of every two the triangles go by way of main memory (run_add). */
 #include <stdio.h>
 #include <stdlib.h>
 #include <stdint.h>
@@ -31,11 +31,12 @@ enum { RDPQ_CMD_TRI = 8, RDPQ_CMD_TRIANGLE = 0x1E, RDPQ_CMD_TRIANGLE_DATA = 0x1F
 static void fail(const char *what);
 static uint32_t words[64];
 static int n_words, n_waits, piped; /* piped: the pipeline has drained since the last triangle */
-#define rspq_write(ovl, cmd, ...) do { uint32_t a_[] = { __VA_ARGS__ }; if (sizeof a_ > 48) fail("too many words at once"); a_[0] |= (ovl) + ((uint32_t)(cmd) << 24); \
+#define rspq_write(ovl, cmd, ...) do { uint32_t a_[] = { __VA_ARGS__ }; if (sizeof a_ > 48) fail("too many words at once"); if ((ovl) != RDPQ_OVL_ID) { piped = 0; break; } /* a run of triangles: see read_run */ a_[0] |= (ovl) + ((uint32_t)(cmd) << 24); \
     memcpy(words + n_words, a_, sizeof a_); n_words += (int)(sizeof a_ / 4); } while (0)
 #define PhysicalAddr(p) ((uint32_t)((uint8_t *)(p) - pool))
 #define RGBA32(r, g, b, a) ((color_t){ (uint8_t)(r), (uint8_t)(g), (uint8_t)(b), (uint8_t)(a) })
 #define malloc_uncached malloc
+#define CachedAddr(p) (p)
 #define malloc_uncached_aligned(align, n) malloc(n)
 #define DEFINE_RSP_UCODE(name) static int name
 #define rspq_overlay_register(u) ((uint32_t)*(u))
@@ -96,6 +97,40 @@ static void reads(uint32_t at, uint32_t n)
 {
     if (n_waiting == 100000) fail("too much waiting");
     waiting[n_waiting].at = at; waiting[n_waiting].n = n; waiting[n_waiting].sum = sum(at, n); waiting[n_waiting++].picture = pictures;
+}
+
+/* The triangles left in main memory since the last look, as the words the queue would have had: what rsp_scene.S does with them. */
+static unsigned long n_runs;
+static void read_run(void)
+{
+    static int seen, from;
+    static uint32_t picture;
+    static uint32_t texture, palette;
+    if (!run) return;
+    if (run_open != from || picture != pictures) { picture = pictures; seen = from = run_open; texture = palette = ~0u; } /* another run: it knows nothing of what is loaded */
+    for (; seen < run_next; seen++) {
+        const Ready *r = &run[seen];
+        uint32_t tag = r->tag_how >> 17, w[] = { r->xy0, r->rgba[0], r->st[0], r->xy1, r->rgba[1], r->st[1], r->xy2, r->rgba[2], r->st[2] };
+        int i, k = (int)(r->tag_how & 7), tex = (int)(r->tag_how & 0x200);
+        if (r->next != (uint32_t)seen + 2) fail("the chain is broken");
+        if (tex && r->tile != texture) {
+            texture = r->tile;
+            for (i = 0; i < TILES && PhysicalAddr(tiles[i].texels) != r->tile; i++) { }
+            loaded = &tiles[i];
+            rspq_write(RDPQ_OVL_ID, RDPQ_CMD_SYNC_LOAD, 0, 0);
+            rspq_write(RDPQ_OVL_ID, RDPQ_CMD_SYNC_PIPE, 0, 0);
+            if (kinds[k].depth < 2 && (tag == 0x7FFF || (tag | (uint32_t)kinds[k].depth << 16) != palette)) { /* (how many colours is part of it) */
+                palette = tag | (uint32_t)kinds[k].depth << 16;
+                rspq_write(RDPQ_OVL_ID, RDPQ_CMD_SET_TEXTURE_IMAGE, 0, PhysicalAddr(loaded->palette));
+                rspq_write(RDPQ_OVL_ID, RDPQ_CMD_LOAD_TLUT, 0, (kinds[k].depth ? 255u : 15u) << 14);
+            }
+            rspq_write(RDPQ_OVL_ID, RDPQ_CMD_SET_TEXTURE_IMAGE, 0, r->tile);
+            rspq_write(RDPQ_OVL_ID, RDPQ_CMD_LOAD_BLOCK, 0, (uint32_t)(kinds[k].bytes / 2 - 1) << 12);
+        }
+        for (i = 0; i < 3; i++) rspq_write(RDPQ_OVL_ID, RDPQ_CMD_TRIANGLE_DATA, (uint32_t)i * 32, w[3 * i], 0, w[3 * i + 1], w[3 * i + 2], tex ? 0x10000 : 0, tex ? 0x10000 : 0);
+        rspq_write(RDPQ_OVL_ID, RDPQ_CMD_TRIANGLE, r->tag_how & 0xFFC7);
+        n_runs++;
+    }
 }
 
 static uint32_t rnd(void) { static uint32_t x = 2463534242u; x ^= x << 13; x ^= x >> 17; return x ^= x << 5; }
@@ -201,19 +236,22 @@ static void draw_late(void)
         if (i % 50 == 49) { const Tile *t = &tiles[late[i].f[6] >> 24]; draw_written(t->x0, t->y0, 1, 1); vram[t->y0 * 1024 + (t->x0 & 1023)] ^= 0x4321; }
         n_words = 0;
         draw_prepared(late[i].f, late[i].corners, 0, 0);
+        read_run();
         if (draw_stat[5] != lost) continue;
         check_tile(loaded, late[i].page, late[i].clut, 0);
         piped = 0;
+        if (run) piped = 1; /* not sent yet */
         n_drawn_late++;
     }
     n_late = 0;
+    draw_flush();
     loaded = 0; /* these words did not go through the imitation of the hardware below */
 }
 
 static void polygon_test(void)
 {
     static const uint8_t ops[8] = { 0x20, 0x24, 0x28, 0x2C, 0x30, 0x34, 0x38, 0x3C };
-    static uint32_t page = 0x8;
+    static uint32_t page = 0x8, again;
     static int near;
     uint32_t f[12], slot[3][6], how, color = 0, clut = 0;
     int op = ops[rnd() & 7] | (rnd() & 3), corners = (op & 8) ? 4 : 3, n = 0, k, i, j, drawn = 0, off_x = (int)(rnd() & 1) * 512, off_y = 12, tex = op & 4;
@@ -224,6 +262,7 @@ static void polygon_test(void)
     near = rnd() % 16;
     clut = (rnd() % 32) * 64 * 8 + rnd() % 48;
     if (near) clut = (clut & 7) | 480 * 64;
+    if (again) { clut = again - 1; again = 0; }
     for (k = 0; k < corners; k++) {
         int x = (int)(rnd() % 2048) - 1024, y = (int)(rnd() % 2048) - 1024;
         if (near & 1) { x /= 4; y /= 8; }
@@ -245,6 +284,7 @@ static void polygon_test(void)
         n_prepared++;
     } else
     draw_command(f, n, off_x, off_y, off_x, 12);
+    read_run();
     n_commands++;
     mixed = op & 2;
     if (tex) { if (loaded == 0) fail("no tile"); check_tile(loaded, page, clut, mixed); if (loaded->solid) mixed = 0; }
@@ -296,6 +336,8 @@ static void polygon_test(void)
         }
     }
     if (drawn != corners - 2) fail("number of triangles");
+    if (tex && rnd() % 64 == 0) { int x = (int)(clut & 63) * 16, y = (int)(clut >> 6 & 511); draw_written(x, y, 1, 1); vram[y * 1024 + x] ^= 0x1234; again = clut + 1; } /* another palette in the same place, and used at once */
+    if (run) piped = 1; /* not sent yet */
 }
 
 /* One square that adds light, over each of the 32 brightnesses the picture can have: what the
@@ -314,6 +356,7 @@ static void light_test(uint16_t texel, uint32_t tint, int white)
     } else { f[0] = 0x2A000000 | tint; f[2] = 0x20; f[3] = 0x200000; f[4] = 0x200020; texpage = 0x2D; }
     n_words = 0;
     draw_command(f, texel ? 9 : 5, 0, 12, 0, 12);
+    read_run();
     for (i = 0; words[i] >> 24 != 0xC0 + RDPQ_CMD_TRIANGLE_DATA; i += 2) { }
     c = words[i + 3];
     amount = (int)(c & 255);
@@ -346,6 +389,7 @@ static void lights(void)
     }
 }
 
+static Ready run_memory[2 * RUN];
 int main(void)
 {
     surface_t fb = { 0, 512, 240 };
@@ -357,6 +401,7 @@ int main(void)
         int prims = pictures % 3 ? 300 : 2500; /* now and then more tiles than there is room for */
         if (pictures) done(pictures - 1);
         piped = 1;
+        run = pictures & 1 ? run_memory : 0; run_open = run_next;
         draw_begin(&fb);
         draw_command(fill, 3, 0, 12, 0, 12);
         if (top != 12 || window_h != 216) fail("window");
@@ -372,6 +417,7 @@ int main(void)
     lights();
     printf("%lu primitives, %lu triangles, same words as rdpq's; %u tiles made, %d waits: ok\n",
            n_commands, n_triangles, draw_stat[2], n_waits);
+    printf("%lu triangles by way of main memory\n", n_runs);
     printf("%lu by the short cut, %lu of them again in the next picture (%u lost their tile)\n", n_prepared, n_drawn_late, draw_stat[5]);
     return 0;
 }

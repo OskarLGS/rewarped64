@@ -194,6 +194,25 @@ The test on the PC (`n64/test_draw.c`) sends half of its random polygons this wa
 
 It was worth less than expected: 1.4% of the time. Finding the tile again was cheap; the rest of the work only moved.
 
+### Triangles in runs, and the hero's shadow
+
+On 22-12-2026 a level had two kinds of picture: those with everything handed over as lists, and those where thousands of triangles still came as commands (reflections, cut models and the like: 3,000 to 10,000 every 60 frames in the stretch of `level1s.rec`). Each went to the second processor through its queue: 26 words and three headers, written one by one to memory that the cache does not cover. Counted on the console: some 2,500 of the processor's cycles for every triangle, the waits for room in the queue included.
+
+The program that draws the scenery already knew how to take triangles from main memory: the objects', which the other program leaves there ready but for being moved, in chains. So now `n64/draw.c` leaves the commands' triangles in that same form (`run_add`, 48 bytes each, through the cache), and a run of them, however long, is one command of six words (`send_run`). Nothing changed in the second processor's program. It finds the chains through a table with one entry for each depth; here the table never changes, and says that at "depth" n there is the chain that begins at triangle n.
+
+The rule that comes with it: a run is only on its way once it is sent, so whatever else goes to the hardware must send it first (`draw_flush`): the scenery's lists, fills, copies, the end of the picture, and any wait for the hardware. One case was easy to miss. Within a run a palette is loaded once, however many tiles share it, so if the game puts another one in the same place the run has to end there. `n64/test_draw.c` now draws every other picture this way and against the same reference, and fails if that line is taken out.
+
+The profile gave another name away. `triangle`, 2.8% of the time, was not the console's drawing: it was the software graphics chip of the PC build. The hero's shadow is a texture that the game draws anew in every picture (his outline from below, some hundreds of small triangles of one colour), and that is still done in video memory by the processor. With the emptying of its corner and its conversion to a tile, one texel of every four, it was 6% of the level. Three things that were written for any case got a short way for this one: `flat_one` and `fill` in `gpu.c`, and a loop in `convert`. And forgetting the tiles made from a piece of video memory that changes looked at all 288 tiles, 48 bytes apart, three times a picture; their rows now sit together.
+
+Milliseconds per 60 frames, `level1s.rec`, frames 14,940 to 15,300, the translated code pushed by five different amounts (chapter 6, "How much a measurement is worth"):
+
+| Pushed by | 0 | 0x400 | 0xC00 | 0x1800 | 0x2800 | Mean |
+|---|---|---|---|---|---|---|
+| Before | 2,050 | 2,133 | 2,092 | 2,011 | 2,097 | 2,077 |
+| After | 1,881 | 1,943 | 2,095 | 1,956 | 2,021 | 1,979 |
+
+4.7% less on average; at one of the five nothing at all, where the hundred milliseconds saved in drawing were lost again to what fell on top of what in the caches. The pictures are the same: the sums of the 14 that the ROM prints on the way do not change. It takes 100 KB for two pictures' worth of 1,024 triangles; what does not fit goes through the queue as before (`EXTRA=-DNO_RUNS`: all of it).
+
 ## Asking only for what is needed
 
 To project a corner our routines gave the original's coprocessor its command, imitated whole: the place on the screen and the depth, but also how much fog there is, a word of error flags, a queue of the last three corners and a dozen registers left as the real one leaves them. Ours read two numbers. `gte_point` in `gte.c` works out those two and nothing else, and sends the odd cases (a corner behind the camera, a number that does not fit) the long way.

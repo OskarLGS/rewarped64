@@ -16,6 +16,7 @@ void draw_written(int x, int y, int w, int h);
 void draw_prepare(uint32_t *words, int corners);
 void draw_prepared(const uint32_t *words, int corners, int off_x, int off_y);
 void draw_wait(void);
+void draw_flush(void);
 void draw_scenes(void);
 void splash(void);
 
@@ -300,6 +301,7 @@ int main(void)
 #else
             int dump = 0;
 #endif
+            draw_flush();
             if (flips % 30 == 0 || dump) { /* now and then, look at what was drawn: lit pixels, for a script that cannot see the screen */
                 const uint16_t *px = fb->buffer;
                 unsigned lit = 0, i;

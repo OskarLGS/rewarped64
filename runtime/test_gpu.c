@@ -142,14 +142,15 @@ int main(void)
         for (k = 0; k < 3; k++) p[k] = (rnd() % range) << 16 | (rnd() % range);
         if (rnd() % 8 == 0) p[1] = p[0] + (rnd() % range);                                       /* a flat side */
         if (rnd() % 8 == 0) for (k = 0; k < 3; k++) p[k] = (p[k] - (range / 2 << 16 | range / 2)) & 0x07FF07FF; /* over the edges */
-        for (pass = 0; pass < 2; pass++) {
+        for (pass = 0; pass < 3; pass++) {
             restart();
             gpu_gp0(0xE1000000 | mode); gpu_gp0(0xE6000000 | mask);
             gpu_gp0(0xE3000000 | clip0); gpu_gp0(0xE4000000 | clip1); gpu_gp0(0xE5000000 | off);
-            for (k = 0; k < 3; k++) { gpu_gp0(k ? color | (uint32_t)(pass && k == 1) : op | color); gpu_gp0(p[k]); }
+            if (pass == 2) { gpu_gp0((op & 0xEF000000u) | color); for (k = 0; k < 3; k++) gpu_gp0(p[k]); } /* as a command with one colour */
+            else for (k = 0; k < 3; k++) { gpu_gp0(k ? color | (uint32_t)(pass && k == 1) : op | color); gpu_gp0(p[k]); }
             if (!pass) memcpy(filled, gpu_vram(), sizeof filled);
+            else check(!memcmp(filled, gpu_vram(), sizeof filled), pass == 1 ? "a triangle filled by rows has the pixels of the long road" : "and so has one whose command has one colour", s);
         }
-        check(!memcmp(filled, gpu_vram(), sizeof filled), "a triangle filled by rows has the pixels of the long road", s);
     }
     printf("graphics checks passed (%lu things told to the platform)\n", n_told);
     return 0;

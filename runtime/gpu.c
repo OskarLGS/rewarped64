@@ -219,11 +219,56 @@ static Vertex vertex(uint32_t color, uint32_t xy)
     return v;
 }
 
+/* The same as triangle does with one of one colour, solid, from its corners as the command has them. The hero's shadow is
+ * hundreds of these in every picture, a few pixels each: getting ready was most of it. */
+static void flat_one(uint32_t pa, uint32_t pb, uint32_t pc, uint16_t c)
+{
+    int ax = sx11(pa) + off_x, ay = sx11(pa >> 16) + off_y, bx = sx11(pb) + off_x, by = sx11(pb >> 16) + off_y, cx = sx11(pc) + off_x, cy = sx11(pc >> 16) + off_y;
+    int area = (bx - ax) * (cy - ay) - (by - ay) * (cx - ax), x0, y0, x1, y1, dx0, dx1, dx2, dy0, dy1, dy2, r0, r1, r2;
+    uint16_t *row;
+    if (!area) return;
+    if (area < 0) { int t = bx; bx = cx; cx = t; t = by; by = cy; cy = t; }
+    x0 = ax < bx ? ax : bx; if (cx < x0) x0 = cx;
+    x1 = ax > bx ? ax : bx; if (cx > x1) x1 = cx;
+    y0 = ay < by ? ay : by; if (cy < y0) y0 = cy;
+    y1 = ay > by ? ay : by; if (cy > y1) y1 = cy;
+    if (x1 - x0 > 1023 || y1 - y0 > 511) return;
+    if (x0 < clip_x0) x0 = clip_x0;
+    if (y0 < clip_y0) y0 = clip_y0;
+    if (x1 > clip_x1) x1 = clip_x1;
+    if (y1 > clip_y1) y1 = clip_y1;
+    if (x0 > x1 || y0 > y1) return;
+    dx0 = by - cy; dy0 = cx - bx; dx1 = cy - ay; dy1 = ax - cx; dx2 = ay - by; dy2 = bx - ax;
+    /* how far inside each side the first pixel is, less one on the sides whose own pixels are not the triangle's (bias) */
+    r0 = dy0 * (y0 - by) + dx0 * (x0 - bx) - !(dx0 > 0 || (!dx0 && dy0 > 0));
+    r1 = dy1 * (y0 - cy) + dx1 * (x0 - cx) - !(dx1 > 0 || (!dx1 && dy1 > 0));
+    r2 = dy2 * (y0 - ay) + dx2 * (x0 - ax) - !(dx2 > 0 || (!dx2 && dy2 > 0));
+    x1 -= x0;
+    c |= set_mask;
+    for (;; y0++) {
+        int w0 = r0, w1 = r1, w2 = r2, left = x1;
+        row = row_w(y0) + x0;
+        while ((w0 | w1 | w2) < 0) { if (--left < 0) goto next; row++; w0 += dx0; w1 += dx1; w2 += dx2; }
+        do { *row++ = c; w0 += dx0; w1 += dx1; w2 += dx2; } while (--left >= 0 && (w0 | w1 | w2) >= 0);
+    next:
+        if (y0 == y1) return;
+        r0 += dy0; r1 += dy1; r2 += dy2;
+    }
+}
+
 static APART void polygon(void)
 {
     int op = (int)(cmd[0] >> 24), n = (op & 8) ? 4 : 3, i = 0, k, clut = 0;
     uint32_t color = cmd[0];
     Vertex v[4];
+
+    if (!(op & (0x10 | TEXTURED | SEMI)) && !check_mask) {
+        uint16_t c = to15(color);
+        flat_one(cmd[1], cmd[2], cmd[3], c);
+        if (n == 4) flat_one(cmd[2], cmd[3], cmd[4], c);
+        n_polygons++;
+        return;
+    }
 
     for (k = 0; k < n; k++) {
         if (k == 0 || (op & 0x10)) color = cmd[i++];
@@ -260,7 +305,12 @@ static APART void fill(void)
     int x0 = (int)(cmd[1] & 0x3F0), y0 = (int)((cmd[1] >> 16) & 0x1FF);
     int w = (int)(((cmd[2] & 0x3FF) + 15) & ~15u), h = (int)((cmd[2] >> 16) & 0x1FF), x, y;
     uint16_t c = to15(cmd[0]);
-    for (y = 0; y < h; y++)
+    if (x0 + w <= VW) for (y = 0; y < h; y++) { /* (x0 and w are multiples of 16) */
+        uint64_t __attribute__((may_alias)) *to = (void *)(row_w(y0 + y) + x0), eight = c * 0x0001000100010001ull;
+        about_to_fill((uint8_t *)to, (uint32_t)w * 2);
+        for (x = 0; x < w; x += 16, to += 4) to[0] = to[1] = to[2] = to[3] = eight;
+    }
+    else for (y = 0; y < h; y++)
         for (x = 0; x < w; x++)
             PX(x0 + x, y0 + y) = c;
     n_fills++;

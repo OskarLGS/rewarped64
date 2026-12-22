@@ -49,6 +49,8 @@ typedef struct {
     uint64_t *palette;
 } Tile;
 static Tile tiles[TILES];
+static struct { uint16_t y0, y1, py; } rows[TILES]; /* of video memory that a tile comes from, and its palette's: apart, to look through them quickly. Of one that is not live: none */
+static uint32_t highest = 512;      /* the first row any tile has come from */
 static int16_t first[256];          /* by hash */
 static uint8_t *pool;
 static const Tile *loaded;          /* the tile the hardware holds now */
@@ -61,7 +63,7 @@ static int bl;                      /* the primitive being drawn is see-through 
 static int screen_w, screen_h;
 static int top, window_h;           /* the rows of the screen the game's picture takes; window_h 0: not known yet */
 uint32_t draw_stat[6]; /* for the speed report: processor ticks spent here, primitives, tiles converted, tiles loaded, mode changes */
-static void picture_done(surface_t *next);
+static void picture_done(surface_t *next), run_turn(void);
 
 void draw_begin(surface_t *fb)
 {
@@ -90,18 +92,24 @@ void draw_begin(surface_t *fb)
     mode = -1;
     loaded = 0;
     busy = 0;
+    run_turn();
 }
 
+void draw_wait(void), draw_flush(void);
 /* Video memory changes there: forget the tiles made from it. */
 void draw_written(int x, int y, int w, int h)
 {
-    int i;
+    uint32_t i, y1 = (uint32_t)(y + h);
+    if (y1 <= highest) return; /* a picture: twice in each one */
     for (i = 0; i < TILES; i++) {
         Tile *t = &tiles[i];
+        if (!((uint32_t)y < rows[i].y1 && y1 > rows[i].y0) && (uint32_t)(rows[i].py - y) >= (uint32_t)h) continue;
         if (!t->live) continue;
         if ((x < t->x1 && x + w > t->x0 && y < t->y1 && y + h > t->y0) ||
             (kinds[t->kind].depth < 2 && y <= t->py && y + h > t->py && x < t->px1 && x + w > t->px0)) {
+            draw_flush(); /* a run loads a palette once: the one that comes now may be another in the same place */
             t->live = 0;
+            rows[i].y0 = rows[i].y1 = 0; rows[i].py = 0xFFFF;
             if (loaded == t) loaded = 0;
         }
     }
@@ -119,7 +127,6 @@ typedef struct { const uint16_t *px; surface_t *surface; int x, y, top, h, strid
 static Shown shown[2];                 /* the newest first */
 static surface_t *drawing;
 static int here_x = -1, here_y;        /* the corner of the game's drawing area: video memory (here_x, here_y) is (0, top) in the picture; -1: no command yet */
-void draw_wait(void);
 
 static void picture_done(surface_t *next)
 {
@@ -224,6 +231,14 @@ static void convert(Tile *t, int tx, int ty, int cu, int cv, int s, int cx, int 
             }
             continue;
         }
+        if (s == 2 && depth == 0 && !(cu & 3) && cu + 4 * w <= 256 && tx + (cu >> 2) + w <= VW) { /* one texel of every four: the first of each 16 bits. The hero's shadow, new in every picture */
+            const uint16_t *src = row + tx + (cu >> 2);
+            for (i = 0; i < w; i += 4, src += 4) {
+                v = v << 16 | (uint32_t)((src[0] & 15) << 12 | (src[1] & 15) << 8 | (src[2] & 15) << 4 | (src[3] & 15));
+                if ((i & 12) == 12) *out++ = v;
+            }
+            continue;
+        }
         for (i = 0; i < w; i++) {
             int u = (cu + (i << s)) & 255;
             if (depth == 0) v = v << 4 | ((row[(tx + u / 4) & (VW - 1)] >> ((u & 3) * 4)) & 15);
@@ -272,6 +287,7 @@ static void light_of(Tile *t, int depth, int tx, int ty, int cx, int cy, int u0,
 void draw_wait(void)
 {
     rspq_syncpoint_t s;
+    draw_flush();
     rdpq_fence();
     s = rspq_syncpoint_new();
     do rspq_flush(); while (!rspq_syncpoint_check(s));
@@ -299,6 +315,15 @@ static Tile *place(int small)
         }
         if (--n == 0) { draw_wait(); now += 2; n = to - from; }
     }
+}
+
+static void live(Tile *t) /* its texels have just been made */
+{
+    int i = (int)(t - tiles);
+    t->live = 1;
+    rows[i].y0 = t->y0; rows[i].y1 = t->y1; rows[i].py = kinds[t->kind].depth < 2 ? t->py : 0xFFFF;
+    if (t->y0 < highest) highest = t->y0;
+    if (rows[i].py < highest) highest = rows[i].py;
 }
 
 /* The tile holding the patch (u0..u1, v0..v1) of a page, made now if the cache does not have it.
@@ -332,12 +357,13 @@ static const Tile *tile_for(uint32_t page, uint32_t clut, int u0, int v0, int u1
     draw_stat[2]++;
     tx = (int)(page & 15) * 64; ty = (int)((page >> 4) & 1) * 256;
     t = place(kind == 3);
-    t->page = key; t->patch = patch; t->kind = (uint8_t)kind; t->live = 1; t->used = now;
+    t->page = key; t->patch = patch; t->kind = (uint8_t)kind; t->used = now;
     t->hash = (uint8_t)hash; t->next = first[hash]; first[hash] = (int16_t)(t - tiles);
     t->px0 = (uint16_t)((clut & 0x3F) * 16); t->px1 = (uint16_t)(t->px0 + (depth ? 256 : 16)); t->py = (uint16_t)((clut >> 6) & 0x1FF);
     t->x0 = (uint16_t)(tx + (cu >> (2 - depth))); t->x1 = (uint16_t)(tx + ((cu + (kinds[kind].w << s)) >> (2 - depth)) + 1);
     if (t->x1 > VW + 1) { t->x0 = 0; t->x1 = VW; } /* off the right edge of video memory: it goes on from the left one */
     t->y0 = (uint16_t)(ty + cv); t->y1 = (uint16_t)(ty + cv + (kinds[kind].h << s));
+    live(t);
     t->twice = t->pale = 0;
     if (dark == 3) light_of(t, depth, tx, ty, t->px0, t->py, u0, v0, u1, v1);
     convert(t, tx, ty, cu, cv, s, t->px0, t->py, dark + t->twice);
@@ -419,6 +445,50 @@ static void polygon(uint32_t how, const Corner *p, int corners)
         rspq_write(RDPQ_OVL_ID, RDPQ_CMD_TRIANGLE_DATA, 0, p[3].xy, 0, p[3].rgba, p[3].st, p[3].w, p[3].inv_w,
                    CMD(RDPQ_CMD_TRIANGLE) | how);
     busy = 1;
+}
+/* Going through the queue, a triangle is some 30 words, each written outside the cache: a few thousand of the processor's
+ * cycles with the waits. But the program that draws the scenery (rsp_scene.S) also takes triangles from main memory, the
+ * objects', ready but for being moved, in chains: so the commands' triangles are left there in the same form, through the
+ * cache, and one short command draws a whole run of them. Whatever else is sent must send the run at hand first (draw_flush).
+ * That program finds chains by a table with one for each place: here a table that never changes, in which place n
+ * has the chain that begins at triangle n. */
+typedef struct { uint32_t xy0, xy1, tag_how, tile, rgba[3], xy2, st[3], next; } Ready;
+enum { RUN = 1024 }; /* triangles in a picture; the rest go through the queue. Two pictures' worth: see scene_draw */
+static Ready *run;                     /* 0: this way is closed */
+static int run_open, run_next, run_end; /* the first of the run at hand, the next free one, the end of this picture's half */
+static uint32_t run_overlay, run_view;
+static void set_mode(int m);
+
+static __attribute__((noinline)) void send_run(void)
+{
+    run[run_next - 1].next = 0;
+    data_cache_hit_writeback(&run[run_open], (unsigned long)(run_next - run_open) * sizeof *run);
+    if (mode == 1) set_mode(0); /* as in scene_draw */
+    rspq_write(run_overlay, 0, run_view, 0, 0, 0, pair(run_open - 1, run_open));
+    mode = -1;
+    busy = 1;
+    loaded = 0;
+    run_open = run_next;
+}
+void draw_flush(void) { if (run_open != run_next) send_run(); }
+static void run_turn(void)
+{
+    if (!run) return;
+    run_open = run_next = run_end == RUN ? RUN : 0;
+    run_end = run_next + RUN;
+}
+static int run_room(void) { return run_next + 2 <= run_end; } /* a polygon is one or two */
+/* mode, as set_mode has it; tag: which palette, 0x7FFF: load it whatever was there */
+static void run_add(int m, const Tile *t, uint32_t tag, const uint32_t *xy, const uint32_t *rgba, const uint32_t *st, int k0)
+{
+    Ready *r = &run[run_next++];
+    about_to_fill((uint8_t *)r, sizeof *r);
+    r->xy0 = xy[k0]; r->xy1 = xy[1]; r->xy2 = xy[2];
+    r->tag_how = tag << 17 | (t ? 0xCE00u | t->kind : 0xCC00u) | (uint32_t)(m == 26 ? 2 : m == 30 ? 6 : m >> 1 & 7) << 3;
+    r->tile = t ? PhysicalAddr(t->texels) : 0;
+    r->rgba[0] = rgba[k0]; r->rgba[1] = rgba[1]; r->rgba[2] = rgba[2];
+    r->st[0] = st[k0]; r->st[1] = st[1]; r->st[2] = st[2];
+    r->next = (uint32_t)run_next + 1;
 }
 enum { SHADED = 0xC000 | (RDPQ_CMD_TRI | 4) << 8, TEXTURED = SHADED | 2 << 8 }; /* how; a textured one adds its tile descriptor */
 
@@ -507,6 +577,7 @@ void draw_counter(unsigned n)
     static const int8_t at[7][4] = { {1,0,4,1}, {5,1,1,4}, {5,6,1,4}, {1,10,4,1}, {0,6,1,4}, {0,1,1,4}, {1,5,4,1} };
     int digits = n >= 100 ? 3 : n >= 10 ? 2 : 1, d, b, x0 = 8, y0 = top + 8, k = 2; /* k: size of one unit, in pixels */
 
+    draw_flush();
     rdpq_set_scissor(0, 0, screen_w, screen_h);
     busy = 1; mode = -1; /* whatever the second processor left set up */
     box(x0 - k, y0 - k, digits * 8 * k + k, 13 * k, 0x000000);
@@ -592,6 +663,7 @@ static __attribute__((noinline)) int from_picture(const uint32_t *f, int step, i
             if (b != a) *w = b;
         }
     }
+    draw_flush();
     bl = 0;
     colour = paint(f[0], (int)(f[0] >> 24 & 5), 0);
     set_mode(6); /* textured, colours of its own, solid */
@@ -629,13 +701,21 @@ static void command(const uint32_t *f, int n, int off_x, int off_y, int clip_x, 
         const Tile *t;
         if (textured && corners == 4 && !(op & 0x10) && (f[4] >> 23 & 3) == 2 && from_picture(f, step, off_x, off_y)) return; /* only plain textured quads of direct colours are looked at */
         t = make_up(f, corners, step, p, &m);
+        if (run && run_room()) {
+            uint32_t xy[4], rgba[4], st[4], tag = op & 2 ? 0x7FFF : textured ? f[2] >> 16 & 0x7FFF : 0; /* the palette for a see-through one is made to its measure */
+            for (k = 0; k < 3 || k < corners; k++) { uint32_t at = f[1 + k * step]; xy[k] = pair((sx11(at) + off_x) * 4, (sx11(at >> 16) + off_y) * 4); rgba[k] = p[k].rgba; st[k] = p[k].st; }
+            run_add(m, t, tag, xy, rgba, st, 0);
+            if (corners == 4) run_add(m, t, tag, xy, rgba, st, 3);
+            return;
+        }
+        draw_flush();
         set_mode(m);
         if (t) use(t);
         for (k = 0; k < corners; k++) p[k].xy = pair((sx11(f[1 + k * step]) + off_x) * 4, (sx11(f[1 + k * step] >> 16) + off_y) * 4);
         polygon(t ? TEXTURED | t->kind : SHADED, p, corners);
     } else if (op == 0xE1) texpage = f[0] & 0x1FF;
     else if (op >= 0x80 && op < 0xA0) copy_into(f, clip_x, clip_y);
-    else if (op == 0x02) { /* fill: its coordinates are places in video memory, not on the screen */
+    else if (draw_flush(), op == 0x02) { /* fill: its coordinates are places in video memory, not on the screen */
         int x = (int)(f[1] & 0x3F0) - clip_x, y = (int)((f[1] >> 16) & 0x1FF) - clip_y;
         int w = (int)(((f[2] & 0x3FF) + 15) & ~15u), h = (int)((f[2] >> 16) & 0x1FF);
 #ifdef R64_FIRST_GAMES
@@ -739,7 +819,7 @@ static void remake(Tile *t)
     draw_wait();
     draw_stat[2]++;
     convert(t, tx, ty, (int)(t->patch & 255), (int)(t->patch >> 8 & 255), (int)(t->patch >> 16 & 15), t->px0, t->py, 0);
-    t->live = 1;
+    live(t);
     if (loaded == t) loaded = 0;
 }
 
@@ -750,12 +830,22 @@ static void prepared(const uint32_t *f, int corners, uint32_t dx, uint32_t dy)
     if (t->turn != (what >> 9 & 31)) { draw_stat[5]++; return; } /* its place was given away since: only when one picture needs more tiles than there are */
     if (!t->live) remake(t);
     t->used = now;
+#define AT(k) ((f[3 * (k) + 1] & 0xFFFF0000) + dx) | ((f[3 * (k) + 1] + dy) & 0xFFFF)
+    if (run && run_room()) {
+        uint32_t xy[4], rgba[4], st[4];
+        int k, m = kinds[t->kind].depth == 2 ? 6 : 2;
+        for (k = 0; k < 3 || k < corners; k++) { xy[k] = AT(k); rgba[k] = f[3 * k] << 8 | 255; st[k] = f[3 * k + 2]; }
+        run_add(m, t, t->page >> 9 & 0x7FFF, xy, rgba, st, 0);
+        if (corners == 4) run_add(m, t, t->page >> 9 & 0x7FFF, xy, rgba, st, 3);
+        texpage = (t->page & 0x19F) | (what >> 14) << 5;
+        return;
+    }
+    draw_flush();
     texpage = (t->page & 0x19F) | (what >> 14) << 5;
     bl = 0;
     set_mode(kinds[t->kind].depth == 2 ? 6 : 2);
     use(t);
     how = TEXTURED | t->kind;
-#define AT(k) ((f[3 * (k) + 1] & 0xFFFF0000) + dx) | ((f[3 * (k) + 1] + dy) & 0xFFFF)
     rspq_write(RDPQ_OVL_ID, RDPQ_CMD_TRIANGLE_DATA, 0, AT(0), 0, f[0] << 8 | 255, f[2], 0x10000, 0x10000);
     rspq_write(RDPQ_OVL_ID, RDPQ_CMD_TRIANGLE_DATA, 32, AT(1), 0, f[3] << 8 | 255, f[5], 0x10000, 0x10000);
     rspq_write(RDPQ_OVL_ID, RDPQ_CMD_TRIANGLE_DATA, 64, AT(2), 0, f[6] << 8 | 255, f[8], 0x10000, 0x10000, CMD(RDPQ_CMD_TRIANGLE) | how);
@@ -846,6 +936,7 @@ static void scene_draw(Scene *s, int end, int slot, int off_x, int off_y)
     static View views[3] __attribute__((aligned(16)));
     static int turn;
     uint32_t t = C0_COUNT();
+    draw_flush();
     if (!s->begun) {
         View *v;
         turn = (turn + 1) % 3;
@@ -954,6 +1045,20 @@ void draw_scenes(void)
         c[2] = 0xFC000000 | ((uint32_t)(colour >> 32) & 0xFFFFFF); c[3] = (uint32_t)colour;
         c[4] = 0xEF000000 | ((uint32_t)(other >> 32) & 0xFFFFFF); c[5] = (uint32_t)other;
     }
+#ifndef NO_RUNS /* the commands' triangles one by one through the queue, as before */
+    {
+        View *v = malloc_uncached_aligned(16, sizeof *v);
+        uint16_t *heads = malloc_uncached_aligned(16, 2 * RUN * 2);
+        run = malloc_uncached_aligned(16, 2 * RUN * sizeof *run); /* (for a place that shares no line of the cache with anything else) */
+        if (!v || !heads || !run) fatal("no memory for the triangles");
+        run = (Ready *)CachedAddr(run);
+        memset(v, 0, sizeof *v);
+        memcpy(v->modes, modes, sizeof v->modes);
+        v->heads = PhysicalAddr(heads); v->ready = PhysicalAddr(run);
+        for (i = 0; i < 2 * RUN; i++) heads[i] = (uint16_t)(i + 1);
+        run_view = PhysicalAddr(v); run_overlay = scene_overlay;
+    }
+#endif
 #ifndef NO_OBJECTS /* the objects' geometry by the main processor, as before */
     object_overlay = rspq_overlay_register(&rsp_object);
     object_hooks.memory = malloc_uncached(OBJECT_MEMORY);
