@@ -428,6 +428,9 @@ void gpu_gp0(uint32_t w)
  * this one, pixels, polylines) goes word by word, as it would reach the chip. */
 struct SceneHooks scene_hooks;
 struct ObjectHooks object_hooks;
+#ifdef R64_FIRST_GAMES
+void gpu_drawing_offset(int *x, int *y) { *x = off_x - clip_x0; *y = off_y - clip_y0; }
+#endif
 void gpu_scene(Scene *s, int end, int slot)
 {
 #ifdef R64_FIRST_GAMES
@@ -436,7 +439,7 @@ void gpu_scene(Scene *s, int end, int slot)
             s->view[6] = (off_x - clip_x0) * 65536; s->view[7] = (off_y - clip_y0) * 65536;
             s->screen = (uint32_t)(clip_y1 - clip_y0 + 1) << 16 | (uint32_t)(clip_x1 - clip_x0 + 1);
         }
-        if (s->first < end) scene_hooks.draw(s, end, slot, 0, 0);
+        if (s->first < end || (s->objects && s->slot < slot)) scene_hooks.draw(s, end, slot, 0, 0);
     } else
 #endif
     if (s->first < end || (s->objects && s->slot < slot)) scene_hooks.draw(s, end, slot, off_x - clip_x0, off_y - clip_y0);

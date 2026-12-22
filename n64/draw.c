@@ -45,9 +45,26 @@ typedef struct {
     uint8_t turn;                   /* how many times its place has been given away, of 32 (see draw_prepare) */
     uint8_t solid;                  /* most of its colours carry no see-through mark: drawn solid even by a see-through primitive */
     uint8_t twice, hue[3], pale;    /* for a primitive that adds: its amounts are doubled; the colour of its light and how near to white that is (see light_of) */
+#ifdef R64_FIRST_GAMES
+    uint16_t ci8_t, ci8_p;          /* ci8_rtiles only: slots in the shared CI8 texel and palette caches, and their generations */
+    uint32_t ci8_tg, ci8_pg;
+#endif
     uint8_t *texels;                /* where the graphics hardware reads them: never through the processor's cache */
     uint64_t *palette;
 } Tile;
+#ifdef R64_FIRST_GAMES
+/* The first game's title menu draws 528 16x16 CI8 rectangles with 46 palettes from 154 32x32 patches (380 combinations),
+ * which thrashes the 96-slot big pool every picture. Give textured rectangles their own 448-entry CI8 header table backed
+ * by shared texel and palette caches; tiles[] stays untouched so rsp_scene.S keeps its fixed texels+2048 palette offset. */
+enum { CI8_TEX = 256, CI8_PAL = 128, CI8_RECTS = 448 };
+typedef struct { uint32_t key, used, gen; uint16_t x0, y0, x1, y1; uint8_t live; uint8_t *texels; } Ci8Tex;
+typedef struct { uint32_t key, used, gen; uint16_t px0, px1, py; uint8_t live, solid; uint64_t *palette; } Ci8Pal;
+static Ci8Tex ci8_tex[CI8_TEX];
+static Ci8Pal ci8_pal[CI8_PAL];
+static Tile ci8_rtiles[CI8_RECTS];
+static int16_t ci8_rfirst[256];
+static uint8_t *ci8_pool;
+#endif
 static Tile tiles[TILES];
 static struct { uint16_t y0, y1, py; } rows[TILES]; /* of video memory that a tile comes from, and its palette's: apart, to look through them quickly. Of one that is not live: none */
 static uint32_t highest = 512;      /* the first row any tile has come from */
@@ -78,7 +95,16 @@ void draw_begin(surface_t *fb)
     if (!pool) {
         pool = malloc_uncached(SMALL * SMALL_BYTES + (TILES - SMALL) * BIG_BYTES);
         shadow_px = malloc_uncached_aligned(64, 64 * 64);
+#ifdef R64_FIRST_GAMES
+        ci8_pool = malloc_uncached(CI8_TEX * 1024 + CI8_PAL * 512);
+        if (!pool || !ci8_pool || !shadow_px) fatal("no memory for the textures");
+        for (i = 0; i < CI8_TEX; i++) ci8_tex[i].texels = ci8_pool + i * 1024;
+        for (i = 0; i < CI8_PAL; i++) ci8_pal[i].palette = (uint64_t *)(ci8_pool + CI8_TEX * 1024 + i * 512);
+        for (i = 0; i < CI8_RECTS; i++) ci8_rtiles[i].next = -1;
+        memset(ci8_rfirst, -1, sizeof ci8_rfirst);
+#else
         if (!pool || !shadow_px) fatal("no memory for the textures");
+#endif
         shadow_surf = surface_make(shadow_px, FMT_I8, 64, 64, 64);
         for (i = 0; i < TILES; i++) {
             tiles[i].texels = pool + (i < SMALL ? i * SMALL_BYTES : SMALL * SMALL_BYTES + (i - SMALL) * BIG_BYTES);
@@ -96,6 +122,9 @@ void draw_begin(surface_t *fb)
     }
     rdpq_set_tile(LOAD_TEXELS, FMT_RGBA16, 0, 0, NULL); /* whatever they are, texels travel in 16-bit pieces */
     rdpq_set_tile(LOAD_PALETTE, FMT_I4, 0x800, 256, NULL);
+#ifdef R64_FIRST_GAMES
+    rdpq_set_env_color(RGBA32(255, 255, 255, 255)); /* used to double TEX0*SHADE in 2-cycle overbright mode */
+#endif
     now++;
     mode = -1;
     loaded = 0;
@@ -110,6 +139,24 @@ void draw_written(int x, int y, int w, int h)
     uint32_t i, y1 = (uint32_t)(y + h);
     if (sh_valid && x < sh_x + 64 && x + w > sh_x && y < sh_y + 64 && y + h > sh_y) sh_valid = 0;
     if (y1 <= highest) return; /* a picture: twice in each one */
+#ifdef R64_FIRST_GAMES
+    for (i = 0; i < CI8_TEX; i++) {
+        Ci8Tex *ct = &ci8_tex[i];
+        if (ct->live && x < ct->x1 && x + w > ct->x0 && y < ct->y1 && y + h > ct->y0) ct->live = 0;
+    }
+    for (i = 0; i < CI8_PAL; i++) {
+        Ci8Pal *cp = &ci8_pal[i];
+        if (cp->live && y <= cp->py && y + h > cp->py && x < cp->px1 && x + w > cp->px0) cp->live = 0;
+    }
+    for (i = 0; i < CI8_RECTS; i++) {
+        Tile *t = &ci8_rtiles[i];
+        if (t->live && ((x < t->x1 && x + w > t->x0 && y < t->y1 && y + h > t->y0) ||
+            (y <= t->py && y + h > t->py && x < t->px1 && x + w > t->px0))) {
+            t->live = 0;
+            if (loaded == t) loaded = 0;
+        }
+    }
+#endif
     for (i = 0; i < TILES; i++) {
         Tile *t = &tiles[i];
         if (!((uint32_t)y < rows[i].y1 && y1 > rows[i].y0) && (uint32_t)(rows[i].py - y) >= (uint32_t)h) continue;
@@ -327,6 +374,148 @@ static void live(Tile *t) /* its texels have just been made */
     if (rows[i].py < highest) highest = rows[i].py;
 }
 
+#ifdef R64_FIRST_GAMES
+static int ci8_alive(const Tile *t)
+{
+    return ci8_tex[t->ci8_t].live && ci8_tex[t->ci8_t].gen == t->ci8_tg &&
+           ci8_pal[t->ci8_p].live && ci8_pal[t->ci8_p].gen == t->ci8_pg;
+}
+
+static void ci8_fill_tex(Ci8Tex *ct, int tx, int ty, int cu, int cv)
+{
+    uint64_t *out = (uint64_t *)ct->texels, v = 0;
+    int i, j;
+    for (j = 0; j < 32; j++) {
+        const uint16_t *row = gpu_row(ty + ((cv + j) & 255));
+        if (cu + 32 <= 256 && tx + ((cu + 32) >> 1) <= VW) {
+            const Eight *src = (const Eight *)(row + tx + (cu >> 1));
+            for (i = 4; i; i--) {
+                v = *src++;
+                *out++ = (v & 0x00FF00FF00FF00FF) << 8 | (v >> 8 & 0x00FF00FF00FF00FF);
+            }
+            continue;
+        }
+        for (i = 0; i < 32; i++) {
+            int u = (cu + i) & 255;
+            v = v << 8 | ((row[(tx + u / 2) & (VW - 1)] >> ((u & 1) * 8)) & 255);
+            if ((i & 7) == 7) *out++ = v;
+        }
+    }
+}
+
+static void ci8_fill_pal(Ci8Pal *cp, int cx, int cy, int dark)
+{
+    const uint16_t *colours = gpu_row(cy);
+    int i, marked = 0, plain = 0;
+    uint64_t v = 0;
+    for (i = 0; i < 256; i++) {
+        uint32_t c = colours[(cx + i) & (VW - 1)];
+        if (c & 0x8000) marked++; else if (c) plain++;
+    }
+    cp->solid = plain > marked;
+    if (cp->solid && dark) dark = 1;
+    for (i = 0; i < 256; i++) {
+        v = v << 16 | pixel(colours[(cx + i) & (VW - 1)], dark, 0);
+        if ((i & 3) == 3) cp->palette[i >> 2] = v;
+    }
+}
+
+static void ci8_attach(Tile *t, int tx, int ty, int cu, int cv, int cx, int cy, int dark)
+{
+    static int thand, phand;
+    uint32_t tkey = ((t->page & 0x19F) | (uint32_t)cu << 9 | (uint32_t)cv << 17);
+    uint32_t pkey = ((t->page >> 9 & 0xFFFF) | (uint32_t)dark << 16);
+    int i, n;
+    Ci8Tex *ct = 0;
+    Ci8Pal *cp = 0;
+    for (i = 0; i < CI8_TEX; i++) {
+        if (ci8_tex[i].live && ci8_tex[i].key == tkey) { ct = &ci8_tex[i]; break; }
+    }
+    if (!ct) {
+        for (n = CI8_TEX; ; ) {
+            Ci8Tex *c = &ci8_tex[thand];
+            if (++thand == CI8_TEX) thand = 0;
+            if (c->used + 1 < now) { ct = c; break; }
+            if (--n == 0) { draw_wait(); now += 2; n = CI8_TEX; }
+        }
+        ct->key = tkey; ct->gen++; ct->live = 1;
+        ct->x0 = t->x0; ct->y0 = t->y0; ct->x1 = t->x1; ct->y1 = t->y1;
+        ci8_fill_tex(ct, tx, ty, cu, cv);
+    }
+    ct->used = now;
+    for (i = 0; i < CI8_PAL; i++) {
+        if (ci8_pal[i].live && ci8_pal[i].key == pkey) { cp = &ci8_pal[i]; break; }
+    }
+    if (!cp) {
+        for (n = CI8_PAL; ; ) {
+            Ci8Pal *c = &ci8_pal[phand];
+            if (++phand == CI8_PAL) phand = 0;
+            if (c->used + 1 < now) { cp = c; break; }
+            if (--n == 0) { draw_wait(); now += 2; n = CI8_PAL; }
+        }
+        cp->key = pkey; cp->gen++; cp->live = 1;
+        cp->px0 = t->px0; cp->px1 = t->px1; cp->py = t->py;
+        ci8_fill_pal(cp, cx, cy, dark);
+    }
+    cp->used = now;
+    t->ci8_t = (uint16_t)(ct - ci8_tex); t->ci8_tg = ct->gen; t->texels = ct->texels;
+    t->ci8_p = (uint16_t)(cp - ci8_pal); t->ci8_pg = cp->gen; t->palette = cp->palette;
+    t->solid = cp->solid;
+}
+
+static const Tile *tile_for(uint32_t page, uint32_t clut, int u0, int v0, int u1, int v1);
+static const Tile *tile_for_rect(uint32_t page, uint32_t clut, int u0, int v0, int u1, int v1)
+{
+    int depth = (int)((page >> 7) & 3), dark = !bl ? 0 : (page & 0x20) ? 3 : !(page & 0x40) ? 0 : depth < 2 ? 2 : 1;
+    uint32_t key, patch, hash;
+    int cu, cv, tx, ty, i, n;
+    static int rhand;
+    Tile *t;
+    if (depth != 1 || dark == 3 || ((u0 ^ u1) | (v0 ^ v1)) >= 32) return tile_for(page, clut, u0, v0, u1, v1);
+    cu = u0 & ~31; cv = v0 & ~31;
+    key = (page & 0x19F) | clut << 9 | (uint32_t)dark << 30;
+    patch = (uint32_t)cu | (uint32_t)cv << 8 | 4u << 20;
+    if (loaded && loaded->page == key && loaded->patch == patch && ci8_alive(loaded)) {
+        ci8_tex[loaded->ci8_t].used = now; ci8_pal[loaded->ci8_p].used = now;
+        return loaded;
+    }
+    hash = ((key * 2654435761u) ^ (patch * 2246822519u)) >> 24;
+    for (i = ci8_rfirst[hash]; i >= 0; i = ci8_rtiles[i].next) {
+        t = &ci8_rtiles[i];
+        if (t->page == key && t->patch == patch && t->live) {
+            if (!ci8_alive(t)) { t->live = 0; if (loaded == t) loaded = 0; continue; }
+            ci8_tex[t->ci8_t].used = now; ci8_pal[t->ci8_p].used = now;
+            t->used = now; return t;
+        }
+    }
+    draw_stat[2]++;
+    for (n = CI8_RECTS; ; ) {
+        t = &ci8_rtiles[rhand];
+        if (++rhand == CI8_RECTS) rhand = 0;
+        if (t->used + 1 < now) {
+            int16_t *p = &ci8_rfirst[t->hash];
+            while (*p >= 0 && *p != t - ci8_rtiles) p = &ci8_rtiles[*p].next;
+            if (*p >= 0) *p = t->next;
+            if (loaded == t) loaded = 0;
+            break;
+        }
+        if (--n == 0) { draw_wait(); now += 2; n = CI8_RECTS; }
+    }
+    tx = (int)(page & 15) * 64; ty = (int)((page >> 4) & 1) * 256;
+    t->page = key; t->patch = patch; t->kind = 4; t->live = 1; t->used = now;
+    t->hash = (uint8_t)hash; t->next = ci8_rfirst[hash]; ci8_rfirst[hash] = (int16_t)(t - ci8_rtiles);
+    t->px0 = (uint16_t)((clut & 0x3F) * 16); t->px1 = (uint16_t)(t->px0 + 256); t->py = (uint16_t)((clut >> 6) & 0x1FF);
+    t->x0 = (uint16_t)(tx + (cu >> 1)); t->x1 = (uint16_t)(tx + ((cu + 32) >> 1) + 1);
+    if (t->x1 > VW + 1) { t->x0 = 0; t->x1 = VW; }
+    t->y0 = (uint16_t)(ty + cv); t->y1 = (uint16_t)(ty + cv + 32);
+    if (t->y0 < highest) highest = t->y0; /* as live() does for the others */
+    if (t->py < highest) highest = t->py;
+    t->twice = t->pale = 0;
+    ci8_attach(t, tx, ty, cu, cv, t->px0, t->py, dark);
+    return t;
+}
+#endif
+
 /* The tile holding the patch (u0..u1, v0..v1) of a page, made now if the cache does not have it.
  * Its corner and shrink, to turn the game's texture coordinates into the tile's, are in its patch. */
 static const Tile *tile_for(uint32_t page, uint32_t clut, int u0, int v0, int u1, int v1)
@@ -348,7 +537,12 @@ static const Tile *tile_for(uint32_t page, uint32_t clut, int u0, int v0, int u1
     }
     key = (page & 0x19F) | (depth < 2 ? clut << 9 : 0) | (uint32_t)dark << 30;
     patch = (uint32_t)cu | (uint32_t)cv << 8 | (uint32_t)s << 16 | (uint32_t)kind << 20;
+#ifdef R64_FIRST_GAMES
+    /* not a rectangle's: its palette is not after its texels, where rsp_scene.S looks for a triangle's */
+    if (loaded && loaded->page == key && loaded->patch == patch && (loaded < ci8_rtiles || loaded >= ci8_rtiles + CI8_RECTS)) return loaded;
+#else
     if (loaded && loaded->page == key && loaded->patch == patch) return loaded;
+#endif
     hash = ((key * 2654435761u) ^ (patch * 2246822519u)) >> 24;
     for (i = first[hash]; i >= 0; i = tiles[i].next) {
         t = &tiles[i];
@@ -380,12 +574,27 @@ static const Tile *tile_for(uint32_t page, uint32_t clut, int u0, int v0, int u1
  * textures (no palette); +8 mixed with what is already drawn; +16 the palette (or the texture) is
  * whiteness and alpha: the colour is the corners', taken that far towards white. The black of a primitive that takes stays black */
 #define WHITENED(colour) RDPQ_COMBINER1((1, colour, TEX0, colour), (TEX0, 0, colour, 0))
+#ifdef R64_FIRST_GAMES
+/* Bit 32: 2 * TEX0 * SHADE in 2-cycle mode (raw PSX vertex colour 0..255 = 0..2.0x), clamped cleanly to 1.0. */
+static int overbright, allow_overbright;
+#define DOUBLED(m) ((m) & 32)
+#define DOUBLED_TEX_SHADE RDPQ_COMBINER2((TEX0, 0, SHADE, 0), (TEX0, 0, SHADE, 0), (COMBINED, 0, ENV, COMBINED), (0, 0, 0, COMBINED))
+#else
+#define DOUBLED(m) 0
+#endif
 static rdpq_combiner_t combiner(int m)
 {
+#ifdef R64_FIRST_GAMES
+    if (m & 32) return DOUBLED_TEX_SHADE;
+#endif
     if (m & 16) return (m & 3) == 2 ? WHITENED(SHADE) : WHITENED(PRIM);
     return (m & 3) == 0 ? RDPQ_COMBINER_SHADE : (m & 3) == 2 ? RDPQ_COMBINER_TEX_SHADE : RDPQ_COMBINER_TEX_FLAT;
 }
+#ifdef R64_FIRST_GAMES
+static uint64_t ready_modes[64]; /* what rdpq made of each mode, the first time it was needed */
+#else
 static uint64_t ready_modes[32]; /* what rdpq made of each mode, the first time it was needed */
+#endif
 static void set_mode(int m)
 {
     rdpq_combiner_t colour;
@@ -396,8 +605,13 @@ static void set_mode(int m)
     if (busy) rdpq_sync_pipe();
     if (ready_modes[m]) { rdpq_set_combiner_raw(colour); rdpq_set_other_modes_raw(ready_modes[m]); return; }
     rdpq_set_mode_standard();
+#ifdef R64_FIRST_GAMES
+    rdpq_mode_combiner(colour);
+    if (m & 8) rdpq_mode_blender(RDPQ_BLENDER_MULTIPLY);
+#else
     if (m & 8) rdpq_mode_blender(RDPQ_BLENDER_MULTIPLY);
     rdpq_mode_combiner(colour);
+#endif
     if (m & 3) {
         rdpq_mode_alphacompare(1); /* see-through texels are not drawn (the threshold stays in the hardware: nobody else sets it) */
         rdpq_mode_tlut((m & 4) ? TLUT_NONE : (m & 16) ? TLUT_IA16 : TLUT_RGBA16);
@@ -520,7 +734,11 @@ static uint32_t paint(uint32_t c, int tint, const Tile *t)
     int how = bl ? (int)(texpage >> 5) & 3 : -1;
     if (tint & 4) {
         if (tint & 1) r = g = b = 128; /* "raw": the texture alone */
+#ifdef R64_FIRST_GAMES
+        if (!overbright && !(bl && t->twice)) { r = r > 127 ? 255 : r * 2; g = g > 127 ? 255 : g * 2; b = b > 127 ? 255 : b * 2; }
+#else
         if (!(bl && t->twice)) { r = r > 127 ? 255 : r * 2; g = g > 127 ? 255 : g * 2; b = b > 127 ? 255 : b * 2; }
+#endif
         if (how == 1 || how == 3) { r = r * t->hue[0] / 255; g = g * t->hue[1] / 255; b = b * t->hue[2] / 255; }
     }
     if (how == 0) a = 127;
@@ -610,7 +828,22 @@ static inline __attribute__((always_inline)) const Tile *make_up(const uint32_t 
         cu = (int)(t->patch & 255); cv = (int)(t->patch >> 8 & 255); s = (int)(t->patch >> 16 & 15);
         if (t->solid) bl = 0; /* the original mixes only the marked texels: with few of them (a character's skin) better not at all */
         *m = tex_mode(t, 2);
-    } else *m = bl ? 8 : 0;
+#ifdef R64_FIRST_GAMES
+        overbright = 0;
+        if (allow_overbright && !(op & 1) && !(*m & 16)) {
+            int nchk = (op & 0x10) ? corners : 1;
+            for (k = 0; k < nchk; k++) {
+                uint32_t c = q[k * step - 1];
+                if ((c & 0x808080u) && ((c & 255) > 128 || (c >> 8 & 255) > 128 || (c >> 16 & 255) > 128)) { overbright = 1; *m |= 32; break; }
+            }
+        }
+#endif
+    } else {
+        *m = bl ? 8 : 0;
+#ifdef R64_FIRST_GAMES
+        overbright = 0;
+#endif
+    }
     for (k = 0; k < corners; k++, q += step) {
         p[k].rgba = k && !(op & 0x10) ? p[0].rgba : paint(q[-1], op & 5, t);
         if (t) {
@@ -816,8 +1049,14 @@ static void command(const uint32_t *f, int n, int off_x, int off_y, int clip_x, 
         const Tile *t;
         if (op == 0x2E && from_shadow(f, off_x, off_y)) return;
         if (textured && corners == 4 && !(op & 0x10) && (f[4] >> 23 & 3) == 2 && from_picture(f, step, off_x, off_y)) return; /* only plain textured quads of direct colours are looked at */
+#ifdef R64_FIRST_GAMES
+        allow_overbright = 1;
         t = make_up(f, corners, step, p, &m);
-        if (run && run_room()) {
+        allow_overbright = 0;
+#else
+        t = make_up(f, corners, step, p, &m);
+#endif
+        if (run && run_room() && !DOUBLED(m)) { /* a run knows eight modes, all taken: the doubled one goes through the queue */
             uint32_t xy[4], rgba[4], st[4], tag = op & 2 ? 0x7FFF : textured ? f[2] >> 16 & 0x7FFF : 0; /* the palette for a see-through one is made to its measure */
             for (k = 0; k < 3 || k < corners; k++) { uint32_t at = f[1 + k * step]; xy[k] = pair((sx11(at) + off_x) * 4, (sx11(at >> 16) + off_y) * 4); rgba[k] = p[k].rgba; st[k] = p[k].st; }
             run_add(m, t, tag, xy, rgba, st, 0);
@@ -853,7 +1092,11 @@ static void command(const uint32_t *f, int n, int off_x, int off_y, int clip_x, 
         if (w <= 0 || h <= 0) return;
         if (textured) { /* never seen in the parts played so far: left to rdpq */
             int u = (int)(f[2] & 255), v = (int)((f[2] >> 8) & 255);
+#ifdef R64_FIRST_GAMES
+            const Tile *t = tile_for_rect(texpage, f[2] >> 16, u, v, u + w - 1 > 255 ? 255 : u + w - 1, v + h - 1 > 255 ? 255 : v + h - 1);
+#else
             const Tile *t = tile_for(texpage, f[2] >> 16, u, v, u + w - 1 > 255 ? 255 : u + w - 1, v + h - 1 > 255 ? 255 : v + h - 1);
+#endif
             float k = 1.0f / (float)(1 << (t->patch >> 16 & 15));
             float s = (float)(u - (int)(t->patch & 255)) * k, r = (float)(v - (int)(t->patch >> 8 & 255)) * k;
             if (t->solid) bl = 0;
@@ -1183,5 +1426,10 @@ void draw_scenes(void)
     object_hooks.texture = object_texture;
     object_hooks.paint = object_paint;
     object_hooks.draw = object_draw;
+#ifdef R64_FIRST_GAMES
+    extern void first_obj_init(uint8_t *, uint32_t, void (*)(int16_t *, const int32_t *, uint32_t),
+                               void (*)(ObjectTexture *, uint32_t, const uint32_t *, uint32_t, uint32_t *)) __attribute__((weak));
+    if (first_obj_init) first_obj_init(ready, HEADS_BYTES + READY_BYTES, view_of, object_texture);
+#endif
 #endif
 }
