@@ -262,6 +262,20 @@ def clip(e, out):
         print("WARNING: too few filmed pictures: film again with less running on the machine")
 
 
+def thumbnail(e, film, at, to):
+    thumb = Image.new("RGB", (1280, 720), PLANE)
+    subprocess.run(["ffmpeg", "-loglevel", "error", "-y", "-ss", str(at), "-i", film, "-frames:v", "1", to], check=True)
+    thumb.paste(Image.open(to).convert("RGB").resize((960, 720), Image.LANCZOS), (320, 0))
+    d = ImageDraw.Draw(thumb)
+    d.rectangle((0, 0, 400, 720), SURFACE)
+    thumb.paste(logo(220), (90, 40), logo(220))
+    d.text((40, 280), e["title"], INK, font(48, True))
+    paragraph(d, 40, 345, e["episode"], font(26), SOFT, 340)
+    d.text((40, 440), "%d" % round(e["progress"][-1][1]), BLUE, font(150, True))
+    d.text((40, 620), e["labels"]["now"], INK, font(26))
+    thumb.save(to)
+
+
 def render(e, out):
     times, speed, end = read_film(e, out)
     first = next((int(m.group(1)) for m in re.finditer(r"frame (\d+): ", open(out + "/console.log").read())), 0)
@@ -298,19 +312,9 @@ def render(e, out):
     with open(name + ".txt", "w") as f:  # for the description
         f.write("\n".join([f"{e['title']} · {e['episode']}", "", e["subtitle"], "", e["labels"]["news"] + ":"] + ["- " + x for x in e["news"]] +
                           ["", e["labels"]["next"] + ":"] + ["- " + x for x in e["next"]] + ["", e["labels"]["how"], e.get("link", ""), ""]))
-    thumb = Image.new("RGB", (1280, 720), PLANE)
     at = e.get("thumbnail_second", begin + (end - begin) / 2)
-    subprocess.run(["ffmpeg", "-loglevel", "error", "-y", "-ss", str(at), "-i", out + "/game.mkv", "-frames:v", "1", out + "/still.png"], check=True)
-    thumb.paste(Image.open(out + "/still.png").convert("RGB").resize((960, 720), Image.LANCZOS), (320, 0))
-    d = ImageDraw.Draw(thumb)
-    d.rectangle((0, 0, 400, 720), SURFACE)
-    thumb.paste(logo(220), (90, 40), logo(220))
-    d.text((40, 280), e["title"], INK, font(48, True))
-    d.text((40, 350), e["episode"], SOFT, font(28))
-    d.text((40, 440), "%d" % round(e["progress"][-1][1]), BLUE, font(150, True))
-    d.text((40, 620), e["labels"]["now"], INK, font(26))
-    thumb.save(name + "-thumbnail.png")
-    for f in ("game.mkv", "panel.mkv", "still.png"):
+    thumbnail(e, out + "/game.mkv", at, name + "-thumbnail.png")
+    for f in ("game.mkv", "panel.mkv"):
         os.remove(os.path.join(out, f))
     print(f"{name}.mp4: {total:.0f} s; pictures a second in it: {min(middle):.0f} to {max(middle):.0f}, {sum(middle) / len(middle):.0f} on average; all {len(shown)} readings from the ROM's own lines")
 
