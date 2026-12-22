@@ -275,10 +275,12 @@ class Function:
             return "R[31]" if link == 31 else f"recomp_goto(R[{link}])"
 
         def enter(t):  # into the function at t: straight into ours when it was rewritten by hand (HAND_OK)
-            if t not in HAND_OK or compiled.get(t) != t or t == self.start:
+            if t not in HAND_OK or t not in compiled or compiled[t] == self.start:
                 return call(t)
             fn, link, pc_only, whole = HAND_OK[t]
             how = "NATIVE_PC" if pc_only else "NATIVE_WHOLE" if whole else "NATIVE"
+            if compiled[t] != t:  # a way into the middle of another function
+                return f"({how}({fn}, 0x{t:08X}u, {link}) ? {onward(link)} : {call(t)})"
             return f"({how}({fn}, 0x{t:08X}u, {link}) ? {onward(link)} : f_{t:08X}(1))"  # 1: in at the start, without asking ours again
 
         def plain(*what):
@@ -407,7 +409,7 @@ class Function:
                         1: f"(int32_t){S} {'>=' if rt & 1 else '<'} 0"}[op]
                 link = f" R[31] = 0x{ret:08X}u;" if op == 1 and rt & 0x10 else ""
                 t = pc + 4 + simm(w) * 4
-                target = jump(t)
+                target = f"return {enter(t)};" if t in HAND_OK and t not in self.leaders and not self.late(pc + 4, pc) else jump(t)
                 native = ("native_reflection" if is_reflection(exe, t)
                           else "native_cut" if is_cut(exe, t)
                           else "native_mirror" if is_mirror(exe, t) else None)
@@ -499,7 +501,7 @@ def hand_ok(good):
     """Which lines of natives.txt are the function at their address on this disc. At a function's start the
     sum is of the whole function; at a way into its middle, from there to the first jr."""
     for f in good:
-        for pc in sorted(f.leaders):
+        for pc in sorted(f.leaders | f.middles):
             if pc not in NATIVES:
                 continue
             want, fn, link, pc_only, whole = NATIVES[pc][:5]
@@ -517,7 +519,7 @@ def hand_ok(good):
                 if pc == f.start:
                     HW_HOOKS[pc] = fn
             else:
-                HAND_OK[pc] = (fn, link, pc_only, whole and pc == f.start)
+                HAND_OK[pc] = (fn, link, pc_only, whole)
 DROPPED = set()  # filled in main()
 IDLE_HEADS = set()  # likewise
 CD_HOOKS = {}  # the CD library's calls hooked in this executable: the interpreter takes them too (cd_hook, interp.c)

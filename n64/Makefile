@@ -17,6 +17,9 @@ HW = 1
 N64_CFLAGS += -DR64_FIRST_GAMES$(if $(filter usa1,$(REGION)), -DR64_OLD_PAGES, -DR64_SECOND_GAME)
 N64_RSPASFLAGS += $(if $(filter usa2,$(REGION)),-DR64_SECOND_GAME) -DR64_FIRST_GAMES # rsp_object.S, rsp_sound.S
 endif
+# The SDK fills every variable that the C leaves unset with a pattern, to show mistakes: here it is code and time
+# in the busiest places (docs/06, "What the compiler was told").
+N64_CFLAGS += -ftrivial-auto-var-init=uninitialized
 N64_CFLAGS += -DR64_NEVER_ISOLATED -DR64_SMALL $(EXTRA) $(if $(SNAPSHOT),-DR64_SNAPSHOTS) $(if $(DRIVE),,-DR64_NO_DRIVE) $(if $(HW),,-DR64_NO_HW) $(if $(CHECKS),,-DR64_FEW)
 
 EXE := $(firstword $(wildcard ../extracted/$(REGION)/S[CL][UEP][SM]_*.* ../extracted/$(REGION)/PAPX_*.*))
@@ -36,7 +39,7 @@ $(BUILD_DIR)/options: FORCE
 	@mkdir -p $(BUILD_DIR)
 	@[ "$$(cat $@ 2>/dev/null)" = "$(EXTRA) $(OPT) $(if $(SNAPSHOT),snapshots) $(if $(DRIVE),drive) $(if $(HW),hw) $(if $(CHECKS),checks) $(LEVEL_CODE)" ] || echo "$(EXTRA) $(OPT) $(if $(SNAPSHOT),snapshots) $(if $(DRIVE),drive) $(if $(HW),hw) $(if $(CHECKS),checks) $(LEVEL_CODE)" > $@
 FORCE:
-$(OBJS): $(BUILD_DIR)/options
+$(OBJS): $(BUILD_DIR)/options Makefile
 
 # What the start-up screen says about this build (splash.c). Written again only when it changes.
 # (MSYS2's shell does not see Git for Windows)

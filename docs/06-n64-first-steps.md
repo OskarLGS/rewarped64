@@ -759,6 +759,34 @@ The same day, after four changes in a row, the same program could be 9% faster o
 
 The lists were made again from the profile, by who works at the same time as whom, and once more that afternoon with the day's other work in and the profiles of the three games side by side: what everybody calls; choosing the scenery's polygons; the sound, with what is done once per object; the objects' triangles; sending the picture; the interpreter. A function that only one game has is empty in the others, so it can be named first in its group without costing them anything (a line that says "not in every game" is not asked for by `tools/n64layout.py`). The first game showed why that matters: its object loop had fallen on the function that projects a corner, which it calls for every one, and some of its stretches were 20% slower for it. Luck is not gone: from the best to the worst of five placements there are 46 ms in level 1, so the mean of the five is still what counts.
 
+### What the compiler was told
+
+The SDK compiles everything with an option that fills each variable the C leaves without a value with a pattern (`-ftrivial-auto-var-init=pattern`), so that using one by mistake shows at once. Useful in a small program; here it was work in the busiest places. Each polygon of the scenery had the room for its corners filled before they were written, and each triangle of the hero's shadow, 6,500 every 60 frames, called `memset` for 60 bytes that the next lines wrote over. `n64/Makefile` now turns it off. Nothing depended on it: the PC never had it, and its compiler warns of variables used before they are set.
+
+`level1s.rec`, milliseconds per 60 frames with the translated code pushed by four amounts:
+
+| Pushed by | 0 | 0xC00 | 0x1800 | 0x2800 | mean |
+|---|---|---|---|---|---|
+| Before | 1,369 | 1,340 | 1,322 | 1,354 | 1,346 |
+| After | 1,316 | 1,293 | 1,273 | 1,283 | 1,291 |
+
+4.1% less, the same pictures, the same memory. (The compiled files now also depend on `n64/Makefile` itself. They only did on the options given on the command line, so the first ROM made to try this had one file compiled the new way and seemed to gain little.)
+
+### Two stacks in one place
+
+The profiler says which function the time is spent in, but not on what. For that, ares was built without its screen and made to write down every access that misses either cache (22-12-2026). In level 1 the instructions themselves are less than a third of the time; waiting for memory is more than half. And of the data cache's misses, 40% were not for lack of room but for two things wanting the same place: a cache of the same size without that rule would have had 340,000 where this one had 540,000.
+
+Half of those were two stacks. The console's own starts at the top of its 8 MB; the game's, at the top of the 2 MB that are its memory, and those begin at a multiple of 8 KB because the address translation needs it ("Memory without a call"). Counted from any multiple of 8 KB, which is what this cache looks at, both tops are the same place: every call of ours pushed out the game's variables and every function of the game's pushed out ours. So `main` now leaves 0x480 bytes unused before calling anything (`STACK_DOWN`, `n64/main.c`). Moving the stack's addresses in the list of accesses said beforehand which distances were good (0x400 to 0x700) and which were the worst.
+
+`level1s.rec`, milliseconds per 60 frames with the translated code pushed by four amounts:
+
+| Pushed by | 0 | 0xC00 | 0x1800 | 0x2800 | mean |
+|---|---|---|---|---|---|
+| Before | 1,316 | 1,293 | 1,273 | 1,283 | 1,291 |
+| After | 1,251 | 1,236 | 1,230 | 1,237 | 1,239 |
+
+4.1% less, the same pictures.
+
 ## How busy each processor is
 
 The N64 has three workers. The main processor (the CPU) runs the game, translated or by hand, and everything that stands in for the PSX's hardware. The second processor (the RSP) mixes the sound and turns, projects and cuts the scenery's and the objects' triangles, from lists the CPU hands it. The drawing chip (the RDP) fills the triangles with texture and colour. They work at the same time, so a picture takes as long as the busiest of them.
