@@ -1034,6 +1034,42 @@ static __attribute__((noinline, optimize("Os"))) int from_shadow(const uint32_t 
     return 1;
 }
 
+#ifdef R64_FIRST_GAMES
+/* A shadow that takes from what is behind it (the elder two's, under the hero: two textured triangles). Taking the same
+ * from any ground leaves a dark one black; the blender can only multiply, and paint()'s amount is right for a ground of
+ * middle brightness, so on dark sand there was almost no shadow. To multiply by the right amount the ground's
+ * brightness is needed: it is read from an earlier picture, where the corners are now (the shadow is round: its corners take nothing).
+ * The triangle after it that shares two corners is the other half: the same amount, or the seam would show. */
+static __attribute__((noinline)) void take_from_ground(const uint32_t *f, int corners, int step, int off_x, int off_y, Corner *p)
+{
+    static uint32_t before[4], when, light;
+    static int had;
+    uint32_t at[4], sum = 0, n = 0;
+    int k, i, same = 0, op = (int)(f[0] >> 24);
+    const Shown *q = &shown[1]; /* the newest one may still be on its way through the hardware */
+    for (k = 0; k < corners; k++) at[k] = f[1 + k * step];
+    if (when == now) for (k = 0; k < corners; k++) for (i = 0; i < had; i++) same += at[k] == before[i];
+    if (same < 2) {
+        for (k = 0; k < corners && q->px; k++) {
+            int x = (sx11(at[k]) + off_x) & ~3, y = sx11(at[k] >> 16) + off_y;
+            uint64_t four;
+            if (x < 0 || y < top || x + 4 > screen_w || y >= top + window_h) continue;
+            four = *(const Eight *)(const void *)&q->px[y * q->stride + x];
+            for (i = 0; i < 4; i++, four >>= 16) { sum += ((uint32_t)four >> 10 & 62) + ((uint32_t)four >> 6 & 31) * 5 + ((uint32_t)four >> 1 & 31); n++; }
+        }
+        light = n ? sum / n : 127; /* (2 r + 5 g + b) / 8, of 255 */
+        if (light < 8) light = 8;
+    }
+    for (k = 0; k < corners; k++) {
+        uint32_t c = op & 1 ? 0x808080 : f[op & 0x10 ? k * step : 0], r = c & 255, g = c >> 8 & 255, b = c >> 16 & 255, a = r > g ? (r > b ? r : b) : (g > b ? g : b);
+        a = a * 508 / light;
+        p[k].rgba = a > 255 ? 255 : a;
+        before[k] = at[k];
+    }
+    had = corners; when = now;
+}
+#endif
+
 static void command(const uint32_t *f, int n, int off_x, int off_y, int clip_x, int clip_y)
 {
     int op = (int)(f[0] >> 24), textured = op & 4;
@@ -1053,6 +1089,7 @@ static void command(const uint32_t *f, int n, int off_x, int off_y, int clip_x, 
         allow_overbright = 1;
         t = make_up(f, corners, step, p, &m);
         allow_overbright = 0;
+        if (t && bl && (texpage >> 5 & 3) == 2) take_from_ground(f, corners, step, off_x, off_y, p);
 #else
         t = make_up(f, corners, step, p, &m);
 #endif
