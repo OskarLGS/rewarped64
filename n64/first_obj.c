@@ -160,24 +160,28 @@ static int first_obj_draw(uint32_t pose, uint32_t table, uint32_t face_src, uint
     lights_off = object_memory(n_eights * 64);
     block_off = object_memory(sizeof block);
 
-    /* Transpose pose into groups of 8 corners: 8x, 8y, 8z, 8nx, 8ny, 8nz (48 bytes used of 64) */
+    /* Transpose pose into groups of 8 corners: 8x, 8y, 8z, 8nx, 8ny, 8nz (48 bytes used of 64).
+     * Stage in cached stack memory and flush as 12 words to uncached RDRAM. */
     for (i = 0; i < n_eights; i++) {
-        uint8_t *dst = mem + pose_off + i * 64;
+        uint8_t tmp[48] __attribute__((aligned(4)));
+        uint32_t *dst = (uint32_t *)(void *)(mem + pose_off + i * 64);
+        const uint32_t *src = (const uint32_t *)(const void *)tmp;
         uint32_t j;
         for (j = 0; j < 8; j++) {
             uint32_t ci = i * 8 + j;
             if (ci < max_c) {
                 uint32_t a = mem_r16(verts + ci * 6), b = mem_r16(verts + ci * 6 + 2), e = mem_r16(verts + ci * 6 + 4);
-                dst[0 + j] = (uint8_t)(a & 255);
-                dst[8 + j] = (uint8_t)(a >> 8);
-                dst[16 + j] = (uint8_t)(b & 255);
-                dst[24 + j] = (uint8_t)(b >> 8);
-                dst[32 + j] = (uint8_t)(e & 255);
-                dst[40 + j] = (uint8_t)(e >> 8);
+                tmp[0 + j] = (uint8_t)(a & 255);
+                tmp[8 + j] = (uint8_t)(a >> 8);
+                tmp[16 + j] = (uint8_t)(b & 255);
+                tmp[24 + j] = (uint8_t)(b >> 8);
+                tmp[32 + j] = (uint8_t)(e & 255);
+                tmp[40 + j] = (uint8_t)(e >> 8);
             } else {
-                dst[0 + j] = dst[8 + j] = dst[16 + j] = dst[24 + j] = dst[32 + j] = dst[40 + j] = 0;
+                tmp[0 + j] = tmp[8 + j] = tmp[16 + j] = tmp[24 + j] = tmp[32 + j] = tmp[40 + j] = 0;
             }
         }
+        for (j = 0; j < 12; j++) dst[j] = src[j];
     }
     memcpy(mem + faces_off, faces, n * sizeof(FirstFace));
     memcpy(mem + tex_off, texs, n_tex * sizeof(FirstTex));
