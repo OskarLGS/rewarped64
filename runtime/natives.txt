@@ -51,3 +51,4 @@
 80040B10 180ef1b1b72277f5f841d006c67840da emit_triangle
 # The first game (SCUS-94900, docs/12).
 80035438 278ddf5122f9d1a5f43845a567027b71 first_scenery
+8003460C 1248e997d8bda521f00ebd01ebcb204e first_object

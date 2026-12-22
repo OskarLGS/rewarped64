@@ -60,7 +60,7 @@ Both start in ares, drawn by the console's own hardware, with the CD drive and t
 
 | | At first | On 22-12-2026 |
 |---|---|---|
-| First, first level (frames 3,120 to 3,660 of a scripted game, from a snapshot) | 3.24 | 1.99 |
+| First, first level (frames 3,120 to 3,660 of a scripted game, from a snapshot) | 3.24 | 1.82 |
 | Second, opening scenes | up to 9.5 | 2.6 to 5.2 |
 
 The second one's first gain came from the translator: its busiest drawing loop, 400 bytes that only a table in the data points at, had been left to the interpreter. What made the third game fast is tied to its own routines, which the elder two have in other versions. For the first game the work has begun:
@@ -71,7 +71,9 @@ The second one's first gain came from the translator: its busiest drawing loop, 
 
 **A strip of a picture.** The first ROMs of this game were called good because they ran and lit pixels. The first look at a picture from inside the level showed a strip 20 lines high. The height of the picture is taken from the command that clears it, and this game clears it in two goes: the ground, and a band of 20 lines at the top in the colour of the sky. The band came last and was believed. A comparison had been fooled just before in the same way: the run to compare had been stopped for taking too long, so the "same" picture was the other run's own. Now the script says when a run does not finish. Numbers that agree are worth what the look behind them is worth.
 
-Left: the objects of the first game (`8003460C`), the largest share now; the shadow under the hero, lighter than it should be; and everything of the second's.
+- **Its objects** are drawn by another loop of triangles (`8003460C`, `runtime/n_first_object.c`): 0 differences in 10,383 calls, and 8% faster. Here keeping the corners does pay: a model is small, each corner belongs to some six triangles, and its light is kept along with its place. What each triangle adds is a multiplication by its colour.
+
+Left: more of the objects by the second processor, as in the third game; the shadow under the hero, lighter than it should be; and everything of the second's.
 
 ## Checked
 

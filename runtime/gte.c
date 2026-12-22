@@ -488,6 +488,22 @@ static int quick_light(uint32_t op, int n)
     }
     return 1;
 }
+/* The light on one normal, for our own routines: what NCCT multiplies a polygon's colour by. Leaves nothing in the
+ * registers. 0: numbers out of the ordinary, ask the coprocessor. */
+int gte_light(int32_t x, int32_t y, int32_t z, int16_t *out)
+{
+    int32_t br = (int32_t)c[BACKGROUND], bg = (int32_t)c[BACKGROUND + 1], bb = (int32_t)c[BACKGROUND + 2], l1, l2, l3;
+    uint32_t keep = flag;
+    if ((((uint32_t)br + 0x40000000u) | ((uint32_t)bg + 0x40000000u) | ((uint32_t)bb + 0x40000000u)) >> 31) return 0;
+    l1 = above_zero(row_plus(c + LIGHT, 0, x, y, z, 0), 0);
+    l2 = above_zero(row_plus(c + LIGHT, 3, x, y, z, 0), 0);
+    l3 = above_zero(row_plus(c + LIGHT, 6, x, y, z, 0), 0);
+    out[0] = (int16_t)above_zero(row_plus(c + COLOR, 0, l1, l2, l3, br), 0);
+    out[1] = (int16_t)above_zero(row_plus(c + COLOR, 3, l1, l2, l3, bg), 0);
+    out[2] = (int16_t)above_zero(row_plus(c + COLOR, 6, l1, l2, l3, bb), 0);
+    flag = keep;
+    return 1;
+}
 SLOW int lighting(uint32_t op)
 {
     int v, n = 1;
