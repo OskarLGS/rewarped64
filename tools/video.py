@@ -17,16 +17,17 @@ Everything written in the video is in the episode's file, so that each one is a 
 changed: see docs/13-progress-videos.md. Needs ffmpeg, Xvfb, Pillow, and what building the ROM needs. The video shows
 the game: publishing it is the decision of whoever films it. The ROM must never be published.
 """
-import bisect
-import json
 import os
-import re
-import shutil
-import subprocess
 import sys
-import time
+sys.path[:] = [p for p in sys.path if os.path.abspath(p or ".") != os.path.dirname(os.path.abspath(__file__))]  # our dis.py is not Python's
+import bisect  # noqa: E402
+import json  # noqa: E402
+import re  # noqa: E402
+import shutil  # noqa: E402
+import subprocess  # noqa: E402
+import time  # noqa: E402
 
-from PIL import Image, ImageDraw, ImageFont
+from PIL import Image, ImageDraw, ImageFont  # noqa: E402
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 W, H, GAME = 1920, 1080, 1440
