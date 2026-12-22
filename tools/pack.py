@@ -1,12 +1,14 @@
 """Packs a disc image into a small file the programs can read in place of the image.
 
-Usage: python -I tools/pack.py <image>.bin <out>.pack [nodemo | only=en|es|fr|de|it] [fast]
+Usage: python -I tools/pack.py <image>.bin <out>.pack [nodemo | only=en|es|fr|de|it] [fast] [sounds]
 
 nodemo also closes the hidden way into the other game's demo, whose files are left out anyway.
 only= does that too and keeps one language of the European disc (see one_language below).
 fast stores entries with aPLib instead of LZMA: about a fifth bigger (USA 62 MB instead of 52), and
 unpacked many times faster, which the N64 needs (a page of LZMA took it 155 ms). It compresses with
 libdragon's mkasset (found through N64_INST, or in C:/n64/toolchain).
+sounds leaves the recordings as they are, one behind another at the end of the pack, with an index: the
+N64 plays them from there while the game runs (runtime/spu_cart.c) and keeps none in memory. USA disc only.
 
 What goes in: the game's own files only (the demo of another game and the padding are left
 out: reading them gives zeros). Level files are not stored as files. The game reads them as
@@ -26,6 +28,9 @@ Layout (little-endian words): "R64P", sectors on the disc, extents, pages, entri
   entries: byte offset, unpacked length (packed length = distance to the next offset;
            equal lengths mean it is stored as it is) with the compressor's settings in the
            top byte: lc + 9 * (lp + 5 * pb), 0 for the usual 3, 0, 2; 255 for aPLib
+With sounds, the last entries are the recordings, starting at a multiple of 16 bytes, and after them the index, a
+  line for each in order of sum: the sum (two words, high half first), its place among them and its length (both in
+  blocks of 16 bytes); and at the very end "R64O", where the recordings start, where the index does, how many
 """
 import os
 import sys
@@ -201,6 +206,60 @@ def recordings(e):
     return [e[a:b] for a, b in zip(cuts, cuts[1:]) if b > a]
 
 
+NOTHING, HEAD = bytes(16), struct.pack("<I", 0x0100FFFF)
+
+
+def pieces(upload):
+    """What the game copies into the sound chip's memory in one go, cut as runtime/spu_cart.c cuts it when it gets there:
+    (bytes, whether it is sound). Blocks of 16 bytes: silent ones (all zeros) apart from the rest; a piece ends after a
+    recording's last block (flag 1), before silence, or after the head of an entry of the page, two blocks that nobody
+    plays (nor does the page's table, at the start of some, which the game has changed by then)."""
+    blocks = [upload[i:i + 16] for i in range(0, len(upload) - 15, 16)]
+    table = upload[:2] == b"\x34\x12"
+    out, i = [], 0
+    while i < len(blocks):
+        j, sound = i, blocks[i] != NOTHING
+        if not sound:
+            while j < len(blocks) and blocks[j] == NOTHING:
+                j += 1
+        while sound and j < len(blocks) and (table or blocks[j] != NOTHING):
+            j += 1
+            if blocks[j - 1][8:12] == HEAD:
+                j, sound, table = min(j + 1, len(blocks)), False, False
+            elif blocks[j - 1][1] & 1 and not table:
+                break
+        out.append((b"".join(blocks[i:j]), sound))
+        i = j
+    return out
+
+
+def sounds_apart(page):
+    """A sound page as the game will upload it: (bytes, whether it is a recording to be left as it is), all adding up to the page.
+    Effects go up with their whole page; an instruments' or speech entry, from its last item on."""
+    starts = [0] if page[2] == SOUND[0] else [a + struct.unpack_from("<I", page, a + 12 + 4 * struct.unpack_from("<I", page, a + 12)[0])[0] for a, _ in places(page)]
+    out, at = [], 0
+    for start, end in zip(starts, starts[1:] + [PAGE]):
+        out += [(page[at:start], False)] + pieces(page[start:end])
+        at = start + (end - start) // 16 * 16
+    joined = []
+    for e, sound in out + [(page[at:], False)]:
+        if joined and not sound and not joined[-1][1]:
+            joined[-1] = joined[-1][0] + e, False
+        elif e:
+            joined.append((e, sound))
+    if not joined[-1][0].strip(b"\0"):
+        joined.pop()  # the end of a page is zeros anyway
+    return joined
+
+
+def sound_sum(e):
+    """The number a recording is known by in the index, the same as in runtime/spu_cart.c."""
+    h = 0xCBF29CE484222325
+    for w, in struct.iter_unpack("<I", e):
+        h = (h ^ w) * 0x100000001B3 & 0xFFFFFFFFFFFFFFFF
+    return h ^ h >> 32
+
+
 def seal(page):
     """The page with its checksum (the fourth word) made right. The European game checks it, and asks
     for a page that fails again and again, for ever."""
@@ -288,8 +347,8 @@ def one_language(pages, lang):
 
 def main():
     f = open(sys.argv[1], "rb")
-    fast = sys.argv[-1] == "fast" and len(sys.argv) > 3
-    args = sys.argv[:-1] if fast else sys.argv
+    fast, open_sounds = "fast" in sys.argv[3:], "sounds" in sys.argv[3:]
+    args = sys.argv[:3] + [a for a in sys.argv[3:] if a not in ("fast", "sounds")]
     option = args[3] if len(args) > 3 else ""
     lang = option[5:] if option.startswith("only=") else ""
     if len(args) > 4 or option not in ("", "nodemo") and lang not in LANGUAGES:
@@ -340,7 +399,7 @@ def main():
             change(lba, kept)
         for lba, n in levels:
             change(lba, one_language(read_pages(lba, n), lang))
-    extents, plain, recipes, known = [], bytearray(), [], {}
+    extents, plain, recipes, known, bare = [], bytearray(), [], {}, {}  # bare: the recordings to be left as they are
     at = 0
     for lba, n in levels + [(end, 0)]:
         run = []  # plain sectors before this level file, runs of zeros left out
@@ -363,19 +422,32 @@ def main():
                 pages = read_pages(lba, n)
             for page in pages:
                 table, es = parts(page)
-                if page[2] in SOUND:
+                if page[2] in SOUND and open_sounds and page[:2] == b"\x34\x12":
+                    table, es = b"", [e for e, _ in sounds_apart(page)]
+                    bare.update((e, True) for e, sound in sounds_apart(page) if sound)
+                elif page[2] in SOUND:
                     es = [r for e in es for r in recordings(e)]
                 ids = [known.setdefault(e, len(known)) for e in es]
-                recipes.append(struct.pack("<HH", len(table), len(ids)) + table + struct.pack(f"<{len(ids)}I", *ids))
+                recipes.append((table, ids))
         at = lba + n
 
+    entries = [e for e in known if e not in bare]
+    blobs, sizes = (), ()
     with concurrent.futures.ThreadPoolExecutor(max(1, (os.cpu_count() or 2) // 2)) as pool:
-        blobs, sizes = zip(*(squeeze_fast(list(known)) if fast else pool.map(squeeze, known)))
+        if entries:
+            blobs, sizes = zip(*(squeeze_fast(entries) if fast else pool.map(squeeze, entries)))
+    entries += bare  # last, as they are
+    blobs, sizes = blobs + tuple(bare), sizes + tuple(map(len, bare))
+    number = {e: i for i, e in enumerate(entries)}
+    renumber = [number[e] for e in known]
+    recipes = [struct.pack("<HH", len(table), len(ids)) + table + struct.pack(f"<{len(ids)}I", *(renumber[i] for i in ids)) for table, ids in recipes]
     head = 20 + 16 * len(extents) + 4 * len(recipes) + 8 * (len(blobs) + 1)
     out = bytearray(struct.pack("<4s4I", b"R64P", disc_sectors, len(extents), len(recipes), len(blobs)))
     pos = head
     for first, n, kind, where in extents:
         out += struct.pack("<4I", first, n, kind, where if kind == 1 else head + where)
+    if bare:  # the recordings start at a multiple of 16
+        plain += bytes(-(head + len(plain) + sum(map(len, recipes)) + sum(map(len, blobs[:len(blobs) - len(bare)]))) % 16)
     pos += len(plain)
     for r in recipes:
         out += struct.pack("<I", pos)
@@ -385,10 +457,19 @@ def main():
         pos += len(z)
     out += plain + b"".join(recipes) + b"".join(blobs)
     assert len(out) == pos
+    if bare:
+        index, at = [], 0
+        for e in bare:
+            index.append((sound_sum(e), at // 16, len(e) // 16))
+            at += len(e)
+        index.sort()
+        assert (pos - at) % 16 == 0 and all(a[0] != b[0] for a, b in zip(index, index[1:])), "two recordings with the same sum"
+        for sum_, first, n in index:
+            out += struct.pack("<4I", sum_ >> 32, sum_ & 0xFFFFFFFF, first, n)
+        out += struct.pack("<4s3I", b"R64O", pos - at, pos, len(index))
 
     # Proof: every entry unpacked once (all cores) against the entry it came from; then every sector
     # below the game's end, rebuilt from the recipes and those entries, against the image.
-    entries = list(known)
     with concurrent.futures.ProcessPoolExecutor(os.cpu_count() or 2) as procs:
         same = list(procs.map(unpack, blobs, sizes, chunksize=64))
     assert all(u == e for u, e in zip(same, entries)), "an entry does not unpack to itself"
@@ -421,6 +502,8 @@ def main():
     assert all(not sector(s).strip(b"\0") for s in range(end) if s not in covered and not any(a <= s < b for a, b in filler))
     with open(sys.argv[2], "wb") as o:
         o.write(out)
+    if bare:
+        print(f"{len(bare)} recordings left as they are, {sum(map(len, bare)) / 1e6:.2f} MB")
     print(f"{len(out) / 1e6:.1f} MB: {len(plain) / 1e6:.1f} plain, {len(recipes)} pages as {sum(map(len, recipes)) / 1e6:.1f} of recipes "
           f"and {len(blobs)} entries in {sum(map(len, blobs)) / 1e6:.1f} (unpacked {sum(map(len, known)) / 1e6:.1f}); "
           + ("every sector checked" if not old else "contents checked: make packcheck compares every sector"))

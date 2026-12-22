@@ -9,7 +9,15 @@ static int list_clamp(int64_t v) { return v < -32768 ? -32768 : v > 32767 ? 3276
 static void spu_list_unpack(int16_t *p, uint32_t *next)
 {
     static const int f0[8] = { 0, 60, 115, 98, 122 }, f1[8] = { 0, 0, -52, -55, -60 };
+#ifdef SOUND_CART
+#ifdef N64
+    const uint8_t *b = UncachedAddr(spu_room + (*next - spu_ram_at)); /* what the cartridge's DMA wrote */
+#else
+    const uint8_t *b = spu_room + (*next - spu_ram_at);
+#endif
+#else
     const uint8_t *b = spu_ram + ((*next - spu_ram_at) & 0x7FFF0);
+#endif
     int shift = (b[0] & 15) > 12 ? 9 : b[0] & 15, filter = (b[0] >> 4) & 7, old = p[28], older = p[27], i;
     p[0] = (int16_t)old;
     for (i = 0; i < 28; i++) {
