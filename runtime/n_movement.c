@@ -231,7 +231,6 @@ static void collisions_ready(void)
 }
 
 enum { FRAME = 0x80, SAVED = 0x58, WENT = 0x18, WAS = 0x28, NORMAL = 0x38, PLACE = 0x48, FLOOR_ROOM = 0x800676B0 };
-#define DEAD(regs) SPARE(COMPILED | (regs)) /* registers the original has just used and nobody reads again: not copied */
 enum { S0_ = 1u << 16, S1_ = 1u << 17, S3_ = 1u << 19, S4_ = 1u << 20 };
 
 uint32_t object_movement(uint32_t pc)

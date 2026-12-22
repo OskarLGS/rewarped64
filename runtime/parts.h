@@ -51,6 +51,8 @@ enum { AT_THE_END = -1, LEFT = -2 };
 #define SPARE(x) ((void)0)
 #endif
 
+#define DEAD(regs) SPARE(COMPILED | (regs)) /* before a call: registers the original has just used and nobody reads again, not copied */
+
 #ifdef N64 /* weak: the other games' ROMs do not have it, nor this function in use */
 #define GAME(f) ({ extern uint32_t f_##f(uint32_t) __attribute__((weak)); f_##f(0); })
 #else
@@ -73,8 +75,9 @@ uint32_t recomp_call(uint32_t t);
 #define CALL_AT(address, args, ret) R[RA] = 0x##ret##u; STOP(address, args); COME_BACK(recomp_call(address), ret)
 uint32_t recomp_call(uint32_t t);
 
-/* Leaves the rest to the original from pc on (the start, or where a call came back), nothing touched since. On the
- * N64 there is no translated original: the interpreter does it. For what hardly ever happens. */
+/* Leaves the rest to the original from pc on: the start, or a place where a block of it begins, with all that is still
+ * to be read as the original has it. On the N64 there is no translated original: the interpreter does it, until
+ * something it calls comes back to one of the places where ours comes in. For what hardly ever happens. */
 static inline uint32_t leave_it(uint32_t pc)
 {
 #ifndef R64_SMALL
@@ -88,18 +91,49 @@ static inline uint32_t leave_it(uint32_t pc)
 #define PLAIN(a) (((a) ^ 0x80000000u) < RAM_SIZE || ((a) ^ 0x1F800000u) < 0x400u)
 #ifndef N64
 uint32_t native_odd(uint32_t a);
-static inline uint32_t sound(uint32_t a, uint32_t n) { return PLAIN(a) && !(a & (n - 1)) ? a : native_odd(a); }
+static inline uint32_t reachable(uint32_t a, uint32_t n) { return PLAIN(a) && !(a & (n - 1)) ? a : native_odd(a); }
 #undef mem_s8
 #undef mem_s16
-#define mem_r8(a) mem_r8(sound(a, 1))
-#define mem_r16(a) mem_r16(sound(a, 2))
-#define mem_r32(a) mem_r32(sound(a, 4))
-#define mem_w8(a, v) mem_w8(sound(a, 1), v)
-#define mem_w16(a, v) mem_w16(sound(a, 2), v)
-#define mem_w32(a, v) mem_w32(sound(a, 4), v)
+#define mem_r8(a) mem_r8(reachable(a, 1))
+#define mem_r16(a) mem_r16(reachable(a, 2))
+#define mem_r32(a) mem_r32(reachable(a, 4))
+#define mem_w8(a, v) mem_w8(reachable(a, 1), v)
+#define mem_w16(a, v) mem_w16(reachable(a, 2), v)
+#define mem_w32(a, v) mem_w32(reachable(a, 4), v)
 #endif
 #define r32(a) mem_r32(a)
 #define w32(a, v) mem_w32(a, v)
 #define i32(a) ((int32_t)mem_r32(a))
 #define i16(a) ((int32_t)(int16_t)mem_r16(a))
+
+/* The sound chip's registers, the long way (a number of two bytes). The clock is where whoever answers looks for it.
+ * While checking, what ours writes is not written but noted: the original writes it, and natives.c reads it back. */
+static inline uint32_t chip_r16(uint32_t a)
+{
+    uint32_t v;
+#ifdef N64
+    interp_until_tick = kept_countdown;
+#endif
+    v = mem_r16_slow(a);
+#ifdef N64
+    kept_countdown = interp_until_tick;
+#endif
+    return v;
+}
+#ifndef R64_SMALL
+void native_chip_w16(uint32_t a, uint32_t v);
+#endif
+static inline void chip_w16(uint32_t a, uint32_t v)
+{
+#ifndef R64_SMALL
+    if (native_check) { native_chip_w16(a, v); return; }
+#endif
+#ifdef N64
+    interp_until_tick = kept_countdown;
+#endif
+    mem_w16_slow(a, v);
+#ifdef N64
+    kept_countdown = interp_until_tick;
+#endif
+}
 #endif

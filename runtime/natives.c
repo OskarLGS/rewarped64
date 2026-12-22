@@ -27,6 +27,17 @@ uint32_t native_spare; /* set by a native function (parts.h): registers not to c
 #define SPARED(i) ((native_spare & 2) && ((i) < 32 || (i) == 63))
 int native_stopped;
 static int busy;
+static struct { uint32_t at, v; } chip[256];
+static int n_chip;
+void native_chip_w16(uint32_t a, uint32_t v)
+{
+    int i;
+    for (i = 0; i < n_chip && chip[i].at != a; i++) ;
+    if (i == 256) fatal("too many writes to the sound chip in one native function");
+    chip[i].at = a; chip[i].v = v & 0xFFFF;
+    if (i == n_chip) n_chip++;
+}
+static int chip_differs(void) { int i; for (i = 0; i < n_chip && mem_r16(chip[i].at) == chip[i].v; i++) ; return i == n_chip ? -1 : i; }
 static unsigned long odd;
 uint32_t native_odd(uint32_t a) /* a function of parts.h reads or writes where the N64 cannot do it in one instruction */
 {
@@ -69,7 +80,7 @@ int native_call(int (*fn)(void), uint32_t start, int link)
     memcpy(scratch_before, scratch, sizeof scratch);
     memcpy(gte_before, gte_reg, sizeof gte_before);
     was = cpu;
-    busy = 1; native_also = 0; native_spare = 0;
+    busy = 1; native_also = 0; native_spare = 0; n_chip = 0;
     n_dirty = 0; mem_dirty_on = 1; /* every write to main memory saves its page first: see MEM_NOTE in r64.h */
     if (!fn()) {
         busy = 0; mem_dirty_on = 0;
@@ -113,6 +124,7 @@ int native_call(int (*fn)(void), uint32_t start, int link)
     for (i = 0; !bad && i < sizeof handed_back; i++) if (mine.r[handed_back[i]] != cpu.r[handed_back[i]] && !(native_spare >> handed_back[i] & 1)) { what = "register"; bad = handed_back[i]; }
     for (i = 0; !bad && i < 32; i++) if ((native_also >> i & 1) && mine.r[i] != cpu.r[i]) { what = "register"; bad = i; }
     if (!bad && !(native_spare & 1) && (mine.hi != cpu.hi || mine.lo != cpu.lo)) { what = "hi or lo"; bad = 1; }
+    if (!bad && (i = (uint32_t)chip_differs()) != ~0u) { what = "a register of the sound chip, number"; bad = chip[i].at & 0xFFF; }
     if (bad && tally[k].wrong++ < 10) {
         if (bad >= 0x80000000u) printf("native %08X differs in memory at %08X: %08X, the original says %08X (frame %lu, a0-a3 %08X %08X %08X %08X)\n", (unsigned)start, (unsigned)bad,
                                        (unsigned)ram_r32(ours + (bad & (RAM_SIZE - 1))), (unsigned)mem_r32(bad), hw_frames, (unsigned)was.r[4], (unsigned)was.r[5], (unsigned)was.r[6], (unsigned)was.r[7]);
@@ -141,7 +153,7 @@ int native_part(uint32_t (*fn)(uint32_t pc), uint32_t at, int start, uint32_t *n
     uint8_t scratch_before[sizeof scratch], scratch_ours[sizeof scratch];
     uint32_t gte_before[64], gte_mine[64], pc = at, t, a, i;
     union interp_event event = interp_event;
-    int until = interp_until_tick, held = interp_held, compiled = interp_compiled, k, mine_n, j, args, near = 0;
+    int until = interp_until_tick, held = interp_held, compiled = interp_compiled, k, mine_n, j, args, near = 0, left = 0;
     uint64_t base = interp_count_base;
     long step;
     char bad[200] = "";
@@ -155,7 +167,7 @@ int native_part(uint32_t (*fn)(uint32_t pc), uint32_t at, int start, uint32_t *n
     if (!backup || !ours) fatal("no memory for the check");
     memcpy(scratch_before, scratch, sizeof scratch);
     memcpy(gte_before, gte_reg, sizeof gte_before);
-    busy = 1; native_also = 0; native_spare = 1u << 3 | 3u; /* COMPILED, parts.h */ native_stopped = -1;
+    busy = 1; n_chip = 0; native_also = 0; native_spare = 1u << 3 | 3u; /* COMPILED, parts.h */ native_stopped = -1;
     n_dirty = 0; mem_dirty_on = 1;
     t = fn(start ? 0 : at);
     args = native_stopped;
@@ -169,10 +181,13 @@ int native_part(uint32_t (*fn)(uint32_t pc), uint32_t at, int start, uint32_t *n
     for (i = 0; i < 64; i++) gte_mine[i] = gte_read((int)i);
     memcpy(gte_reg, gte_before, sizeof gte_before);
     cpu = was;
-    if (args == -2) { /* left to the original from here */
-        if (t != at || n_dirty || memcmp(&mine, &was, sizeof was) || memcmp(scratch_ours, scratch, sizeof scratch)) sprintf(bad, "something: it left the rest at %08X after changing it", (unsigned)t);
+    if (args == -2) { /* left to the original, from here or from farther on */
         tally[k].left++;
-        goto back;
+        if (t == at) {
+            if (n_dirty || memcmp(&mine, &was, sizeof was) || memcmp(scratch_ours, scratch, sizeof scratch)) sprintf(bad, "something: it left the rest at %08X after changing it", (unsigned)t);
+            goto back;
+        }
+        args = 0; left = 1;
     }
 
     cpu.cop0[12] &= ~1u;
@@ -181,7 +196,7 @@ int native_part(uint32_t (*fn)(uint32_t pc), uint32_t at, int start, uint32_t *n
     for (step = 0; step < 400000; step++) {
         interp_run(pc, 1);
         pc = interp_pc;
-        if (pc != t || cpu.r[29] != mine.r[29] || cpu.r[31] != mine.r[31]) continue;
+        if (pc != t || cpu.r[29] != mine.r[29] || (cpu.r[31] != mine.r[31] && !left)) continue;
         interp_flush_load();
         for (i = 0; (int)i < args && cpu.r[4 + i] == mine.r[4 + i]; i++) ;
         if ((int)i >= args) break;
@@ -191,7 +206,7 @@ int native_part(uint32_t (*fn)(uint32_t pc), uint32_t at, int start, uint32_t *n
     else if (!near) sprintf(bad, "where it goes: the original never got to %08X with sp %08X, ra %08X", (unsigned)t, (unsigned)mine.r[29], (unsigned)mine.r[31]);
     else goto out;
     for (j = mine_n; j < n_dirty; j++) { uint32_t p = dirty_list[j] * (uint32_t)PAGE; memcpy(ours + p, backup + p, PAGE); }
-    for (i = 16; !bad[0] && i < 32; i++) if (i != 24 && i != 25 && i != 26 && i != 27 && !(native_spare >> i & 1) && mine.r[i] != cpu.r[i]) tell(bad, "register", i, mine.r[i], cpu.r[i]);
+    for (i = 16; !bad[0] && i < 32 - (uint32_t)left; i++) if (i != 24 && i != 25 && i != 26 && i != 27 && !(native_spare >> i & 1) && mine.r[i] != cpu.r[i]) tell(bad, "register", i, mine.r[i], cpu.r[i]);
     for (i = 1; !bad[0] && args >= 0 && i < 32; i++) if ((native_also >> i & 1) && mine.r[i] != cpu.r[i]) tell(bad, "register", i, mine.r[i], cpu.r[i]);
     if (args < 0) {
         for (i = 2; !bad[0] && i < 4; i++) if (mine.r[i] != cpu.r[i] && !(native_spare >> i & 1)) tell(bad, "register", i, mine.r[i], cpu.r[i]);
@@ -203,6 +218,7 @@ int native_part(uint32_t (*fn)(uint32_t pc), uint32_t at, int start, uint32_t *n
             if (ram_r32(ours + a) != ram_r32(ram + a) && sp - a - 1 >= 0x1000) tell(bad, "memory at", 0x80000000u + a, ram_r32(ours + a), ram_r32(ram + a));
     }
     for (a = 0; !bad[0] && a < sizeof scratch; a += 4) if (ram_r32(scratch_ours + a) != ram_r32(scratch + a)) tell(bad, "the scratchpad at", a, ram_r32(scratch_ours + a), ram_r32(scratch + a));
+    if (!bad[0] && (j = chip_differs()) >= 0) tell(bad, "the sound chip at", chip[j].at, chip[j].v, mem_r16(chip[j].at));
     for (i = 0; !bad[0] && i < 64; i++) if (gte_mine[i] != gte_read((int)i) && !SPARED(i)) tell(bad, "the 3D coprocessor, register", i, gte_mine[i], gte_read((int)i));
 out:
     for (j = 0; j < n_dirty; j++) { uint32_t p = dirty_list[j] * (uint32_t)PAGE; memcpy(ram + p, backup + p, PAGE); }
