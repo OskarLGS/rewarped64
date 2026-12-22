@@ -130,6 +130,28 @@ The third game pays nothing: its two files compile to the same code as before, b
 
 Left in the second: the levels with lamps as lists; the objects drawn in two other ways (the ones at the title and in the hub, among others); the ones in the water as lists.
 
+## The other regions
+
+Looked at on 22-12-2026: Europe and Japan, for both games. Level files were taken apart and their entries compared one by one, wherever on the disc they are.
+
+| | Language of the texts | Speech pages | Level files | Packed |
+|---|---|---|---|---|
+| First, USA | English | none | 44 | 56.7 million bytes |
+| First, Europe | English only | none | 44 | 56.9 |
+| First, Japan | Japanese, some English | none | 44 | 56.6 |
+| Second, USA | English | 7 MB | 38 | 63.1 |
+| Second, Europe | English, Spanish, French, German, Italian | 36 MB | 42 | 88.7 |
+| Second, Japan | Japanese, some English | 26 MB | 38 | 74.0 |
+
+- **All six are translated and run** 3,000 frames with the same made-up presses, up to the first level or the menu, with nothing changed in the runtime.
+- **The first game fits in a cartridge in any region.** Europe shares 83% of its contents with USA and Japan two thirds, but only 2 of the 44 level files are the same to the byte: nearly every level was touched.
+- **The second fits only as the USA has it.** Europe has the five languages the third game has, chosen in the title menu, and four level files more, with the numbers the third uses for the opening in the other languages. Keeping one language (`only=`, chapter 8) should bring it down as it did there, but the packer looks for the third game's title screen and does not find it: not done yet. Japan has 19 MB of speech that USA does not, all of it to be heard, so it needs another idea.
+- **Two copies of the first European disc** go round, "EDC" and "No EDC". EDC is the error detection code at the end of a sector. The two differ in 4 sectors of 267,697, and there only in that code: worked out in one, zero in the other. For us they are the same disc.
+- **Not known yet**: a folder on the second Japanese disc with a small program and a 48 MB file (`BANJ`), left out of the pack; and how the European games behave at 50 pictures a second.
+- **Do not trust the date on the disc.** Three of them, two years apart, say 29 February 1996 at the same second.
+
+The packer leaves out what is not the game's even when it lies among its files, as on the Japanese disc of the first: 320 MB of filler that had been taken for data.
+
 ## Checked
 
 3,000 frames of each with the same made-up button presses, up to the first level of the first game and the title menu of the second: translated code and interpreter end in the same state (`D9627E25989E948C` and `810A872510FA068C`), from the disc and from the pack. The third game's reference (`level1s.rec`) ends where it always did.
