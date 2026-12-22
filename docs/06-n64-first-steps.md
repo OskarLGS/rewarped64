@@ -819,6 +819,16 @@ It is for the third game's American disc, whose functions it names. The others, 
 
 `python3 -I tools/cachetrace/misses.py` prints a report by function: running, waiting for code, waiting for data, writing back.
 
+**What else the lists pointed to, and did not pay** (22-12-2026, level 1, each tried on its own and taken out again):
+
+- **The tables that find translated code by its address** (which function, which block, where in memory). Now and then they fall on the stack's places in the data cache. Each pinned where it does least harm: 1,076 to 1,068, but with the stack 0x130 bytes from its best place, 1,088. Too fine to be worth 9 KB.
+- **One table fewer for each call through a register**: 1,220 to 1,219.
+- **Going on from a piece of level code without undoing the C calls under way.** A script's machine code jumps on to the script's next step instead of returning; that goes back down to `interp_run` and up again, some 2,000 times in 60 frames. Run from where it is called, both engines still agree, but 1,198 became 1,194 by hand and 1,057 became 1,060 as built.
+- **The scenery's table of known polygons** (`world.c`): a note of which of the two places a polygon was found in, to look there first, 1,239 to 1,252: the note itself was one more thing to bring from memory. Noting only every eighth picture that a polygon is in use, 1,239 to 1,234, and not worth the few entries of the lists that came out different (216 of 690,000, with both changes in).
+- **A better translation.** Of the instructions the translated code runs, a quarter are the program's registers going to and from memory. The compiler already keeps them in real ones between two calls; what is left has to be there for whoever is called. Dropping what nobody reads would need knowing what every function reads, and even with a tenth of the instructions gone it would be some 20 ms.
+
+And one that is not the game's: 19 of the 1,060 ms are the sum of a whole picture that a ROM with a recording works out every 30 pictures, to compare builds. A person's game does not have it.
+
 ## How busy each processor is
 
 The N64 has three workers. The main processor (the CPU) runs the game, translated or by hand, and everything that stands in for the PSX's hardware. The second processor (the RSP) mixes the sound and turns, projects and cuts the scenery's and the objects' triangles, from lists the CPU hands it. The drawing chip (the RDP) fills the triangles with texture and colour. They work at the same time, so a picture takes as long as the busiest of them.

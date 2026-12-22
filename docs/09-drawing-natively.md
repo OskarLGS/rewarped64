@@ -551,7 +551,7 @@ On the console it was 0.6% *slower* in level 1 (2,247 against 2,261 ms per 60 fr
 | Before | 1,251 | 1,236 | 1,230 | 1,237 | 1,239 |
 | After | 1,215 | 1,230 | 1,198 | 1,239 | 1,220 |
 
-1.5% less; in the count of cycles, 57 ms became 26. 0 differences in 134,000 calls of the four in `level1s.rec`; with one bit wrong on purpose in two places the check found 58,861. The states of both engines are the usual ones.
+1.5% less; in the count of cycles, 57 ms became 26. 0 differences in 134,000 calls of the four in `level1s.rec` and in 19.6 million over the 42 level files; with one bit wrong on purpose in two places the check found 58,861. The states of both engines are the usual ones.
 
 ## What comes next
 
