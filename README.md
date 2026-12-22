@@ -54,6 +54,7 @@ Just want to play? The [player guide](docs/guide.md) goes from your disc to a PC
 10. [Two consoles](docs/10-two-consoles.md): how the two machines differ, what made the game slow on the N64 and what cured it, what a cartridge allows, where the space went, and how much is still translated.
 11. [Rewriting by hand](docs/11-rewriting-by-hand.md): how much of the game runs inside a level, and the one way in for every function written again by hand, compared with the original at every call.
 12. [The first two games](docs/12-the-first-two-games.md): the elder two of the series with the same tools: what was missing for them to start on the PC, and whether they would fit in a cartridge.
+13. [Progress videos](docs/13-progress-videos.md): filming the N64 build at the console's own speed, however slow the emulator goes.
 
 Also: [the roadmap](docs/roadmap.md), what comes next step by step, and [decisions and their reasons](docs/decisions.md).
 
