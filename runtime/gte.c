@@ -424,7 +424,7 @@ void gte_multiply(uint32_t op)
     c[FLAG] = 0;
 }
 
-#ifdef R64_FIRST_GAMES /* ponytail: the third game has no use for them; on the N64 they will want a fast road */
+#ifdef R64_FIRST_GAMES /* the third game has no use for them */
 /* Colours by light: The first two games use one or two of these, the whole family is here because
  * a test program with a real console's answers goes through it (docs/05). */
 SLOW void light(int v) /* how much of each of three lamps a normal catches */
@@ -457,6 +457,37 @@ SLOW void lit_color(int own, int fog)
     for (i = 1; i <= 3; i++) set_ir(i, lm);
     push_color();
 }
+/* The road of NCCT and NCCS, a sixth of the first game's time on the N64: shift of 12, nothing below zero, and a
+ * background that cannot overflow. Numbers of 16 bits then, so no accumulator can: only the clamps are left. */
+static inline int32_t above_zero(int32_t v, uint32_t bit)
+{
+    if ((uint32_t)v <= 0x7FFF) return v;
+    flag |= bit;
+    return v < 0 ? 0 : 0x7FFF;
+}
+static inline int32_t row_plus(const uint32_t *m, int i, int32_t x, int32_t y, int32_t z, int32_t plus)
+{
+    return plus + (int32_t)(((int64_t)(HALF(m, i) * x) + HALF(m, i + 1) * y + HALF(m, i + 2) * z) >> 12);
+}
+static int quick_light(uint32_t op, int n)
+{
+    int32_t br = (int32_t)c[BACKGROUND], bg = (int32_t)c[BACKGROUND + 1], bb = (int32_t)c[BACKGROUND + 2];
+    int32_t r = (int32_t)(d[RGBC] & 0xFF), g = (int32_t)(d[RGBC] >> 8 & 0xFF), b = (int32_t)(d[RGBC] >> 16 & 0xFF);
+    int v;
+    if (((op ^ GTE_SHIFT) & GTE_SHIFT) || !(op & GTE_POSITIVE) || (((uint32_t)br + 0x40000000u) | ((uint32_t)bg + 0x40000000u) | ((uint32_t)bb + 0x40000000u)) >> 31) return 0;
+    for (v = 0; v < n; v++) {
+        int32_t x = HALF(d + v * 2, 0), y = HALF(d + v * 2, 1), z = HALF(d + v * 2, 2), l1, l2, l3, m1, m2, m3;
+        l1 = above_zero(row_plus(c + LIGHT, 0, x, y, z, 0), 1u << 24);
+        l2 = above_zero(row_plus(c + LIGHT, 3, x, y, z, 0), 1u << 23);
+        l3 = above_zero(row_plus(c + LIGHT, 6, x, y, z, 0), 1u << 22);
+        m1 = r * above_zero(row_plus(c + COLOR, 0, l1, l2, l3, br), 1u << 24) >> 8;
+        m2 = g * above_zero(row_plus(c + COLOR, 3, l1, l2, l3, bg), 1u << 23) >> 8;
+        m3 = b * above_zero(row_plus(c + COLOR, 6, l1, l2, l3, bb), 1u << 22) >> 8;
+        d[MAC1] = d[IR1] = (uint32_t)m1; d[MAC2] = d[IR2] = (uint32_t)m2; d[MAC3] = d[IR3] = (uint32_t)m3; /* at most 0x7F7F: they fit */
+        push_color();
+    }
+    return 1;
+}
 SLOW int lighting(uint32_t op)
 {
     int v, n = 1;
@@ -468,6 +499,7 @@ SLOW int lighting(uint32_t op)
     case 0x16: case 0x20: case 0x3F: n = 3;                         /* the three normals: NCDT, NCT, NCCT */
         /* fall through */
     case 0x13: case 0x1E: case 0x1B:                                /* the first: NCDS, NCS, NCCS */
+        if (((op & 63) == 0x3F || (op & 63) == 0x1B) && quick_light(op, n)) return 1;
         for (v = 0; v < n; v++) {
             light(v);
             lamp_colors();

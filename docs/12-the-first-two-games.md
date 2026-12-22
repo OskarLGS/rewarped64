@@ -63,6 +63,8 @@ Both start in ares, drawn by the console's own hardware, with the CD drive and t
 | First, opening scenes | about 2.8 |
 | Second, opening scenes | 2.6 to 5.2 |
 
+Inside the first level of the first game (`tools/padscript.py`, frames 3,120 to 3,660, from a snapshot): 3.2 at first, 2.5 with a fast road for the colours by light, which took a sixth of the time, and the translator's changes of the same night (chapter 4).
+
 The second took up to 9.5 at first. Its busiest drawing loop had been left to the interpreter: 400 bytes that only a table in the data points at, which the translator now follows too. What made the third game fast (scenery and objects by the second processor, chapter 9) is tied to the places of its own code. The elder two have the same routines elsewhere and in other versions, so that work is still to be done for them.
 
 ## Checked

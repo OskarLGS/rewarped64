@@ -275,7 +275,21 @@ int block_slow(uint32_t addr)
  * no room for the pieces' words. The answer for a piece at a place, yes or no, is kept until
  * mem_epoch moves, not summed again for each of its entry points or each instruction whose word
  * matches one of them: that made the summing cost more than the code it let run translated. */
-uint32_t mem_epoch; /* moved on by whatever writes memory in bulk (a DMA, a kernel call: memcpy) and by every video frame */
+uint32_t mem_epoch; /* moved on by whatever writes memory in bulk over a piece that is in use (level_written), and every eighth video frame */
+/* The pieces found in memory since mem_epoch last moved. Most bulk writes (the ordering table emptied, sound, a
+ * copy of a few bytes) go nowhere near them, and summing them all again after each was 3.5% of level 1. */
+static struct { uint32_t from, bytes; } level_used[16];
+static uint32_t level_n;
+void level_written(uint32_t at, uint32_t bytes)
+{
+    uint32_t k;
+    at &= RAM_SIZE - 1;
+    if (level_n <= 16 && at + bytes <= RAM_SIZE) {
+        for (k = 0; k < level_n; k++) if (at < level_used[k].from + level_used[k].bytes && level_used[k].from < at + bytes) break;
+        if (k == level_n) return;
+    }
+    mem_epoch++;
+}
 static int level_here(uint32_t base, const struct level_unit *u)
 {
     static struct { const struct level_unit *u; uint32_t base, epoch, yes; } seen[256];
@@ -286,7 +300,14 @@ static int level_here(uint32_t base, const struct level_unit *u)
     if (s->u == u && s->base == base && s->epoch == mem_epoch) return s->yes;
     for (uint32_t i = 0; i < u->count; i++) { a += ram_r32(p + 4 * i); b += a; } /* no multiplying: it is done often */
     s->u = u; s->base = base; s->epoch = mem_epoch;
-    return s->yes = ((uint64_t)b << 32 | a) == u->sum;
+    s->yes = ((uint64_t)b << 32 | a) == u->sum;
+    if (s->yes) {
+        static uint32_t since;
+        if (since != mem_epoch) since = mem_epoch, level_n = 0;
+        if (level_n < 16) level_used[level_n].from = base & (RAM_SIZE - 1), level_used[level_n].bytes = u->count * 4;
+        if (level_n <= 16) level_n++; /* 17: more than it can hold, any write counts */
+    }
+    return s->yes;
 }
 /* R64_UNITS=<from>,<to> in the trace: how often each piece of level code is entered between those
  * video frames, and the instructions run inside (with whatever it calls), to choose the pieces the N64 keeps */

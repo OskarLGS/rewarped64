@@ -595,6 +595,7 @@ extern const RecompFn recomp_fns[];
 typedef uint32_t (*LevelFn)(uint32_t pc, uint32_t base);
 struct level_unit { const uint32_t *words; uint32_t count; LevelFn fn; uint64_t sum; uint32_t second; }; /* words: not on the N64 (R64_SMALL); sum: checksum() in the tool */
 struct level_key { uint32_t word; uint16_t unit, off; }; /* every entry point, sorted by its instruction word */
+void level_written(uint32_t at, uint32_t bytes); /* memory written in bulk: moves mem_epoch on if there was level code there */
 extern uint32_t mem_epoch;                /* moved on by DMA and kernel calls: level code may have changed (interp.c) */
 extern const struct level_unit level_units[];
 extern const struct level_key level_keys[];

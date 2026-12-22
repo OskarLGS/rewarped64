@@ -675,6 +675,8 @@ Only the name screen's gain is fully explained by work removed. The checks alone
 
 The sixth hardly runs (3,900 instructions in those seconds), and with it the ROM is slower than without: that can only be where things fall in the caches, so part of the other gains may be too. Two are in. The 17 pictures whose sums the ROM prints are the same as before. A choice made for lack of something is worth looking at again when there is plenty of it.
 
+**Checked only where something was written** (22-12-2026). With the interpreter's share down, the next profile had the check itself at 3.5% of level 1: every piece in use summed again after each write in bulk, wherever it went, and in every video frame. Most of those writes go nowhere near code: the ordering table emptied, sound, a few bytes copied. Now whoever writes says where (`level_written`), the pieces found since the last check are kept in a short list, and only a write over one of them makes all be summed again. In case the game ever wrote code by hand, which has not been seen, there is still a check every eighth frame. Level 1 went from 2,126 to 2,050 ms per 60 frames, the 3.5% the profile promised.
+
 ### What is left
 
 Thirty pictures a second need seven times the speed first measured. No tuning gives that. The drawing routines, the coprocessor they drive and the commands they emit are 57% together, and they exist only to feed a graphics chip this console does not have: that block has to be understood and rewritten for the chip it does have. The plan is in [the roadmap](roadmap.md).

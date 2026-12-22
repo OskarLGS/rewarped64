@@ -113,7 +113,7 @@ void hw_tick(int cycles)
         spu_settle();
         next_vblank += FRAME;
         hw_frames++;
-        mem_epoch++; /* level code is looked at again once a frame (interp.c, level_find) */
+        if (!(hw_frames & 7)) mem_epoch++; /* level code is looked at again now and then, whatever happened (interp.c, level_find) */
         interp_stop = 1; /* noticed with hw_raise, below */
         kernel_vblank();
         hw_raise(0);
@@ -192,8 +192,9 @@ static void dma_run(int ch)
     uint32_t chcr = io32(0x88 + ch * 0x10) & ~0x01000000u;
 
     dma_runs[ch]++;
-    if (!(chcr & 1) || ch == 6) mem_epoch++; /* into memory: level code may have arrived (interp.c, level_find) */
     if (!words) words = 0x10000;
+    if (ch == 6) level_written(addr - 4 * (words - 1), 4 * words); /* the ordering table, emptied backwards */
+    else if (!(chcr & 1)) level_written(addr, 4 * words * (((chcr >> 9) & 3) == 1 ? bcr >> 16 : 1)); /* into memory: level code may have arrived (interp.c, level_find) */
     if (ch == 2 && ((chcr >> 9) & 3) == 2) {
         /* The frame's drawing list: a chain of packets, each with a word count and the address of the next. */
         int guard;

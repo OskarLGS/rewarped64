@@ -327,7 +327,9 @@ uint32_t bios_call(uint32_t table)
     uint32_t key = (table << 8) | fn, *v0 = &cpu.r[V0];
     switch (key) { /* the calls that write memory in bulk: level code may have been copied (interp.c, level_find). Not
                     * at every call: the game makes some twenty a frame, and each made level code be checked again */
-    case 0xA002: case 0xB034: case 0xA015: case 0xA019: case 0xA027: case 0xA028: case 0xA02A: case 0xA02B: case 0xB04F: mem_epoch++;
+    case 0xA002: case 0xB034: case 0xA015: case 0xA019: case 0xA027: case 0xB04F: mem_epoch++; break;
+    case 0xA028: level_written(cpu.r[A0], cpu.r[A1]); break;                /* bzero */
+    case 0xA02A: case 0xA02B: level_written(cpu.r[A0], cpu.r[A2]);          /* memcpy, memset */
     }
     uint8_t *p0 = mem_byte(a0), *p1 = mem_byte(a1); /* only to ask whether there is memory there */
     int ev = (int)(a0 & 31); /* for the calls that take an event handle */
