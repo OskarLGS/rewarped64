@@ -77,6 +77,9 @@ if __name__ == "__main__":
     if sys.argv[1] == "pieces":
         for piece in pieces(sys.argv[2]):
             print(f"{piece[0] & 0x7FFFFF:x} {piece[1]:x}")
+        with open(sys.argv[2], encoding="utf-8") as f:  # the level code of the moment (n64/levels.c): it has its places already
+            for m in re.finditer(r"^ \.bss\.level_room\s+0x([0-9a-f]{8})\s+0x([0-9a-f]+)", f.read(), re.M):
+                print(f"{int(m[1], 16) & 0x7FFFFF:x} {int(m[2], 16):x} 1")
     elif sys.argv[1] == "order":
         order(sys.argv[2], sys.argv[3])
     else:

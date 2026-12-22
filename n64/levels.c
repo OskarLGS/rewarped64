@@ -4,7 +4,7 @@
 #include "r64.h"
 #include "level_places.h"
 
-uint8_t level_room[LEVEL_ROOM] __attribute__((aligned(32)));
+uint8_t level_room[LEVEL_ROOM] __attribute__((aligned(0x4000))); /* a turn of the instruction cache: so that tools/cachetrace can count on where each piece falls in it */
 #define TEXT(x) #x
 #define TEXT_OF(x) TEXT(x)
 __asm__(".globl level_room_bytes\nlevel_room_bytes = " TEXT_OF(LEVEL_ROOM)); /* for guest_vector (mem.S): translated code lives here too */
