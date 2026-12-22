@@ -500,6 +500,27 @@ What is still on the main processor, and why:
 - **Envelopes, step by step.** The game reads every level every frame, so the level must be exact at any moment, and decay and sustain fall by a fraction of the level, which has no shortcut. Rising and straight-line envelopes could be handed to the RSP as a formula, as the fade after a note already is; inside level 1 envelope steps are only one cut in seven, so it was not done. In a scene with many notes starting (`build/level3.rec`) they are most of the 1,230 entries of its busiest frame.
 - **The registers.** The game's sound library still writes the imitated chip. Replacing the library itself, so that the game asks for a note and the RSP gets it, is the roadmap's "libraries out" (phase 1, step 2).
 
+### Less work per voice on the main processor
+
+On 22-12-2026 a profile of level 1 (`level1s.rec` from the snapshot at frame 14,820) showed the sound chip's C code still taking 7.92% of the main processor (`run` 4.44%, `step` 0.72%, `quick_ok` 0.53%, `envelope` 0.50%, `flush` 0.29%, `ramp` 0.24%; excluding `sound.c`'s `take` and `begin`, 7.35%). Four cuts in `runtime/spu.c` removed work that was being done twice when the RSP mixes from a list:
+
+- **Catch up only the voice that was touched.** Reading an envelope or writing one voice's register used to settle all 24 voices and close the open chunk, even when only one voice changed. Now `sync_voices()` advances only the touched voice(s) inside the open chunk (`v_at[24]`, `chunk_s`), and `finish_chunk()` advances the rest when the chunk closes.
+- **Remember an idle envelope interval.** Once an envelope step changes neither level nor phase, its interval stays in `env_held[24]` (kept outside `voice[]` so each voice stays 112 bytes, leaving `data.ld` with 1,024 bytes to spare) until the phase changes, a key event arrives, or an envelope register is written.
+- **Skip divisions that cannot cross a block.** `run_voice_list()` skips the division when `pos + pitch * (s1 - s) < BLOCK` and uses a shift when `pitch == 0x1000`; `flush()` skips dividing by `BLOCK` when the stretch ends inside the current block.
+- **Split the list road out, and keep its hot path together.** `run_voice_list()` drops the software mixer loop, `spu_mute` checks, and the seventh argument (`full_n`), shrinking from 2,696 bytes (240-byte stack frame) to 2,252 bytes (216-byte frame). `step()` checks the loop flag inline instead of calling cold `load_block()` on the list road, `quick_fast()` checks `plain == 1 && !spu_slow && !spu_mute` inline, and `spu_list_room` moved out of `FAR_AREA` into `.sbss` next to `spu_list_n` (moving it stopped a 1% stall in `flush`). All hot list functions sit together in group 2 of `n64/code.ld` (1,248 bytes to spare).
+
+Level 1 from the snapshot (`level1s.rec`, frames 14,940 to 15,300), four placements of the translated code:
+
+| Placement | Before | After | Change |
+|---|---:|---:|---:|
+| `+0x0000` | 1,370.7 ms | 1,332.0 ms | -38.7 ms (-2.82%) |
+| `+0x0C00` | 1,343.0 ms | 1,309.0 ms | -34.0 ms (-2.53%) |
+| `+0x1800` | 1,324.7 ms | 1,288.7 ms | -36.0 ms (-2.72%) |
+| `+0x2800` | 1,356.3 ms | 1,337.9 ms | -18.4 ms (-1.36%) |
+| **Mean of four** | **1,348.7 ms** | **1,316.9 ms** | **-31.8 ms (-2.36%)** |
+
+Memory left stays 384 KB in level 1 (356 KB later in the run), with 0 list entries lost, all picture sums matching across all four placements, and every `sound:` sample count and peak matching verbatim. In the `spu3` profile (`+0x0000`, 4,052 samples), `run_voice_list` fell from 4.44% to 2.64%, `load_block` from 0.12% to 0.02%, `quick_ok` from 0.53% to 0.15%, `envelope` from 0.50% to 0.17%, the hot SPU subtotal from 5.69% (`run` + `step` + `flush` + `ramp`) to 4.49% (`run_voice_list` + `finish_chunk` + `sync_voices` + `flush` + `step` + `ramp`), and total SPU/sound from 7.92% to 6.00% (excluding `take` and `begin`: 7.35% to 5.38%). Verified with `make test`, `make check` (normal and `FEW=1`), `R64_NATIVE=check` over `level1s.rec` (0 different), power-on WAV comparison (`LIST+HALF == QUICK+HALF`, 24.99 MB; `LIST+FULL == SLOW+FULL`, 49.98 MB), and `-DSOUND_CHECK` on the N64 (132,300 values identical, 0 not). Writing the sound ring through the cache instead of `UncachedAddr` was also tried in `n64/sound.c` and reverted: flushing it cost 0.80% (+2–3 ms per 60 frames in `sound_frame`).
+
 ## The controller
 
 The game reads its pad through the controller port we imitate (`pad.c`), which wants 16 bits from the platform, one per button, clear when pressed, and the position of the sticks. On the PC the keyboard fills them in; on the console, `read_pad` in `n64/main.c` does, once per frame, from the first controller.
