@@ -507,9 +507,9 @@ static SMALL uint32_t put_command(uint32_t out, uint32_t slot, const uint32_t *w
     return out + 4 + 4 * len;
 }
 
-static KeptPose *find_pose(int i, uint32_t packing, uint32_t n)
+static RARE SMALL KeptPose *find_pose(int i, uint32_t n)
 {
-    uint32_t at = pose[i].at, loads = loads_at(at, packing, at + 3 * n);
+    uint32_t packing = cpu.r[GP], at = pose[i].at, loads = loads_at(at, packing, at + 3 * n);
     KeptPose *e = &poses[(at * 2654435761u >> 24) * 2];
     if (e->at != at || e->n != n || e->packing != packing) e++;
     if (e->at == at && e->packing == packing && e->n == n && e->loads == loads && e->given && FRESH(e->given) && (!packing || e->first == pose[i].last))
@@ -520,33 +520,35 @@ static KeptPose *find_pose(int i, uint32_t packing, uint32_t n)
 /* Fast path for SILHOUETTE (the hero's shadow): when the model and its poses are already cached in
  * object_hooks.memory by hand_object, decode straight from the SoA pose blocks, skip colours and
  * textures, keep the ordering table head in a local variable, and write 4-word packets inline. */
-static RARE int sil_draw(uint32_t edge)
+static RARE SMALL int sil_draw(uint32_t edge)
 {
     uint32_t sil_xy[OBJECT_CORNERS] __attribute__((uninitialized)); /* skip libdragon's pattern fill on every shadow */
     const uint32_t *r = cpu.r;
     uint32_t list = r[S2], table = r[FP] + 0x20, out = ram_r32(PAD(P_OUT)), head;
     uint32_t flags = ram_r32(PAD(P_FLAGS)), ox = model.origin_xy, oz = model.origin_z, k;
     Model *m = &models[(list * 2654435761u >> 25) * 2];
-    KeptPose *p[2];
+    KeptPose *p0, *p1;
+    const uint8_t *base0, *base1;
     const ObjectFace *faces;
-    int i;
 
     if (!r[T9] || model.mask != (model.poses == 1 ? 0x1FE01FE0u : 0x00FF00FFu)) return 0;
     if (m->list != list) m++;
-    if (m->list != list || ram_r32(MEM_AT(list - 4)) != r[T0] || !m->n_faces || m->n_faces >= 2047 || m->faces == ~0u || !FRESH(m->at)
+    if (m->list != list || ram_r32(MEM_AT(list - 4)) != r[T0] || (uint32_t)(m->n_faces - 1) >= 2046u || m->faces == ~0u || !FRESH(m->at)
         || (m->loads & 0xFFu) != cd_loaded[list >> 16 & 31]) return 0;
-    for (i = 0; i < model.poses; i++) {
-        p[i] = find_pose(i, r[GP], m->n_corners);
-        if (!p[i]) return 0;
-    }
+    if (!(p0 = find_pose(0, m->n_corners))) return 0;
+    if (!(p1 = model.poses == 2 ? find_pose(1, m->n_corners) : p0)) return 0;
 
+    {
+        const uint8_t *mem = object_hooks.memory;
+        base0 = mem + p0->place;
+        base1 = mem + p1->place;
+    }
     faces = KEPT(ObjectFace, m->faces);
     head = ram_r32(MEM_AT(table));
     for (k = 0; k < m->n_parts; k++) {
-        uint32_t first = m->part[k].corner, nc = m->part[k].n_corners;
+        uint32_t off = (m->part[k].corner / 8) * 24u, nc = m->part[k].n_corners;
         uint32_t f_end = (uint32_t)m->part[k].face + m->part[k].n, f_i, c_i;
-        const uint8_t *b0 = object_hooks.memory + p[0]->place + (first / 8) * 24u;
-        const uint8_t *b1 = model.poses == 2 ? object_hooks.memory + p[1]->place + (first / 8) * 24u : b0;
+        const uint8_t *b0 = base0 + off, *b1 = base1 + off;
 
         n_corners += nc;
         n_projected += nc;
@@ -555,7 +557,7 @@ static RARE int sil_draw(uint32_t edge)
             for (j = 0; j < n8; j++) {
                 uint32_t x = ((uint32_t)b0[j] + b1[j]) << 4, y = ((uint32_t)b0[8 + j] + b1[8 + j]) << 4;
                 uint32_t z = (((uint32_t)b0[16 + j] + b1[16 + j]) << 4) + oz, sz;
-                gte_point(((x | y << 16) + ox) & 0xFFFEFFFFu, z, &sil_xy[c_i + j], &sz);
+                gte_point(((x | y << 16) + ox) & ~0x10000u, z, &sil_xy[c_i + j], &sz);
             }
         }
 
@@ -576,19 +578,27 @@ static RARE int sil_draw(uint32_t edge)
             some = (a_xy - edge) | (b_xy - edge) | (c_xy - edge);
             if ((all | ~some) & 0x80008000u) continue;
             n_drawn++;
-            about_to_fill(MEM_AT(out), 20);
-            PUT(out, head | 0x04000000u);
-            PUT(out + 4, 0x20204088u);
-            PUT(out + 8, a_xy);
-            PUT(out + 12, b_xy);
-            PUT(out + 16, c_xy);
+            {
+                uint8_t *op = MEM_AT(out);
+#if defined __mips__ && !defined NO_FILL_HINT
+                if (!((out + 4) & 8)) __asm__ volatile ("cache 0x0D, 0(%0)" : : "r" (op + (out & 4)) : "memory");
+#endif
+                ram_w32(op, head | 0x04000000u);
+                ram_w32(op + 4, 0x20204088u);
+                ram_w32(op + 8, a_xy);
+                ram_w32(op + 12, b_xy);
+                ram_w32(op + 16, c_xy);
+            }
             head = out & 0xFFFFFFu;
             out += 20;
         }
     }
     PUT(table, head);
     ram_w32(PAD(P_OUT), out);
-    if (r[GP]) for (i = 0; i < model.poses; i++) ram_w32(PAD(P_LAST + 4 * i), p[i]->last);
+    if (r[GP]) {
+        ram_w32(PAD(P_LAST), p0->last);
+        if (model.poses == 2) ram_w32(PAD(P_LAST + 4), p1->last);
+    }
     cpu.r[RA] = ram_r32(PAD(P_RETURN));
     n_sil_fast++;
     return 1;

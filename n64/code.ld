@@ -24,7 +24,7 @@
         *rt_spu.o(.text.run .text.ramp .text.flush .text.control .text.step)
 
         . = ALIGN(. - 0x1400, 0x4000) + 0x1400;
-        *rt_objects.o(.text.corner .text.next_corner .text.take .text.texture .text.color .text.native_objects)
+        *rt_objects.o(.text.corner .text.next_corner .text.take .text.texture .text.color .text.native_objects .text.sil_draw)
         *draw.o(.text.draw_prepare) /* the objects' most of all: never on top of them */
         *rt_hw.o(.text.hw_write)
 
