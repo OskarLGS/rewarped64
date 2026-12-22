@@ -31,7 +31,8 @@ NUMBER:  .half 0
 	RSPQ_EndSavedState
 
 	.align 4
-LIMITS:  .half -4096, 4092, 0, 255, 2048, 32, 0, 0 # e0=-4096 e1=4092 e2=0 e3=255 e4=2048 e5=32
+LIMITS:  .half -4096, 4092, 0, 255, 2048, 32, 129, 0 # e0=-4096 e1=4092 e2=0 e3=255 e4=2048 e5=32 e6=129
+FADE_K:  .half 0x0FF0, 16, 4096, 512, 0, 0, 0, 0 # e0=fc(4080) e1=16 e2=4096 e3=512
 
 	.bss
 	.align 4
@@ -54,6 +55,7 @@ OBJECT:  .ds.b 160
 #define FIRST       OBJECT + 0x7C /* uint32 !s->objects */
 /* OBJECT + 0x80: int16 tr[3], pad; 0x88..0x9F unused */
 #define TR          OBJECT + 0x80
+#define IS_FADE     OBJECT + 0x88
 
 PLACE:   .ds.b CORNERS * 4        # 1920 bytes: int16 x, y (in quarters of a pixel)
 DEPTH:   .ds.b CORNERS * 2        # 960 bytes: uint16 z (0 if behind camera / overflow)
@@ -187,13 +189,24 @@ More_corners:
 	# Unpack 8 corners (each 8 bytes: x,y,z,0, nx,ny,nz,0) via scalar/vector loads.
 	# luv/lpv load 8 bytes spaced by 1 byte -> do 8 lsv? No, luv reads 8 consecutive bytes!
 	# Even simpler: CPU writes pose transposed per 8 corners: 8x, 8y, 8z, 8nx, 8ny, 8nz (48 bytes = 6 qwords/8-byte chunks)!
+	lw t0, %lo(IS_FADE)
+	bnez t0, Fade_load
 	li t0, %lo(POSE_BUF)
 	luv v_x, 0x00,t0              # 8 x (ubyte << 7)
 	luv v_y, 0x08,t0              # 8 y (ubyte << 7)
 	luv v_z, 0x10,t0              # 8 z (ubyte << 7)
-	lpv v_nx, 0x18,t0             # 8 nx (sbyte << 7)
-	lpv v_ny, 0x20,t0             # 8 ny (sbyte << 7)
-	lpv v_nz, 0x28,t0             # 8 nz (sbyte << 7)
+	lpv v_nx, 0x18,t0             # 8 nx (sbyte << 8)
+	lpv v_ny, 0x20,t0             # 8 ny (sbyte << 8)
+	b 1f
+	lpv v_nz, 0x28,t0             # 8 nz (sbyte << 8)
+Fade_load:
+	luv v_x, 0x00,t0
+	luv v_y, 0x08,t0
+	luv v_z, 0x10,t0
+	luv v_nx, 0x18,t0             # 8 r (ubyte << 7)
+	luv v_ny, 0x20,t0             # 8 g (ubyte << 7)
+	luv v_nz, 0x28,t0             # 8 b (ubyte << 7)
+1:
 
 	# Position: (byte * 4) + (origin * 4), where luv put byte << 7 and v_limits.e4 = 2048
 	vmudm v__, v_x, v_limits.e4
@@ -203,6 +216,18 @@ More_corners:
 	vmudm v__, v_z, v_limits.e4
 	vmadh v_z, v_ones, v_o.e2
 
+	# Fade mode: convert ubyte<<7 RGB straight to ubyte 0..255 (skip LM/CM/BG lighting)
+	lw t0, %lo(IS_FADE)
+	beqz t0, Do_light
+	li t1, %lo(FADE_K)
+	lqv $v16, 0x00,t1
+	vmudm v_nx, v_nx, $v16.e3
+	vmudm v_ny, v_ny, $v16.e3
+	vmudm v_nz, v_nz, $v16.e3
+	b Store_lights
+	nop
+
+Do_light:
 	# Wait: lighting for these 8 corners!
 	# lpv put sbyte << 8. GTE: (LM * (sbyte << 8)) >> 12 = (HI:MD) * 16 -> HI
 	vmudh v__, v_nx, v_lm.e0
@@ -263,6 +288,7 @@ More_corners:
 	vadd v_nz, v_nz, v_bg.e2
 	vge v_nz, v_nz, vzero
 
+Store_lights:
 	# Store 8 corners' lights (8 bytes each: lr, lg, lb, 0) into LIGHT_OUT and DMA to RDRAM
 	li t0, %lo(LIGHT_OUT)
 	ssv v_nx.e0, 0x00,t0
@@ -573,6 +599,7 @@ Seen:
 	andi t0, flags, 2
 	beqz t0, Lit_colors
 	lw t0, %lo(TEXTURE) + 0x10
+	lhu t3, %lo(TEXTURE) + 0x0E
 	sw t0, 16(output)
 	sw t0, 20(output)
 	b Write_rec
@@ -608,16 +635,85 @@ Lit_colors:
 	lsv v_mt.e5, 0x16,t0
 	lsv v_mt.e6, 0x1C,t0
 
-	# Corners 0 & 1
+	# Corners 0 & 1 and Corner 2
 	li t0, %lo(LIGHT_TMP)
 	ldv v_lt.e0, 0x00,t0
 	ldv v_lt.e4, 0x08,t0
-	vmudm v_lt, v_lt, v_mt
-	andi t1, flags, 1             # textured -> double RGB
-	beqz t1, 7f
+	ldv $v16.e0, 0x10,t0
+	lw t1, %lo(IS_FADE)
+	beqz t1, Do_mul_light
 	nop
-	vadd v_lt, v_lt, v_lt
+	# Fade mode: LIGHT_TMP holds raw 0..255 RGB. Skip if identity (flags bit 4).
+	andi t1, flags, 16
+	bnez t1, Done_color
+	nop
+	# c = v << 4; diff = fc - c; res = (c + ((diff * (ir0<<4)) >> 16)) >> 4
+	li t0, %lo(FADE_K)
+	lqv $v17, 0x00,t0             # e0=0xFF0, e1=16, e2=4096, e3=512
+	vmudn v_lt, v_lt, $v17.e1
+	vmudn $v16, $v16, $v17.e1
+	# Build fc vector in $v18 from flags bits 5(r), 6(g), 7(b)
+	li t0, %lo(LIGHT_TMP)
+	li t1, 0x0FF0
+	andi t2, flags, 32
+	beqz t2, 2f
+	move t4, zero
+	move t4, t1
+2:	sh t4, 0x18(t0)
+	andi t2, flags, 64
+	beqz t2, 3f
+	move t4, zero
+	move t4, t1
+3:	sh t4, 0x1A(t0)
+	andi t2, flags, 128
+	beqz t2, 4f
+	move t4, zero
+	move t4, t1
+4:	sh t4, 0x1C(t0)
+	sh zero, 0x1E(t0)
+	ldv $v18.e0, 0x18,t0
+	ldv $v18.e4, 0x18,t0
+	vsub $v19, $v18, v_lt
+	vmudm $v19, $v19, v_mt
+	vadd v_lt, v_lt, $v19
+	vmudm v_lt, v_lt, $v17.e2
+	vsub $v19, $v18, $v16
+	vmudm $v19, $v19, v_mt
+	vadd $v16, $v16, $v19
+	vmudm $v16, $v16, $v17.e2
+	b Done_color
+	nop
+
+Do_mul_light:
+	vmudm v_lt, v_lt, v_mt
+	vmudm $v16, $v16, v_mt
+Done_color:
+	lhu t3, %lo(TEXTURE) + 0x0E   # how
+	andi t1, flags, 1             # textured?
+	beqz t1, 7f
+	andi t2, flags, 8             # alpha 127 (blended)?
+	bnez t2, 11f
+	nop
+	# Non-blended textured: if any corner channel > 128 (>= 129), keep raw RGB and use 2x mode 8 (0x40) or 9 (0x48).
+	vge v__, v_lt, v_limits.e6
+	cfc2 t0, COP2_CTRL_VCC
+	vge v__, $v16, v_limits.e6
+	cfc2 t4, COP2_CTRL_VCC
+	andi t0, 0x77
+	andi t4, 0x07
+	or t0, t4
+	beqz t0, 11f
+	nop
+	andi t4, t3, 0x10             # mode 1 (0x08) -> 8 (0x40), mode 3 (0x18) -> 9 (0x48)
+	andi t3, t3, 0xFF87
+	beqz t4, 7f
+	ori t3, 0x40
+	b 7f
+	ori t3, 0x08
+11:	vadd v_lt, v_lt, v_lt
+	vadd $v16, $v16, $v16
 7:	vlt v_lt, v_lt, v_limits.e3   # clamp <= 255
+	vlt $v16, $v16, v_limits.e3
 	andi t2, flags, 8             # alpha 127?
 	bnez t2, 8f
 	li t2, 255
@@ -647,19 +743,12 @@ Lit_colors:
 	or a0, t2
 	sw a0, 20(output)
 
-	# Corner 2
-	ldv v_lt.e0, 0x10,t0
-	vmudm v_lt, v_lt, v_mt
-	beqz t1, 10f
-	nop
-	vadd v_lt, v_lt, v_lt
-10:	vlt v_lt, v_lt, v_limits.e3
-	mfc2 a0, v_lt.e0
+	mfc2 a0, $v16.e0
 	sll a0, 24
-	mfc2 s0, v_lt.e1
+	mfc2 s0, $v16.e1
 	sll s0, 16
 	or a0, s0
-	mfc2 s0, v_lt.e2
+	mfc2 s0, $v16.e2
 	sll s0, 8
 	or a0, s0
 	or a0, t2
@@ -669,11 +758,12 @@ Write_rec:
 	lw t0, %lo(TEXTURE) + 0x00
 	lw t1, %lo(TEXTURE) + 0x04
 	lw t2, %lo(TEXTURE) + 0x08
-	lw t3, %lo(TEXTURE) + 0x0C
-	lw t4, %lo(TEXTURE) + 0x18
+	lhu t4, %lo(TEXTURE) + 0x0C
 	sw xy_1, 0(output)
 	sw xy_2, 4(output)
-	sw t3, 8(output)
+	sh t4, 8(output)
+	sh t3, 10(output)
+	lw t4, %lo(TEXTURE) + 0x18
 	sw t4, 12(output)
 	sw xy_3, 28(output)
 	sw t0, 32(output)
