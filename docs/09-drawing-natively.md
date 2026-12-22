@@ -531,6 +531,15 @@ The busiest user of `gte_multiply` was a routine of 46 instructions (`80041F18`,
 
 On the console it was 0.6% *slower* in level 1 (2,247 against 2,261 ms per 60 frames) and the same at the hub (1,936 and 1,935). The profiles of both ROMs say where it went: `gte_multiply` fell from 1.3% to under 0.8%, and our sums (`column`) took 1.5%, for some 2,400 calls in 60 frames. Hundreds of cycles a call for three short sums is not arithmetic: most likely it is the cost of bringing code into the instruction cache, which ours, new and called from all over, pays as much as the old one did (not proven). So it is marked `pc` and stays out of the N64 build, like the first logic functions of chapter 11 were.
 
+**Afterwards** (22-12-2026) it did gain. The figures for the misses of each cache (chapter 6, "Two stacks in one place") say that the guess above was right: of the 57 ms in 1,280 that this product, its three calls to `gte_multiply` and the ways into them took in level 1, 31 went on bringing code into the instruction cache. So there was nothing to win in the sums, but there was in the road. A line of `runtime/natives.txt` that names a way into the middle of a function was only looked at once inside that function, after finding the way in by its address; now a caller that names the place calls ours straight, like any other ("Calling ours straight", chapter 11). And ours is now one function with one loop, a row of the product at a time, where it was a function called three times. The routine's last five instructions, which others jump to with a matrix of their own to make it the rotation, are two more ways in (`set_rotation`), called as often as the product.
+
+| Translated code pushed by | 0 | 0xC00 | 0x1800 | 0x2800 | mean |
+|---|---|---|---|---|---|
+| Before | 1,251 | 1,236 | 1,230 | 1,237 | 1,239 |
+| After | 1,215 | 1,230 | 1,198 | 1,239 | 1,220 |
+
+1.5% less; in the count of cycles, 57 ms became 26. 0 differences in 134,000 calls of the four in `level1s.rec`; with one bit wrong on purpose in two places the check found 58,861. The states of both engines are the usual ones.
+
 ## What comes next
 
 The depth of every corner, which the original throws away and which correct perspective needs, can now travel with our own polygons. And the three kinds of object left out still go the old way; the shadow and the polished kinds are also what still asks the coprocessor for most single corners in level 1 (above). Water reflections and cut models (unlike the unclipped flat mirror above) are still made on the main processor: on the RSP, like the other objects, that work would leave the processor (not tried).
