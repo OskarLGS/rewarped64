@@ -31,7 +31,7 @@ NUMBER:  .half 0
 	RSPQ_EndSavedState
 
 	.align 4
-LIMITS:  .half -4096, 4092, 0, 255, 2048, 32, 0, 0 # e0=-4096 e1=4092 e2=0 e3=255 e4=2048 e5=32
+LIMITS:  .half -4096, 4092, 0, 255, 2048, 32, 129, 0 # e0=-4096 e1=4092 e2=0 e3=255 e4=2048 e5=32 e6=129
 
 	.bss
 	.align 4
@@ -573,6 +573,7 @@ Seen:
 	andi t0, flags, 2
 	beqz t0, Lit_colors
 	lw t0, %lo(TEXTURE) + 0x10
+	lhu t3, %lo(TEXTURE) + 0x0E
 	sw t0, 16(output)
 	sw t0, 20(output)
 	b Write_rec
@@ -608,16 +609,39 @@ Lit_colors:
 	lsv v_mt.e5, 0x16,t0
 	lsv v_mt.e6, 0x1C,t0
 
-	# Corners 0 & 1
+	# Corners 0 & 1 and Corner 2
 	li t0, %lo(LIGHT_TMP)
 	ldv v_lt.e0, 0x00,t0
 	ldv v_lt.e4, 0x08,t0
+	ldv $v16.e0, 0x10,t0
 	vmudm v_lt, v_lt, v_mt
-	andi t1, flags, 1             # textured -> double RGB
+	vmudm $v16, $v16, v_mt
+	lhu t3, %lo(TEXTURE) + 0x0E   # how
+	andi t1, flags, 1             # textured?
 	beqz t1, 7f
+	andi t2, flags, 8             # alpha 127 (blended)?
+	bnez t2, 11f
 	nop
-	vadd v_lt, v_lt, v_lt
+	# Non-blended textured: if any corner channel > 128 (>= 129), keep raw RGB and use 2x mode 8 (0x40) or 9 (0x48).
+	vge v__, v_lt, v_limits.e6
+	cfc2 t0, COP2_CTRL_VCC
+	vge v__, $v16, v_limits.e6
+	cfc2 t4, COP2_CTRL_VCC
+	andi t0, 0x77
+	andi t4, 0x07
+	or t0, t4
+	beqz t0, 11f
+	nop
+	andi t4, t3, 0x10             # mode 1 (0x08) -> 8 (0x40), mode 3 (0x18) -> 9 (0x48)
+	andi t3, t3, 0xFF87
+	beqz t4, 7f
+	ori t3, 0x40
+	b 7f
+	ori t3, 0x08
+11:	vadd v_lt, v_lt, v_lt
+	vadd $v16, $v16, $v16
 7:	vlt v_lt, v_lt, v_limits.e3   # clamp <= 255
+	vlt $v16, $v16, v_limits.e3
 	andi t2, flags, 8             # alpha 127?
 	bnez t2, 8f
 	li t2, 255
@@ -647,19 +671,12 @@ Lit_colors:
 	or a0, t2
 	sw a0, 20(output)
 
-	# Corner 2
-	ldv v_lt.e0, 0x10,t0
-	vmudm v_lt, v_lt, v_mt
-	beqz t1, 10f
-	nop
-	vadd v_lt, v_lt, v_lt
-10:	vlt v_lt, v_lt, v_limits.e3
-	mfc2 a0, v_lt.e0
+	mfc2 a0, $v16.e0
 	sll a0, 24
-	mfc2 s0, v_lt.e1
+	mfc2 s0, $v16.e1
 	sll s0, 16
 	or a0, s0
-	mfc2 s0, v_lt.e2
+	mfc2 s0, $v16.e2
 	sll s0, 8
 	or a0, s0
 	or a0, t2
@@ -669,11 +686,12 @@ Write_rec:
 	lw t0, %lo(TEXTURE) + 0x00
 	lw t1, %lo(TEXTURE) + 0x04
 	lw t2, %lo(TEXTURE) + 0x08
-	lw t3, %lo(TEXTURE) + 0x0C
-	lw t4, %lo(TEXTURE) + 0x18
+	lhu t4, %lo(TEXTURE) + 0x0C
 	sw xy_1, 0(output)
 	sw xy_2, 4(output)
-	sw t3, 8(output)
+	sh t4, 8(output)
+	sh t3, 10(output)
+	lw t4, %lo(TEXTURE) + 0x18
 	sw t4, 12(output)
 	sw xy_3, 28(output)
 	sw t0, 32(output)

@@ -695,12 +695,17 @@ static void run_turn(void)
 }
 static int run_room(void) { return run_next + 2 <= run_end; } /* a polygon is one or two */
 /* mode, as set_mode has it; tag: which palette, 0x7FFF: load it whatever was there */
+#ifdef R64_FIRST_GAMES
+static int mode_code(int m) { return m == 26 ? 2 : m == 30 ? 6 : m == 34 ? 8 : m == 38 ? 9 : m >> 1 & 7; }
+#else
+static int mode_code(int m) { return m == 26 ? 2 : m == 30 ? 6 : m >> 1 & 7; }
+#endif
 static void run_add(int m, const Tile *t, uint32_t tag, const uint32_t *xy, const uint32_t *rgba, const uint32_t *st, int k0)
 {
     Ready *r = &run[run_next++];
     about_to_fill((uint8_t *)r, sizeof *r);
     r->xy0 = xy[k0]; r->xy1 = xy[1]; r->xy2 = xy[2];
-    r->tag_how = tag << 17 | (t ? 0xCE00u | t->kind : 0xCC00u) | (uint32_t)(m == 26 ? 2 : m == 30 ? 6 : m >> 1 & 7) << 3;
+    r->tag_how = tag << 17 | (t ? 0xCE00u | t->kind : 0xCC00u) | (uint32_t)mode_code(m) << 3;
     r->tile = t ? PhysicalAddr(t->texels) : 0;
     r->rgba[0] = rgba[k0]; r->rgba[1] = rgba[1]; r->rgba[2] = rgba[2];
     r->st[0] = st[k0]; r->st[1] = st[1]; r->st[2] = st[2];
@@ -830,7 +835,7 @@ static inline __attribute__((always_inline)) const Tile *make_up(const uint32_t 
         *m = tex_mode(t, 2);
 #ifdef R64_FIRST_GAMES
         overbright = 0;
-        if (allow_overbright && !(op & 1) && !(*m & 16)) {
+        if (allow_overbright && !(op & 1) && !(*m & 24)) {
             int nchk = (op & 0x10) ? corners : 1;
             for (k = 0; k < nchk; k++) {
                 uint32_t c = q[k * step - 1];
@@ -1138,7 +1143,11 @@ static void command(const uint32_t *f, int n, int off_x, int off_y, int clip_x, 
 #else
         t = make_up(f, corners, step, p, &m);
 #endif
+#ifdef R64_FIRST_GAMES
+        if (run && run_room()) { /* modes 8 and 9 carry doubled brightness in rsp_scene.S */
+#else
         if (run && run_room() && !DOUBLED(m)) { /* a run knows eight modes, all taken: the doubled one goes through the queue */
+#endif
             uint32_t xy[4], rgba[4], st[4], tag = op & 2 ? 0x7FFF : textured ? f[2] >> 16 & 0x7FFF : 0; /* the palette for a see-through one is made to its measure */
             for (k = 0; k < 3 || k < corners; k++) { uint32_t at = f[1 + k * step]; xy[k] = pair((sx11(at) + off_x) * 4, (sx11(at >> 16) + off_y) * 4); rgba[k] = p[k].rgba; st[k] = p[k].st; }
             run_add(m, t, tag, xy, rgba, st, 0);
@@ -1317,9 +1326,12 @@ void draw_command(const uint32_t *f, int n, int off_x, int off_y, int clip_x, in
 DEFINE_RSP_UCODE(rsp_scene);
 static uint32_t scene_overlay;
 
-/* The modes these two programs use, as they know them: a number from 0 to 7, at 8 in a record's how. */
-static int mode_code(int m) { return m == 26 ? 2 : m == 30 ? 6 : m >> 1 & 7; }
+/* The modes these two programs use, as they know them: a number from 0 to 7 (8-9 on R64_FIRST_GAMES), at 8 in a record's how. */
+#ifdef R64_FIRST_GAMES
+static uint32_t modes[10][6]; /* the commands for each: wait, colours, the rest */
+#else
 static uint32_t modes[8][6]; /* the commands for each: wait, colours, the rest */
+#endif
 
 static uint32_t scene_make(SceneRecord *r, const uint32_t *f, int corners)
 {
@@ -1351,7 +1363,11 @@ static int scene_still(uint32_t what)
 /* What the second processor reads of a picture besides the items: the start of the object's block is the same. */
 typedef struct {
     int16_t view[16], place[8][4];
+#ifdef R64_FIRST_GAMES
+    uint32_t modes[10][6], heads, ready;
+#else
     uint32_t modes[8][6], heads, ready;
+#endif
 } View;
 static void view_of(int16_t *v, const int32_t *view, uint32_t screen)
 {
@@ -1468,7 +1484,11 @@ static int object_draw(Scene *s, const ObjectCall *o)
 
 void draw_scenes(void)
 {
+#ifdef R64_FIRST_GAMES
+    static const uint8_t used[] = { 0, 8, 2, 6, 10, 14, 26, 30, 34, 38 };
+#else
     static const uint8_t used[] = { 0, 8, 2, 6, 10, 14, 26, 30 };
+#endif
     unsigned i;
     scene_overlay = rspq_overlay_register(&rsp_scene);
     scene_hooks.records = malloc_uncached_aligned(64, SCENE_RECORDS * sizeof(SceneRecord));
