@@ -956,6 +956,51 @@ static __attribute__((noinline, optimize("Os"))) int from_shadow(const uint32_t 
     return 1;
 }
 
+#ifdef R64_FIRST_GAMES
+/* Upright flat-shaded textured quads drawn as RDP texture rectangles: avoids RSP triangle setup
+ * drift on 1:1 text quads (e.g. "PRESS START" shifting rows by 1 px) and splits tall CI8 quads
+ * (e.g. the first game's 64x64 title logo) into 32-row strips so they stay at full resolution (s=0). */
+static int first_rect_quad(const uint32_t *f, int off_x, int off_y)
+{
+    int op = (int)(f[0] >> 24), x0 = sx11(f[1]) + off_x, y0 = sx11(f[1] >> 16) + off_y;
+    int x1 = sx11(f[3]) + off_x, y1 = sx11(f[3] >> 16) + off_y;
+    int x2 = sx11(f[5]) + off_x, y2 = sx11(f[5] >> 16) + off_y;
+    int x3 = sx11(f[7]) + off_x, y3 = sx11(f[7] >> 16) + off_y;
+    int u0 = (int)(f[2] & 255), v0 = (int)(f[2] >> 8 & 255), u1 = (int)(f[4] & 255), v1 = (int)(f[4] >> 8 & 255);
+    int u2 = (int)(f[6] & 255), v2 = (int)(f[6] >> 8 & 255), u3 = (int)(f[8] & 255), v3 = (int)(f[8] >> 8 & 255);
+    uint32_t page = (f[4] >> 16) & 0x1FF, clut = f[2] >> 16;
+    int depth = (int)((page >> 7) & 3), du = u1 - u0, dv = v2 - v0, vs;
+    if ((op != 0x2C && op != 0x2E) || x0 != x2 || x1 != x3 || y0 != y1 || y2 != y3 || x1 <= x0 || y2 <= y0) return 0;
+    if (u0 != u2 || u1 != u3 || v0 != v1 || v2 != v3 || du <= 0 || dv <= 0) return 0;
+    if (!(op & 1) && ((f[0] & 255) > 128 || (f[0] >> 8 & 255) > 128 || (f[0] >> 16 & 255) > 128)) return 0;
+    if (!(depth == 1 && dv >= 32 && dv < 64 && du < 64) && !(du == x1 - x0 && dv == y2 - y0)) return 0;
+    texpage = page;
+    for (vs = v0; vs < v2; ) {
+        int ve = (depth == 1 && dv >= 32 && dv < 64 && du < 64) ? (((vs & ~31) + 32) < v2 ? ((vs & ~31) + 32) : v2) : v2;
+        int ys = y0 + (y2 - y0) * (vs - v0) / dv, ye = ve == v2 ? y2 : y0 + (y2 - y0) * (ve - v0) / dv;
+        int ve_in = ve == v2 ? v2 : ve - 1;
+        const Tile *t;
+        float k, s0, r0, r1;
+        if (ye <= ys) { vs = ve; continue; }
+        bl = op & 2;
+        t = tile_for(page, clut, u0, vs, u1, ve_in);
+        k = 1.0f / (float)(1 << (t->patch >> 16 & 15));
+        s0 = (float)(u0 - (int)(t->patch & 255)) * k;
+        r0 = (float)(vs - (int)(t->patch >> 8 & 255)) * k;
+        r1 = r0 + (float)(ve - vs) * k;
+        if (t->solid) bl = 0;
+        set_mode(tex_mode(t, 3));
+        use(t);
+        overbright = 0;
+        rdpq_set_prim_color(color_from_packed32(paint(f[0], op & 5, t)));
+        rdpq_texture_rectangle_scaled((rdpq_tile_t)t->kind, x0, ys, x1, ye, s0, r0, s0 + (float)du * k, r1);
+        busy = 1;
+        vs = ve;
+    }
+    return 1;
+}
+#endif
+
 static void command(const uint32_t *f, int n, int off_x, int off_y, int clip_x, int clip_y)
 {
     int op = (int)(f[0] >> 24), textured = op & 4;
@@ -972,6 +1017,7 @@ static void command(const uint32_t *f, int n, int off_x, int off_y, int clip_x, 
         if (op == 0x2E && from_shadow(f, off_x, off_y)) return;
         if (textured && corners == 4 && !(op & 0x10) && (f[4] >> 23 & 3) == 2 && from_picture(f, step, off_x, off_y)) return; /* only plain textured quads of direct colours are looked at */
 #ifdef R64_FIRST_GAMES
+        if (corners == 4 && first_rect_quad(f, off_x, off_y)) return;
         allow_overbright = 1;
         t = make_up(f, corners, step, p, &m);
         allow_overbright = 0;
