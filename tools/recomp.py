@@ -470,6 +470,9 @@ def idle_heads(exe, leaders):
 SCENERY_HEAD = (0x48C02800, 0x48C03000, 0x48C03800, 0x24180555, 0x48D8E800, 0x24180400, 0x48D8F000)
 
 
+SECOND_SCENERY_HEAD = SCENERY_HEAD[:3] + (0x84990000, 0x24BE0018)  # the second game's: no depth scales
+
+
 def natives():
     """Functions rewritten by hand, from runtime/natives.txt: address, the sum of the function's words (so that
     another disc, where something else lives at that address, keeps its translated code), its name in C (the file
@@ -520,7 +523,7 @@ HW_HOOKS = {}  # the controller library's calls hooked in this executable (hw_ho
 
 def is_scenery(exe, pc):
     """The start of the routine that draws the scenery, by how it sets the 3D coprocessor up."""
-    return exe.has(pc + 0xF44) and exe.word(pc) == 0x27BDFFBC and all(exe.word(pc + 0x40 + 4 * i) == w for i, w in enumerate(SCENERY_HEAD))
+    return exe.has(pc + 0xF44) and exe.word(pc) == 0x27BDFFBC and any(all(exe.word(pc + 0x40 + 4 * i) == w for i, w in enumerate(head)) for head in (SCENERY_HEAD, SECOND_SCENERY_HEAD))
 
 
 OBJECTS = {0: (0x13200075, 0xAC770018, 0x02E0F809, 0xAC68010C),  # the loop

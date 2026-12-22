@@ -170,10 +170,10 @@ Next:
 	ldv v_y.e0, 0x08,record
 	ldv v_z.e0, 0x10,record
 	li t1, %lo(LIMITS)
-	vadd v_x, v_x, v_place.e0
+	vaddc v_x, v_x, v_place.e0
 	lqv v_limits, 0x00,t1
-	vadd v_y, v_y, v_place.e1
-	vadd v_z, v_z, v_place.e2
+	vaddc v_y, v_y, v_place.e1
+	vaddc v_z, v_z, v_place.e2
 
 	# turned: the sums have 12 bits of fraction; times 16, they have 16
 	vmudh v__, v_x, v_m.e0
