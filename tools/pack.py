@@ -19,7 +19,9 @@ finishes, this script rebuilds every sector from the pack and compares it with t
 (with an option: the image with the changes that option makes).
 
 Layout (little-endian words): "R64P", sectors on the disc, extents, pages, entries; then
-  extents: first sector, sectors, kind (0 plain, 1 pages), where (byte offset / first page)
+  extents: first sector, sectors, kind (0 plain, 1 pages, 2 pages of any length), where (byte offset / first page)
+  kind 2 (the first game, whose pages may be compressed on the disc): at that offset, how many pages, then for
+           each its place in the file, how much of it is compressed (0: none) and its number; and where the last ends
   pages:   byte offset of the recipe: table length, entry count, the table, entry numbers
   entries: byte offset, unpacked length (packed length = distance to the next offset;
            equal lengths mean it is stored as it is) with the compressor's settings in the
@@ -55,6 +57,35 @@ def parts(page):
                 and not page[offs[-1]:].strip(b"\0"):
             return page[:offs[0]], [page[a:b] for a, b in zip(offs, offs[1:])]
     return b"", [page.rstrip(b"\0")]
+
+
+def old_pages(data):
+    """The pages of a level file of the first game: place in the file, bytes compressed (0: none), the page. The end."""
+    out, p = [], 0
+    while p < len(data) and data[p:p + 2] in (b"\x34\x12", b"\x35\x12"):
+        if data[p] == 0x34:
+            out.append((p, 0, data[p:p + PAGE]))
+            p += PAGE
+            continue
+        n, skip = struct.unpack_from("<II", data, p + 4)
+        q, page = p + 12, bytearray()
+        while len(page) < n:
+            b = data[q]
+            q += 1
+            if b & 0x80:
+                back, k = (b & 0x7F) << 5 | data[q] >> 3, data[q] & 7
+                q += 1
+                for _ in range(64 if k == 7 else k + 3):
+                    page.append(page[-back])
+            else:
+                page += data[q:q + b]
+                q += b
+        assert len(page) == n and not any(data[q:q + skip])
+        q += skip
+        out.append((p, n, bytes(page) + data[q:q + PAGE - n]))
+        p = q + PAGE - n
+    assert not data[p:].strip(b"\0"), "a level file that is not made of pages"
+    return out, p
 
 
 def filters(lc, lp, pb):
@@ -285,7 +316,7 @@ def main():
     game = [(name, lba, (size + 2047) // 2048) for name, lba, size, _ in files if GAME.match(name)]
     end = max(lba + n for _, lba, n in game)
     levels = sorted((lba, n) for name, lba, n in game if name.endswith(".NSF"))
-    assert all(n % 32 == 0 for _, n in levels)
+    old = {lba for lba, n in levels if n % 32 or any(sector(lba + s)[:4] == b"\x35\x12\0\0" for s in range(0, n, 32))}
 
     if option:
         lba, n = next((lba, n) for name, lba, n in game if name.endswith("S000003C.NSF"))
@@ -318,9 +349,15 @@ def main():
                 plain += b"".join(run)
                 run = []
         if n:
-            extents.append((lba, n, 1, len(recipes)))
-            for p in range(n // 32):
-                page = b"".join(sector(lba + p * 32 + i) for i in range(32))
+            if lba in old:
+                pages, stop = old_pages(b"".join(sector(lba + s) for s in range(n)))
+                extents.append((lba, n, 2, len(plain)))
+                plain += struct.pack("<I", len(pages)) + b"".join(struct.pack("<3I", p, z, len(recipes) + i) for i, (p, z, _) in enumerate(pages)) + struct.pack("<I", stop)
+                pages = [page for _, _, page in pages]
+            else:
+                extents.append((lba, n, 1, len(recipes)))
+                pages = read_pages(lba, n)
+            for page in pages:
                 table, es = parts(page)
                 if page[2] in SOUND:
                     es = [r for e in es for r in recordings(e)]
@@ -334,7 +371,7 @@ def main():
     out = bytearray(struct.pack("<4s4I", b"R64P", disc_sectors, len(extents), len(recipes), len(blobs)))
     pos = head
     for first, n, kind, where in extents:
-        out += struct.pack("<4I", first, n, kind, where if kind else head + where)
+        out += struct.pack("<4I", first, n, kind, where if kind == 1 else head + where)
     pos += len(plain)
     for r in recipes:
         out += struct.pack("<I", pos)
@@ -352,7 +389,20 @@ def main():
         same = list(procs.map(unpack, blobs, sizes, chunksize=64))
     assert all(u == e for u, e in zip(same, entries)), "an entry does not unpack to itself"
     cache = {}
+    def rebuilt(p):
+        tl, ne = struct.unpack_from("<HH", recipes[p])
+        ids = struct.unpack_from(f"<{ne}I", recipes[p], 4 + tl)
+        return (recipes[p][4:4 + tl] + b"".join(entries[k] for k in ids)).ljust(PAGE, b"\0")
+
     for first, n, kind, where in extents:
+        if kind == 2:  # the contents only: that they compress to the same bytes is for runtime/test_pack.c to say
+            pages, _ = old_pages(b"".join(sector(first + i) for i in range(n)))
+            count, = struct.unpack_from("<I", plain, where)
+            assert count == len(pages)
+            for i, (p, z, page) in enumerate(pages):
+                at, much, number = struct.unpack_from("<3I", plain, where + 4 + 12 * i)
+                assert (at, much) == (p, z) and rebuilt(number) == page, f"page {i} of the level at {first} differs"
+            continue
         for i in range(n):
             if kind == 0:
                 got = plain[where + i * 2048:where + (i + 1) * 2048]
@@ -360,9 +410,7 @@ def main():
                 p = where + i // 32
                 if p not in cache:
                     cache.clear()
-                    tl, ne = struct.unpack_from("<HH", recipes[p])
-                    ids = struct.unpack_from(f"<{ne}I", recipes[p], 4 + tl)
-                    cache[p] = (recipes[p][4:4 + tl] + b"".join(entries[k] for k in ids)).ljust(PAGE, b"\0")
+                    cache[p] = rebuilt(p)
                 got = cache[p][(i % 32) * 2048:(i % 32 + 1) * 2048]
             assert got == sector(first + i), f"sector {first + i} differs"
     covered = set(s for first, n, _, _ in extents for s in range(first, first + n))
@@ -370,7 +418,8 @@ def main():
     with open(sys.argv[2], "wb") as o:
         o.write(out)
     print(f"{len(out) / 1e6:.1f} MB: {len(plain) / 1e6:.1f} plain, {len(recipes)} pages as {sum(map(len, recipes)) / 1e6:.1f} of recipes "
-          f"and {len(blobs)} entries in {sum(map(len, blobs)) / 1e6:.1f} (unpacked {sum(map(len, known)) / 1e6:.1f}); every sector checked")
+          f"and {len(blobs)} entries in {sum(map(len, blobs)) / 1e6:.1f} (unpacked {sum(map(len, known)) / 1e6:.1f}); "
+          + ("every sector checked" if not old else "contents checked: make packcheck compares every sector"))
 
 
 if __name__ == "__main__":

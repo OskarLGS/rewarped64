@@ -13,7 +13,12 @@
 enum { PAGE = 0x10000 };
 static FILE *f;
 static uint32_t n_extents, n_pages, n_entries, *extents;
+#ifdef R64_OLD_PAGES
+static uint8_t page[PAGE + 64]; /* zeros behind: see pack_old.c */
+uint32_t pack_old_squeeze(const uint8_t *in, uint32_t n, uint8_t *out);
+#else
 static uint8_t page[PAGE];
+#endif
 static uint32_t page_no = ~0u;
 
 static void at(uint32_t pos) { fseek(f, (long)pos, SEEK_SET); }
@@ -214,7 +219,7 @@ static void build(uint32_t p)
     recipe = word();
     at(recipe);
     i = word(); table = i & 0xFFFF; n = i >> 16;
-    memset(page, 0, sizeof page);
+    memset(page, 0, PAGE);
     if (fread(page, 1, table, f) != table) fatal("packed disc: short read");
     for (i = 0, o = table; i < n; i++) {
         uint32_t e, where, size, next, settings;
@@ -236,6 +241,46 @@ static void build(uint32_t p)
 #endif
 }
 
+#ifdef R64_OLD_PAGES
+/* A level file of the first game: pages one behind another, some of them compressed (pack_old.c) and so of any length.
+ * table: how many, then for each where it starts in the file, how much of it is compressed (0: none) and its recipe;
+ * and where the last one ends. */
+static void old_sector(uint32_t table, uint32_t from, uint8_t *out)
+{
+    static uint32_t held = ~0u, held_table, start, end, compressed, recipe;
+    static uint8_t *made; /* the compressed page, header and all */
+    uint32_t done = 0, n = 0, i;
+    while (done < 2048) {
+        if (held == ~0u || held_table != table || from < start || from >= end || (!compressed && recipe != page_no)) {
+            at(table); n = word();
+            for (i = held != ~0u && held_table == table && from >= end ? held + 1 : 0; ; i++) {
+                if (i >= n) return; /* past the last page: zeros */
+                at(table + 4 + 12 * i);
+                start = word(); compressed = word(); recipe = word(); end = word();
+                if (from < end) break;
+            }
+            held = i; held_table = table;
+            if (recipe != page_no) build(recipe);
+            if (compressed) {
+                uint32_t size = end - start, used, head[3] = { 0x1235, compressed, 0 };
+                if (!made && !(made = malloc(2 * PAGE))) fatal("packed disc: no memory");
+                used = pack_old_squeeze(page, compressed, made + 12);
+                head[2] = size - 12 - used - (PAGE - compressed);
+                if (head[2] > 63) fatal("packed disc: a compressed page came out of another size");
+                for (i = 0; i < 12; i++) made[i] = (uint8_t)(head[i / 4] >> 8 * (i % 4));
+                memset(made + 12 + used, 0, head[2]);
+                memcpy(made + 12 + used + head[2], page + compressed, PAGE - compressed);
+            }
+        } else {
+            n = end - from < 2048 - done ? end - from : 2048 - done;
+            if (compressed) memcpy(out + done, made + from - start, n);
+            else memcpy(out + done, page + from - start, n);
+            done += n; from += n;
+        }
+    }
+}
+#endif
+
 /* The 2048 data bytes of a sector; zeros where the pack holds nothing. */
 void pack_sector(uint32_t lba, uint8_t *out)
 {
@@ -246,6 +291,9 @@ void pack_sector(uint32_t lba, uint8_t *out)
         uint32_t k = lba - x[0];
         if (k >= x[1]) continue;
         if (x[2] == 0) { at(x[3] + k * 2048); if (fread(out, 1, 2048, f) != 2048) fatal("packed disc: short read"); }
+#ifdef R64_OLD_PAGES
+        else if (x[2] == 2) old_sector(x[3], k * 2048, out);
+#endif
         else {
             if (x[3] + k / 32 != page_no) build(x[3] + k / 32);
             memcpy(out, page + (k % 32) * 2048, 2048);

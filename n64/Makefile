@@ -14,13 +14,13 @@ include $(N64_INST)/include/n64.mk
 ifneq (,$(filter usa1 usa2,$(REGION)))
 DRIVE = 1
 HW = 1
-N64_CFLAGS += -DR64_FIRST_GAMES
+N64_CFLAGS += -DR64_FIRST_GAMES$(if $(filter usa1,$(REGION)), -DR64_OLD_PAGES)
 endif
 N64_CFLAGS += -DR64_NEVER_ISOLATED -DR64_SMALL $(EXTRA) $(if $(SNAPSHOT),-DR64_SNAPSHOTS) $(if $(DRIVE),,-DR64_NO_DRIVE) $(if $(HW),,-DR64_NO_HW)
 
 EXE := $(firstword $(wildcard ../extracted/$(REGION)/S[CL][UEP][SM]_*.* ../extracted/$(REGION)/PAPX_*.*))
 # No CD drive: the CD library's calls are done by hand (runtime/n_cd.c, docs/08). DRIVE=1 puts the drive back, to compare.
-RUNTIME = interp bios hw $(if $(DRIVE),cdrom) pack gte gpu pad cardfs spu world objects log natives snapshot $(patsubst ../runtime/%.c,%,$(wildcard ../runtime/n_*.c))
+RUNTIME = interp bios hw $(if $(DRIVE),cdrom) pack $(if $(filter usa1,$(REGION)),pack_old) gte gpu pad cardfs spu world objects log natives snapshot $(patsubst ../runtime/%.c,%,$(wildcard ../runtime/n_*.c))
 PARTS = 0 1 2 3 4 5 6 7 # the translated functions, in parts compiled side by side (tools/recomp.py)
 OBJS = $(BUILD_DIR)/main.o $(BUILD_DIR)/splash.o $(BUILD_DIR)/draw.o $(BUILD_DIR)/sound.o $(BUILD_DIR)/rsp_sound.o $(BUILD_DIR)/rsp_scene.o $(BUILD_DIR)/rsp_object.o $(BUILD_DIR)/mem.o $(BUILD_DIR)/guest.o $(RUNTIME:%=$(BUILD_DIR)/rt_%.o) $(BUILD_DIR)/recomp.o $(PARTS:%=$(BUILD_DIR)/recomp_p%.o) $(BUILD_DIR)/recomp_module.o
 PYTHON ?= $(firstword $(wildcard /c/Python3*/python.exe) python3)

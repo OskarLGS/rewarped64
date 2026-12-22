@@ -30,20 +30,43 @@ Three things, all small:
 
 ## Would they fit in a cartridge?
 
-The largest cartridge ever sold for the N64 held 64 MB, that is 67,108,864 bytes. Our own program adds about 1.7 million to a packed disc.
+Yes, both. The largest cartridge ever sold for the N64 held 64 MB, that is 67,108,864 bytes.
 
 | | Packed | ROM | Left |
 |---|---|---|---|
-| First | about 54 million (worked out, not packed yet) | about 57 | about 10 |
-| Second | 63,075,822 | about 64.8 | about 2.3 |
-| Third, for comparison | 52.6 million | 54.2 | 12.9 |
+| First | 56,663,319 | about 58.1 million | about 9 |
+| Second | 63,075,822 | 64,520,192 | 2.6 |
+| Third, for comparison | 52.6 million | 54.2 million | 12.9 |
 
-The second is packed by the same `tools/pack.py`, with no change, and every sector compared with the disc. It fits, with little to spare: a cartridge that also saves should stay under 66,977,792 (chapter 6).
+Both packs were compared with their discs sector by sector (`make packcheck`; the first game's 99,786 sectors with data). A cartridge that also saves should stay under 66,977,792 (chapter 6): the second does, with little to spare.
 
-The first needs work in the packer. Taking its pages as the disc has them would keep the old compression, which is worse than ours; so they have to be undone when packing and made again, to the byte, when the game asks. The figure is what the contents of all its pages take once each, compressed as the packer does.
+### A compressor from 1996, made again
+
+The second game needed no change in `tools/pack.py`. The first did, because of its compressed pages. Everything in them is also in pages that are not compressed, so for the contents they cost nothing. But the game reads the compressed ones and undoes them itself. Kept as they are, they take 28 million bytes and the cartridge is too small. So they have to be compressed again when the game asks, and come out *the same to the byte*: of another length, everything behind them would be out of place.
+
+The format says how to undo a page, not how it was made. At each point the program looked for a stretch it had already written that is equal to what comes next, and often several are equally long. Which one did it take? A few tries, each compared with the 857 pages of the disc, told it bit by bit:
+
+1. Always the longest: the *size* of every page came out right at once. Only the choice among equals was wrong.
+2. The oldest among equals: right for the first 4 KB of a page, then not. So the past was not looked through in order. A well-known way of finding stretches quickly keeps them in a binary tree, sorted like a dictionary; then it is the shape of the tree that decides.
+3. That tree, with the usual variations tried by a loop. One gave 3 pages in 27: a single tree, where a stretch that grows too old is replaced by the next one in order.
+4. A copy can be 3 to 9 bytes long, or 64, so a match of 30 is worth no more than one of 9. Counting it as 9 changed which is found first: 27 of 27, and 841 of 857.
+5. The last sixteen differ near the end of the page. The program compared 64 bytes without looking whether the page had ended. With the rest of the page in sight, 845; with zeros behind the page, all 857.
+
+It is `runtime/pack_old.c`, 100 lines, and only the first game's builds have it. On the console a compressed page has not been timed yet.
+
+## On the N64
+
+Both start in ares, drawn by the console's own hardware, with the CD drive and the controller port imitated as in the third game's first ROMs. Seconds of the console's time for 60 video frames (1 is full speed), with nothing done for speed:
+
+| | Seconds |
+|---|---|
+| First, opening scenes | about 2.8 |
+| Second, opening scenes | 2.6 to 5.2 |
+
+The second took up to 9.5 at first. Its busiest drawing loop had been left to the interpreter: 400 bytes that only a table in the data points at, which the translator now follows too. What made the third game fast (scenery and objects by the second processor, chapter 9) is tied to the places of its own code. The elder two have the same routines elsewhere and in other versions, so that work is still to be done for them.
 
 ## Checked
 
-3,000 frames of each with the same made-up button presses, up to the first level of the first game and the title menu of the second: translated code and interpreter end in the same state (`D9627E25989E948C` and `00B327B21E2F8E69`), and the second ends there from its packed disc too. The third game's reference (`level1s.rec`) ends where it always did.
+3,000 frames of each with the same made-up button presses, up to the first level of the first game and the title menu of the second: translated code and interpreter end in the same state (`D9627E25989E948C` and `810A872510FA068C`), from the disc and from the pack. The third game's reference (`level1s.rec`) ends where it always did.
 
 The free test program with a real console's answers (chapter 5) agrees on the first of the new commands and stops before the rest, at a combination of the matrix command that makes no sense and that we do not imitate. Nobody has played either game yet.

@@ -19,7 +19,7 @@ endif
 # MSYS2 has no Python of its own unless you install one: point this at yours.
 PYTHON = $(firstword $(wildcard /c/Python3*/python.exe) python3)
 
-RUNTIME = runtime/interp.c runtime/bios.c runtime/hw.c runtime/cdrom.c runtime/pack.c runtime/gte.c runtime/gpu.c runtime/pad.c runtime/cardfs.c runtime/spu.c runtime/world.c runtime/objects.c runtime/log.c runtime/natives.c runtime/snapshot.c $(wildcard runtime/n_*.c)
+RUNTIME = runtime/interp.c runtime/bios.c runtime/hw.c runtime/cdrom.c runtime/pack.c runtime/pack_old.c runtime/gte.c runtime/gpu.c runtime/pad.c runtime/cardfs.c runtime/spu.c runtime/world.c runtime/objects.c runtime/log.c runtime/natives.c runtime/snapshot.c $(wildcard runtime/n_*.c)
 # The translated functions come in eight parts (tools/recomp.py, PARTS), compiled side by side with make -j.
 PARTS = 0 1 2 3 4 5 6 7
 RECOMP_PARTS = $(PARTS:%=build/$(REGION)/recomp_p%.c)
@@ -96,9 +96,9 @@ test: runtime/gte.c runtime/test_gte.c runtime/spu.c runtime/test_spu.c runtime/
 	build/pc/test_pad$(EXE_EXT)
 
 # A packed disc (tools/pack.py) against the image it came from, sector by sector.
-packcheck: runtime/pack.c runtime/test_pack.c runtime/r64.h
+packcheck: runtime/pack.c runtime/pack_old.c runtime/test_pack.c runtime/r64.h
 	mkdir -p build/pc
-	$(CC) $(CFLAGS) -o build/pc/test_pack$(EXE_EXT) runtime/pack.c runtime/test_pack.c
+	$(CC) $(CFLAGS) -o build/pc/test_pack$(EXE_EXT) runtime/pack.c runtime/pack_old.c runtime/test_pack.c
 	build/pc/test_pack$(EXE_EXT) "$(PACK)" "$(IMAGE)"
 
 # The check that matters: replay a recorded session in the translated code and in the

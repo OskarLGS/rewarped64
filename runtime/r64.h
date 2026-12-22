@@ -8,6 +8,7 @@
  * made level 1 2% slower. */
 #ifndef R64_SMALL
 #define R64_FIRST_GAMES
+#define R64_OLD_PAGES /* the first alone: its compressed pages (pack_old.c) */
 #endif
 #include <stdio.h>
 #include <string.h>
