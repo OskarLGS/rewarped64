@@ -852,6 +852,26 @@ It is for the third game's American disc, whose functions it names. The others, 
 
 `python3 -I tools/cachetrace/misses.py` prints a report by function: running, waiting for code, waiting for data, writing back.
 
+### All the levels, at last
+
+For two days every figure was of level 1. On the evening of 22-12-2026 all 42 level files were timed on the console, entered as in chapter 5 and played by the automatic player, at two moments each (six seconds from frames 6,120 and 9,120). Taking the worse of the two, in milliseconds per 60 frames (1,000 is full speed):
+
+| Up to 1,200 | 1,200 to 1,500 | 1,500 to 2,000 | Over 2,000 |
+|---|---|---|---|
+| 14 files | 11 | 4 | 13 |
+
+The slowest were the planes (`13` 3,370, `1F` 2,788, `17` 2,598), the jet skis, the two under water and three of the bosses. Level 1 (`0B`) was among the good ones. No level left less than 352 KB of memory.
+
+The list of what the planes waited for (`tools/cachetrace/misses.py`) had two names on top that level 1 hardly knows: `level_here`, a third of the time, and the interpreter. `level_here` makes sure that a piece of level code in memory is the one we translated, by summing its words, and before that looks at one word, so that most places are given up at once. That word was the piece's second. For one of the pieces the second word is 0, the instruction that does nothing, and memory is full of zeros: some 180 places in every picture passed and had 1,690 words summed. Two explanations were tried first and changed nothing (that the list of pieces in use was too short; that every read from the cartridge had them all summed again, which was true and is mended too). What found it was counting inside the console which piece was summed, and where. Now the tool gives each piece its rarest word (`sign` in `recomp_levels.py`):
+
+| Level file | Before | After |
+|---|---|---|
+| `13` | 3,309 | 2,653 |
+| `1F` | 2,788 | 2,301 |
+| `02`, `0D` | 1,879, 1,990 | 1,866, 1,965 |
+
+The interpreter's part is code of those levels that is not in the ROM translated: six pieces of 57 are linked, and all of them do not fit in memory at once.
+
 ## How busy each processor is
 
 The N64 has three workers. The main processor (the CPU) runs the game, translated or by hand, and everything that stands in for the PSX's hardware. The second processor (the RSP) mixes the sound and turns, projects and cuts the scenery's and the objects' triangles, from lists the CPU hands it. The drawing chip (the RDP) fills the triangles with texture and colour. They work at the same time, so a picture takes as long as the busiest of them.

@@ -16,6 +16,7 @@ is room. So the C is written relative to a base address, every instruction is a 
 the function can be entered, and at run time a piece of memory is recognised by its
 contents (see level_find in runtime/interp.c). docs/04-translating-to-c.md has the story.
 """
+import collections
 import glob
 import os
 import struct
@@ -291,7 +292,10 @@ def main():
         out.append("#endif")
         u.emit(out, f"g_{n}")
     keys = sorted((u.words[i], n, i) for n, u in enumerate(units) for i in u.heads)
-    out.append("const struct level_unit level_units[] = {" + ",".join(f"{{WORDS(w_{n}),{len(u.words)},g_{n},0x{checksum(u.words):X}ull,0x{u.words[1]:X}}}" for n, u in enumerate(units)) + "};")
+    # The word that tells a piece at a glance: the rarest it has, not a short one (0 does nothing, and memory is full of it)
+    often = collections.Counter(w for u in units for w in u.words)
+    sign = [min(range(len(u.words)), key=lambda i, u=u: (u.words[i] < 0x10000 or not u.words[i] & 0xFFFF, often[u.words[i]], i)) for u in units]
+    out.append("const struct level_unit level_units[] = {" + ",".join(f"{{WORDS(w_{n}),{len(u.words)},g_{n},0x{checksum(u.words):X}ull,{sign[n]},0x{u.words[sign[n]]:X}}}" for n, u in enumerate(units)) + "};")
     out.append("const struct level_key level_keys[] = {" + ",".join(f"{{0x{w:X},{n},{i}}}" for w, n, i in keys) + "};")
     out.append(f"const uint32_t level_nkeys = {len(keys)};")
     # For tools/fuzz.py: where each piece must sit to be itself (0 = anywhere).

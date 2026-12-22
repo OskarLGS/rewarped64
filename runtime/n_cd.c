@@ -80,7 +80,7 @@ int cd_lib_data_sync(void) { cpu.r[V0] = 0; return 1; }
 int cd_lib_read(void)
 {
     static uint8_t raw[2352];
-    uint32_t n = cpu.r[A0], to = cpu.r[A1], size = cpu.r[A2] & 0x20 ? 2340 : 2048, i;
+    uint32_t n = cpu.r[A0], to = cpu.r[A1], size = cpu.r[A2] & 0x20 ? 2340 : 2048, i, first = to;
 #ifndef R64_SMALL
     if (getenv("R64_CDLOG")) printf("cdlog %lu %u\n", hw_frames, (unsigned)where); /* as the drive's: which sector, when */
 #endif
@@ -94,7 +94,7 @@ int cd_lib_read(void)
         if (MEM_FAST(to) && MEM_WRITABLE && (to & (RAM_SIZE - 1)) + size <= RAM_SIZE) mem_put(to, data, size);
         else { uint32_t k; for (k = 0; k < size; k++) mem_w8(to + k, data[k]); }
     }
-    mem_epoch++; /* level code may have arrived (interp.c, level_find), as after a DMA */
+    level_written(first, to - first); /* perhaps over level code (interp.c, level_find), as after a DMA. Not each time: a level that is read while it is played had all its code summed again seven times a second */
     cd_direct_reads++; cd_direct_sectors += n;
     cpu.r[V0] = 1;
     return 1;
