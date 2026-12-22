@@ -107,6 +107,7 @@ int native_call(int (*fn)(void), uint32_t start, int link)
     interp_run(start, ~0ull);
     interp_flush_load();
     cpu.r[link] = was.r[link];
+    for (i = 0; i < sizeof scratch; i += 4) if (ram_r32(scratch + i) == RETURN_TO_HOST && ram_r32(scratch_before + i) != RETURN_TO_HOST) ram_w32(scratch + i, was.r[link]); /* some keep it there */
     cpu.cop0[12] = (cpu.cop0[12] & ~1u) | (was.cop0[12] & 1u);
     interp_attend();
     busy = 0; mem_dirty_on = 0;
@@ -198,6 +199,10 @@ int native_part(uint32_t (*fn)(uint32_t pc), uint32_t at, int start, uint32_t *n
         pc = interp_pc;
         if (pc != t || cpu.r[29] != mine.r[29] || (cpu.r[31] != mine.r[31] && !left)) continue;
         interp_flush_load();
+        if (left) { /* the same place of a loop, maybe, some turns too soon: the saved registers tell */
+            for (i = 16; i < 24 && (cpu.r[i] == mine.r[i] || (native_spare >> i & 1)); i++) ;
+            if (i < 24) { if (!near++) tell(bad, "register", i, mine.r[i], cpu.r[i]); continue; }
+        }
         for (i = 0; (int)i < args && cpu.r[4 + i] == mine.r[4 + i]; i++) ;
         if ((int)i >= args) break;
         if (!near++) tell(bad, "argument", i, mine.r[4 + i], cpu.r[4 + i]);

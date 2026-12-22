@@ -156,7 +156,8 @@ uint32_t drawn_list(uint32_t pc)
             to_pad(P_LIST, r32(rec + D_NEXT));
             light = r32(rec + D_LIGHT); look = r32(rec + D_SEEN);
             two = draw == 0x8003F2FCu;
-            if (r32(rec + D_BESIDES) != 0x8003F518u || (draw == 0x8003D524u ? place != 0x8003D078u : (draw != 0x8003FC50u && !two) || place != 0x8003D054u || light != 0x8003E078u || look != 0x8003DEF4u)) {
+            if (r32(rec + D_BESIDES) != 0x8003F518u || (place != 0x8003D054u && place != 0x8003D078u)
+                || (draw != 0x8003D524u && ((draw != 0x8003FC50u && !two) || (light != 0x8003E078u && light != 0x8003FC40u) || (look != 0x8003DEF4u && look != 0x8003E034u)))) {
                 b = r32(rec + D_MATRIX);
                 for (i = 0; i < 5; i++) { R[i < 3 ? T0 + i : 8 + i] = r32(b + i * 4); gte_write(32 + (int)i, r32(b + i * 4)); }
 #ifndef R64_SMALL
@@ -172,14 +173,14 @@ uint32_t drawn_list(uint32_t pc)
                 continue;
             }
             to_pad(P_BACK, 0x8003F4A0u); /* (where the originals keep their return addresses) */
-            i = (uint32_t)placed(rec, o, draw == 0x8003D524u);
+            i = (uint32_t)placed(rec, o, place == 0x8003D078u);
             scale_to_fit();
             if (draw == 0x8003D524u) {
                 if ((int32_t)i > 0) picture(rec, R[FP]);
                 continue;
             }
             to_pad(P_RETURN, OURS);
-            to_pad(P_BACK, two ? 0x8003F318u : 0x8003FC6Cu);
+            if (look == 0x8003DEF4u) to_pad(P_BACK, two ? 0x8003F318u : 0x8003FC6Cu);
             a = r32(rec + D_FRAME); b = r32(rec + D_FRAME_2);
             if (two) {
                 mem_w16(PAD_AT + P_BOX, (uint32_t)((i16(a) + i16(b)) >> 1));
@@ -188,11 +189,13 @@ uint32_t drawn_list(uint32_t pc)
             } else { to_pad(P_BOX, r32(a)); to_pad(P_BOX + 4, r32(a + 4)); }
             i = r32(rec + D_FOG);
             to_pad(P_FOG, i);
-            gte_write(6, 0);
-            if (i & 0xFFFF) far_colour(r32(rec + D_FAR));
+            if (light == 0x8003E078u) { /* (the other only notes the fog: the colours are there already) */
+                gte_write(6, 0);
+                if (i & 0xFFFF) far_colour(r32(rec + D_FAR));
+            }
             w32(o + O_IS, r32(o + O_IS) & 0xFF7FFFFF);
             to_pad(P_BASE, pad(P_BASE_2));
-            if (!seen()) continue;
+            if (look == 0x8003DEF4u && !seen()) continue; /* some are drawn without asking */
 
             R[S4] = a + r32(a + 0x18);
             if (two) R[S5] = b + r32(b + 0x18);
