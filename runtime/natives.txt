@@ -4,6 +4,8 @@
 # register than ra, that register's number; "pc" for one left out of the N64 build (no faster there yet, and
 # the memory it takes costs more: chapter 11); "whole" for one that never leaves a call to the original, whose
 # translated body the N64 build then leaves out, with the functions after it, which only its own jumps reach.
+# "parts" is a function that calls the game's own code (runtime/parts.h); the addresses after it are where it comes in
+# again when what it called returns. The N64 has no translated body for these either.
 800422A0 791dd6b7d0f0f7ae79ce426b31e7cfcb sine_cosine
 8001B7A0 6260a53193f81272f9f992e4aea9a9f1 queue_for_drawing
 80040CD4 d87101e0c9ec99bd4a677473107dfcd2 scale_to_fit
@@ -51,6 +53,31 @@
 80039C28 10474d769d0ab3d1c73102e7cce831cb script_back_plain 7
 8003CB24 aa26f1200f7b3f29874d2478e2832777 emit_fog_triangle
 80040B10 180ef1b1b72277f5f841d006c67840da emit_triangle
+# The objects' turn, their movement, and what those two call (docs/11, "Functions that call the game").
+8003C2F0 859ebb20bbf101f350ad77fb73e3b3e8 sine whole
+8003C364 28c8e4f993282b8ff82bf89217c07e07 cosine whole
+8004F794 f48499623afa9b91d1a91e34846255ae direction whole
+8003D9DC e88f32679a40cbe74ec15f63d5ac315a square_root whole
+8003D470 ca9c76bf18c3bc19850958060db1a808 turn_matrix_yxz
+8003F044 6d2257ee7911384771ca967fc0a4ca2e turn_matrix_yxy
+8003E754 e9e3ad353ae79ef7d47e9f3f803aa7ea turn_matrix_zx
+8001FFF0 5178721eac8a738b8873cacb3762a870 place_turned whole 8001FE98
+80020184 30d38720b5f1a679ed621163620403e7 way_from_camera whole
+8003148C 306a42aa663eafe6e30741d382a62099 box_turned whole
+8004F404 740080917d62e6f74dfb6f77c8defc4c matrix_times whole
+8002D0E8 37393d67846fab5fd789eef7b54bfaed touch_box_added whole
+8002D85C 62bc790631630cc438de641750411576 touch_box_dropped whole
+80020670 78f04b9203495ea877b84cb368de7b8f path_followed whole
+8001B630 2e11c18a6b2a6018aba75914dd972fc6 object_matrix
+80031BD0 f412abaa687b7cae51df93706d017e87 far_from_place whole
+8001AB64 cc169972d229ce75c8e1b8d58c050309 script_tables_ready whole
+8001E78C bc8443b4c5d8c523d822ec422aae1a3c object_movement parts 8001E7EC 8001E7F8 8001F0F8 8001F104 8001F27C 8001F294 8001F360
+80040C20 524874c27a14e0709ed831364cb06a07 turn_matrix_zxy
+8001D67C d9473bac2ed40e5c4a03813c555faf27 object_turn parts 8001D6A0 8001D860 8001D8C0 8001D8F0 8001D910 8001DB18
+8001970C 03c1d8bb178a484c10082bc0ddf3c7b3 each_hanging parts 80019738 80019750 80019784
+80019900 fa8f7213617c7e4f5fc213966d3b1462 each_of_list parts 80019954
+80019A38 c3c66eb9344ad8e215c30d690dac701f each_list parts 80019A7C
+8001D16C b3785dc3fd38b3e5111b00445f34e565 objects_turn parts 8001D25C 8001D2B0
 # The first game (SCUS-94900, docs/12).
 80035438 278ddf5122f9d1a5f43845a567027b71 first_scenery
 8003460C 1248e997d8bda521f00ebd01ebcb204e first_object

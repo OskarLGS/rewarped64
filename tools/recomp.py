@@ -231,6 +231,8 @@ class Function:
                 doors.add(pc + 8)  # a callee that did not come back here is passed up, and comes in again
             asks.update(self.tables.get(pc, ()))
         asks.update(a for a in self.leaders if is_objects(exe, a) or is_scenery(exe, a) or is_wait_loop(exe, a) or a in HAND_OK)
+        if self.start in IN_PARTS_AT:
+            asks.update(IN_PARTS_AT[self.start][1])
         self.quick = self.leaders - asks
         self.closed = self.quick - doors
 
@@ -275,6 +277,8 @@ class Function:
             return "R[31]" if link == 31 else f"recomp_goto(R[{link}])"
 
         def enter(t):  # into the function at t: straight into ours when it was rewritten by hand (HAND_OK)
+            if t in IN_PARTS_AT and compiled.get(t) == t and t != self.start:
+                return f"IN_PARTS({IN_PARTS_AT[t][0]}, f_{t:08X})"
             if t not in HAND_OK or t not in compiled or compiled[t] == self.start:
                 return call(t)
             fn, link, pc_only, whole = HAND_OK[t]
@@ -314,6 +318,18 @@ class Function:
         if self.start in DROPPED:
             # Reached only through a whole native's own table of jumps: on the N64 the interpreter takes it, if ever.
             out.append(f"#ifdef R64_SMALL\nuint32_t {name}(uint32_t pc) {{ interp_force = 1; return pc ? pc : 0x{self.start:08X}u; }}\n#else")
+        parts = IN_PARTS_AT.get(self.start)
+        if parts:
+            # One that calls the game's functions and comes in again where they return (runtime/parts.h): on the N64
+            # it is all there is. Coming in at any other place (a snapshot made elsewhere, or where ours leaves the
+            # rest to the original) is the interpreter's work, a block at a time, until it returns or reaches one of ours.
+            ways = "".join(f" case 0x{a:08X}u:" for a in parts[1])
+            out.append(f"#ifdef R64_SMALL\nuint32_t {name}(uint32_t pc)\n{{")
+            out.append(f"    if (pc <= 1 || pc == 0x{self.start:08X}u) return {parts[0]}(0);")
+            out.append(f"    switch (pc) {{{ways} break; default: interp_force = 1; return pc; }}" if ways else "    interp_force = 1; return pc;")
+            if ways:
+                out.append(f"    if (block_enter(pc)) return interp_leave;\n    return {parts[0]}(pc);")
+            out.append("}\n#else")
         if hand and hand[4]:
             # One that always does the whole job: on the N64 its translated body is left out, which frees the
             # room it took. Coming in anywhere but at its start can only be a jump into its middle, which the
@@ -364,6 +380,9 @@ class Function:
                     # pc is 1 when a caller has asked ours already (enter above) and ours left the call to the original
                     skip = "pc != 1 && " if pc == self.start else ""
                     out.append(f"    if ({skip}{'NATIVE_PC' if pc_only else 'NATIVE'}({fn}, 0x{pc:08X}u, {link})) return {onward(link)};")
+                if parts and (pc == self.start or pc in parts[1]):
+                    skip = "pc != 1 && " if pc == self.start else ""
+                    out.append(f"    {{ uint32_t t; if ({skip}native_on && native_part({parts[0]}, 0x{pc:08X}u, {int(pc == self.start)}, &t)) return t; }}")
             if pc in self.middles:
                 out.append(f"M_{pc:08X}:;")
             w = exe.word(pc)
@@ -391,7 +410,7 @@ class Function:
                 out.append(f"    {{ uint32_t t = {reg(rs)}, p; {assign(rd, f'0x{ret:08X}u')} {slot} p = recomp_call(t); {check} }}")
             elif op == 2:  # j
                 t = (pc & 0xF0000000) | ((w & 0x3FFFFFF) << 2)
-                direct = t in HAND_OK and t not in self.leaders and not self.late(pc + 4, pc)
+                direct = (t in HAND_OK or t in IN_PARTS_AT) and t not in self.leaders and not self.late(pc + 4, pc)
                 out.append(f"    {slot} {f'return {enter(t)};' if direct else jump(t)}")
                 falls = False
             elif op == 3:  # jal
@@ -409,7 +428,7 @@ class Function:
                         1: f"(int32_t){S} {'>=' if rt & 1 else '<'} 0"}[op]
                 link = f" R[31] = 0x{ret:08X}u;" if op == 1 and rt & 0x10 else ""
                 t = pc + 4 + simm(w) * 4
-                target = f"return {enter(t)};" if t in HAND_OK and t not in self.leaders and not self.late(pc + 4, pc) else jump(t)
+                target = f"return {enter(t)};" if (t in HAND_OK or t in IN_PARTS_AT) and t not in self.leaders and not self.late(pc + 4, pc) else jump(t)
                 native = ("native_reflection" if is_reflection(exe, t)
                           else "native_cut" if is_cut(exe, t)
                           else "native_mirror" if is_mirror(exe, t) else None)
@@ -427,7 +446,7 @@ class Function:
         if falls:
             out.append("    " + go(prev + 4))
         out.extend(hooks.values())
-        out.append("}\n#endif\n" if hand and hand[4] or self.start in DROPPED else "}\n")
+        out.append("}\n#endif\n" if hand and hand[4] or parts or self.start in DROPPED else "}\n")
 
 
 WAIT_HEAD = (0x8FA20010, 0, 0x2442FFFF, 0xAFA20010, 0x8FA20010, 0, 0x1443000C, 0)
@@ -486,14 +505,16 @@ def natives():
     says it never leaves a call to the original, so the N64 build need not carry the translated body, and the
     addresses after it are functions only its own jumps reach, left out too; "cd" is a call of the CD library,
     done without the drive when cd_direct is on (runtime/n_cd.c), never compared call by call; "hw" is a call of
-    the controller library, done without the serial port when hw_direct is on (runtime/n_hw.c)."""
+    the controller library, done without the serial port when hw_direct is on (runtime/n_hw.c); "parts" is one that calls
+    the game's own functions, and the addresses after it are where it comes in again when they return (runtime/parts.h)."""
     path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "runtime", "natives.txt")
     lines = [l.split() for l in open(path) if l.strip() and not l.startswith("#")]
     return {int(p[0], 16): (p[1], p[2], next((int(x) for x in p[3:] if x.isdigit() and len(x) <= 2), 31), "pc" in p[3:], "whole" in p[3:],
-                               [int(x, 16) for x in p[3:] if len(x) == 8], "cd" in p[3:], "hw" in p[3:]) for p in lines}
+                               [int(x, 16) for x in p[3:] if len(x) == 8], "cd" in p[3:], "hw" in p[3:], "parts" in p[3:]) for p in lines}
 
 
 NATIVES = natives()
+IN_PARTS_AT = {}  # address -> (name, the places it comes in again), for the lines marked "parts": filled in main() too
 HAND_OK = {}  # address -> (name, link register, pc only, whole), for the lines of natives.txt whose sum matches: filled in main()
 
 
@@ -518,6 +539,9 @@ def hand_ok(good):
             elif NATIVES[pc][7]:
                 if pc == f.start:
                     HW_HOOKS[pc] = fn
+            elif NATIVES[pc][8]:
+                if pc == f.start and all(a in f.leaders for a in NATIVES[pc][5]):
+                    IN_PARTS_AT[pc] = (fn, NATIVES[pc][5])
             else:
                 HAND_OK[pc] = (fn, link, pc_only, whole)
 DROPPED = set()  # filled in main()
@@ -686,10 +710,12 @@ HEADER = """/* Generated by tools/recomp.py from the game's executable. Do not e
 #define NATIVE(fn, a, link) (native_on && fn())
 #define NATIVE_PC(fn, a, link) 0
 #define NATIVE_WHOLE(fn, a, link) (fn(), 1)
+#define IN_PARTS(fn, original) fn(0)
 #else
 #define NATIVE(fn, a, link) (native_on && native_call(fn, a, link))
 #define NATIVE_PC NATIVE
 #define NATIVE_WHOLE NATIVE
+#define IN_PARTS(fn, original) original(0)
 #endif
 
 /* The distance between two places in a function. */
@@ -772,7 +798,7 @@ def main():
     for f in good:  # the functions that whole natives make unreachable
         if f.start in HAND_OK and HAND_OK[f.start][3]:
             DROPPED.update(NATIVES[f.start][5])
-    hand_decls = [f"int {n}(void);" for n in sorted({v[0] for v in HAND_OK.values()})]
+    hand_decls = [f"int {n}(void);" for n in sorted({v[0] for v in HAND_OK.values()})] + [f"uint32_t {n}(uint32_t pc);" for n, _ in IN_PARTS_AT.values()]
     reached = set()  # places inside a function that others jump to
     for f in good:
         f.reached = reached

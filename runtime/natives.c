@@ -20,8 +20,19 @@
 #include "r64.h"
 
 uint32_t native_also; /* set by a native function: registers to compare besides the usual ones, one bit each (results handed back where no compiled function would) */
-enum { KEPT = 64 };
+enum { KEPT = 256 };
 static struct { uint32_t start; unsigned long calls, left, wrong; } tally[KEPT];
+#ifndef R64_SMALL
+uint32_t native_spare; /* set by a native function (parts.h): registers not to compare, one bit each; bit 0, hi and lo */
+int native_stopped;
+static int busy;
+static unsigned long odd;
+uint32_t native_odd(uint32_t a) /* a function of parts.h reads or writes where the N64 cannot do it in one instruction */
+{
+    if (native_check && odd++ < 10) printf("a native function at an address that would stop the N64: %08X (frame %lu, ra %08X)\n", (unsigned)a, hw_frames, (unsigned)cpu.r[31]);
+    return a;
+}
+#endif
 
 /* Pages of main memory written during a check: each saved as it was before its first write. */
 enum { PAGE = 4096, PAGES = RAM_SIZE / PAGE };
@@ -40,7 +51,6 @@ void mem_dirty_note(uint32_t a)
 int native_call(int (*fn)(void), uint32_t start, int link)
 {
 #ifndef R64_SMALL
-    static int busy;
     static const uint8_t handed_back[] = { 2, 3, 16, 17, 18, 19, 20, 21, 22, 23, 28, 29, 30, 31 };
     Cpu was, mine;
     uint8_t scratch_before[sizeof scratch], scratch_ours[sizeof scratch];
@@ -58,7 +68,7 @@ int native_call(int (*fn)(void), uint32_t start, int link)
     memcpy(scratch_before, scratch, sizeof scratch);
     memcpy(gte_before, gte_reg, sizeof gte_before);
     was = cpu;
-    busy = 1; native_also = 0;
+    busy = 1; native_also = 0; native_spare = 0;
     n_dirty = 0; mem_dirty_on = 1; /* every write to main memory saves its page first: see MEM_NOTE in r64.h */
     if (!fn()) {
         busy = 0; mem_dirty_on = 0;
@@ -99,9 +109,9 @@ int native_call(int (*fn)(void), uint32_t start, int link)
     }
     if (!bad && memcmp(scratch_ours, scratch, sizeof scratch)) { what = "the scratchpad"; bad = 1; }
     for (i = 0; !bad && i < 64; i++) if (gte_mine[i] != gte_read((int)i)) { what = "the 3D coprocessor, register"; bad = i + 1; }
-    for (i = 0; !bad && i < sizeof handed_back; i++) if (mine.r[handed_back[i]] != cpu.r[handed_back[i]]) { what = "register"; bad = handed_back[i]; }
+    for (i = 0; !bad && i < sizeof handed_back; i++) if (mine.r[handed_back[i]] != cpu.r[handed_back[i]] && !(native_spare >> handed_back[i] & 1)) { what = "register"; bad = handed_back[i]; }
     for (i = 0; !bad && i < 32; i++) if ((native_also >> i & 1) && mine.r[i] != cpu.r[i]) { what = "register"; bad = i; }
-    if (!bad && (mine.hi != cpu.hi || mine.lo != cpu.lo)) { what = "hi or lo"; bad = 1; }
+    if (!bad && !(native_spare & 1) && (mine.hi != cpu.hi || mine.lo != cpu.lo)) { what = "hi or lo"; bad = 1; }
     if (bad && tally[k].wrong++ < 10) {
         if (bad >= 0x80000000u) printf("native %08X differs in memory at %08X: %08X, the original says %08X (frame %lu, a0-a3 %08X %08X %08X %08X)\n", (unsigned)start, (unsigned)bad,
                                        (unsigned)ram_r32(ours + (bad & (RAM_SIZE - 1))), (unsigned)mem_r32(bad), hw_frames, (unsigned)was.r[4], (unsigned)was.r[5], (unsigned)was.r[6], (unsigned)was.r[7]);
@@ -116,9 +126,105 @@ int native_call(int (*fn)(void), uint32_t start, int link)
 #endif
 }
 
+#ifndef R64_SMALL
+/* A function that calls the game's code (parts.h), entered at its start or where a call came back. Checked, ours
+ * runs as far as its next call or its end; everything is put back; the original runs, interpreted a block at a
+ * time, no time passing and no interrupt, until it is at the same place with the same stack (and, at a call, the
+ * same arguments: ours may have done earlier calls to the same function itself); and the two are compared: memory
+ * but the 4 KB under the stack pointer, scratchpad, coprocessor, saved registers. Then everything is put back
+ * again and the translated original does it for real, so the game that runs is exactly the original's. */
+static const char *tell(char *to, const char *what, uint32_t at, uint32_t ours_v, uint32_t orig_v) { sprintf(to, "%s %X (%08X, the original %08X)", what, (unsigned)at, (unsigned)ours_v, (unsigned)orig_v); return to; }
+int native_part(uint32_t (*fn)(uint32_t pc), uint32_t at, int start, uint32_t *next)
+{
+    Cpu was = cpu, mine;
+    uint8_t scratch_before[sizeof scratch], scratch_ours[sizeof scratch];
+    uint32_t gte_before[64], gte_mine[64], pc = at, t, a, i;
+    union interp_event event = interp_event;
+    int until = interp_until_tick, held = interp_held, compiled = interp_compiled, k, mine_n, j, args, near = 0;
+    uint64_t base = interp_count_base;
+    long step;
+    char bad[200] = "";
+
+    if (busy) return 0;
+    for (k = 0; k < KEPT - 1 && tally[k].start && tally[k].start != at; k++) ;
+    tally[k].start = at; tally[k].calls++;
+    if (!native_check) { *next = fn(start ? 0 : at); if (interp_force) { tally[k].left++; if (*next == at) { interp_force = 0; return 0; } } return 1; }
+
+    if (!backup) { backup = malloc(RAM_SIZE); ours = malloc(RAM_SIZE); }
+    if (!backup || !ours) fatal("no memory for the check");
+    memcpy(scratch_before, scratch, sizeof scratch);
+    memcpy(gte_before, gte_reg, sizeof gte_before);
+    busy = 1; native_spare = (1u << 3 | 1u); native_stopped = -1;
+    n_dirty = 0; mem_dirty_on = 1;
+    t = fn(start ? 0 : at);
+    args = native_stopped;
+    interp_force = 0;
+    for (j = 0; j < n_dirty; j++) {
+        uint32_t p = dirty_list[j] * (uint32_t)PAGE;
+        memcpy(ours + p, ram + p, PAGE); memcpy(ram + p, backup + p, PAGE);
+    }
+    mine_n = n_dirty; mine = cpu;
+    memcpy(scratch_ours, scratch, sizeof scratch); memcpy(scratch, scratch_before, sizeof scratch);
+    for (i = 0; i < 64; i++) gte_mine[i] = gte_read((int)i);
+    memcpy(gte_reg, gte_before, sizeof gte_before);
+    cpu = was;
+    if (args == -2) { /* left to the original from here */
+        if (t != at || n_dirty || memcmp(&mine, &was, sizeof was) || memcmp(scratch_ours, scratch, sizeof scratch)) sprintf(bad, "something: it left the rest at %08X after changing it", (unsigned)t);
+        tally[k].left++;
+        goto back;
+    }
+
+    cpu.cop0[12] &= ~1u;
+    interp_compiled = 0;
+    interp_until_tick += 1 << 28;
+    for (step = 0; step < 400000; step++) {
+        interp_run(pc, 1);
+        pc = interp_pc;
+        if (pc != t || cpu.r[29] != mine.r[29] || cpu.r[31] != mine.r[31]) continue;
+        interp_flush_load();
+        for (i = 0; (int)i < args && cpu.r[4 + i] == mine.r[4 + i]; i++) ;
+        if ((int)i >= args) break;
+        if (!near++) tell(bad, "argument", i, mine.r[4 + i], cpu.r[4 + i]);
+    }
+    if (step < 400000) bad[0] = 0;
+    else if (!near) sprintf(bad, "where it goes: the original never got to %08X with sp %08X, ra %08X", (unsigned)t, (unsigned)mine.r[29], (unsigned)mine.r[31]);
+    else goto out;
+    for (j = mine_n; j < n_dirty; j++) { uint32_t p = dirty_list[j] * (uint32_t)PAGE; memcpy(ours + p, backup + p, PAGE); }
+    for (i = 16; !bad[0] && i < 32; i++) if (i != 24 && i != 25 && i != 26 && i != 27 && !(native_spare >> i & 1) && mine.r[i] != cpu.r[i]) tell(bad, "register", i, mine.r[i], cpu.r[i]);
+    if (args < 0) {
+        for (i = 2; !bad[0] && i < 4; i++) if (mine.r[i] != cpu.r[i] && !(native_spare >> i & 1)) tell(bad, "register", i, mine.r[i], cpu.r[i]);
+        if (!bad[0] && !(native_spare & 1) && (mine.hi != cpu.hi || mine.lo != cpu.lo)) tell(bad, "hi and", 10, mine.lo, cpu.lo);
+    }
+    for (j = 0; j < n_dirty; j++) {
+        uint32_t p = dirty_list[j] * (uint32_t)PAGE, sp = cpu.r[29] & (RAM_SIZE - 1);
+        for (a = p; !bad[0] && a < p + PAGE; a += 4)
+            if (ram_r32(ours + a) != ram_r32(ram + a) && sp - a - 1 >= 0x1000) tell(bad, "memory at", 0x80000000u + a, ram_r32(ours + a), ram_r32(ram + a));
+    }
+    for (a = 0; !bad[0] && a < sizeof scratch; a += 4) if (ram_r32(scratch_ours + a) != ram_r32(scratch + a)) tell(bad, "the scratchpad at", a, ram_r32(scratch_ours + a), ram_r32(scratch + a));
+    for (i = 0; !bad[0] && i < 64; i++) if (gte_mine[i] != gte_read((int)i)) tell(bad, "the 3D coprocessor, register", i, gte_mine[i], gte_read((int)i));
+out:
+    for (j = 0; j < n_dirty; j++) { uint32_t p = dirty_list[j] * (uint32_t)PAGE; memcpy(ram + p, backup + p, PAGE); }
+    memcpy(scratch, scratch_before, sizeof scratch);
+    memcpy(gte_reg, gte_before, sizeof gte_before);
+    cpu = was;
+    interp_compiled = compiled; interp_until_tick = until; interp_held = held; interp_count_base = base; interp_event = event;
+back:
+    busy = 0; mem_dirty_on = 0; interp_force = 0;
+    for (j = 0; j < n_dirty; j++) dirty[dirty_list[j]] = 0;
+    if (bad[0] && tally[k].wrong++ < 10)
+        printf("native %08X differs in %s, going to %08X (frame %lu, a0-a3 %08X %08X %08X %08X, s0-s2 %08X %08X %08X)\n", (unsigned)at, bad, (unsigned)t, hw_frames,
+               (unsigned)was.r[4], (unsigned)was.r[5], (unsigned)was.r[6], (unsigned)was.r[7], (unsigned)was.r[16], (unsigned)was.r[17], (unsigned)was.r[18]);
+    pad_lib_vblank_flush();
+    return 0;
+}
+#endif
+
 void natives_report(void)
 {
     int k;
     for (k = 0; k < KEPT && tally[k].start; k++)
         printf("native %08X: %lu calls, %lu left to the original, %s%lu different\n", (unsigned)tally[k].start, tally[k].calls, tally[k].left, native_check ? "" : "not compared, ", tally[k].wrong);
+#ifndef R64_SMALL
+    if (odd) printf("native functions at addresses that would stop the N64: %lu times\n", odd);
+#endif
 }
