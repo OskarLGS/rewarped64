@@ -327,6 +327,7 @@ void cd_dma(uint32_t addr, uint32_t bytes);
  * rectangles), as the game sent them, with the drawing offset and the corner of the drawing
  * area in video memory. Video memory is then no longer drawn to. */
 extern void (*gpu_draw)(const uint32_t *words, int n, int off_x, int off_y, int clip_x, int clip_y);
+extern int (*gpu_shadow)(const uint32_t *words, int n, int off_x, int off_y, int clip_x0, int clip_y0, int clip_x1, int clip_y1);
 /* A short cut between our own drawing routines and the platform's graphics hardware (0 = none). An opaque
  * textured polygon with a colour per corner (commands 34 and 3C) can be handed over before it goes into
  * the list: gpu_prepare rewrites its words in place, as many as before, starting with GPU_PREPARED, in

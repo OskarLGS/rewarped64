@@ -12,6 +12,7 @@
 void draw_begin(surface_t *fb);
 void draw_counter(unsigned n);
 void draw_command(const uint32_t *words, int n, int off_x, int off_y, int clip_x, int clip_y);
+int draw_shadow(const uint32_t *words, int n, int off_x, int off_y, int clip_x0, int clip_y0, int clip_x1, int clip_y1);
 void draw_written(int x, int y, int w, int h);
 void draw_prepare(uint32_t *words, int corners);
 void draw_prepared(const uint32_t *words, int corners, int off_x, int off_y);
@@ -193,6 +194,7 @@ int main(void)
 #endif
     native_on = NATIVE; /* our own drawing routines instead of the game's, where there are any */
     gpu_draw = draw_command;
+    gpu_shadow = draw_shadow;
     gpu_written = draw_written;
 #ifndef NO_SCENES /* the scenery's geometry by the main processor, as before */
     draw_scenes();

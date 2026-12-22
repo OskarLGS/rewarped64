@@ -63,13 +63,21 @@ static int top, window_h;           /* the rows of the screen the game's picture
 uint32_t draw_stat[6]; /* for the speed report: processor ticks spent here, primitives, tiles converted, tiles loaded, mode changes */
 static void picture_done(surface_t *next);
 
+static int sh_x, sh_y, sh_valid, sh_active;
+static uint8_t *shadow_px;
+static surface_t shadow_surf;
+static void shadow_end(void);
+
 void draw_begin(surface_t *fb)
 {
     int i;
+    if (sh_active) shadow_end();
     picture_done(fb);
     if (!pool) {
         pool = malloc_uncached(SMALL * SMALL_BYTES + (TILES - SMALL) * BIG_BYTES);
-        if (!pool) fatal("no memory for the textures");
+        shadow_px = malloc_uncached_aligned(64, 64 * 64);
+        if (!pool || !shadow_px) fatal("no memory for the textures");
+        shadow_surf = surface_make(shadow_px, FMT_I8, 64, 64, 64);
         for (i = 0; i < TILES; i++) {
             tiles[i].texels = pool + (i < SMALL ? i * SMALL_BYTES : SMALL * SMALL_BYTES + (i - SMALL) * BIG_BYTES);
             tiles[i].palette = (uint64_t *)(tiles[i].texels + (i < SMALL ? SMALL_TEXELS : BIG_TEXELS));
@@ -96,6 +104,7 @@ void draw_begin(surface_t *fb)
 void draw_written(int x, int y, int w, int h)
 {
     int i;
+    if (sh_valid && x < sh_x + 64 && x + w > sh_x && y < sh_y + 64 && y + h > sh_y) sh_valid = 0;
     for (i = 0; i < TILES; i++) {
         Tile *t = &tiles[i];
         if (!t->live) continue;
@@ -615,10 +624,113 @@ static __attribute__((noinline)) int from_picture(const uint32_t *f, int step, i
     return 1;
 }
 
+/* The hero's shadow, drawn by the RDP into a 64x64 8-bit surface (4 KB = one full TMEM) instead of
+ * into the kept half of video memory by software, and sampled back with a single LOAD_BLOCK and quad. */
+static __attribute__((noinline, optimize("Os"))) void shadow_end(void)
+{
+    sh_active = 0;
+    rdpq_set_color_image(drawing);
+    if (window_h) __rdpq_set_scissor((uint32_t)(top * 4), (uint32_t)((screen_w * 4) << 12) | (uint32_t)((top + window_h) * 4));
+    mode = -1;
+    loaded = 0;
+    busy = 1;
+}
+
+static __attribute__((optimize("Os"))) void shadow_begin(void)
+{
+    if (busy) rdpq_sync_pipe();
+    rdpq_set_color_image(&shadow_surf);
+    sh_active = 1;
+    mode = -1;
+    loaded = 0;
+    busy = 0;
+}
+
+__attribute__((optimize("Os"))) int draw_shadow(const uint32_t *f, int n, int off_x, int off_y, int clip_x0, int clip_y0, int clip_x1, int clip_y1)
+{
+    int op;
+    if (!n) { if (sh_active) shadow_end(); return 1; }
+    if (!shadow_px) return 0;
+    op = (int)(f[0] >> 24);
+    if (op == 0x02) {
+        int x = (int)(f[1] & 0x3F0), y = (int)((f[1] >> 16) & 0x1FF);
+        int w = (int)(((f[2] & 0x3FF) + 15) & ~15u), h = (int)((f[2] >> 16) & 0x1FF);
+        if ((f[0] & 0xFFFFFF) || w != 64 || h != 64 || (x & 63) || y < 256 || y + 64 > 512) return 0;
+        sh_x = x; sh_y = y; sh_valid = 1;
+        if (!sh_active) shadow_begin();
+        box(0, 0, 64, 64, 0);
+        return 1;
+    }
+    if (op == 0x20 && n == 4 && f[0] == 0x20204088u && sh_valid &&
+        clip_x0 == sh_x && clip_y0 == sh_y && clip_x1 == sh_x + 63 && clip_y1 == sh_y + 63) {
+        Corner p[3];
+        int k;
+        if (!sh_active) shadow_begin();
+        set_mode(0);
+        for (k = 0; k < 3; k++) {
+            p[k].xy = pair((sx11(f[1 + k]) + off_x - sh_x) * 4, (sx11(f[1 + k] >> 16) + off_y - sh_y) * 4);
+            p[k].rgba = 0xFFFFFFFF;
+            p[k].st = p[k].w = p[k].inv_w = 0;
+        }
+        polygon(SHADED, p, 3);
+        return 1;
+    }
+    return 0;
+}
+
+static __attribute__((noinline, optimize("Os"))) int from_shadow(const uint32_t *f, int off_x, int off_y)
+{
+    uint32_t page = f[4] >> 16 & 0x1FF, clut = f[2] >> 16, c1, rgba, m;
+    int u0 = 255, v0 = 255, u1 = 0, v1 = 0, k, cx, cy, vy = sh_y & 255;
+    Corner p[4];
+    if (!sh_valid || page != (uint32_t)(0x040 | ((sh_y >> 4) & 0x10) | (sh_x >> 6))) return 0;
+    for (k = 0; k < 4; k++) {
+        int u = (int)(f[2 + k * 2] & 255), v = (int)(f[2 + k * 2] >> 8 & 255);
+        if (u < u0) u0 = u;
+        if (u > u1) u1 = u;
+        if (v < v0) v0 = v;
+        if (v > v1) v1 = v;
+    }
+    if (u0 != 0 || u1 != 255 || v0 != vy || v1 != vy + 63) return 0;
+    cx = (int)(clut & 0x3F) * 16; cy = (int)((clut >> 6) & 0x1FF);
+    c1 = gpu_row(cy)[(cx + 1) & (VW - 1)];
+    if (!c1 || !(c1 & 0x8000)) return 0;
+    {
+        uint32_t r = c1 & 31, g = (c1 >> 5) & 31, b = (c1 >> 10) & 31;
+        uint32_t cr = f[0] & 255, cg = (f[0] >> 8) & 255, cb = (f[0] >> 16) & 255, a;
+        m = r > g ? (r > b ? r : b) : (g > b ? g : b);
+        m = m << 3 | m >> 2;
+        a = cr > cg ? (cr > cb ? cr : cb) : (cg > cb ? cg : cb);
+        a = a > 63 ? 255 : a * 4; /* match paint()'s double scale for subtract-blended textures */
+        rgba = (a * m) / 255u;
+    }
+    set_mode(14);
+    rdpq_sync_tile();
+    rdpq_set_tile(TILE2, FMT_I8, 0, 64, NULL);
+    rdpq_set_tile_size(TILE2, 0, 0, 64, 64);
+    rspq_write(RDPQ_OVL_ID, RDPQ_CMD_SYNC_LOAD, 0, 0, CMD(RDPQ_CMD_SYNC_PIPE), 0,
+               CMD(RDPQ_CMD_SET_TEXTURE_IMAGE) | FMT_RGBA16 << 19 | (4096 / 64 - 1) << 10 | 31, PhysicalAddr(shadow_px),
+               CMD(RDPQ_CMD_LOAD_BLOCK), LOAD_TEXELS << 24 | (4096 / 2 - 1) << 12 | 16384u / 64);
+    for (k = 0; k < 4; k++) {
+        int u = (int)(f[2 + k * 2] & 255), v = (int)(f[2 + k * 2] >> 8 & 255);
+        p[k].xy = pair((sx11(f[1 + k * 2]) + off_x) * 4, (sx11(f[1 + k * 2] >> 16) + off_y) * 4);
+        p[k].rgba = rgba;
+        p[k].st = pair((u * 32) >> 2, (v - vy) * 32);
+        p[k].w = p[k].inv_w = 0x10000;
+    }
+    polygon(TEXTURED | 2, p, 4);
+    rdpq_sync_tile();
+    rdpq_set_tile(TILE2, kinds[2].format, 0, kinds[2].pitch, NULL);
+    rdpq_set_tile_size(TILE2, 0, 0, kinds[2].w, kinds[2].h);
+    loaded = 0;
+    return 1;
+}
+
 static void command(const uint32_t *f, int n, int off_x, int off_y, int clip_x, int clip_y)
 {
     int op = (int)(f[0] >> 24), textured = op & 4;
 
+    if (sh_active) shadow_end();
     bl = op >= 0x20 && op < 0x80 && (op & 2);
     here_x = clip_x; here_y = clip_y;
     off_x -= clip_x; off_y += top - clip_y; /* from places in video memory to places on the screen */
@@ -627,6 +739,7 @@ static void command(const uint32_t *f, int n, int off_x, int off_y, int clip_x, 
         int corners = (op & 8) ? 4 : 3, step = 1 + (textured ? 1 : 0) + ((op & 0x10) ? 1 : 0), k, m;
         Corner p[4];
         const Tile *t;
+        if (op == 0x2E && from_shadow(f, off_x, off_y)) return;
         if (textured && corners == 4 && !(op & 0x10) && (f[4] >> 23 & 3) == 2 && from_picture(f, step, off_x, off_y)) return; /* only plain textured quads of direct colours are looked at */
         t = make_up(f, corners, step, p, &m);
         set_mode(m);
