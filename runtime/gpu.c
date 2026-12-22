@@ -140,15 +140,23 @@ static int bias(const Vertex *a, const Vertex *b)
 static void flat_triangle(int x0, int y0, int x1, int y1, int *w, const int *dx, const int *dy, uint16_t c, int semi)
 {
     int x, y;
-    for (y = y0; y <= y1; y++) {
-        uint16_t *row = row_w(y);
-        int w0 = w[0], w1 = w[1], w2 = w[2];
-        for (x = x0; x <= x1 && (w0 | w1 | w2) < 0; x++) { w0 += dx[0]; w1 += dx[1]; w2 += dx[2]; }
-        for (; x <= x1 && (w0 | w1 | w2) >= 0; x++) {
-            if (semi || check_mask) put(x, y, c, semi); else row[x] = c | set_mask;
-            w0 += dx[0]; w1 += dx[1]; w2 += dx[2];
+    int dx0 = dx[0], dx1 = dx[1], dx2 = dx[2];
+    int dy0 = dy[0], dy1 = dy[1], dy2 = dy[2];
+    int lw0 = w[0], lw1 = w[1], lw2 = w[2];
+    if (!semi && !check_mask) {
+        uint16_t col = c | set_mask;
+        for (y = y0; y <= y1; y++, lw0 += dy0, lw1 += dy1, lw2 += dy2) {
+            uint16_t *row = row_w(y);
+            int w0 = lw0, w1 = lw1, w2 = lw2;
+            for (x = x0; x <= x1 && (w0 | w1 | w2) < 0; x++) { w0 += dx0; w1 += dx1; w2 += dx2; }
+            for (; x <= x1 && (w0 | w1 | w2) >= 0; x++) { row[x] = col; w0 += dx0; w1 += dx1; w2 += dx2; }
         }
-        w[0] += dy[0]; w[1] += dy[1]; w[2] += dy[2];
+        return;
+    }
+    for (y = y0; y <= y1; y++, lw0 += dy0, lw1 += dy1, lw2 += dy2) {
+        int w0 = lw0, w1 = lw1, w2 = lw2;
+        for (x = x0; x <= x1 && (w0 | w1 | w2) < 0; x++) { w0 += dx0; w1 += dx1; w2 += dx2; }
+        for (; x <= x1 && (w0 | w1 | w2) >= 0; x++) { put(x, y, c, semi); w0 += dx0; w1 += dx1; w2 += dx2; }
     }
 }
 
@@ -260,9 +268,21 @@ static APART void fill(void)
     int x0 = (int)(cmd[1] & 0x3F0), y0 = (int)((cmd[1] >> 16) & 0x1FF);
     int w = (int)(((cmd[2] & 0x3FF) + 15) & ~15u), h = (int)((cmd[2] >> 16) & 0x1FF), x, y;
     uint16_t c = to15(cmd[0]);
-    for (y = 0; y < h; y++)
-        for (x = 0; x < w; x++)
-            PX(x0 + x, y0 + y) = c;
+    if (x0 + w <= VW) {
+        if (!c) {
+            for (y = 0; y < h; y++) memset(row_w(y0 + y) + x0, 0, (size_t)w * 2);
+        } else {
+            uint32_t c2 = (uint32_t)c | (uint32_t)c << 16;
+            for (y = 0; y < h; y++) {
+                uint32_t *p = (uint32_t *)(void *)(row_w(y0 + y) + x0);
+                for (x = 0; x < w / 2; x++) p[x] = c2;
+            }
+        }
+    } else {
+        for (y = 0; y < h; y++)
+            for (x = 0; x < w; x++)
+                PX(x0 + x, y0 + y) = c;
+    }
     n_fills++;
 }
 
