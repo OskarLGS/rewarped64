@@ -732,7 +732,7 @@ In ares (21-12-2026, the build of that day), level 1 from the snapshot, millisec
 
 On 22-12-2026 a change that did not touch the third game's code at all made it 1.5% slower. The two programs were compared symbol by symbol: every function in the same place, and all the constants after a certain one 16 bytes farther on. The start-up screen shows the version, the version has a `+` when there are changes not saved in git, and that one character pushed everything behind it to the next multiple of 16. The console's data cache is 8 KB in lines of 16 bytes, so other things fell on top of each other.
 
-Two lessons. The texts of that screen now take the same room whatever they say, and two ROMs with different texts give the same times to the millisecond. And times that repeat exactly are not times that are exact: **a difference under 2% between two ROMs says nothing by itself**, because any change moves something. The profile, or several changes of layout, has to say it too. With that, the reference for `level1s.rec` is 2,302 ms (the same code gave 2,284 and 2,317 with a text one character shorter or longer).
+Two lessons. The texts of that screen now take the same room whatever they say, and two ROMs with different texts give the same times to the millisecond. And times that repeat exactly are not times that are exact: **a difference under 2% between two ROMs says nothing by itself**, because any change moves something. The profile has to say it too, or the same change measured with the translated code pushed a few KB on (padding before it in `n64/code.ld`; 0, 0xC00, 0x1800 and 0x2800 bytes are good places): one and the same program gave 2,312 to 2,469 that way. Several verdicts of these chapters, "no faster" as much as "3% faster", rest on one ROM each. With that, the reference for `level1s.rec` is 2,302 ms (the same code gave 2,284 and 2,317 with a text one character shorter or longer).
 
 ## How busy each processor is
 
@@ -746,7 +746,7 @@ The profiler (`EXTRA=-DPROFILE=<frame>`; in a ROM built with `SNAPSHOT=` its 76 
 | Level hub (`level1b.rec`, frame 3,180) | always | 14% | 10% |
 | Typing a name for a saved game (a person's game, frame 16,200) | always | 21% | 93% |
 
-The CPU never waits for the others ("waiting for the queue" was 0 in all three): it is the one that sets the pace. The RSP is idle most of the time.
+The CPU hardly waits for the others ("waiting for the queue" was 0 in all three; in level 1 of `level1s.rec`, a busier stretch, 2.4%): it is the one that sets the pace. The RSP is idle most of the time.
 
 The screen for a saved game's name is the exception, and it is the RDP's: 16,000 texture loads in 60 frames, where a level needs about 200, and 4,800 changes of drawing mode. `n64/draw.c` keeps one texture tile loaded at a time, and the letters on that screen come from tiles taken in turns. Looked into on 21-12-2026 (chapter 9, end of "Only the half of video memory that holds textures"): the letters' tiles are a font's 64 by 32 tile and its two halves, and almost every letter follows a list of objects that refills the RDP's texture memory with its own. Using the big tile for the halves took 15% of the loads away and changed nothing in the time: the CPU, not the RDP, sets the pace on that screen too.
 
@@ -757,5 +757,5 @@ The screen for a saved game's name is the exception, and it is the RDP's: 16,000
 - The sound's envelopes and voice bookkeeping (`spu_tick`: 4%; about 2.3% since "Straight to the RSP", where it is called `run`).
 - Converting textures from the PSX's layout to the N64's (`convert`: 2%).
 
-Not to the RSP: the game's logic, which is one decision after another, and the interpreter (7.5% in level 1, 8% in the hub, 15% on the name screen), which goes away when the level files' code is translated or rewritten.
+Not to the RSP: the game's logic, which is one decision after another, and the interpreter (7.5% in level 1, 8% in the hub, 15% on the name screen), which, this page used to say, goes away when the level files' code is translated. Most of it was not that: it was jumps through registers taken for returns ([chapter 4](04-translating-to-c.md), "A jump is not a return").
 

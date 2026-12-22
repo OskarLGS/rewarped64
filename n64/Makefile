@@ -25,7 +25,7 @@ PARTS = 0 1 2 3 4 5 6 7 # the translated functions, in parts compiled side by si
 OBJS = $(BUILD_DIR)/main.o $(BUILD_DIR)/splash.o $(BUILD_DIR)/draw.o $(BUILD_DIR)/sound.o $(BUILD_DIR)/rsp_sound.o $(BUILD_DIR)/rsp_scene.o $(BUILD_DIR)/rsp_object.o $(BUILD_DIR)/mem.o $(BUILD_DIR)/guest.o $(RUNTIME:%=$(BUILD_DIR)/rt_%.o) $(BUILD_DIR)/recomp.o $(PARTS:%=$(BUILD_DIR)/recomp_p%.o) $(BUILD_DIR)/recomp_module.o
 PYTHON ?= $(firstword $(wildcard /c/Python3*/python.exe) python3)
 # The runtime is small and hot: -O2. The translated code is big, and memory is what the console lacks: -Os
-# (all of it at -O2 does not fit in 8 MB).
+# (all of it at -O2 takes 128 KB more and is not faster: 0 to 1%, measured on 22-12-2026).
 OPT ?= -O2
 R64_CFLAGS = $(N64_CFLAGS) -Wno-error $(OPT) -I../runtime
 
@@ -57,6 +57,7 @@ $(BUILD_DIR)/rt_%.o: ../runtime/%.c ../runtime/r64.h
 	$(CC) -c $(R64_CFLAGS) -o $@ $<
 # The PC's Makefile makes this file too. Without this rule a ROM built right after changing the translator kept the old code
 ../build/$(REGION)/recomp.c $(PARTS:%=../build/$(REGION)/recomp_p%.c) &: ../tools/recomp.py ../tools/analyze.py ../runtime/natives.txt
+	@mkdir -p ../build/$(REGION)
 	$(PYTHON) -I ../tools/recomp.py $(EXE) $@
 $(BUILD_DIR)/recomp.o: ../build/$(REGION)/recomp.c ../runtime/r64.h
 	@mkdir -p $(BUILD_DIR)

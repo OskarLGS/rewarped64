@@ -80,6 +80,20 @@ Now it is three: subtract, compare, and a jump that is hardly ever taken. The tr
 
 The danger of such a trick is forgetting to call `interp_attend` somewhere. The comparison with the interpreter is what catches that, and it was run again whole: every level of three discs, every entry point of the level files' code and every block of the European and Japanese executables in made-up situations, with no difference.
 
+### No question at most blocks
+
+On 22-12-2026 a fresh pair of eyes looked at the machine code the compiler made of all this, and saw a register of the game written to memory and read back from the same place in the next instruction, again and again. The compiler was not being silly. Every block start was two things at once: a place where the function might be left (the question), and a place where anybody might come in (the computed jump at the function's start). At such a place nothing may be kept in a real register: whoever leaves must find it in memory, and whoever comes in has only memory to bring.
+
+Few blocks need either. The question matters where a loop closes, because that is what can go on for long, at the start of a function, at the targets of a jump table, and where a load may still be on its way. And only some blocks are ever entered from outside: where a call comes back, and the addresses the game keeps in tables or builds in registers. The rest now only charge their time: 11,538 of the 14,745. If somebody does come in at one without a door, the interpreter runs from there to the next one that has it.
+
+An interrupt may now wait a few blocks longer, so the game goes a slightly different way from the normal PC build, as it does with the drive or the controller done by hand. The interpreter follows the same rule, block by block (`RECOMP_QUICK`), so the two engines can still be compared: `make FEW=1` is the PC build with it. On the N64 it is always on (`CHECKS=1` goes back).
+
+### A jump is not a return
+
+The other find of that night. A jump through any register but `ra` was handed back to the caller as if it were a return. Hand-written code jumps that way all the time, to go on somewhere else. Each time, all the C calls under way were undone one by one until the top loop, which then came in again at the new place; and when the original calls returned, there was nobody waiting, so each of those went through the top loop too. Now such a jump goes straight on (`recomp_goto`), unless the place is right after a call, which is what a return looks like.
+
+Together, inside level 1 on the N64, the mean of four builds that differ only in where the code falls: 2,391 to 2,166 ms per 60 frames, **9.4% less**, better in all four (4.5 to 13.5%), and 64 KB of memory more.
+
 ## Checking it
 
 `trace.exe` prints one number computed from the whole machine state at the end of a run: main memory, scratchpad, all registers and video memory. Setting the environment variable `R64_INTERPRET` makes it ignore the translated code. Two runs with the same input must print the same number.
