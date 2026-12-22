@@ -274,3 +274,100 @@ On the console (ares, built from `frame14820-n64.snap` and `build/level1s.rec`, 
 | **Mean (14,940–15,240)** | **2,584.0** | **2,560.5** | **-23.5 (-0.91%)** |
 
 Every window from 14,940 to 15,480 was faster (by 5 to 38 ms; frames 15,360–15,480 dropped from 1,374, 1,537 and 2,515 to 1,368, 1,532 and 2,493), matching the 0.9% share of the profile closely. All eleven picture sums printed before frame 15,480 matched bit for bit, with 0 long-way memory accesses. The program grew by 1,160 bytes (`text` +1,152, `data` +8; `emit_triangle` is 356 bytes, `emit_fog_triangle` 696), and free memory stayed at 616 KB. Not tested: Europe and Japan discs, Project64, real hardware, or a profile taken after the change.
+
+## Functions that call the game
+
+Up to here a function written by hand had to do everything itself. That left out the two busiest pieces of the game's logic, the object's turn and its movement, because they call the script interpreter, the collisions and some twenty others. The script interpreter had already shown a way out (answer with the address to go on at, and come in again at the place where the call returns), but written each time by hand, with a native for every way in, and going out through a jump that undid all the C calls under way.
+
+Now there is a way of writing such a function as one ordinary piece of C (`runtime/parts.h`, "in parts"). It looks like this, for a function that calls another with two arguments:
+
+```c
+uint32_t some_function(uint32_t pc)   /* 0 at the start, or a place where a call came back */
+{
+    switch (pc) {
+    case 0:
+        frame_in(...);                /* the stack frame, as the original has it */
+        ...
+        CALL(80012345, 2, 80054321);  /* the function, how many arguments, where it returns to */
+        ...
+        return frame_out(...);
+    default:
+        return leave_it(pc);
+    }
+}
+```
+
+`CALL` sets the return address and calls the translated function straight. Nearly always that one comes straight back and the C goes on at the next line. When it does not, because the video frame ended in the middle and the whole pile of C calls is undone (chapter 6), the address the game was at is passed up as in any translated function, and later the game comes in again at the place the call returns to: `CALL` leaves a `case` there. So nothing may be kept in a C variable across a `CALL`. What has to last lives where the original keeps it, in the game's saved registers and in its stack frame, and is read again.
+
+In `runtime/natives.txt` such a function is marked `parts`, with the places it comes in again. On the N64 its translated body is left out. If the game ever comes in anywhere else (a snapshot made by the original in the middle of the function), or ours prefers to leave a rare case (`leave_it`), the interpreter does it, one block at a time, until it returns or gets to one of the places that are ours.
+
+**Checking them.** With `R64_NATIVE=check` every stretch is compared on its own (`native_part` in `natives.c`). At the start, and at every place where a call comes back, ours runs as far as its next call, which is not made; everything is put back; the original runs in the interpreter, with no time passing, until it is about to make the same call with the same stack and arguments; and the saved registers, the memory, the scratchpad and the coprocessor's matrices are compared. Then everything is put back again and the translated original does it for real. The game that runs is exactly the original's, and each stretch of ours starts from what the original left.
+
+**What is no longer copied.** The rule used to be to leave what the original leaves in `v1`, `hi` and `lo` too. In compiled C that is chance: the last thing the compiler happened to put there, which no caller can read, since the caller is compiled too. The same for the vectors and answers of the 3D coprocessor, which everybody fills before using. A function now says which of these it does not copy (`SPARE`), and only those are left out of the comparison. The functions called from hand-written code still copy everything.
+
+### What was written this way (22-12-2026)
+
+The objects, once a picture for each:
+
+- **Their turn** (`n_object_turn.c`): eight lists of objects, and objects that hang from other objects. Whether each lives now, by its kind and by what the game has switched on; its script, the part for every picture and the main one if what it waits for has passed; then its movement, and into the drawing lists.
+- **Their movement** (`n_movement.c`): the hero walks where the pad says, with six numbers for each thing he can be doing or wearing; everybody turns towards his heading, slower at the end if asked to, moves, collides, follows his path, falls, lands, and carries what stands on him. What an object does of all this is a bit each in one word. The original has a line that makes the hero slower in the air which can never be reached; ours leaves it out.
+- **Following a path** (`n_follow_path.c`), **the boxes things are touched by** (`n_touch_box.c`) and the small sums and matrices they need (`n_math.c`, `n_matrix.c`).
+- **Their matrix** (`n_object_box.c`, `n_turn_matrix.c`): the original has the 3D coprocessor multiply three or four whole matrices for each object, one for each turn about an axis and one for the scales. A turn about an axis only mixes two columns, so ours does that: the same numbers with a third of the work.
+
+The drawing list (`n_draw_list.c`). Every object that is drawn went through some ten small hand-written pieces that jump to one another through pointers kept in its record. Nearly all take one of three ways (a model of one frame, of two frames, a flat picture), done here from end to end; the loop that draws a model's triangles was ours already and is now called straight. The original copies the model's colours to the scratchpad first; ours reads them where they are, and copies them only if the original has to draw.
+
+And the rest by their share of the profile: the functions the scripts call most (`n_script_steps.c`), the sounds of the level and what the music library tells the sound chip (`n_sound_voices.c`), the boxes a level is made of for the collisions, a tree of boxes cut in halves that the original walks with its way back kept in registers and jumps through tables and ours by calling itself (`n_tree_search.c`), and the changes between the lists of what can be seen from one place and from the next (`n_list_changes.c`).
+
+### Small is fast
+
+ares can be made to write down what every instruction of the console costs. Of the 1,268 ms that 60 frames of level 1 took, the translated functions were 340, and of those only 54 were instructions being run. 210 were waits for the instructions themselves to come from memory: an object's turn walks through more code than the 16 KB the cache holds, so every object finds the cache full of the last one's leftovers. What these functions cost is their size, not their work. Three things follow:
+
+- They are compiled for size (`-Os`, listed by name in `n64/Makefile`), and that is also the fastest: 1,192 ms against 1,197 for the turn and the movement.
+- The number that moves a game address to where the memory is (`GUEST_HOME`) is taken from the register where translated code keeps it anyway, not written in the instructions. A record's fields are then reached in one instruction each from one place: 1,217 to 1,197 ms with that and the stack frames written in line.
+- Several functions that run one after another belong in one: that saves the frames, the way in and out, and the address of the object over and over.
+
+Per 60 frames, in milliseconds, the translated functions replaced and what replaced them (exact count of one ROM, frames 14,880 to 15,300 of `level1s.rec`, with the processor's instructions followed one by one, which comes out 2% above the usual times):
+
+| | Before | After |
+|---|---|---|
+| The objects' turn | 50 | 25 |
+| Movement, turning, places | 35 | 19 |
+| The objects' matrix | 59 | 29 |
+| Paths, boxes to touch, small sums | 11 | 8 |
+| The drawing list, without the triangles | 54 | 33 |
+| Functions called from scripts | 12 | 10 |
+| The level's sounds | 14 | 6 |
+| The music and the sound chip | 18 | 10 |
+| The tree of boxes, the piece a point is in, the lists of what is seen | 12 | 8 |
+| Written before (`queue_for_drawing`, `object_frame`...), now with parts.h's memory | 37 | 33 |
+| Going from one function to another (interpreter's entry, block starts) | 87 | 58 |
+| **All translated functions** | **340** | **116** |
+
+`level1s.rec` from frame 14,820, mean of the seven lines 14,940 to 15,300, with the translated code pushed by four amounts (chapter 6, "How much a measurement is worth"):
+
+| Pushed by | 0 | 0xC00 | 0x1800 | 0x2800 | mean |
+|---|---|---|---|---|---|
+| Before | 1,239 | 1,243 | 1,235 | 1,255 | 1,243 |
+| Turn, movement, matrix, drawing list | 1,113 | 1,145 | 1,120 | 1,125 | 1,126 |
+| And the scripts' functions | 1,120 | 1,090 | 1,089 | 1,081 | 1,095 |
+| And the sounds | 1,078 | 1,082 | 1,098 | 1,082 | 1,085 |
+| And the tree and the lists: as it is now | 1,062 | 1,071 | 1,076 | 1,059 | 1,067 |
+
+14.2% less, the same pictures, and 448 KB of memory left where there were 384. The last two of the seven lines (984 and 990 ms) cannot get any shorter: that is the speed of the real console. The other five went from 1,299 to about 1,102.
+
+It is not only level 1. Six other levels played by the automatic player, 60 frames, mean of six lines each: file `03` 1,525 to 1,351, `0A` 1,442 to 1,303, `11` 1,192 to 1,061, `1C` 2,225 to 2,043, `20` 1,205 to 1,061; `16` was at full speed already.
+
+### What was not worth it
+
+- **The plan of the walls round the hero** (`n_walls.c`): right, but the four placements gave 1,070 with it and 1,064 without. It stays `pc` (which now also works with `parts`: the N64 keeps the translated function).
+- The functions written before that only read properties (`read_property` and its two doors) and `scale_to_fit`, built like the new ones: 0.9 ms, nothing that can be told from chance. Left as they were.
+- What is left is very flat: 116 ms in some 198 functions of 0.1 ms or more. The most are the script's handlers that call the game (21), the hero's collisions with the level (some 35 functions that run once a picture each, 33 ms between them), code from level files (18) and the library (22).
+
+### How they were checked
+
+- `R64_NATIVE=check` over the whole of `level1s.rec` and over the 42 level files with the automatic player (12,000 frames each): 0 different, and no address that would stop the console (on the PC the functions built with `parts.h` count those too). On the level files the script interpreter's own comparison was left out, because it is slow and that function has not changed.
+- The first round over the level files, with level 1 already clean, found four mistakes that level 1 never shows: which box an object without a model is touched by; a sound sliding with no object behind it; objects with two of their three scales at 0, whose matrix the original leaves unscaled (a test of its own that is true too often); and one of the check itself: a word that happens to look like its fake return address. It also showed that the sound chip went on while the original was run to be compared, so now the clock is held (`clock_held`).
+- Each broken on purpose: differences in all of them except in one part of `follow_path`, what is written down for an object that moves by itself with the path beside it (0x8000 of what it does). None of the 27 level files tried got there: that part has only been read against the original, and never seen running.
+- With the native functions off both engines still end in `8B5E649D93B2ECAC` over `level1s.rec`, and with `FEW=1` in `C4E25436DB54F812`; the fast sweep of the 42 level files: 0 of 42 different, and all the states different from one another. `make test` passes. The first two games build, for the PC with their usual states over 3,000 frames (`D9627E25989E948C`, `810A872510FA068C`) and as ROMs that start; none of these functions is in them.
+
+Not checked: Europe and Japan (the functions stay out where the words do not match), a real console, Project64, and nobody has listened to the sounds.
