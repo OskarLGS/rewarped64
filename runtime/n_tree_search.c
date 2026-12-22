@@ -73,3 +73,34 @@ int tree_searched(void)
     SPARE(COMPILED);
     return 1;
 }
+
+/* Which piece of the same boxes a point is in (8003C990), going down from the first node by the half the point falls in.
+ * The point (a1) is moved to an edge of the piece: with bit 0 of a2 up or down (its top if it is marked; just under it
+ * if not), without it to the side just before it. Bit 3 passes over two of the kinds of mark. Answers the mark, or 0. */
+int piece_at(void)
+{
+    uint32_t zone = R[A0], point = R[A1], how = R[A2], what = mem_r16(zone + 0x1C), i, child, depth;
+    int32_t at[3], side[3], cuts[3];
+
+    for (i = 0; i < 5; i++) w32(0x1F800000 + i * 4, R[S0 + i]);
+    for (i = 0; i < 3; i++) {
+        at[i] = (int32_t)((r32(zone + i * 4) << 8) - r32(point + i * 4));
+        side[i] = (int32_t)(r32(zone + 0xC + i * 4) << 8);
+        cuts[i] = (int32_t)mem_r16(zone + 0x1E + i * 2);
+    }
+    for (depth = 0; what && !(what & 1); depth++) {
+        for (child = 0, i = 0; i < 3; i++) {
+            int cut = (int32_t)depth < cuts[i];
+            side[i] = (int32_t)((uint32_t)side[i] >> cut);
+            child <<= cut;
+            if (at[i] + side[i] < 0) { child++; at[i] += side[i]; }
+        }
+        what = mem_r16(zone + what + child * 2);
+    }
+    if ((how & 8) && ((what & 0xE) == 6 || (what & 0xE) == 8)) what = 0;
+    i = how & 1 ? 1 : 2;
+    w32(point + i * 4, r32(point + i * 4) + (uint32_t)(i == 1 && what ? at[1] + side[1] : at[i] - 1));
+    R[V0] = what;
+    SPARE(COMPILED);
+    return 1;
+}

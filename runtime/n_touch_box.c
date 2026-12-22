@@ -23,14 +23,14 @@ void drop_touch_box(void)
     w32(NEXT, r32(NEXT) - (kind == 0 ? 0x20 : kind == 1 ? 0x44 : 0));
 }
 
-/* Box number `which` of the object's model (-2: the only one, that of its size). Answers where it is in the list, or 0. */
+/* Box number `which` of the object's model (-2: its first; or, if it is no model, one made from its size). Answers where it is in the list, or 0. */
 uint32_t touch_box(uint32_t o, int32_t which)
 {
     uint32_t anim = r32(o + 0xE8), frame = 0, box = 0, kind = 0, rec, end, n, i, way, hero;
     int32_t mid[3], size[3];
     int model = anim && mem_r8(anim) == 1;
 
-    if (which == -2 && !model) which = 0;
+    if (which == -2 && model) which = 0;
     if (which >= 0 && model) {
         frame = r32(r32(o + 8) + 0x20);
         if ((uint32_t)which >= r32(frame + 0x14)) return 0;

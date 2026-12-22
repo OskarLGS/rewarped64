@@ -107,7 +107,7 @@ int native_call(int (*fn)(void), uint32_t start, int link)
     interp_run(start, ~0ull);
     interp_flush_load();
     cpu.r[link] = was.r[link];
-    for (i = 0; i < sizeof scratch; i += 4) if (ram_r32(scratch + i) == RETURN_TO_HOST && ram_r32(scratch_before + i) != RETURN_TO_HOST) ram_w32(scratch + i, was.r[link]); /* some keep it there */
+    for (i = 0; i < sizeof scratch; i += 4) if (ram_r32(scratch + i) == RETURN_TO_HOST && ram_r32(scratch_ours + i) == was.r[link]) ram_w32(scratch + i, was.r[link]); /* some keep it there */
     cpu.cop0[12] = (cpu.cop0[12] & ~1u) | (was.cop0[12] & 1u);
     interp_attend();
     busy = 0; mem_dirty_on = 0;

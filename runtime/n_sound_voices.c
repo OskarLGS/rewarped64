@@ -240,7 +240,7 @@ uint32_t sounds_moved_on(uint32_t pc)
                 w32(s + 0x3C, c);
                 if (c > 0) R[S8] = 1; else f &= ~0x40u;
                 i = 3;
-                if (mem_r8(o + O_KIND) - 6u < 2) { d = d < 0x3FFF ? d < 0 ? 0 : d : 0x3FFF; mem_w16(a + 8, d); mem_w16(a + 10, d); }
+                if (mem_r8((o ? o : 0x80000000u) + O_KIND) - 6u < 2) { d = d < 0x3FFF ? d < 0 ? 0 : d : 0x3FFF; mem_w16(a + 8, d); mem_w16(a + 10, d); }
                 else { heard_in_each_ear(s, s + 0x20, d); w32(a + 8, r32(gp + EARS)); }
             }
             if (f & 0x80) {
