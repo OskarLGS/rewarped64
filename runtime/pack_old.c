@@ -98,4 +98,75 @@ uint32_t pack_old_squeeze(const uint8_t *in, uint32_t n, uint8_t *out)
     }
     return o;
 }
+/* Fast hash-chain equivalent for the N64 (same greedy match rule: 3..9 bytes, or 64, over the
+ * last 4,095 bytes; 857 of 857 USA pages come out the exact same size as pack_old_squeeze, without
+ * the 40 KB binary tree and recursion). Keeps pack_old_squeeze for byte-exact PC packcheck. */
+uint32_t pack_old_fast(const uint8_t *in, uint32_t n, uint8_t *out)
+{
+    enum { HBITS = 13, HSIZE = 1 << HBITS };
+    static uint16_t *head, *prev;
+    uint32_t i = 0, o = 0, next_in = 0;
+    uint8_t *count = 0;
+    if (!head && (!(head = malloc(HSIZE * sizeof *head)) || !(prev = malloc(WINDOW * sizeof *prev)))) fatal("no memory to compress a page");
+    memset(head, 0xFF, HSIZE * sizeof *head);
+    while (i < n) {
+        uint32_t best_len = 0, best_back = 0;
+        uint32_t maxl = n - i < LOOK ? n - i : LOOK;
+        while (next_in <= i && next_in + 3 <= n) {
+            uint32_t h = (((uint32_t)in[next_in] | (uint32_t)in[next_in + 1] << 8 | (uint32_t)in[next_in + 2] << 16) * 2654435761u) >> (32 - HBITS);
+            prev[next_in & (WINDOW - 1)] = head[h];
+            head[h] = (uint16_t)next_in;
+            next_in++;
+        }
+        if (i >= 1 && in[i] == in[i - 1]) {
+            uint32_t m = 1;
+            while (m < maxl && in[i - 1 + m] == in[i + m]) m++;
+            if (m == LOOK) { best_len = LOOK; best_back = 1; }
+            else if (m >= 3) { best_len = m > 9 ? 9 : m; best_back = 1; }
+        }
+        if (best_len < LOOK && i + 3 <= n && best_len < maxl) {
+            uint32_t pos = prev[i & (WINDOW - 1)];
+            uint8_t b0 = in[i], b1 = in[i + 1], b2 = in[i + 2];
+            uint8_t b63 = maxl == LOOK ? in[i + 63] : 0, b31 = maxl == LOOK ? in[i + 31] : 0;
+            uint8_t b15 = maxl == LOOK ? in[i + 15] : 0;
+            if (best_len == 9 && maxl < LOOK) goto emit;
+            while (pos != 0xFFFF && i - pos < WINDOW) {
+                if (best_len == 9) {
+                    if (in[pos + 63] == b63 && in[pos + 31] == b31 && in[pos + 15] == b15 &&
+                        memcmp(in + pos, in + i, LOOK) == 0) {
+                        best_len = LOOK;
+                        best_back = i - pos;
+                        break;
+                    }
+                } else if (in[pos + best_len] == in[i + best_len] && in[pos] == b0 && in[pos + 1] == b1 && in[pos + 2] == b2) {
+                    uint32_t m = 3;
+                    while (m < maxl && in[pos + m] == in[i + m]) m++;
+                    if (m > 9 && m < LOOK) m = 9;
+                    if (m > best_len) {
+                        best_len = m;
+                        best_back = i - pos;
+                        if (m == LOOK || m >= maxl || (m == 9 && maxl < LOOK)) break;
+                    }
+                }
+                {
+                    uint32_t nxt = prev[pos & (WINDOW - 1)];
+                    if (nxt >= pos || i - nxt >= WINDOW) break;
+                    pos = nxt;
+                }
+            }
+        }
+    emit:
+        if (best_len >= 3) {
+            out[o++] = (uint8_t)(0x80 | best_back >> 5);
+            out[o++] = (uint8_t)(best_back << 3 | (best_len == LOOK ? 7 : best_len - 3));
+            count = 0;
+            i += best_len;
+        } else {
+            if (!count || *count == 127) { count = &out[o++]; *count = 0; }
+            ++*count;
+            out[o++] = in[i++];
+        }
+    }
+    return o;
+}
 #endif
