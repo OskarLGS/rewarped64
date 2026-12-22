@@ -95,7 +95,7 @@ else
 # is, each on its own for its place in level_room, and go in one file of the ROM.
 LEVEL_ROOM_KB ?= 272
 LEVEL_PARTS = $(BUILD_DIR)/recomp_module_0 $(BUILD_DIR)/recomp_module_1 $(BUILD_DIR)/recomp_module_2 $(BUILD_DIR)/recomp_module_3
-$(BUILD_DIR)/recomp_module.c $(LEVEL_PARTS:%=%.c) $(BUILD_DIR)/recomp_module.txt &: ../tools/recomp_levels.py ../tools/recomp.py
+$(BUILD_DIR)/recomp_module.c $(LEVEL_PARTS:%=%.c) $(BUILD_DIR)/recomp_module.txt &: ../tools/recomp_levels.py ../tools/recomp.py $(BUILD_DIR)/options
 	@mkdir -p $(BUILD_DIR)
 	$(PYTHON) -I ../tools/recomp_levels.py ../extracted/$(REGION) $(BUILD_DIR)/recomp_module.c cartridge
 $(LEVEL_PARTS:%=%.o): %.o: %.c ../runtime/r64.h $(BUILD_DIR)/options Makefile
