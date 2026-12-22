@@ -45,6 +45,34 @@ static const struct { uint32_t setup, tri, quad, tri_color, quad_color; } effect
     { 0xFB0, 0x770, 0x9EC, 0x2020, 0x2098 },
 };
 enum { PAD = 0x1F800000, SLOTS = 0x800 };
+#ifdef R64_FIRST_GAMES
+/* The second game has an earlier copy of the same routine (docs/12): the same data, in smaller units; fewer
+ * parameters, and other effects. The third game's build knows nothing of it: there SECOND is a plain 0. */
+enum { FOG = EFFECTS, TREMBLE, TINT, FLASH, GLOW, SECOND_EFFECTS };
+static const struct { uint32_t setup, tri, quad, tri_color, quad_color; } second_effects[SECOND_EFFECTS] = {
+    [PLAIN] = { 0, 0x5C4, 0x844, 0x6EC, 0x9BC },
+    [RIPPLE] = { 0xB40, 0xC5C, 0xD20, 0xCE8, 0xDD0 },
+    [GLITTER] = { 1, 1, 1, 1, 1 }, /* it has none */
+    [DARK] = { 0x1EF8, 0x5C4, 0x844, 0x1F28, 0x2044 },
+    [LAMPS] = { 0xE14, 0x5C4, 0x83C, 0x1028, 0x10AC },
+    [FOG] = { 0x1B40, 0x5C4, 0x844, 0x1B78, 0x1C28 },
+    [TREMBLE] = { 0x1D00, 0x1D18, 0x1DEC, 0x1DD0, 0x1ED8 },
+    [TINT] = { 0x2B24, 0x5C4, 0x844, 0x2B54, 0x2BA8 },
+    [FLASH] = { 0x3B40, 0x5C4, 0x844, 0x3B4C, 0x3C58 },
+    [GLOW] = { 0x2C14, 0x5C4, 0x83C, 0x2FEC, 0x3064 }, /* the third game's LAMPS */
+};
+static int second;
+static struct { uint32_t color[3]; int32_t from, amount; } far; /* what FOG, TINT and FLASH take a colour towards; from: how far that starts */
+#define SECOND second
+#define LISTED(effect) (second ? (effect) != LAMPS && (effect) != FLASH && (effect) != GLOW : (effect) <= RIPPLE) /* may it go as a list? */
+#else
+#define SECOND 0
+#define LISTED(effect) ((effect) <= RIPPLE)
+#endif
+#define TABLE (SECOND ? 0x18 : 0x20) /* the ordering table, in the picture's structure */
+#define UNITS (SECOND ? 0 : 2) /* places in the level's data, to the right */
+/* How far a polygon is: the third game asks the coprocessor for the average, the second adds the last three corners up. */
+#define AVERAGE(sum, n) (SECOND ? (sum) >> 5 : ((sum) * ((n) == 4 ? 0x400u : 0x555u)) >> 15)
 enum { GTE_TR = 32 + 5, GTE_FAR = 32 + 21, GTE_ZSF3 = 32 + 29, GTE_ZSF4 = 32 + 30 };
 enum { MARK_A = 0x40000, MARK_B = 0x80000 }; /* two bits of a corner, whose meaning depends on the effect */
 
@@ -66,9 +94,12 @@ static uint32_t address_at(uint32_t a) { return (mem_r32(a) << 16) + (uint32_t)(
  * of the wave there, before scaling. */
 static int32_t move(uint32_t *xy, uint32_t *z)
 {
-    int32_t t = (int32_t)(*z + ripple.phase + *xy) >> 2;
+    int32_t t = (int32_t)(*z + ripple.phase + *xy) >> (SECOND ? 4 : 2);
     uint32_t o;
     int up, deep, high;
+#ifdef R64_FIRST_GAMES
+    if (ripple.on == TREMBLE) { *xy += (uint32_t)mem_r8(PAD + 0x100 + (((*xy >> 16) + ripple.phase + *xy) >> 4 & 15)) << 16; return 0; } /* only up and down, by a table of sixteen */
+#endif
     t = (t & 0x20) ? -(int32_t)((uint32_t)t + ripple.time) : (int32_t)((uint32_t)t + ripple.time);
     o = (uint32_t)(t & 31) << 7;
     if (!(t & 16)) {
@@ -102,8 +133,8 @@ static RARE uint32_t blend(uint32_t color, uint32_t r, uint32_t g, uint32_t b, i
 }
 
 /* Where a corner is: its packed words plus the place of its piece of scenery. */
-static uint32_t corner_xy(const Section *s, uint32_t a) { return (((a & 0xFFF0FFF0u) >> 2) + s->xy) & 0xFFFEFFFFu; } /* x and y added in one go, carry and all */
-static uint32_t corner_z(const Section *s, uint32_t b) { return (uint32_t)(int16_t)(((b & 0xFFF0) >> 2) + s->z); }
+static uint32_t corner_xy(const Section *s, uint32_t a) { return (((a & 0xFFF0FFF0u) >> UNITS) + s->xy) & 0xFFFEFFFFu; } /* x and y added in one go, carry and all */
+static uint32_t corner_z(const Section *s, uint32_t b) { return (uint32_t)(int16_t)(((b & 0xFFF0) >> UNITS) + s->z); }
 
 static const Corner *corner(const Section *s, uint32_t section, uint32_t i)
 {
@@ -115,7 +146,7 @@ static const Corner *corner(const Section *s, uint32_t section, uint32_t i)
     xy = corner_xy(s, a);
     z = corner_z(s, b);
     color = mem_r32(s->colors + ((b & 15) << 2 | (a >> 6 & 0xC00) | (a << 6 & 0x3C0)));
-    if (ripple.on == RIPPLE) {
+    if (ripple.on == RIPPLE || (SECOND && ripple.on)) {
         if (a & MARK_A) move(&xy, &z);
         if ((a & MARK_B) && ripple.color) color = ripple.color;
     } else if (ripple.on && (a & (MARK_A | MARK_B)) != MARK_B) { /* glitter: the crest of the wave shines, also in water that stays still */
@@ -172,18 +203,18 @@ static RARE int by_lamplight(const Section *s, const uint32_t *v, Corner *c, uns
     for (k = 0; k < n; k++) any |= marks[k] = mem_r32(s->verts - 4 - 4 * v[k]);
     /* The original keeps the last colour in its work memory on top of a piece of the table of
      * texture sizes, and then reads the table. */
-    mem_w32(PAD + 0xDC, c[n - 1].color);
+    mem_w32(PAD + (SECOND ? 0xC8 : 0xDC), c[n - 1].color);
     for (k = 0; k < n; k++) {
         uint32_t xy = corner_xy(s, marks[k]);
         int32_t z = (int32_t)corner_z(s, mem_r16(s->verts + 2 * v[k])), light = 0;
         for (l = 0; l < 2; l++) {
             uint32_t d = xy - lamps[l].xy; /* again both in one go */
             int32_t far = abs(z - lamps[l].z) + abs((int32_t)d >> 16) + abs((int16_t)d);
-            if (!k) near[l] = far <= 2100;
-            if (near[l] && far < 1300) light += 1300 - far;
+            if (!k) near[l] = far <= (SECOND ? 5600 : 2100);
+            if (near[l] && far < (SECOND ? 4800 : 1300)) light += (SECOND ? 4800 : 1300) - far;
         }
         if (!k && !near[0] && !near[1] && !(any & (MARK_A | MARK_B))) return 0;
-        light *= 4;
+        if (!SECOND) light *= 4;
         if (marks[k] & MARK_B) light += 0x4CB;
         else if (marks[k] & MARK_A) continue;
         if (!light) c[k].color = 0;
@@ -191,6 +222,143 @@ static RARE int by_lamplight(const Section *s, const uint32_t *v, Corner *c, uns
     }
     return 1;
 }
+
+#ifdef R64_FIRST_GAMES
+/* Black up to 600, the corner's own colour from there plus reach on. Returns 0 if nothing is left to see. */
+static int near_is_black(Corner *c, unsigned n, int32_t reach)
+{
+    uint32_t any = 0;
+    unsigned k;
+    for (k = 0; k < n; k++) {
+        int32_t d = (int32_t)c[k].z - 600;
+        if (d <= 0) c[k].color = 0;
+        else if (d <= reach) c[k].color = blend(c[k].color, far.color[0], far.color[1], far.color[2], (reach - d) << 5);
+        any |= c[k].color;
+    }
+    return any != 0;
+}
+
+/* How much light a lamp gives there, by the three distances added up. */
+static int32_t lamp_reaches(int l, uint32_t xy, int32_t z)
+{
+    uint32_t d = xy - lamps[l].xy;
+    int32_t light = 4896 - abs(z - lamps[l].z);
+    if (light < 0 || (light -= abs((int32_t)d >> 16)) < 0) return 0;
+    light -= 800 + abs((int16_t)d);
+    return light < 0 ? 0 : light;
+}
+
+/* The second game's two lamps give their own colour, in a place with another. Done with the coprocessor's own
+ * commands: a corner with only the first mark takes the last colour that came out of it, whichever that was. */
+static void second_lamps(const Section *s, const uint32_t *marks, const uint32_t *v, Corner *c, unsigned n)
+{
+    unsigned k;
+    int i;
+    for (k = 0; k < n; k++) {
+        uint32_t color = c[k].color, at = 0;
+        int32_t dark;
+        mem_w32(PAD + 0xC8, color);
+        if (marks[k] & MARK_B) at = 0x1FC;
+        else if (!(marks[k] & MARK_A)) {
+            uint32_t xy = corner_xy(s, marks[k]);
+            int32_t z = (int32_t)corner_z(s, mem_r16(s->verts + 2 * v[k])), light = lamp_reaches(0, xy, z) + lamp_reaches(1, xy, z);
+            dark = 0x1000 - light;
+            if (light && dark > 0) {
+                for (i = 0; i < 3; i++) gte_write(GTE_FAR + i, mem_r32(PAD + 0x1F0 + 4 * (uint32_t)i));
+                gte_write(6, mem_r32(PAD + 0x90));
+                gte_write(8, (uint32_t)dark);
+                gte_command(0x4A780010);
+            } else for (i = 0; i < 3; i++) gte_write(9 + i, mem_r32(PAD + (light ? 0x208 : 0x1F0) + 4 * (uint32_t)i));
+            gte_write(8, 0);
+            gte_write(6, color);
+            gte_command(0x4A680029);
+        }
+        if (at) {
+            for (i = 0; i < 3; i++) gte_write(GTE_FAR + i, mem_r32(PAD + at + 4 * (uint32_t)i));
+            gte_write(8, mem_r32(PAD + 0x214));
+            gte_write(6, color);
+            gte_command(0x4A780010);
+        }
+        c[k].color = gte_read(22);
+    }
+}
+
+/* What the second game's effects do to the colours. 0: nothing left to see; 2: a black patch without texture. */
+static RARE int second_shades(int effect, const Section *s, const uint32_t *v, Corner *c, unsigned n)
+{
+    uint32_t marks[4], any = 0, all = ~0u;
+    unsigned k;
+    int faded = 0;
+    if (effect <= RIPPLE) return 1;
+    if (effect == GLOW) return by_lamplight(s, v, c, n) ? 1 : 2;
+    for (k = 0; k < n; k++) { marks[k] = mem_r32(s->verts - 4 - 4 * v[k]); any |= marks[k]; all &= marks[k]; }
+    switch (effect) {
+    case DARK: /* the third game's, with the marks changed over */
+        if (!(any & MARK_B)) return !(marks[0] & MARK_A) || near_is_black(c, n, 728);
+        for (k = 0; k < n; k++) if (marks[k] & MARK_B) c[k].color = blend(c[k].color, 0, 0, 0, darkness);
+        return 1;
+    case TREMBLE: return !(all & MARK_B) || near_is_black(c, n, 928);
+    case LAMPS: second_lamps(s, marks, v, c, n); return 1;
+    case FOG:
+        for (any = k = 0; k < n; k++) {
+            int32_t d = (int32_t)c[k].z - far.from;
+            if ((faded = d >= 0)) c[k].color = blend(c[k].color, far.color[0], far.color[1], far.color[2], (int16_t)((uint32_t)d << (far.amount & 31)));
+            any |= c[k].color;
+        }
+        return faded && !any ? 2 : 1;
+    case TINT:
+        for (k = 0; k < n; k++) if (marks[k] & MARK_B) c[k].color = blend(c[k].color, far.color[0], far.color[1], far.color[2], (int16_t)far.amount);
+        return 1;
+    default: /* FLASH: towards white, or a grey */
+        for (k = 0; k < n; k++) { uint32_t to = marks[k] & MARK_A ? 0xFF0 : 0x200; c[k].color = blend(c[k].color, to, to, to, (int16_t)far.amount); }
+        return 1;
+    }
+}
+
+/* Its set_up. The colours of the parameters are 24 bits, red at the top. */
+static RARE void second_set_up(int effect, uint32_t start, uint32_t par, uint32_t time)
+{
+    uint32_t i, a, color = mem_r32(par + 0xA8);
+    ripple.on = effect == RIPPLE || effect == TREMBLE ? effect : 0;
+    ripple.color = 0;
+    if (effect == RIPPLE) {
+        mem_w32(PAD + 0xCC, ripple.phase = mem_r32(PAD + 0xC0) + mem_r32(PAD + 0xC8));
+        mem_w32(PAD + 0x1A8, ripple.color = color & 0xFFFFFF);
+        mem_w32(PAD + 0xF0, i = mem_r32(par + 0x30));
+        mem_w32(PAD + 0x60, a = mem_r32(par + 0x34));
+        ripple.amount = a & 31;
+        ripple.time = (uint32_t)((int32_t)time >> (i & 31));
+        ripple.sine = address_at(start + 0xB8C);
+    }
+    if (effect == TREMBLE) mem_w32(PAD + 0xCC, ripple.phase = mem_r32(PAD + 0xC0) + mem_r32(PAD + 0xC4));
+    if (effect == DARK) {
+        darkness = (int32_t)(time << 7 & 0xFFF);
+        if (darkness > 0x800) darkness = 0x1000 - darkness;
+        mem_w32(PAD + 0x84, (uint32_t)darkness);
+    }
+    if (effect == FOG) {
+        color = mem_r32(par + 0x9C);
+        mem_w32(PAD + 8, (uint32_t)(far.amount = (int32_t)mem_r32(par + 0xA0)));
+        mem_w32(PAD + 0x10, (uint32_t)(far.from = (int32_t)mem_r32(par + 0xA4)));
+    }
+    if (effect == TINT) mem_w32(PAD + 0x214, (uint32_t)(far.amount = (int32_t)mem_r32(par + 0xAC)));
+    if (effect == FLASH) mem_w32(PAD + 0x90, (uint32_t)(far.amount = (int32_t)mem_r32(par + 0x3C)));
+    if (effect == FOG || effect == TINT || effect == DARK || effect == GLOW) for (i = 0; i < 3; i++) gte_write(GTE_FAR + (int)i, effect == DARK || effect == GLOW ? 0 : color >> (16 - 8 * i) & 0xFF0);
+    for (i = 0; i < 3; i++) far.color[i] = gte_read(GTE_FAR + (int)i);
+    if (effect == LAMPS) {
+        a = mem_r32(par + 0x38);
+        for (i = 0; i < 3; i++) { mem_w32(PAD + 0x1F0 + 4 * i, a >> (16 - 8 * i) & 0xFF0); mem_w32(PAD + 0x1FC + 4 * i, color >> (16 - 8 * i) & 0xFF0); }
+        mem_w32(PAD + 0x90, a = mem_r32(par + 0x3C));
+        for (i = 0; i < 3; i++) mem_w32(PAD + 0x208 + 4 * i, a << 4 >> 8 * i & 0xFF0);
+        mem_w32(PAD + 0x214, mem_r32(par + 0xAC));
+    }
+    if (effect == LAMPS || effect == GLOW) for (i = 0; i < 2; i++) {
+        mem_w32(PAD + 0x7C + 12 * i, lamps[i].xy = mem_r32(par + 0x40 + 8 * i));
+        mem_w32(PAD + 0x80 + 12 * i, a = mem_r32(par + 0x44 + 8 * i));
+        lamps[i].z = (int32_t)a;
+    }
+}
+#endif
 
 /* What each effect gets ready once per picture, left also where the original leaves it: the
  * scratchpad and the coprocessor's far colour. */
@@ -255,9 +423,13 @@ typedef struct {        /* two lines of the N64's data cache: finding a polygon 
     uint32_t used;      /* the last picture it was in; of the record of one size, see last_seen */
     uint8_t kind, size; /* size: the one it had the last time, from 1; 0: none yet */
     uint16_t sub;       /* the record to draw: its own, or that size's. Of a record of one size: the polygon it belongs to */
-    uint16_t x, y, z;   /* the sums of its corners' places, divided by 4: each is a multiple of 4, from 0 to 0x3FFC */
+    uint16_t x, y, z;   /* the sums of its corners' places, divided by 4 (STEP): each is a multiple of 4, from 0 to 0x3FFC */
     uint16_t reach;     /* how far from their middle the farthest of them is, x, y and z added up, times the number of corners. 0xFFFF: too much to say */
     uint32_t what;      /* of the record to draw: what make answered */
+#ifdef R64_FIRST_GAMES
+    uint8_t marks;      /* ANY_A... */
+    uint16_t top;       /* the second game's: the highest of its corners' numbers, of 12 bits */
+#endif
 } __attribute__((aligned(16))) Known;
 static Known known[SCENE_KEPT];
 static struct { uint32_t tables[6], loads, name, used; } pieces[16];
@@ -265,6 +437,24 @@ static uint32_t picture = 2, names; /* pictures: the last two may still be waiti
 static Scene *scenes;
 static int scenes_in, scenes_out;
 static uint32_t passing;            /* the next record for one picture */
+#ifdef R64_FIRST_GAMES
+/* The second game's effects that change colours by how far a corner is or by the time. Most polygons keep theirs in
+ * most pictures, and with them their record; the others get one for the occasion, with the colours worked out here. */
+enum { ANY_A = 1, ANY_B = 2, ALL_B = 4, FIRST_A = 8 };
+static int shading, unseen; /* the effect, if it is one of those; the last record made has nothing left to see */
+static Corner shade[4];     /* the corners of the polygon at hand: how far */
+static int shaded(unsigned marks, uint32_t n)
+{
+    uint32_t k, nearest = ~0u, farthest = 0;
+    for (k = 0; k < n; k++) { if (shade[k].z < nearest) nearest = shade[k].z; if (shade[k].z > farthest) farthest = shade[k].z; }
+    switch (shading) {
+    case DARK: return marks & ANY_B || (marks & FIRST_A && nearest <= 600 + 728);
+    case TREMBLE: return marks & ALL_B && nearest <= 600 + 928;
+    case FOG: return (int32_t)farthest >= far.from;
+    default: return marks & ANY_B; /* TINT */
+    }
+}
+#endif
 
 /* Found by its table, not by turn: the game has two tables and now and then fills one that it never draws
  * (entering a level). By turn, every list after that one would have waited for the wrong table. */
@@ -371,8 +561,8 @@ static RARE uint32_t record(SceneRecord *out, const Section *s, uint32_t shape, 
     for (k = 0; k < 4; k++) {
         uint32_t c = v[k < n ? k : n - 1], a = mem_r32(s->verts - 4 - 4 * c), b = mem_r16(s->verts + 2 * c), color;
         color = mem_r32(s->colors + ((b & 15) << 2 | (a >> 6 & 0xC00) | (a << 6 & 0x3C0)));
-        xy = (a & 0xFFF0FFF0u) >> 2; z = (b & 0xFFF0) >> 2;
-        if (moving) { /* the wave depends on the place: there and back */
+        xy = (a & 0xFFF0FFF0u) >> UNITS; z = (b & 0xFFF0) >> UNITS;
+        if (moving && (!SECOND || ripple.on)) { /* the wave depends on the place: there and back */
             if (a & MARK_A) {
                 xy = corner_xy(s, a); z = corner_z(s, b);
                 move(&xy, &z);
@@ -384,11 +574,29 @@ static RARE uint32_t record(SceneRecord *out, const Section *s, uint32_t shape, 
         r.x[k] = (int16_t)xy; r.y[k] = (int16_t)(xy >> 16); r.z[k] = (int16_t)z;
         colors[k] = color;
     }
+#ifdef R64_FIRST_GAMES
+    unseen = 0;
+    if (shading && moving) {
+        for (k = 0; k < n; k++) shade[k].color = colors[k];
+        k = (uint32_t)second_shades(shading, s, v, shade, n);
+        unseen = !k;
+        if (k == 2) t = 0;
+        for (k = 0; k < n; k++) colors[k] = shade[k].color;
+    }
+#endif
     dress(words, colors, t, shape);
     k = scene_hooks.make(&r, words, (int)n);
     for (n = 0; n < sizeof r / 8; n++) ((uint64_t __attribute__((may_alias)) *)out)[n] = ((const uint64_t __attribute__((may_alias)) *)&r)[n];
     return k;
 }
+
+#ifdef R64_FIRST_GAMES
+#define MOVES (waving || shading)
+#define SECOND_ROOM 96 /* it looks past the end of the table of sizes for what is very far */
+#else
+#define MOVES waving
+#define SECOND_ROOM 32
+#endif
 
 /* The place of a polygon among the known ones, or one to write it in: two to choose from. 0 if
  * both are in pictures still being drawn. */
@@ -415,23 +623,32 @@ static inline Known *look_up(uint32_t key)
     return new_place(e);
 }
 
+/* The second game leaves the first corner of four out of the average, and its corners go four times as far. */
+#define COUNTED(n) (SECOND ? 3 : (n))
+#define STEP (SECOND ? 16 : 4)
 /* What the place of a polygon in the table is worked out from: see Known. */
 static RARE void measure(Known *e, const Section *s, const uint32_t *v, uint32_t n)
 {
-    int32_t at[3][4], sum[3] = { 0, 0, 0 }, reach = 0, i;
+    int32_t at[3][4], sum[3] = { 0, 0, 0 }, reach = 0, top = 0, i;
     uint32_t k;
+    v += n - COUNTED(n); n = COUNTED(n);
     for (k = 0; k < n; k++) {
         uint32_t a = mem_r32(s->verts - 4 - 4 * v[k]);
         at[0][k] = (int32_t)(a >> 4 & 0xFFF); at[1][k] = (int32_t)(a >> 20); at[2][k] = (int32_t)(mem_r16(s->verts + 2 * v[k]) >> 4 & 0xFFF);
-        for (i = 0; i < 3; i++) sum[i] += at[i][k];
+        for (i = 0; i < 3; i++) { sum[i] += at[i][k]; if (at[i][k] > top) top = at[i][k]; }
     }
     for (k = 0; k < n; k++) {
         int32_t far = 0;
-        for (i = 0; i < 3; i++) far += abs(at[i][k] * (int32_t)n - sum[i]) * 4;
+        for (i = 0; i < 3; i++) far += abs(at[i][k] * (int32_t)n - sum[i]) * STEP;
         if (far > reach) reach = far;
     }
     e->x = (uint16_t)sum[0]; e->y = (uint16_t)sum[1]; e->z = (uint16_t)sum[2];
     e->reach = (uint16_t)(reach > 0xFFFF ? 0xFFFF : reach);
+#ifdef R64_FIRST_GAMES
+    e->top = (uint16_t)top;
+#else
+    (void)top;
+#endif
 }
 
 /* The corners of a polygon whose record keeps them, in the scenery's place. */
@@ -450,11 +667,18 @@ static inline void kept_corners(const Known *e, const Section *s, uint32_t n, ui
 #define FAR_OFF ((int64_t)1 << 62)
 static RARE int hand_over(const Section *sec, uint32_t list, int32_t n, uint32_t table, uint32_t screen, uint32_t detail, uint32_t time)
 {
-    uint32_t sizes[32], names_now[8], slot = SLOTS - 1, i, k;
+    uint32_t sizes[SECOND_ROOM], names_now[8], slot = SLOTS - 1, i, k;
     int pos = SCENE_MAX, waving = ripple.on != 0;
     int64_t middle[8];  /* of each piece of scenery: how far it is, before the coprocessor's shift. FAR_OFF: not one for the short way */
     int32_t steep;
     Scene *sc;
+#ifdef R64_FIRST_GAMES
+    uint32_t slot_before;
+    int32_t room[8];
+#define ROOM (!second || (!shading && e->top <= room[number]))
+#else
+#define ROOM 1
+#endif
 
     int32_t r31 = (int16_t)gte_read(32 + 3), r32 = (int32_t)gte_read(32 + 3) >> 16, r33 = (int16_t)gte_read(32 + 4), tz = (int32_t)gte_read(32 + 7);
 
@@ -466,12 +690,16 @@ static RARE int hand_over(const Section *sec, uint32_t list, int32_t n, uint32_t
         names_now[i] = 0;
         sc->place[i][0] = (int16_t)sec[i].xy; sc->place[i][1] = (int16_t)(sec[i].xy >> 16); sc->place[i][2] = (int16_t)sec[i].z; sc->place[i][3] = 0;
     }
-    for (i = 0; i < 32; i++) sizes[i] = mem_r8(PAD + 0xD0 + i) & 31;
+    for (i = 0; i < (SECOND ? SECOND_ROOM : 32); i++) sizes[i] = mem_r8(PAD + 0xD0 + i) & 31;
     steep = abs(r31) > abs(r32) ? abs(r31) : abs(r32);
     if (abs(r33) > steep) steep = abs(r33);
-    for (i = 0; i < 8; i++) { /* corners go from 0 to 0x3FFC: with these nothing goes round, and what x carries into y is cut off again */
+    for (i = 0; i < 8; i++) { /* corners go from 0 to 0x3FFC: with these nothing goes round, and what x carries into y is cut off again. (Of the second game's, which go four times as far, room says to which number that is so) */
         const int16_t *p = sc->place[i];
-        middle[i] = p[0] > 0x4000 || p[1] > 0x4000 || p[2] > 0x4000 || (p[1] & 1) ? FAR_OFF : (int64_t)(r31 * p[0]) + r32 * p[1] + r33 * p[2];
+#ifdef R64_FIRST_GAMES
+        int32_t most = p[0] > p[1] ? p[0] : p[1];
+        room[i] = (0x7FFF - (most > p[2] ? most : p[2])) >> 4;
+#endif
+        middle[i] = (!SECOND && (p[0] > 0x4000 || p[1] > 0x4000 || p[2] > 0x4000)) || (p[1] & 1) ? FAR_OFF : (int64_t)(r31 * p[0]) + r32 * p[1] + r33 * p[2];
     }
 
     for (; n > 0; n--) { /* from the nearest to the farthest */
@@ -494,7 +722,14 @@ static RARE int hand_over(const Section *sec, uint32_t list, int32_t n, uint32_t
                 e->info = mem_r32(s->info + 4 * (tex & 0x7FF));
                 e->kind = e->info >> 31 ? SIZES : MOVING;
             } else if (tex) t = s->coords + 12 * tex - 12;
-            if (waving && (marks & (MARK_A | MARK_B))) e->kind = MOVING;
+            if (waving && (marks & (SECOND && !ripple.color ? MARK_A : MARK_A | MARK_B))) e->kind = MOVING;
+#ifdef R64_FIRST_GAMES
+            if (shading) {
+                uint32_t all = ~0u;
+                for (k = 0; k < corners_n; k++) all &= mem_r32(s->verts - 4 - 4 * v[k]);
+                e->marks = (uint8_t)((marks & MARK_A ? ANY_A : 0) | (marks & MARK_B ? ANY_B : 0) | (all & MARK_B ? ALL_B : 0) | (mem_r32(s->verts - 4 - 4 * v[0]) & MARK_A ? FIRST_A : 0));
+            }
+#endif
             e->key = e == &once ? 0 : key;
             e->size = 0; e->sub = (uint16_t)(e - known);
             if (e != &once && e->kind != MOVING) measure(e, s, v, corners_n);
@@ -505,7 +740,7 @@ static RARE int hand_over(const Section *sec, uint32_t list, int32_t n, uint32_t
                 SceneRecord *r = &scene_hooks.records[e - known];
                 for (k = 0; k < 4; k++) {
                     uint32_t c = v[k < corners_n ? k : corners_n - 1], a = mem_r32(s->verts - 4 - 4 * c);
-                    r->x[k] = (int16_t)((a & 0xFFF0) >> 2); r->y[k] = (int16_t)((a & 0xFFF00000u) >> 18); r->z[k] = (int16_t)((mem_r16(s->verts + 2 * c) & 0xFFF0) >> 2);
+                    r->x[k] = (int16_t)((a & 0xFFF0) >> UNITS); r->y[k] = (int16_t)((a & 0xFFF00000u) >> (16 + UNITS)); r->z[k] = (int16_t)((mem_r16(s->verts + 2 * c) & 0xFFF0) >> UNITS);
                 }
             }
         }
@@ -519,16 +754,16 @@ static RARE int hand_over(const Section *sec, uint32_t list, int32_t n, uint32_t
          * the depth: the whole projection, with its division, only where it matters (below). */
         if (e->kind != MOVING && e->key) {
             v[0] = ~0u; /* not taken apart */
-            if (middle[number] != FAR_OFF) {
+            if (middle[number] != FAR_OFF && ROOM) {
                 /* The short way: the coprocessor cuts each corner's depth to a whole number and the game adds those up. The sum
                  * of all of them before cutting is one sum instead of four, and more than theirs by 3 at most: nine times
                  * in ten that is the same place. (Nor may any of them be cut for being behind the camera or too far.) */
-                int32_t spread = (steep * e->reach >> 12) + 8, most, least;
-                most = (int32_t)corners_n * tz + (int32_t)(((int64_t)corners_n * middle[number] + 4 * (int64_t)(r31 * e->x + r32 * e->y + r33 * e->z)) >> 12);
-                least = most - (int32_t)corners_n + 1;
+                int32_t spread = (steep * e->reach >> 12) + 8, counted = (int32_t)COUNTED(corners_n), most, least;
+                most = counted * tz + (int32_t)(((int64_t)counted * middle[number] + STEP * (int64_t)(r31 * e->x + r32 * e->y + r33 * e->z)) >> 12);
+                least = most - counted + 1;
                 if (e->reach != 0xFFFF && least > spread && most + spread < 0x30000) {
-                    uint32_t scale = corners_n == 4 ? 0x400u : 0x555u, nearest = (uint32_t)least * scale >> 15;
-                    depth = (uint32_t)most * scale >> 15;
+                    uint32_t nearest = AVERAGE((uint32_t)least, corners_n);
+                    depth = AVERAGE((uint32_t)most, corners_n);
                     if (depth == nearest || ((depth < 0x770 ? 0x770 - depth : 0) >= slot && (e->kind == FIXED || depth >> (detail & 31) == nearest >> (detail & 31)))) goto placed;
                 }
             }
@@ -541,10 +776,19 @@ static RARE int hand_over(const Section *sec, uint32_t list, int32_t n, uint32_t
         for (depth = k = 0; k < corners_n; k++) { /* the depth RTPS gives (SZ3), with the matrix's last row in hand: no division */
             int64_t m3 = tz + (((int64_t)(r31 * (int16_t)xy[k]) + r32 * ((int32_t)xy[k] >> 16) + r33 * (int16_t)z[k]) >> 12);
             depth += m3 < 0 ? 0 : m3 > 0xFFFF ? 0xFFFF : (uint32_t)m3;
+#ifdef R64_FIRST_GAMES
+            shade[k].z = m3 < 0 ? 0 : m3 > 0xFFFF ? 0xFFFF : (uint32_t)m3;
+#endif
         }
-        depth = (depth * (corners_n == 4 ? 0x400u : 0x555u)) >> 15;
+#ifdef R64_FIRST_GAMES
+        if (second && corners_n == 4) depth -= shade[0].z;
+#endif
+        depth = AVERAGE(depth, corners_n);
     placed:
         at = depth < 0x770 ? 0x770 - depth : 0;
+#ifdef R64_FIRST_GAMES
+        slot_before = slot;
+#endif
         if (at < slot) { /* the list's order rules: never nearer than the one before. The game leaves out what is off the screen, and that does not count */
             uint32_t all = 15;
             if (!here) kept_corners(e, s, corners_n, xy, z);
@@ -559,8 +803,11 @@ static RARE int hand_over(const Section *sec, uint32_t list, int32_t n, uint32_t
             slot = at;
         } /* nearer: off the screen or not, it does not change the order, and what is off the screen is not seen */
 
+#ifdef R64_FIRST_GAMES
+        if (shading && e->kind != MOVING && shaded(e->marks, corners_n)) goto once_only;
+#endif
         if (e->kind == SIZES) {
-            uint32_t size = (e->info >> sizes[(depth >> (detail & 31)) & 31] & 3) + 1, info = e->info;
+            uint32_t size = (e->info >> sizes[(depth >> (detail & 31)) & (SECOND ? 127 : 31)] & 3) + 1, info = e->info;
             if (e->size != size) { /* not the one of the picture before */
                 Known *r;
                 if (e->size && known[e->sub].sub == e - known && known[e->sub].used < was) known[e->sub].used = was; /* that one is on its own from here on */
@@ -584,7 +831,10 @@ static RARE int hand_over(const Section *sec, uint32_t list, int32_t n, uint32_t
             tex = v[0] == ~0u ? take_apart(s, item >> 11 & 3, item & 0x7FF, v) : moving_tex; /* taken apart above already, most likely */
             where = SCENE_KEPT + passing;
             passing = (passing + 1) % SCENE_PASSING;
-            record(&scene_hooks.records[where], s, item >> 11 & 3, v, tex ? texture(s, tex, depth, detail, time) : 0, waving);
+            record(&scene_hooks.records[where], s, item >> 11 & 3, v, tex ? texture(s, tex, depth, detail, time) : 0, MOVES);
+#ifdef R64_FIRST_GAMES
+            if (unseen) { slot = slot_before; continue; }
+#endif
         } else {
             where = e->sub;
             if (!scene_hooks.still(e->what)) { /* its texture has lost its place: again */
@@ -735,16 +985,30 @@ int first_hand_over(uint32_t list, uint32_t n, uint32_t table, uint32_t bias, ui
 static int draw(uint32_t start)
 {
     uint32_t list = cpu.r[A0], ctx = cpu.r[A1], par = cpu.r[A2], time = cpu.r[A3];
-    uint32_t table = ctx + 0x20, slot = table + 4 * (SLOTS - 1), out, head = 0x00FFFFFF, link, detail, screen, a, i;
+    uint32_t table = ctx + TABLE, slot = table + 4 * (SLOTS - 1), out, head = 0x00FFFFFF, link, detail, screen, a, i;
     int32_t n = (int16_t)mem_r16(list);
-    uint32_t setup = mem_r32(par + 0x14) - start, tri = mem_r32(par + 0x18) - start, quad = mem_r32(par + 0x1C) - start;
-    uint32_t tri_color = mem_r32(par + 0x20) - start, quad_color = mem_r32(par + 0x24) - start;
+    uint32_t ways = par + (SECOND ? 0x10 : 0x14), setup = mem_r32(ways) - start, tri = mem_r32(ways + 4) - start, quad = mem_r32(ways + 8) - start;
+    uint32_t tri_color = mem_r32(ways + 12) - start, quad_color = mem_r32(ways + 16) - start;
     int effect;
     Section sec[8];
+#ifdef R64_FIRST_GAMES
+    int patch;
+#define PATCH patch
+#else
+#define PATCH 0
+#endif
 
-    link = mem_r32(par + 0x28) - start;
+    link = SECOND ? LINK_SORTED : mem_r32(par + 0x28) - start;
     if (n < 2 || (link != LINK_SORTED && link != LINK_BACKDROP && link != LINK_FREE)) return 0;
     for (effect = 0; ; effect++) {
+#ifdef R64_FIRST_GAMES
+        if (second) {
+            if (effect == SECOND_EFFECTS) return 0;
+            if (tri == second_effects[effect].tri && quad == second_effects[effect].quad && tri_color == second_effects[effect].tri_color &&
+                quad_color == second_effects[effect].quad_color && (effect == PLAIN || setup == second_effects[effect].setup)) break;
+            continue;
+        }
+#endif
         if (effect == EFFECTS) return 0;
         if (tri == effects[effect].tri && quad == effects[effect].quad && tri_color == effects[effect].tri_color &&
             quad_color == effects[effect].quad_color && (effect == PLAIN || setup == effects[effect].setup)) break;
@@ -753,19 +1017,30 @@ static int draw(uint32_t start)
     for (i = 0; i < 64; i++) ((uint32_t *)sec)[i] = mem_r32(PAD + 0x280 + 4 * i);
     /* What later code may expect the routine to have set: no translation, the two depth scales, its tables in the scratchpad. */
     for (i = 0; i < 3; i++) gte_write(GTE_TR + (int)i, 0);
-    gte_write(GTE_ZSF3, 0x555);
-    gte_write(GTE_ZSF4, 0x400);
+    if (!SECOND) {
+        gte_write(GTE_ZSF3, 0x555);
+        gte_write(GTE_ZSF4, 0x400);
+    }
     a = mem_r32(par);
     for (i = 0; i < 3; i++) mem_w32(PAD + 0xC0 + 4 * i, (uint32_t)((int32_t)mem_r32(a + 4 * i) >> 8));
     mem_w32(PAD + 0x1C, time);
-    mem_w32(PAD + 0x22C, detail = mem_r32(par + 0x30));
-    set_up(effect, start, par, time);
-    a = address_at(start + 0x100);
+#ifdef R64_FIRST_GAMES
+    if (second) { detail = 6; second_set_up(effect, start, par, time); }
+    else
+#endif
+    {
+        mem_w32(PAD + 0x22C, detail = mem_r32(par + 0x30));
+        set_up(effect, start, par, time);
+    }
+    a = address_at(start + (SECOND ? 0xE0 : 0x100));
     for (i = 0; i < 8; i++) mem_w32(PAD + 0xD0 + 4 * i, mem_r32(a + 4 * i));
     if (!(stamp += 1u << 15)) { memset(corners, 0, sizeof corners); stamp = 1u << 15; }
 
-    screen = address_at(start + 0x164); /* its far corner, y and x: the European picture is taller */
-    if (scene_hooks.make && link == LINK_SORTED && effect <= RIPPLE && hand_over(sec, list, n, table, screen, detail, time)) return 1;
+    screen = address_at(start + (SECOND ? 0x144 : 0x164)); /* its far corner, y and x: the European picture is taller */
+#ifdef R64_FIRST_GAMES
+    shading = second && effect > RIPPLE ? effect : 0;
+#endif
+    if (scene_hooks.make && link == LINK_SORTED && LISTED(effect) && hand_over(sec, list, n, table, screen, detail, time)) return 1;
     out = mem_r32(ctx + 8);
     PUT(slot, head);
     for (; n > 0; n--) { /* from the nearest to the farthest */
@@ -788,17 +1063,22 @@ static int draw(uint32_t start)
             c[k] = *corner(s, number, v[k]);
             all &= c[k].xy;
             some |= c[k].xy - screen; /* both coordinates in one subtraction */
-            depth += c[k].z;
+            if (!SECOND || k >= corners_n - 3) depth += c[k].z;
         }
         /* outside: every corner left of, above, right of or below the screen */
         if (((all | ~some) & 0x80008000u)) continue;
-        depth = (depth * (corners_n == 4 ? 0x400u : 0x555u)) >> 15;
+        depth = AVERAGE(depth, corners_n);
         at = table + 4 * (depth < 0x770 ? 0x770 - depth : 0);
 
         /* the command: colour, place and, if textured, texture coordinates of each corner */
         w = words;
+#ifdef R64_FIRST_GAMES
+        patch = 0;
+        if (second) { int seen = second_shades(effect, s, v, c, corners_n); if (!seen) continue; patch = seen == 2; }
+        else
+#endif
         if (effect == DARK && !in_the_dark(s, v, c, corners_n)) continue;
-        if (effect == LAMPS && !by_lamplight(s, v, c, corners_n)) {
+        if (PATCH || (!SECOND && effect == LAMPS && !by_lamplight(s, v, c, corners_n))) {
             *w++ = corners_n == 4 ? 0x28000000u : 0x20000000u;
             for (k = 0; k < corners_n; k++) *w++ = c[k].xy;
         } else if (!tex) {
@@ -847,18 +1127,24 @@ int native_world(uint32_t start)
 {
     static uint8_t *before, *ours;
     static int busy;
+    uint32_t gte[64];
     uint32_t ctx = cpu.r[A1], ra = cpu.r[RA], first, a, bad = 0;
 
     if (busy) return 0;
+#ifdef R64_FIRST_GAMES
+    second = mem_r32(start + 0x4C) == 0x84990000; /* where the third game's sets the depth scales up */
+#endif
     n_calls++;
     if (!native_check) { if (draw(start)) return 1; n_left++; return 0; }
 
     if (!before) { before = malloc(RAM_SIZE + sizeof scratch); ours = malloc(RAM_SIZE); }
     if (!before || !ours) fatal("no memory for the check");
+    memcpy(gte, gte_reg, sizeof gte);
     memcpy(before, ram, RAM_SIZE); memcpy(before + RAM_SIZE, scratch, sizeof scratch);
     first = mem_r32(ctx + 8);
     if (!draw(start)) { n_left++; return 0; }
     memcpy(ours, ram, RAM_SIZE);
+    memcpy(gte_reg, gte, sizeof gte);
     memcpy(ram, before, RAM_SIZE); memcpy(scratch, before + RAM_SIZE, sizeof scratch);
     busy = 1;
     cpu.r[RA] = RETURN_TO_HOST;
@@ -869,9 +1155,9 @@ int native_world(uint32_t start)
 #define OURS(x) ram_r32(ours + ((x) & (RAM_SIZE - 1)))
     if (OURS(ctx + 8) != mem_r32(ctx + 8)) bad = ctx + 8;
     for (a = first; !bad && a < mem_r32(ctx + 8); a += 4) if (OURS(a) != mem_r32(a)) bad = a;
-    for (a = ctx + 0x20; !bad && a < ctx + 0x20 + 4 * SLOTS; a += 4) if (OURS(a) != mem_r32(a)) bad = a;
+    for (a = ctx + TABLE; !bad && a < ctx + TABLE + 4 * SLOTS; a += 4) if (OURS(a) != mem_r32(a)) bad = a;
     if (bad && n_wrong++ < 10) printf("native scenery differs at %08X: %08X, the original says %08X (frame %lu, commands from %08X, table at %08X)\n",
-                                      (unsigned)bad, (unsigned)OURS(bad), (unsigned)mem_r32(bad), hw_frames, (unsigned)first, (unsigned)(ctx + 0x20));
+                                      (unsigned)bad, (unsigned)OURS(bad), (unsigned)mem_r32(bad), hw_frames, (unsigned)first, (unsigned)(ctx + TABLE));
     return 1;
 }
 

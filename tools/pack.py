@@ -34,6 +34,7 @@ import sys
 sys.path[:] = [p for p in sys.path if os.path.abspath(p or ".") != os.path.dirname(os.path.abspath(__file__))]
 import concurrent.futures
 import lzma
+import re
 import struct
 import subprocess
 import tempfile
@@ -43,6 +44,8 @@ import isols  # noqa: E402
 from trimdisc import GAME  # noqa: E402
 
 PAGE = 0x10000
+# Files of the first two games' discs that are filler, or another program's: left out even when they lie among the game's own.
+FILLER = re.compile(r"([AZ]BSPTREE|ZTAIL)\.WAD$|ZDUMMY|BANJ/")
 # What a byte is guessed from: lc bits of the one before, and its place in groups of 2^lp and 2^pb bytes.
 # The first is the usual one; the second suits tables of 4-byte words, the third the 16-byte blocks of sound.
 SETTINGS = [(3, 0, 2), (0, 2, 2), (0, 4, 4), (1, 1, 1)]
@@ -316,6 +319,7 @@ def main():
     game = [(name, lba, (size + 2047) // 2048) for name, lba, size, _ in files if GAME.match(name)]
     end = max(lba + n for _, lba, n in game)
     levels = sorted((lba, n) for name, lba, n in game if name.endswith(".NSF"))
+    filler = [(lba, lba + (size + 2047) // 2048) for name, lba, size, _ in files if FILLER.search(name)]
     old = {lba for lba, n in levels if n % 32 or any(sector(lba + s)[:4] == b"\x35\x12\0\0" for s in range(0, n, 32))}
 
     if option:
@@ -341,7 +345,7 @@ def main():
     for lba, n in levels + [(end, 0)]:
         run = []  # plain sectors before this level file, runs of zeros left out
         for s in range(at, lba + 1):
-            d = sector(s) if s < lba else b""
+            d = sector(s) if s < lba and not any(a <= s < b for a, b in filler) else b""
             if d.strip(b"\0"):
                 run.append(d)
             elif run:
@@ -414,7 +418,7 @@ def main():
                 got = cache[p][(i % 32) * 2048:(i % 32 + 1) * 2048]
             assert got == sector(first + i), f"sector {first + i} differs"
     covered = set(s for first, n, _, _ in extents for s in range(first, first + n))
-    assert all(not sector(s).strip(b"\0") for s in range(end) if s not in covered)
+    assert all(not sector(s).strip(b"\0") for s in range(end) if s not in covered and not any(a <= s < b for a, b in filler))
     with open(sys.argv[2], "wb") as o:
         o.write(out)
     print(f"{len(out) / 1e6:.1f} MB: {len(plain) / 1e6:.1f} plain, {len(recipes)} pages as {sum(map(len, recipes)) / 1e6:.1f} of recipes "

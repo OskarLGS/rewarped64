@@ -19,7 +19,7 @@ typedef struct { void *buffer; int width, height, stride; } surface_t;
 typedef struct { uint8_t r, g, b, a; } color_t;
 typedef uint64_t rdpq_combiner_t;
 typedef int rdpq_tile_t;
-enum { FMT_RGBA16 = 2, FMT_CI4 = 8, FMT_CI8 = 9, FMT_IA16 = 14, FMT_I4 = 16, TLUT_NONE = 0, TLUT_RGBA16 = 2, TLUT_IA16 = 3 };
+enum { TILE2 = 2, FMT_I8 = 17, FMT_RGBA16 = 2, FMT_CI4 = 8, FMT_CI8 = 9, FMT_IA16 = 14, FMT_I4 = 16, TLUT_NONE = 0, TLUT_RGBA16 = 2, TLUT_IA16 = 3 };
 enum { RDPQ_CMD_TRI = 8, RDPQ_CMD_TRIANGLE = 0x1E, RDPQ_CMD_TRIANGLE_DATA = 0x1F, RDPQ_CMD_SYNC_LOAD = 0x26, RDPQ_CMD_SYNC_PIPE = 0x27,
        RDPQ_CMD_LOAD_TLUT = 0x30, RDPQ_CMD_LOAD_BLOCK = 0x33, RDPQ_CMD_LOAD_TILE = 0x34, RDPQ_CMD_SYNC_TILE = 0x28, RDPQ_CMD_SET_TEXTURE_IMAGE = 0x3D };
 #define RDPQ_OVL_ID 0xC0000000u
@@ -55,6 +55,12 @@ static int n_words, n_waits, piped; /* piped: the pipeline has drained since the
 #define rdpq_set_fill_color(c) ((void)(c))
 #define rdpq_texture_rectangle_scaled(t, x0, y0, x1, y1, s0, t0, s1, t1) ((void)((s0) + (t0)))
 #define rdpq_sync_pipe() (piped = 1)
+#define rdpq_sync_tile() ((void)0)
+#define surface_make(p, format, w, h, pitch) ((surface_t){ (p), (w), (h), (pitch) })
+static void *target; /* where the hardware draws now */
+static void change_target(void *to);
+#define rdpq_set_color_image(s) change_target((s)->buffer)
+#define __rdpq_set_scissor(a, b) ((void)((a) + (b)))
 #define C0_COUNT() 0u
 static void mode_changes(void) { if (!piped) fail("the mode changes while triangles are being drawn"); }
 static void rdpq_set_mode_standard(void) { mode_changes(); }
@@ -77,6 +83,31 @@ struct ObjectHooks object_hooks; /* the way to the second processor is not teste
 uint32_t object_memory(uint32_t bytes) { (void)bytes; return 0; }
 void fatal(const char *f, ...) { fail(f); exit(1); }
 #include "draw.c"
+
+static void change_target(void *to)
+{
+    if (!piped) fail("the target changes while triangles are being drawn");
+    if (run && run_open != run_next) fail("the target changes with triangles of the picture still waiting");
+    target = to;
+}
+/* The hero's shadow, as the game sends it: an area emptied and triangles in it, among the picture's; then a quad with it. */
+static unsigned long n_shadows;
+static void shadow_test(surface_t *fb)
+{
+    uint32_t fill[3] = { 0x02000000, 0x01400280, 0x00400040 }, tri[4] = { 0x20204088, 0x00010001, 0x00010020, 0x00200001 };
+    uint32_t quad[9] = { 0x2E808080, 0x00100010, 0x78004000, 0x00100040, 0x005A40FF, 0x00400010, 0x7F00, 0x00400040, 0x7FFF };
+    vram[480 * 1024 + 1] = 0xFFFF;
+    n_words = 0;
+    if (!draw_shadow(fill, 3, 0, 0, 0, 0, 0, 0) || !draw_shadow(tri, 4, 0x280, 0x140, 0x280, 0x140, 0x2BF, 0x17F)) fail("the shadow is not taken");
+    if (target != shadow_px) fail("the shadow is not drawn in its own place");
+    draw_shadow(tri, 0, 0, 0, 0, 0, 0, 0);
+    if (target != fb->buffer) fail("the shadow leaves the target changed");
+    n_words = 0;
+    draw_command(quad, 9, 0, 12, 0, 12);
+    n_words = 0;
+    piped = 0; /* its two triangles */
+    n_shadows++;
+}
 
 /* ---- what the console has been told, and has perhaps not done yet ---- */
 static struct { uint32_t at, n, sum, picture; } waiting[100000]; /* pieces of tile memory it is going to read */
@@ -409,6 +440,7 @@ int main(void)
         for (k = 0; k < prims; k++) {
             polygon_test();
             if (rnd() % 64 == 0) draw_command(dot, 2, 0, 12, 0, 12);
+            if (rnd() % 256 == 0) shadow_test(&fb);
             if (rnd() % 256 == 0) { int x = rnd() % 1000, y = rnd() % 500; draw_written(x, y, 8, 8); for (i = 0; i < 64; i++) vram[(y + i / 8) * 1024 + x + i % 8] ^= 0x1234; }
         }
     }
@@ -417,7 +449,7 @@ int main(void)
     lights();
     printf("%lu primitives, %lu triangles, same words as rdpq's; %u tiles made, %d waits: ok\n",
            n_commands, n_triangles, draw_stat[2], n_waits);
-    printf("%lu triangles by way of main memory\n", n_runs);
+    printf("%lu triangles by way of main memory, %lu shadows\n", n_runs, n_shadows);
     printf("%lu by the short cut, %lu of them again in the next picture (%u lost their tile)\n", n_prepared, n_drawn_late, draw_stat[5]);
     return 0;
 }

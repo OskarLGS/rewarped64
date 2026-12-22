@@ -14,7 +14,10 @@ CACHE, SHARED = 0x4000, 0x1800  # its size; where the shared functions end (code
 
 here = os.path.dirname(os.path.abspath(__file__))
 with open(os.path.join(here, "..", "n64", "code.ld"), encoding="utf-8") as f:
-    script = re.sub(r"/\*.*?\*/", "", f.read(), flags=re.S)
+    script = f.read()
+# a line that says so names what one of the games has and the others do not: not asked for
+script = re.sub(r"^.*/\* not in every game.*$", "", script, flags=re.M)
+script = re.sub(r"/\*.*?\*/", "", script, flags=re.S)
 groups = [re.findall(r"\.text\.([\w.]+)", g) for g in re.split(r"\. = ALIGN\([^;]*;", script)[1:]]
 with open(sys.argv[1]) as f:
     symbols = [(int(p[0][-8:], 16), int(p[1], 16), p[3]) for p in map(str.split, f) if len(p) == 4 and p[2] in "tT"]

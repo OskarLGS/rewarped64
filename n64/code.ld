@@ -18,21 +18,25 @@
         *draw.o(.text.paint)
         *recomp.o(.text.recomp_goto)
         *(.text.gte_multiply)
+        *(.text.check_mac0) /* not in every game */
 
+        /* From here on, what one game alone uses is empty in the others (docs/12), so it can come first. */
         . = ALIGN(. - 0x1400, 0x4000) + 0x1400; /* choosing the scenery's polygons */
-        *rt_world.o(.text.hand_over .text.new_place .text.record .text.native_world)
-        *(.text.gte_sides)
+        *rt_world.o(.text.first_hand_over .text.first_record) /* not in every game */
+        *rt_world.o(.text.new_place .text.record .text.move .text.take_apart)
         *draw.o(.text.scene_still .text.scene_make)
+        *(.text.gte_sides)
+        *rt_world.o(.text.hand_over)
 
-        . = ALIGN(. - 0x1400, 0x4000) + 0x1400; /* the sound; behind it, what draws the hero's shadow, called by execute (below), which has the same places as the first of these */
-        *rt_spu.o(.text.run .text.ramp .text.flush .text.control .text.step)
-        *rt_gpu.o(.text.polygon .text.flat_one .text.fill)
+        . = ALIGN(. - 0x1400, 0x4000) + 0x1400; /* the sound, and what is done once for each object */
+        *rt_spu.o(.text.run .text.ramp .text.flush .text.step)
+        *rt_objects.o(.text.hand_object)
         *draw.o(.text.convert)
 
-        . = ALIGN(. - 0x1400, 0x4000) + 0x1400;
-        *rt_objects.o(.text.corner .text.next_corner .text.take .text.texture .text.color .text.model_corner .text.put_command .text.native_objects)
+        . = ALIGN(. - 0x1400, 0x4000) + 0x1400; /* the objects' triangles */
+        *rt_objects.o(.text.corner .text.next_corner .text.take .text.texture .text.color .text.model_corner .text.put_command .text.native_objects .text.unpacked .text.sil_draw)
         *draw.o(.text.draw_prepare) /* the objects' most of all: never on top of them */
-        *rt_hw.o(.text.hw_write)
+        *draw.o(.text.draw_shadow) /* called by execute, below, but not while the rest of that is at work */
 
         . = ALIGN(. - 0x1400, 0x4000) + 0x1400; /* sending the picture */
         *rt_gpu.o(.text.execute .text.command_length .text.gpu_scene)
@@ -40,13 +44,14 @@
         *draw.o(.text.command .text.draw_command .text.run_add .text.send_run .text.same_light .text.tile_for .text.scene_draw)
 
         . = ALIGN(. - 0x1400, 0x4000) + 0x1400;
+        *rt_n_first_object.o(.text .text.*) /* not in every game: the first game's objects: they call the next one for every corner, and once fell on it */
+        *(.text.gte_light) /* not in every game */
+        *(.text.gte_project)
         *rt_interp.o(.text.interp_run)
         *rt_hw.o(.text.hw_read)
         *(.text.near_r32 .text.near_w32 .text.near_r16 .text.near_w16 .text.near_r8 .text.near_w8) /* for the functions that use the hardware */
-        guest_code = .; /* translated code from here on (gte_project makes no difference): guest_vector, n64/mem.S */
+        guest_code = .; /* translated code from here on: guest_vector, n64/mem.S */
         *recomp_p*.o(.text.f_80043310) /* USA; the busiest translated function: left to chance it fell on block_enter, 6% slower */
-        *rt_n_first_object.o(.text .text.*) /* the first game (empty in the third): it calls the next one for every corner, and once fell on it */
-        *(.text.gte_project)
         *recomp.o(.text .text.*)
         *recomp_p*.o(.text .text.*)
         *recomp_module.o(.text .text.*)

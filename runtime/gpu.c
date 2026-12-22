@@ -13,6 +13,11 @@
 
 enum { VW = GPU_VRAM_W, VH = GPU_VRAM_H };
 #define APART __attribute__((noinline)) /* the N64 hardly uses this drawing: not in the middle of what it does use (n64/code.ld) */
+#ifdef R64_SMALL
+#define SOFT __attribute__((optimize("Os"))) /* software fallback: keep it small so .sdata/.guest_ram stay under a 64 KB step */
+#else
+#define SOFT
+#endif
 enum { TEXTURED = 4, SEMI = 2, RAW = 1 }; /* bits of the command byte */
 
 typedef struct { int x, y, u, v, r, g, b; } Vertex;
@@ -56,7 +61,7 @@ void gpu_display(int *x, int *y, int *w, int *h)
 static uint16_t to15(uint32_t c) { return (uint16_t)(((c >> 3) & 31) | ((c >> 11) & 31) << 5 | ((c >> 19) & 31) << 10); }
 static int sx11(uint32_t v) { return ((int)(v & 0x7FF) ^ 0x400) - 0x400; } /* 11-bit signed coordinate */
 
-static uint16_t blend(uint16_t back, uint16_t front)
+static SOFT uint16_t blend(uint16_t back, uint16_t front)
 {
     int i, out = 0;
     for (i = 0; i < 15; i += 5) {
@@ -83,7 +88,7 @@ static void put(int x, int y, uint16_t c, int semi)
 }
 
 /* A texel is found through the texture page, the colour depth and, for 4 and 8 bit textures, a palette. */
-static uint16_t texel(int u, int v, int clut)
+static SOFT uint16_t texel(int u, int v, int clut)
 {
     int cx = (clut & 0x3F) * 16, cy = (clut >> 6) & 0x1FF;
     uint16_t w;
@@ -102,7 +107,7 @@ static uint16_t texel(int u, int v, int clut)
 }
 
 /* One pixel of a primitive: texture lookup, tint, transparency. Colour is 8 bits per channel. */
-static void shade(int x, int y, int r, int g, int b, int u, int v, int flags, int clut)
+static SOFT void shade(int x, int y, int r, int g, int b, int u, int v, int flags, int clut)
 {
     uint16_t c;
     if (flags & TEXTURED) {
@@ -137,22 +142,30 @@ static int bias(const Vertex *a, const Vertex *b)
 /* A triangle of one colour: nothing to work out per pixel. A row goes in from the left until it
  * is inside all three sides, and is filled until it is outside one of them. w: how far inside
  * each side the first pixel is (negative = outside); dx, dy: how that changes to the right and down. */
-static void flat_triangle(int x0, int y0, int x1, int y1, int *w, const int *dx, const int *dy, uint16_t c, int semi)
+static SOFT void flat_triangle(int x0, int y0, int x1, int y1, int *w, const int *dx, const int *dy, uint16_t c, int semi)
 {
     int x, y;
-    for (y = y0; y <= y1; y++) {
-        uint16_t *row = row_w(y);
-        int w0 = w[0], w1 = w[1], w2 = w[2];
-        for (x = x0; x <= x1 && (w0 | w1 | w2) < 0; x++) { w0 += dx[0]; w1 += dx[1]; w2 += dx[2]; }
-        for (; x <= x1 && (w0 | w1 | w2) >= 0; x++) {
-            if (semi || check_mask) put(x, y, c, semi); else row[x] = c | set_mask;
-            w0 += dx[0]; w1 += dx[1]; w2 += dx[2];
+    int dx0 = dx[0], dx1 = dx[1], dx2 = dx[2];
+    int dy0 = dy[0], dy1 = dy[1], dy2 = dy[2];
+    int lw0 = w[0], lw1 = w[1], lw2 = w[2];
+    if (!semi && !check_mask) {
+        uint16_t col = c | set_mask;
+        for (y = y0; y <= y1; y++, lw0 += dy0, lw1 += dy1, lw2 += dy2) {
+            uint16_t *row = row_w(y);
+            int w0 = lw0, w1 = lw1, w2 = lw2;
+            for (x = x0; x <= x1 && (w0 | w1 | w2) < 0; x++) { w0 += dx0; w1 += dx1; w2 += dx2; }
+            for (; x <= x1 && (w0 | w1 | w2) >= 0; x++) { row[x] = col; w0 += dx0; w1 += dx1; w2 += dx2; }
         }
-        w[0] += dy[0]; w[1] += dy[1]; w[2] += dy[2];
+        return;
+    }
+    for (y = y0; y <= y1; y++, lw0 += dy0, lw1 += dy1, lw2 += dy2) {
+        int w0 = lw0, w1 = lw1, w2 = lw2;
+        for (x = x0; x <= x1 && (w0 | w1 | w2) < 0; x++) { w0 += dx0; w1 += dx1; w2 += dx2; }
+        for (; x <= x1 && (w0 | w1 | w2) >= 0; x++) { put(x, y, c, semi); w0 += dx0; w1 += dx1; w2 += dx2; }
     }
 }
 
-static void triangle(Vertex a, Vertex b, Vertex c, int flags, int clut)
+static SOFT void triangle(Vertex a, Vertex b, Vertex c, int flags, int clut)
 {
     int area = edge(&a, &b, c.x, c.y);
     int x0, y0, x1, y1, x, y, b0, b1, b2;
@@ -191,7 +204,7 @@ static void triangle(Vertex a, Vertex b, Vertex c, int flags, int clut)
     }
 }
 
-static APART void line(Vertex a, Vertex b, int flags)
+static APART SOFT void line(Vertex a, Vertex b, int flags)
 {
     int dx = b.x - a.x, dy = b.y - a.y, steps = (dx < 0 ? -dx : dx) > (dy < 0 ? -dy : dy) ? (dx < 0 ? -dx : dx) : (dy < 0 ? -dy : dy), i;
     if (steps > 1023) return;
@@ -219,56 +232,12 @@ static Vertex vertex(uint32_t color, uint32_t xy)
     return v;
 }
 
-/* The same as triangle does with one of one colour, solid, from its corners as the command has them. The hero's shadow is
- * hundreds of these in every picture, a few pixels each: getting ready was most of it. */
-static void flat_one(uint32_t pa, uint32_t pb, uint32_t pc, uint16_t c)
-{
-    int ax = sx11(pa) + off_x, ay = sx11(pa >> 16) + off_y, bx = sx11(pb) + off_x, by = sx11(pb >> 16) + off_y, cx = sx11(pc) + off_x, cy = sx11(pc >> 16) + off_y;
-    int area = (bx - ax) * (cy - ay) - (by - ay) * (cx - ax), x0, y0, x1, y1, dx0, dx1, dx2, dy0, dy1, dy2, r0, r1, r2;
-    uint16_t *row;
-    if (!area) return;
-    if (area < 0) { int t = bx; bx = cx; cx = t; t = by; by = cy; cy = t; }
-    x0 = ax < bx ? ax : bx; if (cx < x0) x0 = cx;
-    x1 = ax > bx ? ax : bx; if (cx > x1) x1 = cx;
-    y0 = ay < by ? ay : by; if (cy < y0) y0 = cy;
-    y1 = ay > by ? ay : by; if (cy > y1) y1 = cy;
-    if (x1 - x0 > 1023 || y1 - y0 > 511) return;
-    if (x0 < clip_x0) x0 = clip_x0;
-    if (y0 < clip_y0) y0 = clip_y0;
-    if (x1 > clip_x1) x1 = clip_x1;
-    if (y1 > clip_y1) y1 = clip_y1;
-    if (x0 > x1 || y0 > y1) return;
-    dx0 = by - cy; dy0 = cx - bx; dx1 = cy - ay; dy1 = ax - cx; dx2 = ay - by; dy2 = bx - ax;
-    /* how far inside each side the first pixel is, less one on the sides whose own pixels are not the triangle's (bias) */
-    r0 = dy0 * (y0 - by) + dx0 * (x0 - bx) - !(dx0 > 0 || (!dx0 && dy0 > 0));
-    r1 = dy1 * (y0 - cy) + dx1 * (x0 - cx) - !(dx1 > 0 || (!dx1 && dy1 > 0));
-    r2 = dy2 * (y0 - ay) + dx2 * (x0 - ax) - !(dx2 > 0 || (!dx2 && dy2 > 0));
-    x1 -= x0;
-    c |= set_mask;
-    for (;; y0++) {
-        int w0 = r0, w1 = r1, w2 = r2, left = x1;
-        row = row_w(y0) + x0;
-        while ((w0 | w1 | w2) < 0) { if (--left < 0) goto next; row++; w0 += dx0; w1 += dx1; w2 += dx2; }
-        do { *row++ = c; w0 += dx0; w1 += dx1; w2 += dx2; } while (--left >= 0 && (w0 | w1 | w2) >= 0);
-    next:
-        if (y0 == y1) return;
-        r0 += dy0; r1 += dy1; r2 += dy2;
-    }
-}
-
-static APART void polygon(void)
+static APART SOFT void polygon(void)
 {
     int op = (int)(cmd[0] >> 24), n = (op & 8) ? 4 : 3, i = 0, k, clut = 0;
     uint32_t color = cmd[0];
     Vertex v[4];
 
-    if (!(op & (0x10 | TEXTURED | SEMI)) && !check_mask) {
-        uint16_t c = to15(color);
-        flat_one(cmd[1], cmd[2], cmd[3], c);
-        if (n == 4) flat_one(cmd[2], cmd[3], cmd[4], c);
-        n_polygons++;
-        return;
-    }
 
     for (k = 0; k < n; k++) {
         if (k == 0 || (op & 0x10)) color = cmd[i++];
@@ -285,7 +254,7 @@ static APART void polygon(void)
     n_polygons++;
 }
 
-static APART void rectangle(void)
+static APART SOFT void rectangle(void)
 {
     static const int sizes[4] = { 0, 1, 8, 16 };
     int op = (int)(cmd[0] >> 24), i = 2, w, h, x, y, u = 0, v = 0, clut = 0;
@@ -300,23 +269,30 @@ static APART void rectangle(void)
     n_rects++;
 }
 
-static APART void fill(void)
+static APART SOFT void fill(void)
 {
     int x0 = (int)(cmd[1] & 0x3F0), y0 = (int)((cmd[1] >> 16) & 0x1FF);
     int w = (int)(((cmd[2] & 0x3FF) + 15) & ~15u), h = (int)((cmd[2] >> 16) & 0x1FF), x, y;
     uint16_t c = to15(cmd[0]);
-    if (x0 + w <= VW) for (y = 0; y < h; y++) { /* (x0 and w are multiples of 16) */
-        uint64_t __attribute__((may_alias)) *to = (void *)(row_w(y0 + y) + x0), eight = c * 0x0001000100010001ull;
-        about_to_fill((uint8_t *)to, (uint32_t)w * 2);
-        for (x = 0; x < w; x += 16, to += 4) to[0] = to[1] = to[2] = to[3] = eight;
+    if (x0 + w <= VW) {
+        if (!c) {
+            for (y = 0; y < h; y++) memset(row_w(y0 + y) + x0, 0, (size_t)w * 2);
+        } else {
+            uint32_t c2 = (uint32_t)c | (uint32_t)c << 16;
+            for (y = 0; y < h; y++) {
+                uint32_t *p = (uint32_t *)(void *)(row_w(y0 + y) + x0);
+                for (x = 0; x < w / 2; x++) p[x] = c2;
+            }
+        }
+    } else {
+        for (y = 0; y < h; y++)
+            for (x = 0; x < w; x++)
+                PX(x0 + x, y0 + y) = c;
     }
-    else for (y = 0; y < h; y++)
-        for (x = 0; x < w; x++)
-            PX(x0 + x, y0 + y) = c;
     n_fills++;
 }
 
-static APART void copy(void)
+static APART SOFT void copy(void)
 {
     int sx = (int)(cmd[1] & 0x3FF), sy = (int)((cmd[1] >> 16) & 0x1FF), dx = (int)(cmd[2] & 0x3FF), dy = (int)((cmd[2] >> 16) & 0x1FF);
     int w = (int)(((cmd[3] - 1) & 0x3FF) + 1), h = (int)((((cmd[3] >> 16) - 1) & 0x1FF) + 1), x, y;
@@ -345,6 +321,7 @@ static int command_length(uint32_t w)
 
 int gpu_nodraw;
 void (*gpu_draw)(const uint32_t *words, int n, int off_x, int off_y, int clip_x, int clip_y);
+int (*gpu_shadow)(const uint32_t *words, int n, int off_x, int off_y, int clip_x0, int clip_y0, int clip_x1, int clip_y1);
 void (*gpu_written)(int x, int y, int w, int h);
 void (*gpu_prepare)(uint32_t *words, int corners);
 void (*gpu_prepared)(const uint32_t *words, int corners, int off_x, int off_y);
@@ -354,18 +331,24 @@ void (*gpu_prepared)(const uint32_t *words, int corners, int off_x, int off_y);
  * his shadow. Such drawing belongs in video memory even where the platform draws the
  * pictures itself. Pictures are always at the top, so below the one on screen means texture. */
 static int told; /* the platform knows that the area being drawn to is changing */
-static int for_texture(int op)
+static APART int for_texture_slow(int op)
 {
     if (op == 0x02) {
         int y = (int)((cmd[1] >> 16) & 0x1FF);
-        if (y < disp_y + disp_h) return 0;
+        if (gpu_shadow && gpu_shadow(cmd, cmd_len, off_x, off_y, 0, 0, 0, 0)) return 2;
         if (gpu_written) gpu_written((int)(cmd[1] & 0x3F0), y, (int)(((cmd[2] & 0x3FF) + 15) & ~15u), (int)((cmd[2] >> 16) & 0x1FF));
         return 1;
     }
-    if (clip_y0 < disp_y + disp_h) return 0;
+    if (op == 0x20 && !set_mask && !check_mask && gpu_shadow && gpu_shadow(cmd, cmd_len, off_x, off_y, clip_x0, clip_y0, clip_x1, clip_y1)) return 2;
     if (gpu_written && !told) gpu_written(clip_x0, clip_y0, clip_x1 - clip_x0 + 1, clip_y1 - clip_y0 + 1);
     told = 1; /* once is enough: to use the texture the program has to move the area back to the picture first */
     return 1;
+}
+
+static inline int for_texture(int op)
+{
+    if ((op == 0x02 ? (int)((cmd[1] >> 16) & 0x1FF) : clip_y0) < disp_y + disp_h) return 0;
+    return for_texture_slow(op);
 }
 
 static void execute(void)
@@ -374,8 +357,9 @@ static void execute(void)
     int op = (int)(w >> 24);
 
     if (op == 0x02 || (op >= 0x20 && op < 0x80)) {
-        if (gpu_draw && !for_texture(op)) { gpu_draw(cmd, cmd_len, off_x, off_y, clip_x0, clip_y0); return; } /* the platform's own graphics hardware */
-        if (gpu_nodraw) return;
+        int t = gpu_draw ? for_texture(op) : 0;
+        if (!t && gpu_draw) { gpu_draw(cmd, cmd_len, off_x, off_y, clip_x0, clip_y0); return; } /* the platform's own graphics hardware */
+        if (t == 2 || gpu_nodraw) return;
     } /* tests of the game's code do not need the picture */
     if (gpu_draw && (op == 0xE1 || (op >= 0x80 && op < 0xA0))) gpu_draw(cmd, cmd_len, off_x, off_y, clip_x0, clip_y0); /* it needs to know the texture page too, and copies: one may take a picture it drew (below too) */
     if (gpu_written && op >= 0x80 && op < 0xC0) /* a copy inside video memory, or pixels about to arrive */
@@ -404,7 +388,12 @@ static void execute(void)
         win_mask_x = (int)(w & 31) * 8; win_mask_y = (int)((w >> 5) & 31) * 8;
         win_off_x = ((int)((w >> 10) & 31) * 8) & win_mask_x; win_off_y = ((int)((w >> 15) & 31) * 8) & win_mask_y;
         break;
-    case 0xE3: told = 0; clip_x0 = (int)(w & 0x3FF); clip_y0 = (int)((w >> 10) & 0x1FF); break;
+    case 0xE3:
+        told = 0;
+        if (gpu_shadow && clip_y0 >= disp_y + disp_h && (int)((w >> 10) & 0x1FF) < disp_y + disp_h)
+            gpu_shadow(cmd, 0, 0, 0, 0, 0, 0, 0);
+        clip_x0 = (int)(w & 0x3FF); clip_y0 = (int)((w >> 10) & 0x1FF);
+        break;
     case 0xE4: told = 0; clip_x1 = (int)(w & 0x3FF); clip_y1 = (int)((w >> 10) & 0x1FF); break;
     case 0xE5: off_x = sx11(w); off_y = sx11(w >> 11); break;
     case 0xE6: set_mask = (w & 1) ? 0x8000 : 0; check_mask = (int)(w >> 1) & 1; break;

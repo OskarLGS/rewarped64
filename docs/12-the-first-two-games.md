@@ -60,8 +60,9 @@ Both start in ares, drawn by the console's own hardware, with the CD drive and t
 
 | | At first | On 22-12-2026 |
 |---|---|---|
-| First, first level (frames 3,120 to 3,660 of a scripted game, from a snapshot) | 3.24 | 1.82 |
+| First, first level (frames 3,120 to 3,660 of a scripted game, from a snapshot) | 3.24 | 1.55 |
 | Second, opening scenes | up to 9.5 | 2.6 to 5.2 |
+| Second, its own demo of a river level (frames 8,520 to 8,880, from a snapshot) | 3.88 | 2.24 |
 
 The second one's first gain came from the translator: its busiest drawing loop, 400 bytes that only a table in the data points at, had been left to the interpreter. What made the third game fast is tied to its own routines, which the elder two have in other versions. For the first game the work has begun:
 
@@ -73,7 +74,86 @@ The second one's first gain came from the translator: its busiest drawing loop, 
 
 - **Its objects** are drawn by another loop of triangles (`8003460C`, `runtime/n_first_object.c`): 0 differences in 10,383 calls, and 8% faster. Here keeping the corners does pay: a model is small, each corner belongs to some six triangles, and its light is kept along with its place. What each triangle adds is a multiplication by its colour.
 
-Left: more of the objects by the second processor, as in the third game; the shadow under the hero, lighter than it should be; and everything of the second's.
+Left in the first: more of the objects by the second processor, as in the third game, and the shadow under the hero, lighter than it should be.
+
+### The second game: one routine, two editions
+
+The third game's drawing code was not written for it. Its scenery routine is the second game's (`80041E5C`), a year older, and so is its loop for objects. Reading both side by side, line by line, gave a short list of differences and a long one of things that are the same: the lists of what can be seen, how triangles and quads are packed, the water's sine table, the strips of a model, the bits that tell a corner's difference from the one before.
+
+So nothing was written again. `runtime/world.c` and `runtime/objects.c` ask which edition they are in at the places where it matters, through a word, `SECOND`. In the third game's build that word is a plain 0 and the compiler drops the question and what follows it.
+
+| | Second | Third |
+|---|---|---|
+| Scenery in units of | 1 | 4 |
+| Models in units of | 2 | 16 |
+| Where a polygon goes in the table | its corners' distances added up, over 32; of a quad, only the last three | the coprocessor's average |
+| Textures in four sizes | the size changes at fixed distances | the level says at which |
+| How to link a command to the table | one way | three |
+| An object's triangle off the screen | drawn, the chip cuts it | left out |
+| An object's triangle partly behind | left out | drawn |
+| An object standing in the water, cut along its line | each piece is placed by its own distance | all three by the triangle's |
+
+The effects are where they differ most. The game chooses one for each level, by addresses of pieces of the routine:
+
+| Effect | Levels where it was seen |
+|---|---|
+| Plain; ripple (water) | most; `0D`, `23` |
+| Dark: near corners are black, or marked ones come and go. The third game's, with its two marks changed over | `12`, `1A` |
+| Two lamps, the third game's with other distances | `0C`, `25`, `27` |
+| Fog: from a distance on, towards a colour | `07`, `16` |
+| Tremble: marked corners go up and down by a table of sixteen | `19`, `20`, `21` |
+| Tint: marked corners towards a colour | `02` |
+| Two lamps with a colour of their own, in a place with another | `02`, `1C` |
+| Flash: everything towards white or a grey | none |
+| One that cuts triangles near a point | none: left to the translated code |
+
+**Checked** with `R64_NATIVE=check`, which runs the original at every call and compares. The recording, 9,000 frames up to that river: 1,404 calls of the scenery 28,110 of the objects and 1,541 of the ones cut along the water, 0 different. The 38 level files, entered one by one (`R64_POKE=80014C68,5,<level>,0`) and played for 3,500 frames by the automatic player: 61,000 calls of the scenery and 320,000 of the objects compared, 0 different. Some paths never came up by themselves, and a check that never gets there proves nothing. It showed when mistakes were put in on purpose: four were caught at once, and the one in "near corners are black" was not. So the marks of the level's corners were changed in memory before both routines ran, and the flash was forced in the same way: then the mistake was caught, and without it there are 0 differences.
+
+**On the second processor.** The scenery goes as the third game's lists. Effects that change a colour with distance are new there: a polygon keeps its record while no corner of it is near enough (or far enough) to change, which is most of them, and otherwise gets one for that picture. The levels with lamps, where everything changes in every picture, still go as commands. The two programs of the second processor are shared too. The one for the scenery needed one thing: places are added letting them wrap around, as the original does, because in these smaller units a corner's number may pass 32,767. The one for objects is built with this game's units.
+
+Drawn on the PC from the same lists (`R64_NATIVE=scene`, `objects`), the last picture of every level file is the same as from commands to the last pixel, but for `07`, where 0.28% of the pixels differ, and five others with less than 0.02%.
+
+
+Seconds for 60 frames of the river demo, mean of the seven lines from 8,520 to 8,880:
+
+| | |
+|---|---|
+| Before | 3.88 |
+| The scenery as lists | 3.16 |
+| The objects too | 2.83 |
+| Objects cut along the water, by hand but still as commands | 2.69 |
+| With what else changed in the shared code meanwhile | 2.65 |
+| Triangles in runs, the clock's steps in advance, fewer trips to memory for each polygon (chapters 9 and 6), the code placed with this game in mind | 2.24 |
+
+The last row is the mean of three placements of the code (2.20 to 2.31; 2.44 to 2.63 for the same three without those changes: 11% less). The first game's level gained more with them, a fifth: 1.55 against 1.95.
+
+The pictures of the console were looked at beside the PC's (frame 8,700 and those around it, and 8,880): the same scene, the same places. Two differences are there with our routines off too, so they belong to `n64/draw.c`: the shadow under the hero is lighter than it should be, as in the first game, and the letters and figures on the screen are darker.
+
+The third game pays nothing: its two files compile to the same code as before, byte for byte, its translated code is the same, and its level takes the same time with the same memory left.
+
+Left in the second: the levels with lamps as lists; the objects drawn in two other ways (the ones at the title and in the hub, among others); the ones in the water as lists.
+
+## The other regions
+
+Looked at on 22-12-2026: Europe and Japan, for both games. Level files were taken apart and their entries compared one by one, wherever on the disc they are.
+
+| | Language of the texts | Speech pages | Level files | Packed |
+|---|---|---|---|---|
+| First, USA | English | none | 44 | 56.7 million bytes |
+| First, Europe | English only | none | 44 | 56.9 |
+| First, Japan | Japanese, some English | none | 44 | 56.6 |
+| Second, USA | English | 7 MB | 38 | 63.1 |
+| Second, Europe | English, Spanish, French, German, Italian | 36 MB | 42 | 88.7 |
+| Second, Japan | Japanese, some English | 26 MB | 38 | 74.0 |
+
+- **All six are translated and run** 3,000 frames with the same made-up presses, up to the first level or the menu, with nothing changed in the runtime.
+- **The first game fits in a cartridge in any region.** Europe shares 83% of its contents with USA and Japan two thirds, but only 2 of the 44 level files are the same to the byte: nearly every level was touched.
+- **The second fits only as the USA has it.** Europe has the five languages the third game has, chosen in the title menu, and four level files more, with the numbers the third uses for the opening in the other languages. Keeping one language (`only=`, chapter 8) should bring it down as it did there, but the packer looks for the third game's title screen and does not find it: not done yet. Japan has 19 MB of speech that USA does not, all of it to be heard, so it needs another idea.
+- **Two copies of the first European disc** go round, "EDC" and "No EDC". EDC is the error detection code at the end of a sector. The two differ in 4 sectors of 267,697, and there only in that code: worked out in one, zero in the other. For us they are the same disc.
+- **Not known yet**: a folder on the second Japanese disc with a small program and a 48 MB file (`BANJ`), left out of the pack; and how the European games behave at 50 pictures a second.
+- **Do not trust the date on the disc.** Three of them, two years apart, say 29 February 1996 at the same second.
+
+The packer leaves out what is not the game's even when it lies among its files, as on the Japanese disc of the first: 320 MB of filler that had been taken for data.
 
 ## Checked
 

@@ -398,6 +398,9 @@ class Function:
                 t = (pc & 0xF0000000) | ((w & 0x3FFFFFF) << 2)
                 to = (enter(t) if not self.late(pc + 4, pc) else call(t)) if t in compiled else f"0x{t:08X}u"
                 out.append(f"    {{ uint32_t p; R[31] = 0x{ret:08X}u; {slot} p = {to}; {check} }}")
+                for loop, ours in (is_second_objects, "native_objects"), (is_second_cut, "native_cut"):  # the second game's loops have no way in of their own: they begin after this call
+                    if loop(exe, ret):
+                        out.append(f"    if (native_on && {ours}(0x{ret:08X}u)) return R[31];")
             else:  # conditional branches
                 S, T = reg(rs), reg(rt)
                 cond = {4: f"{S} == {T}", 5: f"{S} != {T}", 6: f"(int32_t){S} <= 0", 7: f"(int32_t){S} > 0",
@@ -405,8 +408,10 @@ class Function:
                 link = f" R[31] = 0x{ret:08X}u;" if op == 1 and rt & 0x10 else ""
                 t = pc + 4 + simm(w) * 4
                 target = jump(t)
-                native = "native_reflection" if is_reflection(exe, t) else "native_cut" if is_cut(exe, t) else None
-                if native and not t <= pc < t + 0x1000:  # runtime/objects.c draws the whole object, reflected or cut along the water
+                native = ("native_reflection" if is_reflection(exe, t)
+                          else "native_cut" if is_cut(exe, t)
+                          else "native_mirror" if is_mirror(exe, t) else None)
+                if native and not t <= pc < t + (0x3B8 if native == "native_mirror" else 0x1000):  # runtime/objects.c draws the whole object, reflected, cut or mirrored
                     hooks[t] = f"H_{t:08X}: if (native_on && {native}(0x{t:08X}u)) return R[31]; {target}"
                     target = f"goto H_{t:08X};"  # one call per function: the N64 has little memory to spare
                 if w >> 16 == 0x1000:  # beq zero,zero: always taken
@@ -468,6 +473,9 @@ def idle_heads(exe, leaders):
 SCENERY_HEAD = (0x48C02800, 0x48C03000, 0x48C03800, 0x24180555, 0x48D8E800, 0x24180400, 0x48D8F000)
 
 
+SECOND_SCENERY_HEAD = SCENERY_HEAD[:3] + (0x84990000, 0x24BE0018)  # the second game's: no depth scales
+
+
 def natives():
     """Functions rewritten by hand, from runtime/natives.txt: address, the sum of the function's words (so that
     another disc, where something else lives at that address, keeps its translated code), its name in C (the file
@@ -518,7 +526,7 @@ HW_HOOKS = {}  # the controller library's calls hooked in this executable (hw_ho
 
 def is_scenery(exe, pc):
     """The start of the routine that draws the scenery, by how it sets the 3D coprocessor up."""
-    return exe.has(pc + 0xF44) and exe.word(pc) == 0x27BDFFBC and all(exe.word(pc + 0x40 + 4 * i) == w for i, w in enumerate(SCENERY_HEAD))
+    return exe.has(pc + 0xF44) and exe.word(pc) == 0x27BDFFBC and any(all(exe.word(pc + 0x40 + 4 * i) == w for i, w in enumerate(head)) for head in (SCENERY_HEAD, SECOND_SCENERY_HEAD))
 
 
 OBJECTS = {0: (0x13200075, 0xAC770018, 0x02E0F809, 0xAC68010C),  # the loop
@@ -535,6 +543,21 @@ OBJECTS = {0: (0x13200075, 0xAC770018, 0x02E0F809, 0xAC68010C),  # the loop
 def is_objects(exe, pc):
     """The loop that draws an object, with the routines objects.c knows where it expects them."""
     return exe.has(pc + 0x3E40) and all(exe.word(pc + at + 4 * i) == w for at, words in OBJECTS.items() for i, w in enumerate(words))
+
+
+def is_second_objects(exe, pc):
+    """The same loop in the second game, which has one for each way to fetch a corner."""
+    return second_loop(exe, pc, (0x13200057, 0x1320FC2B), 0x8E480000)
+
+
+def is_second_cut(exe, pc):
+    """And its loops for objects cut along the water, which keep where each corner is."""
+    return second_loop(exe, pc, (0x1320016F, 0x1320FD43), 0xAC790080)
+
+
+def second_loop(exe, pc, starts, then):
+    return (exe.has(pc + 0x40) and exe.word(pc) in starts and exe.word(pc + 8) >> 26 == 3
+            and all(exe.word(pc + 0xC + 4 * i) == w for i, w in enumerate((0xAC680120, 0x48990000, 0x48980800, then))))
 
 
 REFLECTION = {8: (0x02E0F809, 0xAC68010C, 0xAC790070, 0xAC780074, 0x8C780124, 0x0019CC03, 0x0319C823),  # the loop
@@ -562,6 +585,20 @@ def is_cut(exe, pc):
             and all(exe.word(pc + 0x98 + 4 * i) == w for i, w in enumerate((0x000825C0, 0x10800015, 0x310600FF)))
             and all(exe.word(pc + 0xFC + 4 * i) == w for i, w in enumerate((0x37180200,)))
             and exe.word(pc + 0x16C) >> 26 == 3)  # a call: to the cut along the water
+
+
+MIRROR = {4: (0xAC770018, 0x02E0F809, 0xAC68010C),  # the loop (without the branch offset to return)
+          0x68: (0x8C780138, 0x48190000, 0x48041000, 0x48052000),  # mirrored vertically about P_LEVEL_2
+          0xC0: (0x4A280030, 0x000825C0, 0x10800015, 0x310600FF),  # RTPT, texture lookup
+          0x134: (0x37180200,),  # the screen's far corner (its top half differs in Europe)
+          0x1DC: (0xAC770014, 0x8C6D0078, 0x8C6E0094, 0x8C6F00B0)}  # restore P_OUT and colours between passes
+
+
+def is_mirror(exe, pc):
+    """The third copy of the loop, 0x1000 bytes before the reflection: draws the object mirrored vertically and then as it is."""
+    return (exe.has(pc + 0x1000) and is_reflection(exe, pc + 0x1000)
+            and exe.word(pc) >> 16 == 0x1320
+            and all(exe.word(pc + at + 4 * i) == w for at, words in MIRROR.items() for i, w in enumerate(words)))
 
 
 def middles(good, owner, kept):
