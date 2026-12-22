@@ -122,11 +122,23 @@ int pad_lib_set_act(void)
     return 1;
 }
 
+#ifndef R64_SMALL
+static int pad_vblank_owed;
+
+void pad_lib_vblank_flush(void)
+{
+    if (pad_vblank_owed) { pad_vblank_owed = 0; pad_lib_vblank(); }
+}
+#endif
+
 /* Called once per vertical blank from kernel_vblank() when hw_direct is on. */
 void pad_lib_vblank(void)
 {
     uint8_t m0 = 0, m1 = 0;
     uint32_t i;
+#ifndef R64_SMALL
+    if (mem_dirty_on) { pad_vblank_owed = 1; return; }
+#endif
     if (!pad_direct_active) return;
     if (pad_buf1 && MEM_FAST(pad_buf1)) {
         mem_w8(pad_buf1, 0x00); /* ok */

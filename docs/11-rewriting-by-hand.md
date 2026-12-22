@@ -256,7 +256,7 @@ Checked with `R64_NATIVE=check`:
 - Broken on purpose on level `04` (the textured semi-transparency opcode in `emit_triangle` changed to the opaque one, and the fog-overlay opcode in `emit_fog_triangle` changed by one bit): 905,402 differences in 3,108,649 calls of `80040B10`, and 12,907 differences in all 12,907 calls of `8003CB24`.
 - `make test` passes.
 
-A separate quirk turned up while checking from the console snapshot with `R64_HW=direct`: `native_call` clears the interrupt-enable bit while the original runs, but `kernel_vblank` calls the direct controller routine regardless, so a button change during that call was blamed on the native (3 spurious differences in the pad buffer). Without `R64_HW=direct` (as in the checks above) there are none.
+A separate quirk turned up while checking from the console snapshot with `R64_HW=direct`: `native_call` clears the interrupt-enable bit while the original runs, but `kernel_vblank` calls the direct controller routine regardless, so a button change during that call was blamed on the native (3 spurious differences in the pad buffer). Without `R64_HW=direct` (as in the checks above) there are none. Fixed since: `pad_lib_vblank` defers its write while `mem_dirty_on` is set and `native_call` flushes it once the comparison is done.
 
 On the console (ares, built from `frame14820-n64.snap` and `build/level1s.rec`, identical options before and after, `n64layout.py` clean in both), milliseconds per 60 frames:
 

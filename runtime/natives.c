@@ -65,6 +65,7 @@ int native_call(int (*fn)(void), uint32_t start, int link)
         for (j = 0; j < n_dirty; j++) dirty[dirty_list[j]] = 0;
         if (n_dirty || memcmp(scratch_before, scratch, sizeof scratch) || memcmp(&was, &cpu, sizeof cpu))
             fatal("native %08X answered 0 after changing something", (unsigned)start);
+        pad_lib_vblank_flush();
         tally[k].left++;
         return 0;
     }
@@ -107,6 +108,7 @@ int native_call(int (*fn)(void), uint32_t start, int link)
         else printf("native %08X differs in %s %u (frame %lu, a0-a3 %08X %08X %08X %08X; v0 %08X, the original says %08X)\n", (unsigned)start, what, (unsigned)bad, hw_frames,
                     (unsigned)was.r[4], (unsigned)was.r[5], (unsigned)was.r[6], (unsigned)was.r[7], (unsigned)mine.r[2], (unsigned)cpu.r[2]);
     }
+    pad_lib_vblank_flush();
     return 1;
 #else
     (void)start; (void)link;
