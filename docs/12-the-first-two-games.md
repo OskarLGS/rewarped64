@@ -60,11 +60,11 @@ Both start in ares, drawn by the console's own hardware, with the CD drive and t
 
 | | At first | On 22-12-2026 |
 |---|---|---|
-| First, title menu (frames 6,780 to 7,200 of a game nobody plays, from a snapshot) | 5.74 | 2.35 |
+| First, title menu (frames 6,780 to 7,200 of a game nobody plays, from a snapshot) | 5.74 | 1.82 |
 | First, jungle demo (the same, frames 7,920 to 8,100) | 2.16 | 1.02 |
 | First, first level (frames 3,120 to 3,660 of a scripted game, from a snapshot) | 3.24 | 1.29 |
 | Second, opening scenes | up to 9.5 | 2.6 to 5.2 |
-| Second, its own demo of a river level (frames 8,520 to 8,880, from a snapshot) | 3.88 | 2.15 |
+| Second, its own demo of a river level (frames 8,520 to 8,880, from a snapshot) | 3.88 | 2.11 |
 
 The second one's first gain came from the translator: its busiest drawing loop, 400 bytes that only a table in the data points at, had been left to the interpreter. What made the third game fast is tied to its own routines, which the elder two have in other versions. For the first game the work has progressed across the title menu, the jungle demo, and level 1:
 
@@ -92,7 +92,7 @@ To multiply by the right amount, the brightness of the ground has to be known. T
 
 With the lit objects on the second processor, the first game's jungle demo (`jungle7800.snap`) dropped from **2.16 s to ~1.24 s** per 60 frames (individual windows down to **1.04 s**; RDP busy fell from 84.3% to 49.9% with zero queue waits), level 1 (`frame3000.snap`, `first1.rec`, frames 3,120–3,660) dropped from **1.82 s to 1.31 s** average (frame 3,360 hits **0.98 s**), and the title menu (`demo.snap`, frames 6,780–7,200) dropped from **2.47 s to 2.33 s** (**2.47× faster** than the 5.74 s baseline).
 
-Together with the runs of triangles and the shorter ways of chapter 9, which came from the third game's side the same day, the menu took 2.14 s, the jungle 1.18 and the beach 1.28. With what follows (whole letters, sound, the shadow) they are those of the table. The menu lost a tenth again: it draws the same things in the same time, and what grew is outside the drawing, so where the code falls in the cache is the suspect; not looked into yet. A run knows eight ways of drawing and all were taken, so polygons with the doubled brightness still go one by one through the queue.
+Together with the runs of triangles and the shorter ways of chapter 9, which came from the third game's side the same day, the menu took 2.14 s, the jungle 1.18 and the beach 1.28. With what follows (whole letters, sound, the shadow) they are those of the table. The menu went up to 2.35 for a while, with nothing more to draw, until its faded objects went to the second processor too (below). A run knows eight ways of drawing and all were taken, so polygons with the doubled brightness still go one by one through the queue.
 
 **Missing rows in the jungle demo letters.** At frame 9,800 of the first game's jungle demo, both the title logo's second line and the `PRESS START` label lost rows or shifted on the N64, for two separate reasons in `n64/draw.c`:
 - The title logo is drawn as three upright 8-bit indexed quads (`64×64`, `64×64`, and `32×64`), taller than the console's `64×32` 8-bit tile (`kind 1`). `tile_for()` shrank them 2×2 (`s = 1`), dropping every other row and column and turning the second line into doubled chunky rows.
