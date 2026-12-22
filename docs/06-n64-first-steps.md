@@ -711,6 +711,18 @@ Only the name screen's gain is fully explained by work removed. The checks alone
 
 The sixth hardly runs (3,900 instructions in those seconds), and with it the ROM is slower than without: that can only be where things fall in the caches, so part of the other gains may be too. Two are in. The 17 pictures whose sums the ROM prints are the same as before. A choice made for lack of something is worth looking at again when there is plenty of it.
 
+**Rechecked on 22-12-2026 (`E86C722D...` stays out).** Running `R64_UNITS=14940,15300` on `level1s.rec` (and `14820,17000` over the whole snapshot) confirmed that the five linked pieces already cover almost all level code running in level 1 (`3DA5FD489A65704B`: 183,454 instructions; `CA97828C857AB33D`: 141,968; `C2ACB4F64055B621`: 52,815; `1E05AD9BF2584824`: 32,666; `9960B547BA8BF882`: 28,011). The only unlinked piece seen was `E86C722D39377422` (1,217 words): 136 entries and 6,422 instructions in frames 14,940 to 15,300 (397 entries and 18,824 over 14,820 to 17,000, under 1% of level code), and only 281 instructions remained interpreted across all 2,180 frames. Inspecting `interp_run` (2.83% in `spu2`, 2.2% in `spu3`) showed its hottest lines are not interpreting missing code but entering and leaving compiled code (`recomp_code`, `recomp_quick`, `interp_event`, returning from `recomp_run`/`ENTER`, and the `level_find` cache-hit check), largely from the 51,576 entries into inline machine code inside scripts (`op 49`). Measured across four placements of the translated code (`level1s.rec`, frames 14,940 to 15,300):
+
+| Placement | Without `E86C722D...` | With `E86C722D...` | Change | Memory left (level 1) |
+|---|---:|---:|---:|---:|
+| `+0x0000` | 1,332.0 ms | 1,342.6 ms | +10.6 ms (+0.79%) | 384 KB |
+| `+0x0C00` | 1,309.0 ms | 1,299.4 ms | -9.6 ms (-0.73%) | 320 KB |
+| `+0x1800` | 1,288.7 ms | 1,319.9 ms | +31.1 ms (+2.42%) | 320 KB |
+| `+0x2800` | 1,337.9 ms | 1,276.9 ms | -61.0 ms (-4.56%) | 320 KB |
+| **Mean of four** | **1,316.9 ms** | **1,309.7 ms** | **-7.2 ms (-0.55%)** | **320 KB** |
+
+The mean gain (-0.55%) is well under 2% with large cache-placement swings (+2.42% to -4.56%), and three of the four placements drop 64 KB (384 KB to 320 KB in level 1, which falls below 300 KB later in the run). `E86C722D39377422` was not added to `LEVEL_CODE_usa`.
+
 **Checked only where something was written** (22-12-2026). With the interpreter's share down, the next profile had the check itself at 3.5% of level 1: every piece in use summed again after each write in bulk, wherever it went, and in every video frame. Most of those writes go nowhere near code: the ordering table emptied, sound, a few bytes copied. Now whoever writes says where (`level_written`), the pieces found since the last check are kept in a short list, and only a write over one of them makes all be summed again. In case the game ever wrote code by hand, which has not been seen, there is still a check now and then (every eighth frame at first). Level 1 went from 2,126 to 2,050 ms per 60 frames, the 3.5% the profile promised.
 
 How often is now and then? Even eight times in 60 frames, that check was 1.7% of level 1. So the trace was made to work out the sums at every single entry into level code, with no check by time at all, and to say when the remembered answer was out of date: never, in the session to level 1 (102,000 entries) nor in the 42 level files played by the automatic player (6.3 million entries). It is now made once in 64 frames, a little more than once a second.
