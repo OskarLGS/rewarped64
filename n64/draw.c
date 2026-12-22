@@ -260,7 +260,7 @@ static void convert(Tile *t, int tx, int ty, int cu, int cv, int s, int cx, int 
  * If they are all dim, the amounts are kept doubled: then a corner's colour can brighten them
  * up to twice, as the original does, where otherwise it stops at "as it is".
  * ponytail: the first primitive to need the tile decides, and 64 or so texels of it are looked at. */
-static void light_of(Tile *t, int depth, int tx, int ty, int cx, int cy, int u0, int v0, int u1, int v1)
+static __attribute__((noinline)) void light_of(Tile *t, int depth, int tx, int ty, int cx, int cy, int u0, int v0, int u1, int v1)
 {
     uint32_t sum[3] = { 0, 0, 0 }, most = 0, brightest = 0;
     int u, v, i, du = ((u1 - u0) >> 3) + 1, dv = ((v1 - v0) >> 3) + 1;

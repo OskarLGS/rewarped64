@@ -135,6 +135,19 @@ On the PC it makes no difference to the translated code (the loop was cheap ther
 
 Much later a profile showed this wait still taking between 4% and 8% of the time inside a level: a tick every 256 instructions is 1,500 visits a frame to find nothing to do. But the hardware layer knows when its next event is due (a timer, the drive, the end of the frame). So now the turns are taken up to there in one go, and the ticks in between are only counted (`hw_idle`, `hw_pass`). The wait disappeared from the profile, and the recorded sessions of the American and European discs, and the scripted start of the Japanese one, end in the same states as before.
 
+**Time given out in advance** (22-12-2026). The same thought works for all the rest of the program. Inside a level the console runs some eight million of the game's instructions every 60 frames, so the countdown of 256 ran out more than thirty thousand times, and each time the way from the translated code to the clock and back (`block_slow`, `block_enter`, `interp_tick`, `hw_tick`) found, 29 times in 30, that nothing was due. Now a tick that has done its work asks how many of the coming ones will find nothing, and hands their instructions out at once: the countdown becomes 256 times longer or whatever fits, and the clock is told the time has gone by.
+
+That is a small lie, since that time has not gone by yet, and somebody could notice: the program reads a timer, writes to a device, or a snapshot is taken. So whoever is about to look (`hw_read`, `hw_write`, the snapshots, the loops that wait for the controller) first has the ticks not yet reached taken back (`interp_give_back`), and from there on everything is as it always was. An interrupt needs no care: it already stops the countdown wherever it is. Both engines share this, so it could not be left to their comparison alone; the session to level 1 ends in the very state it ended in before, `8B5E649D93B2ECAC`. In the build that asks less often (chapter 4, "No question at most blocks") it ends in another, `CA11A6E85877A8BE` where it was `907616F8DC455ADB`, again the same in both engines: there the countdown can be well below zero when somebody asks, and it used to catch up one step at each question; now it knows where the next event is and does not fall behind. An event comes a few blocks sooner than it did, and the console's pictures are the same.
+
+`level1s.rec`, milliseconds per 60 frames, the same with the translated code pushed by five amounts ("How much a measurement is worth", below):
+
+| Pushed by | 0 (first three lines only) | 0x400 | 0xC00 | 0x1800 | 0x2800 |
+|---|---|---|---|---|---|
+| Before | 2,072 | 1,943 | 2,095 | 1,956 | 2,021 |
+| After | 1,964 | 1,809 | 1,984 | 1,832 | 1,869 |
+
+5 to 7.5% less, better in all five.
+
 ### The controller's waits
 
 The controller is read inside the frame interrupt, a byte at a time, and the library's driver waits twice for every byte: for the controller to answer, and then for a short pause measured on timer 2. Both waits ask the same small function whether the timer has passed a time noted before, over and over, some 34 instructions a turn. On the console that function reads the timer's registers, which are hardware, so each read goes the long way (chapter 6, "Memory without a call"): a profile inside level 1 gave these waits about 3% of the time.
@@ -675,7 +688,9 @@ Only the name screen's gain is fully explained by work removed. The checks alone
 
 The sixth hardly runs (3,900 instructions in those seconds), and with it the ROM is slower than without: that can only be where things fall in the caches, so part of the other gains may be too. Two are in. The 17 pictures whose sums the ROM prints are the same as before. A choice made for lack of something is worth looking at again when there is plenty of it.
 
-**Checked only where something was written** (22-12-2026). With the interpreter's share down, the next profile had the check itself at 3.5% of level 1: every piece in use summed again after each write in bulk, wherever it went, and in every video frame. Most of those writes go nowhere near code: the ordering table emptied, sound, a few bytes copied. Now whoever writes says where (`level_written`), the pieces found since the last check are kept in a short list, and only a write over one of them makes all be summed again. In case the game ever wrote code by hand, which has not been seen, there is still a check every eighth frame. Level 1 went from 2,126 to 2,050 ms per 60 frames, the 3.5% the profile promised.
+**Checked only where something was written** (22-12-2026). With the interpreter's share down, the next profile had the check itself at 3.5% of level 1: every piece in use summed again after each write in bulk, wherever it went, and in every video frame. Most of those writes go nowhere near code: the ordering table emptied, sound, a few bytes copied. Now whoever writes says where (`level_written`), the pieces found since the last check are kept in a short list, and only a write over one of them makes all be summed again. In case the game ever wrote code by hand, which has not been seen, there is still a check now and then (every eighth frame at first). Level 1 went from 2,126 to 2,050 ms per 60 frames, the 3.5% the profile promised.
+
+How often is now and then? Even eight times in 60 frames, that check was 1.7% of level 1. So the trace was made to work out the sums at every single entry into level code, with no check by time at all, and to say when the remembered answer was out of date: never, in the session to level 1 (102,000 entries) nor in the 42 level files played by the automatic player (6.3 million entries). It is now made once in 64 frames, a little more than once a second.
 
 ### What is left
 
@@ -735,6 +750,12 @@ In ares (21-12-2026, the build of that day), level 1 from the snapshot, millisec
 On 22-12-2026 a change that did not touch the third game's code at all made it 1.5% slower. The two programs were compared symbol by symbol: every function in the same place, and all the constants after a certain one 16 bytes farther on. The start-up screen shows the version, the version has a `+` when there are changes not saved in git, and that one character pushed everything behind it to the next multiple of 16. The console's data cache is 8 KB in lines of 16 bytes, so other things fell on top of each other.
 
 Two lessons. The texts of that screen now take the same room whatever they say, and two ROMs with different texts give the same times to the millisecond. And times that repeat exactly are not times that are exact: **a difference under 2% between two ROMs says nothing by itself**, because any change moves something. The profile has to say it too, or the same change measured with the translated code pushed a few KB on (padding before it in `n64/code.ld`; 0, 0xC00, 0x1800 and 0x2800 bytes are good places): one and the same program gave 2,312 to 2,469 that way. Several verdicts of these chapters, "no faster" as much as "3% faster", rest on one ROM each. With that, the reference for `level1s.rec` is 2,302 ms (the same code gave 2,284 and 2,317 with a text one character shorter or longer).
+
+### The busy code placed again
+
+The same day, after four changes in a row, the same program could be 9% faster or slower depending on where its translated part began. The profile of the good and of the bad one said why: `n64/code.ld` still described the program of two days before. `draw_list` (the walk over the game's drawing list) had fallen on `gpu_scene`, which it calls at every step; what turns commands into triangles, the functions written since, and the ones the profile now had at the top were wherever the linker had left them.
+
+The lists were made again from the profile, by who works at the same time as whom: what everybody calls; choosing the scenery's polygons; the sound, with what draws the hero's shadow behind it; the objects; sending the picture; the interpreter. One of the two collisions, taken away, gave 2% of the profile. Luck is not gone: from the best to the worst of five placements there were 122 ms before the day's changes, 35 in one of the versions after them and 91 in the last, which differs from it in almost nothing. So the mean of the five is still what counts. The first game had a case of the same: its object loop fell on the function that projects a corner, which it calls for every one, and the changes that made the other two games faster made some of its stretches 20% slower until the two were put side by side.
 
 ## How busy each processor is
 

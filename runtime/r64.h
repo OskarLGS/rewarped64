@@ -623,6 +623,7 @@ void interp_delay_report(void);
  * update two numbers at every block. It is told from the countdown to the next clock tick. */
 extern uint64_t interp_count_base;
 #define interp_count (interp_count_base - (uint64_t)(int64_t)interp_left)
+void interp_give_back(void);                /* before looking at the clock: the time given out in advance (interp_tick) */
 void interp_tick(void);                     /* the countdown ran out: the clock advances 256 instructions */
 int interp_touched(unsigned left);          /* translated level code, after a memory access that left an interrupt waiting */
 void interp_wait_turns(uint64_t room);      /* at the head of that loop: takes the turns in which nothing can happen */

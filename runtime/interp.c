@@ -96,8 +96,8 @@ void mem_w32_slow(uint32_t a, uint32_t v)
  * interpreter notes every executed instruction that reads a register loaded by the one
  * before it: each would behave differently on the console. */
 int interp_check_delay;
-static uint32_t delay_hits[64], delay_counts[64], overflow_first;
-static unsigned long overflow_count;
+static uint32_t delay_hits[64], delay_counts[64], overflow_first FAR_AREA;
+static unsigned long overflow_count FAR_AREA;
 
 static int reads_reg(uint32_t w, unsigned reg)
 {
@@ -160,6 +160,7 @@ void interp_attend(void)
 /* Between frames: no call of the interpreter is under way. The countdown is kept as it truly is (interp_left). */
 void interp_snap(void)
 {
+    interp_give_back();
     int left = interp_left;
     snap_tag("INTP");
     SNAP(left);
@@ -189,11 +190,32 @@ static int load_in_the_way(uint32_t addr)
     return 0;
 }
 
+/* The clock is told of the time in steps of 256 instructions, and most steps find nothing to do. The hardware knows how
+ * many of the coming ones will not (hw_idle), so those are given out at once: the countdown gets their instructions
+ * and the clock their time. Whoever looks at the clock or changes what it is waiting for (hw_read, hw_write, a
+ * snapshot) first has the steps not yet reached taken back (interp_give_back), and sees what it always saw. */
+static int given;
 void interp_tick(void)
 {
     interp_until_tick += 256;
     interp_count_base += 256;
+    given = 0;
     hw_tick(256);
+    if ((given = hw_idle() >> 8) > 0) {
+        interp_until_tick += 256 * given;
+        interp_count_base += (uint64_t)(256 * given);
+        hw_pass(256 * given);
+    }
+}
+void interp_give_back(void)
+{
+    int n = (interp_left - 1) >> 8; /* a step comes when the countdown gets to 0 */
+    if (n > given) n = given;
+    if (n <= 0) return;
+    given = 0;
+    interp_until_tick -= 256 * n;
+    interp_count_base -= (uint64_t)(256 * n);
+    hw_pass(-256 * n);
 }
 
 /* A memory access inside a run of level code has left an interrupt waiting. If it is let
@@ -275,7 +297,7 @@ int block_slow(uint32_t addr)
  * no room for the pieces' words. The answer for a piece at a place, yes or no, is kept until
  * mem_epoch moves, not summed again for each of its entry points or each instruction whose word
  * matches one of them: that made the summing cost more than the code it let run translated. */
-uint32_t mem_epoch; /* moved on by whatever writes memory in bulk over a piece that is in use (level_written), and every eighth video frame */
+uint32_t mem_epoch; /* moved on by whatever writes memory in bulk over a piece that is in use (level_written), and every 64th video frame */
 /* The pieces found in memory since mem_epoch last moved. Most bulk writes (the ordering table emptied, sound, a
  * copy of a few bytes) go nowhere near them, and summing them all again after each was 3.5% of level 1. */
 static struct { uint32_t from, bytes; } level_used[16];
@@ -378,7 +400,7 @@ static uint32_t wait_head, wait_counter; /* address of the loop, and of the fram
  * interrupt's handler, with other interrupts waiting and the frame's stop flagged: neither can act there.
  * ponytail: up to the next tick only (the timer moves at every one); four loops at most. */
 static uint32_t idle_head[4], idle_lo, idle_span;
-uint64_t interp_idle_turns; /* taken at once, for the trace's report */
+uint64_t interp_idle_turns FAR_AREA; /* taken at once, for the trace's report */
 
 static int stores_or_calls(uint32_t w)
 {
@@ -418,8 +440,9 @@ static void find_idle(void)
 /* At the start of such a loop's first block, after it has been charged: in both engines, every time the block runs. */
 void interp_idle_turn(uint32_t pc, uint64_t room)
 {
-    static uint32_t was_pc, was_r[32], was_hi, was_lo;
-    static uint64_t was_count, was_base;
+    static uint32_t was_pc FAR_AREA, was_r[32], was_hi FAR_AREA, was_lo FAR_AREA;
+    static uint64_t was_count FAR_AREA, was_base FAR_AREA;
+    interp_give_back(); /* what these turns read changes at every step */
     uint64_t count = interp_count, turn = count - was_count, k;
     if (pc == was_pc && interp_count_base == was_base && turn - 1 < 255) { /* a whole turn since the last visit, in this tick */
         if (cpu.hi == was_hi && cpu.lo == was_lo && !memcmp(cpu.r, was_r, sizeof was_r)) { /* and it changed nothing */

@@ -302,7 +302,7 @@ int main(void)
             int dump = 0;
 #endif
             draw_flush();
-            if (flips % 30 == 0 || dump) { /* now and then, look at what was drawn: lit pixels, for a script that cannot see the screen */
+            if ((replaying && flips % 30 == 0) || dump) { /* (never in a person's game: it takes 10 ms) now and then, look at what was drawn: lit pixels, for a script that cannot see the screen */
                 const uint16_t *px = fb->buffer;
                 unsigned lit = 0, i;
                 uint32_t sum = 0; /* and a sum of all of it, to tell two builds' pictures apart */

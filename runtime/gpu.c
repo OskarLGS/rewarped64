@@ -37,12 +37,12 @@ static int cmd_len;
 static struct { int x, y, w, i, n, col, row; } load, readback; /* col, row: where pixel i falls (load only) */ /* transfers in progress, in pixels */
 static uint32_t read_latch;
 static int tex_x, tex_y, blend_mode, tex_depth;     /* texture page */
-static int win_mask_x, win_mask_y, win_off_x, win_off_y;
+static int win_mask_x FAR_AREA, win_mask_y FAR_AREA, win_off_x FAR_AREA, win_off_y FAR_AREA;
 static int clip_x0, clip_y0, clip_x1 = VW - 1, clip_y1 = VH - 1, off_x, off_y;
 static uint16_t set_mask;
 static int check_mask, dma_dir, display_off;
 static int disp_x, disp_y, disp_w = 320, disp_h = 240;
-static unsigned long n_polygons, n_lines, n_rects, n_loads, n_fills;
+static unsigned long n_polygons FAR_AREA, n_lines FAR_AREA, n_rects FAR_AREA, n_loads FAR_AREA, n_fills FAR_AREA;
 unsigned long gpu_flips;
 static int lines = 240, tall;
 

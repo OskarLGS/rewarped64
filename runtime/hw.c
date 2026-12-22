@@ -31,7 +31,7 @@ static uint64_t now, next_vblank = FRAME;
 static int owed;  /* cycles the devices have not been told of */
 static int quiet; /* how many of those can pass before something happens */
 
-void hw_first_vblank(uint64_t at) { next_vblank = at; quiet = 0; } /* for the tests: a short first frame */
+void hw_first_vblank(uint64_t at) { interp_give_back(); next_vblank = at; quiet = 0; } /* for the tests: a short first frame */
 unsigned long hw_frames;
 
 /* Timer 2 counts the system clock (optionally divided by 8) and can interrupt every
@@ -113,7 +113,7 @@ void hw_tick(int cycles)
         spu_settle();
         next_vblank += FRAME;
         hw_frames++;
-        if (!(hw_frames & 7)) mem_epoch++; /* level code is looked at again now and then, whatever happened (interp.c, level_find) */
+        if (!(hw_frames & 63)) mem_epoch++; /* level code is looked at again now and then, whatever happened (interp.c, level_find) */
         interp_stop = 1; /* noticed with hw_raise, below */
         kernel_vblank();
         hw_raise(0);
@@ -135,10 +135,11 @@ void hw_tick(int cycles)
 
 /* For whoever only waits: how many cycles can be counted before a tick would find something to do, and counting them. */
 int hw_idle(void) { return quiet - owed - 1; }
-void hw_pass(int cycles) { now += (uint64_t)cycles; owed += cycles; }
+void hw_pass(int cycles) { now += (uint64_t)(int64_t)cycles; owed += cycles; }
 
 void hw_snap(void)
 {
+    interp_give_back();
     snap_tag("HW  ");
     snap_bytes(io, sizeof io);
     SNAP(i_stat); SNAP(i_mask); SNAP(dicr); SNAP(now); SNAP(next_vblank); SNAP(owed); SNAP(quiet); SNAP(hw_frames); SNAP(hw_pal);
@@ -186,6 +187,45 @@ void hw_report(void)
     printf("DMA transfers: graphics %lu, CD %lu, sound %lu, ordering table %lu\n", dma_runs[2], dma_runs[3], dma_runs[4], dma_runs[6]);
 }
 
+/* Apart from the rest of the transfers, to have its own place in the N64's instruction cache (n64/code.ld). */
+static __attribute__((noinline)) void draw_list(uint32_t addr)
+{
+    /* The frame's drawing list: a chain of packets, each with a word count and the address of the next. */
+    int guard;
+    Scene *scene = 0; /* scenery that is not in the list: its turn comes by the places of the table the list goes through */
+    uint32_t place = 0, slot = addr, looked = 1;
+    for (guard = 0; guard < 0x100000; guard++) {
+        uint32_t at = addr, header, n, i, was = place;
+        while ((header = ram_r32(ram + at)) == at + 4 && at < RAM_SIZE - 4) at += 4; /* nine in ten are places of the table with nothing in them, one behind another */
+        if (at != addr) { guard += (int)(at - addr) / 4; slot = at - 4; addr = at; }
+        n = header >> 24;
+        if (!n) slot = addr; /* a place of the table, most likely */
+        else if (scene_hooks.make) {
+            if (!scene && slot != looked) scene = scene_at(looked = slot);
+            if (scene && slot - scene->table < 0x2000) place = (slot - scene->table) / 4 + 1;
+            if (place != was || place == 1) { /* another place, or the first one: what is behind this place goes first */
+                int end = scene->first;
+                while (end < scene->end && scene->slots[end] < place - 1) end++;
+                gpu_scene(scene, end, (int)place - 2); /* the objects handed over of this same place come after what is here: the order to clear the screen is in the first one, and so may the sky be */
+                if (place == 1 && addr == scene->ahead) gpu_scene(scene, end, 0); /* ...but not after what was there before them: hills in front of that sky */
+            }
+        }
+        if (n && addr + 4 + n * 4 <= RAM_SIZE) {
+#ifdef R64_FLIP /* a PC imitating the N64's memory: its numbers are not its own */
+            uint32_t copy[255];
+            for (i = 0; i < n; i++) copy[i] = ram_r32(ram + addr + 4 + i * 4);
+            gpu_packet(copy, (int)n);
+#else
+            gpu_packet((const uint32_t *)(const void *)(ram + addr + 4), (int)n); /* numbers in memory are kept as this machine keeps its own */
+#endif
+        } else for (i = 0; i < n; i++) gpu_gp0(mem_r32(addr + 4 + i * 4)); /* goes round the end of memory */
+        if (header & 0x800000) break;
+        addr = header & 0x1FFFFC;
+    }
+    if (!scene && scene_hooks.make) scene = scene_at(slot); /* a list with nothing else in it */
+    if (scene) { gpu_scene(scene, scene->end, 0x7FF); scene_done(); }
+}
+
 static void dma_run(int ch)
 {
     uint32_t addr = io32(0x80 + ch * 0x10) & 0x1FFFFC, bcr = io32(0x84 + ch * 0x10), words = bcr & 0xFFFF;
@@ -195,39 +235,8 @@ static void dma_run(int ch)
     if (!words) words = 0x10000;
     if (ch == 6) level_written(addr - 4 * (words - 1), 4 * words); /* the ordering table, emptied backwards */
     else if (!(chcr & 1)) level_written(addr, 4 * words * (((chcr >> 9) & 3) == 1 ? bcr >> 16 : 1)); /* into memory: level code may have arrived (interp.c, level_find) */
-    if (ch == 2 && ((chcr >> 9) & 3) == 2) {
-        /* The frame's drawing list: a chain of packets, each with a word count and the address of the next. */
-        int guard;
-        Scene *scene = 0; /* scenery that is not in the list: its turn comes by the places of the table the list goes through */
-        uint32_t place = 0, slot = addr, looked = 1;
-        for (guard = 0; guard < 0x100000; guard++) {
-            uint32_t header = ram_r32(ram + addr), n = header >> 24, i; /* more than half the entries are empty: keep their turn short */
-            if (!n) slot = addr; /* a place of the table, most likely */
-            else if (scene_hooks.make) {
-                if (!scene && slot != looked) scene = scene_at(looked = slot);
-                if (scene && slot - scene->table < 0x2000) place = (slot - scene->table) / 4 + 1;
-                if (place) { /* what is behind this place goes first */
-                    int end = scene->first;
-                    while (end < scene->end && scene->slots[end] < place - 1) end++;
-                    gpu_scene(scene, end, (int)place - 2); /* the objects handed over of this same place come after what is here: the order to clear the screen is in the first one, and so may the sky be */
-                    if (place == 1 && addr == scene->ahead) gpu_scene(scene, end, 0); /* ...but not after what was there before them: hills in front of that sky */
-                }
-            }
-            if (n && addr + 4 + n * 4 <= RAM_SIZE) {
-#ifdef R64_FLIP /* a PC imitating the N64's memory: its numbers are not its own */
-                uint32_t copy[255];
-                for (i = 0; i < n; i++) copy[i] = ram_r32(ram + addr + 4 + i * 4);
-                gpu_packet(copy, (int)n);
-#else
-                gpu_packet((const uint32_t *)(const void *)(ram + addr + 4), (int)n); /* numbers in memory are kept as this machine keeps its own */
-#endif
-            } else for (i = 0; i < n; i++) gpu_gp0(mem_r32(addr + 4 + i * 4)); /* goes round the end of memory */
-            if (header & 0x800000) break;
-            addr = header & 0x1FFFFC;
-        }
-        if (!scene && scene_hooks.make) scene = scene_at(slot); /* a list with nothing else in it */
-        if (scene) { gpu_scene(scene, scene->end, 0x7FF); scene_done(); }
-    } else if (ch == 2) { /* a plain block, to the chip (textures) or from it */
+    if (ch == 2 && ((chcr >> 9) & 3) == 2) draw_list(addr);
+    else if (ch == 2) { /* a plain block, to the chip (textures) or from it */
         if (((chcr >> 9) & 3) == 1) words *= bcr >> 16;
         for (; words--; addr += 4) {
             if (chcr & 1) gpu_gp0(mem_r32(addr));
@@ -255,6 +264,7 @@ uint32_t hw_read(uint32_t addr, int size)
     uint32_t p = addr & 0x1FFFFFFF, v = 0;
     int i;
 
+    interp_give_back();
     COUNT(n_reads, p);
     switch (p) {
     case 0x1F801070: return i_stat;
@@ -289,7 +299,7 @@ void hw_write(uint32_t addr, uint32_t v, int size)
     uint32_t p = addr & 0x1FFFFFFF;
     int i;
 
-    settle(); quiet = 0; /* whatever this sets going counts from now: the next tick looks at everything again */
+    interp_give_back(); settle(); quiet = 0; /* whatever this sets going counts from now: the next tick looks at everything again */
     COUNT(n_writes, p);
     switch (p) {
     case 0x1F801070: i_stat &= v; irq_changed(); return;
