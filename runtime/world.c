@@ -48,7 +48,7 @@ enum { PAD = 0x1F800000, SLOTS = 0x800 };
 #ifdef R64_FIRST_GAMES
 /* The second game has an earlier copy of the same routine (docs/12): the same data, in smaller units; fewer
  * parameters, and other effects. The third game's build knows nothing of it: there SECOND is a plain 0. */
-enum { FOG = EFFECTS, TREMBLE, TINT, FLASH, SECOND_EFFECTS };
+enum { FOG = EFFECTS, TREMBLE, TINT, FLASH, GLOW, SECOND_EFFECTS };
 static const struct { uint32_t setup, tri, quad, tri_color, quad_color; } second_effects[SECOND_EFFECTS] = {
     [PLAIN] = { 0, 0x5C4, 0x844, 0x6EC, 0x9BC },
     [RIPPLE] = { 0xB40, 0xC5C, 0xD20, 0xCE8, 0xDD0 },
@@ -59,12 +59,15 @@ static const struct { uint32_t setup, tri, quad, tri_color, quad_color; } second
     [TREMBLE] = { 0x1D00, 0x1D18, 0x1DEC, 0x1DD0, 0x1ED8 },
     [TINT] = { 0x2B24, 0x5C4, 0x844, 0x2B54, 0x2BA8 },
     [FLASH] = { 0x3B40, 0x5C4, 0x844, 0x3B4C, 0x3C58 },
+    [GLOW] = { 0x2C14, 0x5C4, 0x83C, 0x2FEC, 0x3064 }, /* the third game's LAMPS */
 };
 static int second;
 static struct { uint32_t color[3]; int32_t from, amount; } far; /* what FOG, TINT and FLASH take a colour towards; from: how far that starts */
 #define SECOND second
+#define LISTED(effect) (second ? (effect) != LAMPS && (effect) != FLASH && (effect) != GLOW : (effect) <= RIPPLE) /* may it go as a list? */
 #else
 #define SECOND 0
+#define LISTED(effect) ((effect) <= RIPPLE)
 #endif
 #define TABLE (SECOND ? 0x18 : 0x20) /* the ordering table, in the picture's structure */
 #define UNITS (SECOND ? 0 : 2) /* places in the level's data, to the right */
@@ -200,18 +203,18 @@ static RARE int by_lamplight(const Section *s, const uint32_t *v, Corner *c, uns
     for (k = 0; k < n; k++) any |= marks[k] = mem_r32(s->verts - 4 - 4 * v[k]);
     /* The original keeps the last colour in its work memory on top of a piece of the table of
      * texture sizes, and then reads the table. */
-    mem_w32(PAD + 0xDC, c[n - 1].color);
+    mem_w32(PAD + (SECOND ? 0xC8 : 0xDC), c[n - 1].color);
     for (k = 0; k < n; k++) {
         uint32_t xy = corner_xy(s, marks[k]);
         int32_t z = (int32_t)corner_z(s, mem_r16(s->verts + 2 * v[k])), light = 0;
         for (l = 0; l < 2; l++) {
             uint32_t d = xy - lamps[l].xy; /* again both in one go */
             int32_t far = abs(z - lamps[l].z) + abs((int32_t)d >> 16) + abs((int16_t)d);
-            if (!k) near[l] = far <= 2100;
-            if (near[l] && far < 1300) light += 1300 - far;
+            if (!k) near[l] = far <= (SECOND ? 5600 : 2100);
+            if (near[l] && far < (SECOND ? 4800 : 1300)) light += (SECOND ? 4800 : 1300) - far;
         }
         if (!k && !near[0] && !near[1] && !(any & (MARK_A | MARK_B))) return 0;
-        light *= 4;
+        if (!SECOND) light *= 4;
         if (marks[k] & MARK_B) light += 0x4CB;
         else if (marks[k] & MARK_A) continue;
         if (!light) c[k].color = 0;
@@ -287,6 +290,7 @@ static RARE int second_shades(int effect, const Section *s, const uint32_t *v, C
     unsigned k;
     int faded = 0;
     if (effect <= RIPPLE) return 1;
+    if (effect == GLOW) return by_lamplight(s, v, c, n) ? 1 : 2;
     for (k = 0; k < n; k++) { marks[k] = mem_r32(s->verts - 4 - 4 * v[k]); any |= marks[k]; all &= marks[k]; }
     switch (effect) {
     case DARK: /* the third game's, with the marks changed over */
@@ -339,7 +343,7 @@ static RARE void second_set_up(int effect, uint32_t start, uint32_t par, uint32_
     }
     if (effect == TINT) mem_w32(PAD + 0x214, (uint32_t)(far.amount = (int32_t)mem_r32(par + 0xAC)));
     if (effect == FLASH) mem_w32(PAD + 0x90, (uint32_t)(far.amount = (int32_t)mem_r32(par + 0x3C)));
-    if (effect == FOG || effect == TINT || effect == DARK) for (i = 0; i < 3; i++) gte_write(GTE_FAR + (int)i, effect == DARK ? 0 : color >> (16 - 8 * i) & 0xFF0);
+    if (effect == FOG || effect == TINT || effect == DARK || effect == GLOW) for (i = 0; i < 3; i++) gte_write(GTE_FAR + (int)i, effect == DARK || effect == GLOW ? 0 : color >> (16 - 8 * i) & 0xFF0);
     for (i = 0; i < 3; i++) far.color[i] = gte_read(GTE_FAR + (int)i);
     if (effect == LAMPS) {
         a = mem_r32(par + 0x38);
@@ -347,11 +351,11 @@ static RARE void second_set_up(int effect, uint32_t start, uint32_t par, uint32_
         mem_w32(PAD + 0x90, a = mem_r32(par + 0x3C));
         for (i = 0; i < 3; i++) mem_w32(PAD + 0x208 + 4 * i, a << 4 >> 8 * i & 0xFF0);
         mem_w32(PAD + 0x214, mem_r32(par + 0xAC));
-        for (i = 0; i < 2; i++) {
-            mem_w32(PAD + 0x7C + 12 * i, lamps[i].xy = mem_r32(par + 0x40 + 8 * i));
-            mem_w32(PAD + 0x80 + 12 * i, a = mem_r32(par + 0x44 + 8 * i));
-            lamps[i].z = (int32_t)a;
-        }
+    }
+    if (effect == LAMPS || effect == GLOW) for (i = 0; i < 2; i++) {
+        mem_w32(PAD + 0x7C + 12 * i, lamps[i].xy = mem_r32(par + 0x40 + 8 * i));
+        mem_w32(PAD + 0x80 + 12 * i, a = mem_r32(par + 0x44 + 8 * i));
+        lamps[i].z = (int32_t)a;
     }
 }
 #endif
@@ -933,7 +937,7 @@ static int draw(uint32_t start)
 #ifdef R64_FIRST_GAMES
     shading = second && effect > RIPPLE ? effect : 0;
 #endif
-    if (scene_hooks.make && link == LINK_SORTED && (effect <= RIPPLE || (SECOND && effect != LAMPS && effect != FLASH)) && hand_over(sec, list, n, table, screen, detail, time)) return 1;
+    if (scene_hooks.make && link == LINK_SORTED && LISTED(effect) && hand_over(sec, list, n, table, screen, detail, time)) return 1;
     out = mem_r32(ctx + 8);
     PUT(slot, head);
     for (; n > 0; n--) { /* from the nearest to the farthest */

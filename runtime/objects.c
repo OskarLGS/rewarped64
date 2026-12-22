@@ -34,11 +34,23 @@ typedef uint32_t __attribute__((may_alias)) Word;
 /* The routines the registers may point to, from the start of the loop. The same in every disc. */
 enum { ONE_POSE = 0x474, TWO_POSES = 0x1474, NORMAL = 0x3E30, TWO_BASES = 0x3E14, SILHOUETTE = 0x2F90, SHINY = 0xE14, SHINY_2 = 0x1C40 };
 enum { SLOTS = 0x800 };
+#ifdef R64_FIRST_GAMES
+/* The second game has the loop twice, one for each way to fetch a corner, and one routine for the commands that does
+ * less: it does not ask whether a triangle is on the screen, only whether all of it is in front (docs/12). The same
+ * lists and poses, in units eight times bigger. The third game's build has SECOND as a plain 0. */
+static int second;
+#define SECOND second
+enum { SECOND_ONE = 0x13200057, SECOND_SCREEN = 0x00D90200 }; /* the first word of the loop for one pose; the screen's far corner */
+#else
+#define SECOND 0
+enum { SECOND_ONE, SECOND_SCREEN };
+#endif
+#define TABLE (SECOND ? 0x18 : 0x20) /* the ordering table, in the drawing block */
 enum { T3 = 11, T4, S0 = 16, S1, S2, S3, S4, S5, S6, S7, T9 = 25 }; /* the other registers' names are in r64.h */
 
 /* The scratchpad, by offset. Read in place: colours and kept corners share the same stretch. */
 #define PAD(o) (scratch + ((o) & 0x3FC))
-enum { P_OUT = 0x14, P_TIME = 0x1C, P_RETURN = 0x68, P_FLAGS = 0xE8, P_BASE = 0xF0, P_BASE_2 = 0xF4, P_BASE_3 = 0xF8,
+enum { P_OUT = 0x14, P_TIME = 0x1C, P_RETURN = 0x68, P_FLAGS = 0xE8, P_FLAGS_SECOND = 0xEC, P_BASE = 0xF0, P_BASE_2 = 0xF4, P_BASE_3 = 0xF8,
        P_LAST = 0x110, P_ORIGIN = 0x118, P_KEPT = 0x140 };
 
 enum { LEFT_FETCH, LEFT_EMIT, LEFT_OTHER, LEFT_REASONS };
@@ -109,12 +121,12 @@ static SMALL void model_corner(uint32_t word, int turn_it, uint32_t *pxy, uint32
         if (model.packing) { how = mem_r32(model.packing); model.packing += 4; }
         a = next_corner(&pose[0], how);
         if (model.poses == 1) {
-            xy = a << 5 & model.mask;
-            z = a >> 3 & 0x1FE0;
+            xy = a << (SECOND ? 2 : 5) & model.mask;
+            z = a >> (SECOND ? 6 : 3) & (SECOND ? 0x3FC : 0x1FE0);
         } else {
             b = next_corner(&pose[1], how);
-            xy = ((a & model.mask) + (b & model.mask)) << 4;
-            z = ((a & 0xFF00) + (b & 0xFF00)) >> 4;
+            xy = ((a & model.mask) + (b & model.mask)) << (SECOND ? 1 : 4);
+            z = ((a & 0xFF00) + (b & 0xFF00)) >> (SECOND ? 7 : 4);
         }
         xy = (xy + model.origin_xy) & 0xFFFEFFFFu; /* x and y added in one go, carry and all */
         z += model.origin_z;
@@ -344,8 +356,8 @@ static RARE uint32_t copied(uint32_t from, uint32_t bytes)
 static RARE int hand_object(int two_bases, uint32_t average, uint32_t screen, int mirror, uint32_t shift, uint32_t mask, uint32_t level_2)
 {
     const uint32_t *r = cpu.r;
-    Scene *s = scene_now(r[FP] + 0x20, screen);
-    uint32_t loads = loads_at(r[S2], r[S6], r[S1]), time = ram_r32(PAD(P_TIME)), flags = ram_r32(PAD(P_FLAGS)), far = 0, sum = 0, k;
+    Scene *s = scene_now(r[FP] + TABLE, screen);
+    uint32_t loads = loads_at(r[S2], r[S6], r[S1]), time = ram_r32(PAD(P_TIME)), flags = ram_r32(PAD(SECOND ? P_FLAGS_SECOND : P_FLAGS)), far = 0, sum = 0, k;
     Model *m = &models[(r[S2] * 2654435761u >> 25) * 2];
     Pose as_they_were[2];
     ObjectCall o;
@@ -353,7 +365,7 @@ static RARE int hand_object(int two_bases, uint32_t average, uint32_t screen, in
     uint32_t need, g0 = 0, g2 = 0, g3 = 0, pose0[2];
     int32_t origin_y = (int16_t)(model.origin_xy >> 16) & ~1, origin_y_m = origin_y, r12 = 0, r22 = 0, r32 = 0;
 
-    if (!s || model.mask != (model.poses == 1 ? 0x1FE01FE0u : 0x00FF00FFu)) { n_refused++; return 0; }
+    if (!s || model.mask != (model.poses == 1 ? SECOND ? 0x03FC03FCu : 0x1FE01FE0u : 0x00FF00FFu)) { n_refused++; return 0; }
     if (mirror) {
         int32_t level = (int16_t)(level_2 >> 16);
         origin_y_m = origin_y - level;
@@ -427,6 +439,9 @@ static RARE int hand_object(int two_bases, uint32_t average, uint32_t screen, in
     o.origin[0] = (int16_t)model.origin_xy; o.origin[1] = origin_y; o.origin[2] = (int16_t)model.origin_z;
     o.base[0] = (int32_t)ram_r32(PAD(two_bases || mirror ? P_BASE_2 : P_BASE)); o.base[1] = (int32_t)ram_r32(PAD(P_BASE_3));
     o.average = (int32_t)average;
+#ifdef R64_FIRST_GAMES
+    o.small = second;
+#endif
     o.side = flags & 0x80000000; o.fog = flags & 0xFFFF; o.screen = screen;
     if (mirror) {
         o.origin[1] = origin_y_m;
@@ -473,6 +488,7 @@ static RARE int hand_object(int two_bases, uint32_t average, uint32_t screen, in
     s->ahead = ram_r32(ram + s->table) & 0x1FFFFC;
     n_handed++;
     if (r[GP]) for (k = 0; k < (uint32_t)model.poses; k++) ram_w32(PAD(P_LAST + 4 * k), pose[k].last);
+    if (SECOND) cpu.r[S7] = ram_r32(PAD(P_OUT));
     cpu.r[RA] = ram_r32(PAD(P_RETURN));
     return 1;
 }
@@ -608,13 +624,24 @@ static RARE SMALL int sil_draw(uint32_t edge)
 static int draw(uint32_t start)
 {
     const uint32_t *r = cpu.r;
-    uint32_t emit = r[S3] - start, fetch = r[S7] - start, word = r[T0], list = r[S2], table = r[FP] + 0x20, out = ram_r32(PAD(P_OUT));
-    uint32_t flags = ram_r32(PAD(P_FLAGS)), fog = flags & 0xFFFF, time = ram_r32(PAD(P_TIME)), base = ram_r32(PAD(P_BASE)), color_1 = 0, color_2 = 0, color_3 = 0;
+    uint32_t emit = r[S3] - start, fetch = r[S7] - start, word = r[T0], list = r[S2], table = r[FP] + TABLE, out = ram_r32(PAD(P_OUT));
+    uint32_t flags = ram_r32(PAD(SECOND ? P_FLAGS_SECOND : P_FLAGS)), fog = flags & 0xFFFF, time = ram_r32(PAD(P_TIME)), base = ram_r32(PAD(P_BASE)), color_1 = 0, color_2 = 0, color_3 = 0;
     int32_t average = (int16_t)gte_read(32 + 29); /* ZSF3, a third in the coprocessor's terms */
     Screen a = { 0, 0 }, b = a, c = a;
     uint32_t glints = 0, edge = mem_r32(start + 0xB0) << 16 | (mem_r32(start + 0xB4) & 0xFFFF); /* the screen's far corner, written in the loop's code: Europe's is lower down */
     int i;
 
+#ifdef R64_FIRST_GAMES
+    if (second) { /* the routine that fetches corners is in the loop's code, and where the next command goes, in a register */
+        int one = mem_r32(start) == SECOND_ONE;
+        fetch = one ? ONE_POSE : TWO_POSES;
+        emit = emit == (one ? 0x838u : -0x878u) ? NORMAL : emit;
+        if (interp_load_reg) return 0;
+        ram_w32(PAD(P_OUT), out = r[S7]);
+        average = 0x1000;
+        edge = SECOND_SCREEN;
+    }
+#endif
     if (fetch != ONE_POSE && fetch != TWO_POSES) { n_left[LEFT_FETCH]++; return 0; }
     if (emit != NORMAL && emit != TWO_BASES && emit != SILHOUETTE && emit != SHINY && emit != SHINY_2) {
         for (i = 0; i < 7 && unknown[i].n && unknown[i].at != emit; i++) ;
@@ -629,7 +656,7 @@ static int draw(uint32_t start)
         uint32_t at = start + (emit == SHINY ? 0xEE8 : 0x1D14);
         glints = (mem_r32(at) << 16) + (uint32_t)(int16_t)mem_r32(at + 4);
     }
-    if (object_hooks.draw && (emit == NORMAL || emit == TWO_BASES) && hand_object(emit == TWO_BASES, (uint32_t)average, edge, 0, 0, ~0u, 0)) return 1;
+    if (object_hooks.draw && (emit == NORMAL || emit == TWO_BASES) && hand_object(emit == TWO_BASES, SECOND ? 0x400 : (uint32_t)average, edge, 0, 0, ~0u, 0)) return 1;
     if (object_hooks.draw && emit == SILHOUETTE && sil_draw(edge)) return 1;
     if (!++now) { memset(kept_in, 0, sizeof kept_in); now = 1; }
 
@@ -659,11 +686,12 @@ static int draw(uint32_t start)
             int32_t area = ax * (by - cy) + bx * (cy - ay) + cx * (ay - by);
             side = (int32_t)((uint32_t)area ^ flags ^ word << 2);
             if ((word & 0x10000000) && (!area || side <= 0)) goto next;
+            if (SECOND && (!area || !a.z || !b.z || !c.z)) goto next;
         }
         /* outside: every corner left of, above, right of or below the screen. Both coordinates in one subtraction */
         all = a.xy & b.xy & c.xy;
         some = (a.xy - edge) | (b.xy - edge) | (c.xy - edge);
-        if ((all | ~some) & 0x80008000u) goto next;
+        if (!SECOND && (all | ~some) & 0x80008000u) goto next;
         n_drawn++;
 
         if (emit == SILHOUETTE) { /* the shape alone, for the shadow: one colour, no depth */
@@ -718,6 +746,7 @@ static int draw(uint32_t start)
         list += 4;
     }
     ram_w32(PAD(P_OUT), out);
+    if (SECOND) cpu.r[S7] = out;
     /* with two poses nobody clears the second one's last corner before the next object */
     if (r[GP]) for (i = 0; i < model.poses; i++) ram_w32(PAD(P_LAST + 4 * i), pose[i].last);
     cpu.r[RA] = ram_r32(PAD(P_RETURN));
@@ -1105,10 +1134,10 @@ static int checked(uint32_t start, int (*fn)(uint32_t), unsigned long *n_wrong)
     if (busy) return 0;
     if (!native_check) return fn(start);
 
-    at = cpu.r[FP] + 0x20 - 40; /* what is seen from behind goes up to ten places farther, without looking where the table ends */
+    at = cpu.r[FP] + TABLE - 40; /* what is seen from behind goes up to ten places farther, without looking where the table ends */
     for (a = 0; a < SLOTS + 10; a++) table[0][a] = mem_r32(at + 4 * a);
     rest_get(&before);
-    first = ram_r32(PAD(P_OUT));
+    first = SECOND ? cpu.r[S7] : ram_r32(PAD(P_OUT));
     if (!fn(start)) return 0;
     end = ram_r32(PAD(P_OUT));
     if (end - first > ROOM) fatal("no room for the check of an object");
@@ -1135,7 +1164,14 @@ static int checked(uint32_t start, int (*fn)(uint32_t), unsigned long *n_wrong)
     return 1;
 }
 
-int native_objects(uint32_t start) { n_calls++; return checked(start, draw, &n_wrong); }
+int native_objects(uint32_t start)
+{
+    n_calls++;
+#ifdef R64_FIRST_GAMES
+    second = mem_r32(start + 0xC) == 0xAC680120;
+#endif
+    return checked(start, draw, &n_wrong);
+}
 static int reflect(uint32_t start) { return reflect_or_cut(start, 1); }
 static int cut(uint32_t start) { return reflect_or_cut(start, 0); }
 int native_reflection(uint32_t start) { n_rcalls++; return checked(start, reflect, &n_rwrong); }

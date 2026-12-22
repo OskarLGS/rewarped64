@@ -43,8 +43,9 @@ static int ref_object(Scene *s, const ObjectCall *o)
     if ((o->faces | o->pose[0] | o->pose[1] | o->textures) & 7) fatal("an object the RSP could not read: it reads from multiples of 8");
     for (k = 0; k < o->n_corners; k++) {
         const uint8_t *a = object_hooks.memory + o->pose[0] + k / 8 * 24 + k % 8, *b = object_hooks.memory + o->pose[1] + k / 8 * 24 + k % 8;
-        uint32_t x = (uint32_t)((a[0] + b[0]) * 16 + o->origin[0]), y = (uint32_t)((a[8] + b[8]) * 16 + o->origin[1]);
-        gte_point((x & 0xFFFF) | y << 16, (uint32_t)((a[16] + b[16]) * 16 + o->origin[2]), &xy[k], &z[k]);
+        int units = o->small ? 2 : 16;
+        uint32_t x = (uint32_t)((a[0] + b[0]) * units + o->origin[0]), y = (uint32_t)((a[8] + b[8]) * units + o->origin[1]);
+        gte_point((x & 0xFFFF) | y << 16, (uint32_t)((a[16] + b[16]) * units + o->origin[2]), &xy[k], &z[k]);
         z[k] = z[k] * (uint32_t)o->average >> 11;
     }
     for (i = 0; i < o->n_faces; i++, f++) {
@@ -60,7 +61,8 @@ static int ref_object(Scene *s, const ObjectCall *o)
         all = place[0] & place[1] & place[2];
         some = (place[0] - o->screen) | (place[1] - o->screen) | (place[2] - o->screen);
         if ((all | ~some) & 0x80008000u) continue;
-        slot = o->base[f->how & FACE_BASE_2 ? 1 : 0] - (int32_t)((c[0] + c[1] + c[2]) >> 6);
+        slot = o->base[f->how & FACE_BASE_2 ? 1 : 0] - (int32_t)((c[0] + c[1] + c[2]) >> (o->small ? 4 : 6));
+        if (o->small && (!c[0] || !c[1] || !c[2])) continue;
         slot = slot < 0 ? 0 : slot > 0x7FF ? 0x7FF : slot;
         if (o->fog && !(f->how & FACE_NO_FOG)) for (k = 0; k < 3; k++) for (j = 0; j < 24; j += 8) {
             int32_t v = (int32_t)(colors[k] >> j & 255), far = (int32_t)(t->far >> j & 255);

@@ -7,6 +7,9 @@
 # the picture's table, as in the original. rsp_scene.S follows the chains when the picture is drawn.
 #
 # The sums are those of rsp_scene.S.
+#
+# R64_SECOND_GAME: that game's models are in units eight times bigger, its triangles go in the table by the sum
+# of their depths over 32, and are left out if a corner is behind (docs/12).
 
 #include <rsp_queue.inc>
 
@@ -19,6 +22,14 @@
 #define FACE        20            /* ObjectFace */
 #define FACES_HELD  16            /* brought in at a time */
 #define EIGHT       24            /* eight corners of a pose */
+
+#ifdef R64_SECOND_GAME
+#define UNITS       K1024         /* a byte comes in times 128 */
+#define DEPTHS      4
+#else
+#define UNITS       K8192
+#define DEPTHS      6
+#endif
 
 	.data
 	RSPQ_BeginOverlayHeader
@@ -149,18 +160,18 @@ Eight:
 	# a corner: the sum of the two poses' (the same one twice, if there is only one), times 16, from the object's origin
 	luv v_1, 0x00,here
 	luv v_2, EIGHT * 4 + 0x00,here
-	vmudm v__, v_1, K8192
+	vmudm v__, v_1, UNITS
 	luv v_1, 0x08,here
-	vmadm v__, v_2, K8192
+	vmadm v__, v_2, UNITS
 	luv v_2, EIGHT * 4 + 0x08,here
 	vmadh v_x, v_ones, v_t.e3
-	vmudm v__, v_1, K8192
+	vmudm v__, v_1, UNITS
 	luv v_1, 0x10,here
-	vmadm v__, v_2, K8192
+	vmadm v__, v_2, UNITS
 	luv v_2, EIGHT * 4 + 0x10,here
 	vmadh v_y, v_ones, v_t.e4
-	vmudm v__, v_1, K8192
-	vmadm v__, v_2, K8192
+	vmudm v__, v_1, UNITS
+	vmadm v__, v_2, UNITS
 	vmadh v_z, v_ones, v_t.e5
 
 	# turned, and moved to its place
@@ -392,9 +403,17 @@ Seen:
 	lhu t4, %lo(DEPTH)(t4)
 	lhu t5, %lo(DEPTH)(t5)
 	lhu t6, %lo(DEPTH)(t6)
+#ifdef R64_SECOND_GAME
+	beqz t4, Drop
+	nop
+	beqz t5, Drop
+	nop
+	beqz t6, Drop
+	nop
+#endif
 	addu t4, t5
 	addu t4, t6
-	srl t4, 6
+	srl t4, DEPTHS
 	andi t0, how, 8                 # FACE_BASE_2
 	srl t0, 1
 	lw slot, %lo(BASES)(t0)

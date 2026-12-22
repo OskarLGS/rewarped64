@@ -389,6 +389,9 @@ typedef struct {               /* one object of one picture. Its matrix and the 
     int n_faces, n_corners;
     int32_t origin[3], base[2], average; /* the place in the table: base less a third of the sum of the depths, as average says */
     uint32_t side, fog, screen; /* side: the top bit turns all its triangles round; fog: how much, of 4,096; the screen's far corner */
+#ifdef R64_FIRST_GAMES
+    int small;                 /* the second game's: a corner is the sum of both poses times 2; a triangle, by the depths' sum over 2 to the 4th; and it is not drawn if a corner is behind */
+#endif
 } ObjectCall;
 enum { OBJECT_CORNERS = 448, OBJECT_PARTS = 6, OBJECT_FACES = 2816, OBJECT_DRAWN = 2176,
 #if defined(PROFILE) && defined(R64_SNAPSHOTS) /* the profiler's 76 KB do not fit next to the snapshot reader otherwise (docs/06): objects remade a little more often */
