@@ -336,31 +336,31 @@ static int level_here(uint32_t base, const struct level_unit *u)
 unsigned long units_from, units_to;
 uint64_t units_in[1024], units_ran[1024];
 #ifdef R64_CARTRIDGE_LEVELS
-/* Is this piece in memory? If not it is brought, unless one that shares its place was in use a moment ago: two that take
- * turns would be read from the cartridge again and again (the biggest takes as long as a picture and a half), so the one
- * that is there stays and the interpreter runs the other. Half a second without use also makes sure that no C function of
- * the piece that goes is still waiting for something it called: at each video frame all of them have returned. */
+/* Is this piece in memory? If not it is brought, unless one that shares its place has been in use in the last few frames:
+ * two that take turns would be read from the cartridge again and again (the biggest takes as long as a picture and a half),
+ * so the one that is there stays and the interpreter runs the other. One that had to go a moment ago waits longer. */
+static struct { uint32_t used, wait, gone; uint8_t in, running; } level_now[64]; /* the last frame it ran in; until which one there is no asking again; when it had to go; is it in memory; C functions of it under way (interp_run is the only one that calls them) */
 static int level_ready(const struct level_unit *u)
 {
-    enum { MOMENT = 30 };
-    static uint8_t in[64];
-    static uint32_t used[64], wait[64]; /* the last frame it ran in; until which frame there is no asking again */
-    const int n = (int)(u - level_units), many = sizeof in;
+    const uint32_t now = (uint32_t)hw_frames;
+    const int n = (int)(u - level_units), many = sizeof level_now / sizeof level_now[0];
     const struct level_place *p = &level_places[n], *q;
+    uint32_t quiet;
     int k;
-    if (in[n]) { used[n] = (uint32_t)hw_frames; return 1; }
-    if ((int32_t)((uint32_t)hw_frames - wait[n]) < 0) return 0;
-    for (k = 0; k < many; k++) {
-        q = &level_places[k];
-        if (!in[k] || q->place >= p->place + p->size || p->place >= q->place + q->size) continue;
-        if ((uint32_t)hw_frames - used[k] < MOMENT) { wait[n] = used[k] + MOMENT; return 0; }
-    }
-    for (k = 0; k < many; k++) if (in[k]) { q = &level_places[k]; if (q->place < p->place + p->size && p->place < q->place + q->size) in[k] = 0; }
+    if (level_now[n].in) { level_now[n].used = now; return 1; }
+    if ((int32_t)(now - level_now[n].wait) < 0) return 0;
+    quiet = level_now[n].gone && now - level_now[n].gone < 60 ? 30 : 4;
+#define SHARES(k) (level_now[k].in && (q = &level_places[k])->place < p->place + p->size && p->place < q->place + q->size)
+    for (k = 0; k < many; k++) if (SHARES(k) && (level_now[k].running || now - level_now[k].used < quiet)) { level_now[n].wait = level_now[k].running ? now + 1 : level_now[k].used + quiet; return 0; }
+    for (k = 0; k < many; k++) if (SHARES(k)) { level_now[k].in = 0; level_now[k].gone = now; }
+#undef SHARES
     level_bring(n);
-    in[n] = 1; used[n] = (uint32_t)hw_frames;
+    level_now[n].in = 1; level_now[n].used = now;
     return 1;
 }
+#define LEVEL_RUNS(u, d) (level_now[(u) - level_units].running += (d))
 #else
+#define LEVEL_RUNS(u, d) ((void)0)
 #define level_ready(u) 1
 #endif
 static const struct level_unit *level_find(uint32_t pc, uint32_t *base)
@@ -606,7 +606,9 @@ uint64_t interp_run(uint32_t pc, uint64_t budget)
                     pc = ENTER(u->fn, pc, base);
                     if (counted) { units_in[u - level_units]++; units_ran[u - level_units] += interp_count - before; }
 #else
+                    LEVEL_RUNS(u, 1);
                     pc = ENTER(u->fn, pc, base);
+                    LEVEL_RUNS(u, -1);
 #endif
                     npc = pc + 4;
                     continue;
