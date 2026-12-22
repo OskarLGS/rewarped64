@@ -26,8 +26,12 @@ EXE := $(firstword $(wildcard ../extracted/$(REGION)/S[CL][UEP][SM]_*.* ../extra
 # No CD drive: the CD library's calls are done by hand (runtime/n_cd.c, docs/08). DRIVE=1 puts the drive back, to compare.
 RUNTIME = interp bios hw $(if $(DRIVE),cdrom) pack $(if $(filter usa1,$(REGION)),pack_old) gte gpu pad cardfs spu world objects log natives snapshot $(patsubst ../runtime/%.c,%,$(wildcard ../runtime/n_*.c))
 PARTS = 0 1 2 3 4 5 6 7 # the translated functions, in parts compiled side by side (tools/recomp.py)
-OBJS = $(BUILD_DIR)/main.o $(BUILD_DIR)/splash.o $(BUILD_DIR)/draw.o $(BUILD_DIR)/sound.o $(BUILD_DIR)/rsp_sound.o $(BUILD_DIR)/rsp_scene.o $(BUILD_DIR)/rsp_object.o $(if $(filter usa1,$(REGION)),$(BUILD_DIR)/first_obj.o $(BUILD_DIR)/rsp_first_obj.o) $(BUILD_DIR)/mem.o $(BUILD_DIR)/guest.o $(RUNTIME:%=$(BUILD_DIR)/rt_%.o) $(BUILD_DIR)/recomp.o $(PARTS:%=$(BUILD_DIR)/recomp_p%.o) $(BUILD_DIR)/recomp_module.o
+OBJS = $(BUILD_DIR)/main.o $(BUILD_DIR)/splash.o $(BUILD_DIR)/draw.o $(BUILD_DIR)/sound.o $(BUILD_DIR)/rsp_sound.o $(BUILD_DIR)/rsp_scene.o $(BUILD_DIR)/rsp_object.o $(if $(filter usa1,$(REGION)),$(BUILD_DIR)/first_obj.o $(BUILD_DIR)/rsp_first_obj.o) $(BUILD_DIR)/mem.o $(BUILD_DIR)/guest.o $(RUNTIME:%=$(BUILD_DIR)/rt_%.o) $(BUILD_DIR)/recomp.o $(PARTS:%=$(BUILD_DIR)/recomp_p%.o) $(BUILD_DIR)/recomp_module.o $(if $(CARTRIDGE_LEVELS),$(BUILD_DIR)/levels.o)
 PYTHON ?= $(firstword $(wildcard /c/Python3*/python.exe) python3)
+# All the level files' code translated and in the cartridge, a level's at a time in memory (below; docs/06, "Code from level
+# files"). LINKED_LEVELS=1: only the pieces of LEVEL_CODE, always in memory, as the other discs still do.
+CARTRIDGE_LEVELS = $(if $(LINKED_LEVELS),,$(filter usa,$(REGION)))
+N64_CFLAGS += $(if $(CARTRIDGE_LEVELS),-DR64_CARTRIDGE_LEVELS)
 # The runtime is small and hot: -O2. The translated code is big, and memory is what the console lacks: -Os
 # (all of it at -O2 takes 128 KB more and is not faster: 0 to 1%, measured on 22-12-2026).
 OPT ?= -O2
@@ -37,7 +41,7 @@ R64_CFLAGS = $(N64_CFLAGS) -Wno-error $(OPT) -I../runtime
 # Objects are rebuilt when the options change (make only looks at file dates otherwise).
 $(BUILD_DIR)/options: FORCE
 	@mkdir -p $(BUILD_DIR)
-	@[ "$$(cat $@ 2>/dev/null)" = "$(EXTRA) $(OPT) $(if $(SNAPSHOT),snapshots) $(if $(DRIVE),drive) $(if $(HW),hw) $(if $(CHECKS),checks) $(LEVEL_CODE)" ] || echo "$(EXTRA) $(OPT) $(if $(SNAPSHOT),snapshots) $(if $(DRIVE),drive) $(if $(HW),hw) $(if $(CHECKS),checks) $(LEVEL_CODE)" > $@
+	@[ "$$(cat $@ 2>/dev/null)" = "$(EXTRA) $(OPT) $(if $(SNAPSHOT),snapshots) $(if $(DRIVE),drive) $(if $(HW),hw) $(if $(CHECKS),checks) $(LEVEL_CODE) $(CARTRIDGE_LEVELS)" ] || echo "$(EXTRA) $(OPT) $(if $(SNAPSHOT),snapshots) $(if $(DRIVE),drive) $(if $(HW),hw) $(if $(CHECKS),checks) $(LEVEL_CODE) $(CARTRIDGE_LEVELS)" > $@
 FORCE:
 $(OBJS): $(BUILD_DIR)/options Makefile
 
@@ -80,11 +84,34 @@ LEVEL_CODE ?= $(LEVEL_CODE_$(REGION))
 LEVEL_CODE_usa = CA97828C857AB33D,1E05AD9BF2584824,C2ACB4F64055B621,F350BCAA6FD08697,3DA5FD489A65704B,9960B547BA8BF882
 # Second game (USA): the pieces that run most in the river demo (second1.rec frames 8,520-8,880)
 LEVEL_CODE_usa2 = BD03D2000AEB1F23,6AA42A2AE2D8587B,09500265BF23D465,EE40ADAA5F75527A,57D55E77A1EC89CB
+ifeq (,$(CARTRIDGE_LEVELS))
 $(BUILD_DIR)/recomp_module.c: ../tools/recomp_levels.py ../tools/recomp.py $(BUILD_DIR)/options
 	@mkdir -p $(BUILD_DIR)
 	$(PYTHON) -I ../tools/recomp_levels.py ../extracted/$(REGION) $@ module=$(LEVEL_CODE)
 $(BUILD_DIR)/recomp_module.o: $(BUILD_DIR)/recomp_module.c ../runtime/r64.h
 	$(CC) -c $(R64_CFLAGS) -Os -Wno-unused-label -o $@ $<
+else
+# Four files with the pieces and one with the tables that find them; the pieces are not linked with the program but, once it
+# is, each on its own for its place in level_room, and go in one file of the ROM.
+LEVEL_ROOM_KB ?= 272
+LEVEL_PARTS = $(BUILD_DIR)/recomp_module_0 $(BUILD_DIR)/recomp_module_1 $(BUILD_DIR)/recomp_module_2 $(BUILD_DIR)/recomp_module_3
+$(BUILD_DIR)/recomp_module.c $(LEVEL_PARTS:%=%.c) $(BUILD_DIR)/recomp_module.txt &: ../tools/recomp_levels.py ../tools/recomp.py
+	@mkdir -p $(BUILD_DIR)
+	$(PYTHON) -I ../tools/recomp_levels.py ../extracted/$(REGION) $(BUILD_DIR)/recomp_module.c cartridge
+$(LEVEL_PARTS:%=%.o): %.o: %.c ../runtime/r64.h $(BUILD_DIR)/options Makefile
+	$(CC) -c $(R64_CFLAGS) -Os -Wno-unused-label -o $@ $<
+$(BUILD_DIR)/level_places.h: ../tools/levelcode.py level_use.txt $(LEVEL_PARTS:%=%.o) $(BUILD_DIR)/recomp_module.txt
+	$(PYTHON) -I ../tools/levelcode.py place $(BUILD_DIR)/recomp_module.txt level_use.txt $(LEVEL_ROOM_KB) $@ $(LEVEL_PARTS:%=%.o)
+$(BUILD_DIR)/recomp_module.o: $(BUILD_DIR)/recomp_module.c $(BUILD_DIR)/level_places.h ../runtime/r64.h
+	$(CC) -c $(R64_CFLAGS) -I$(BUILD_DIR) -Os -Wno-unused-label -o $@ $<
+$(BUILD_DIR)/levels.o: $(BUILD_DIR)/level_places.h
+$(BUILD_DIR)/levels.o: CFLAGS += -I../runtime -I$(BUILD_DIR)
+$(BUILD_DIR)/levels.bin: $(BUILD_DIR)/rewarped64.elf $(LEVEL_PARTS:%=%.o)
+	$(PYTHON) -I ../tools/levelcode.py bind $(BUILD_DIR)/recomp_module.txt $(BUILD_DIR)/level_places.h $< $@ $(LEVEL_PARTS:%=%.o)
+$(BUILD_DIR)/rewarped64.dfs: $(BUILD_DIR)/levels.bin
+# what only the pieces call has to be in the program all the same
+$(BUILD_DIR)/rewarped64.elf: N64_LDFLAGS += -u run_slow -u interp_touched -u op_mult -u recomp_bad -u interp_attend -u interp_tick
+endif
 
 # The files the program opens as rom:/game.exe and rom:/disc.bin
 N64_MKDFS_ROOT = $(BUILD_DIR)/filesystem
@@ -108,6 +135,8 @@ $(BUILD_DIR)/rewarped64.dfs: $(EXE) ../assets/logo.png ../tools/splash.py $(BUIL
 	if [ -n "$(REC)" ]; then cp "$(REC)" $(N64_MKDFS_ROOT)/pad.rec; else : > $(N64_MKDFS_ROOT)/pad.rec; fi
 	# STICKS=<file>: the controller with sticks for that recording, 5 bytes a frame (tools/padlog.py, or the PC's input.sticks)
 	if [ -n "$(STICKS)" ]; then cp "$(STICKS)" $(N64_MKDFS_ROOT)/pad.sticks; else rm -f $(N64_MKDFS_ROOT)/pad.sticks; fi
+	rm -f $(N64_MKDFS_ROOT)/levels.bin
+	$(if $(CARTRIDGE_LEVELS),cp $(BUILD_DIR)/levels.bin $(N64_MKDFS_ROOT)/levels.bin)
 	$(N64_MKDFS) $@ $(N64_MKDFS_ROOT) >/dev/null
 
 # Where code sits matters on this console (docs/06): code.ld says what goes where, and is put inside the SDK's linker script.

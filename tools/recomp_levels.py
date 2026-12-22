@@ -1,10 +1,14 @@
 """Translate the native code found inside the level files from MIPS to C.
 
-Usage: python -I tools/recomp_levels.py <dir with extracted files> <output.c> [module | module=<sum>,<sum>...]
+Usage: python -I tools/recomp_levels.py <dir with extracted files> <output.c> [module | module=<sum>,<sum>... | cartridge]
 
 "module" keeps only the extra code file (WARP*.BIN); "module=" also the pieces of level files
 with those sums (the N64, which has no memory for all of them: docs/06). Each piece's sum is
 printed and written in the output; R64_UNITS in the trace says which pieces run how much.
+
+"cartridge" is for the N64's ROM with all of them, each brought to memory when its level needs it
+(docs/06, tools/levelcode.py): <output.c> then has only the tables, <output>_0.c to _3.c the pieces,
+and <output>.txt says of each piece its sum, its words and the level files that have it.
 
 The game's objects are driven by a bytecode of its own, stored in "GOOL" entries of the
 level files. That bytecode can switch to real MIPS instructions and back: a marker word,
@@ -32,23 +36,29 @@ MARKER = 0x49BE0BE0  # bytecode instruction "machine code follows"
 BACK = 21            # register s5: where the bytecode interpreter wants to be called back
 
 
+def gool_entries_of(path):
+    """The GOOL entries of a level file."""
+    with open(path, "rb") as f:
+        data = f.read()
+    for off in range(0, len(data), PAGE):
+        page = data[off:off + PAGE]
+        magic, kind, _, n = struct.unpack_from("<HHII", page)
+        if magic != 0x1234 or kind != 0:
+            continue
+        offsets = struct.unpack_from(f"<{n + 1}I", page, 16)
+        for a, b in zip(offsets, offsets[1:]):
+            entry = page[a:b]
+            if len(entry) >= 16 and struct.unpack_from("<I", entry)[0] == 0x100FFFF and struct.unpack_from("<I", entry, 8)[0] == GOOL:
+                yield entry[:len(entry) & ~3]
+
+
 def gool_entries(folder):
-    """Every distinct GOOL entry of every level file, as a tuple of words."""
+    """Every distinct GOOL entry of every level file, as a tuple of words, and the names of the files that have it."""
     seen = {}
     for path in sorted(glob.glob(os.path.join(folder, "**", "*.NSF"), recursive=True)):
-        with open(path, "rb") as f:
-            data = f.read()
-        for off in range(0, len(data), PAGE):
-            page = data[off:off + PAGE]
-            magic, kind, _, n = struct.unpack_from("<HHII", page)
-            if magic != 0x1234 or kind != 0:
-                continue
-            offsets = struct.unpack_from(f"<{n + 1}I", page, 16)
-            for a, b in zip(offsets, offsets[1:]):
-                entry = page[a:b]
-                if len(entry) >= 16 and struct.unpack_from("<I", entry)[0] == 0x100FFFF and struct.unpack_from("<I", entry, 8)[0] == GOOL:
-                    seen.setdefault(entry[:len(entry) & ~3], None)
-    return [struct.unpack(f"<{len(e) // 4}I", e) for e in seen]
+        for entry in gool_entries_of(path):
+            seen.setdefault(entry, set()).add(os.path.basename(path)[6:8])
+    return [(struct.unpack(f"<{len(e) // 4}I", e), files) for e, files in seen.items()]
 
 
 def checksum(words):
@@ -269,20 +279,62 @@ def module(path):
     return Unit(words, len(table), len(words), sorted(ends | set(inside(address)) | set(table)), address)
 
 
+CARTRIDGE_PARTS = 4  # n64/Makefile knows how many
+
+
+def for_the_cartridge(units, files, keys, sign, path):
+    """The pieces apart from the tables that find them. An entry point is one word there instead of two: 12 bits made
+    from the instruction (level_hash in runtime/r64.h), the piece and the place in it. Some others fit those 12 bits;
+    the piece's rarest word tells (level_here in runtime/interp.c)."""
+    assert len(units) <= 64 and all(len(u.words) <= 16384 for u in units)
+    stem = path[:-2]
+    head = HEADER.replace("tools/recomp.py from the game's executable", "tools/recomp_levels.py from the game's level files")
+    size, todo = [0] * CARTRIDGE_PARTS, [[] for _ in range(CARTRIDGE_PARTS)]
+    for n in sorted(range(len(units)), key=lambda n: -len(units[n].words)):  # files of about the same size: they compile side by side
+        k = size.index(min(size))
+        size[k] += len(units[n].words)
+        todo[k].append(n)
+    for k, ns in enumerate(todo):
+        out = [head, EXTRA]
+        for n in ns:
+            out.append(f"uint32_t g_{n}(uint32_t pc, uint32_t base);")
+            units[n].emit(out, f"g_{n}")
+        with open(f"{stem}_{k}.c", "w", newline="\n") as f:
+            f.write("\n".join(out).replace("static uint32_t g_", "uint32_t g_") + "\n")
+    packed = sorted((w * 0x9E3779B1 & 0xFFFFFFFF) >> 20 << 20 | n << 14 | i for w, n, i in keys)
+    out = [head, '#include "level_places.h" /* tools/levelcode.py: where each goes in memory and lies in the cartridge */']
+    out.append("const struct level_unit level_units[] = {" + ",".join(f"{{0,{len(u.words)},(LevelFn)(level_room + PLACE_{n}),0x{checksum(u.words):X}ull,{sign[n]},0x{u.words[sign[n]]:X}}}" for n, u in enumerate(units)) + "};")
+    out.append("const struct level_place level_places[] = { LEVEL_PLACES };")
+    out.append("const uint32_t level_packed[] = {" + ",".join(map(hex, packed)) + "};")
+    out.append(f"const uint32_t level_nkeys = {len(keys)};")
+    with open(path, "w", newline="\n") as f:
+        f.write("\n".join(out) + "\n")
+    with open(stem + ".txt", "w", newline="\n") as f:
+        for n, u in enumerate(units):
+            f.write(f"{n} {checksum(u.words):016X} {len(u.words)} {' '.join(sorted(files[n]))}\n")
+
+
 def main():
+    cartridge = sys.argv[3:] == ["cartridge"]
+    if cartridge:
+        del sys.argv[3]
     units = {}
+    where = {}  # the level files that have each
     # a third argument, "module", leaves the level files out: only the extra code file; "module=<sum>,..."
     # keeps those pieces of level files too (the N64: all of them do not fit in its memory)
     only = sys.argv[3].partition("=")[2] if sys.argv[3:] else None
     keep = {int(x, 16) for x in only.split(",") if x} if only is not None else None
-    for words in gool_entries(sys.argv[1]):
+    for words, files in gool_entries(sys.argv[1]):
         lo, hi = (words[4 + 1] // 4, words[4 + 2] // 4) if words[3] > 1 else (0, 0)  # the second item holds the bytecode
         u = Unit(words, lo, hi, [i + 1 for i in range(lo, hi) if words[i] == MARKER])
         if u.code and (keep is None or checksum(u.words) in keep):
             units.setdefault(u.words, u)  # the same code in several entries is translated once
+            where.setdefault(u.words, set()).update(files)
     units = list(units.values())
+    files = [where[u.words] for u in units]
     for path in sorted(glob.glob(os.path.join(sys.argv[1], "**", "WARP*.BIN"), recursive=True)):
         units.append(module(path))
+        files.append(set())
     assert len(units) < 65536 and all(len(u.words) < 65536 for u in units)
 
     out = [HEADER.replace("tools/recomp.py from the game's executable", "tools/recomp_levels.py from the game's level files"), EXTRA]
@@ -295,6 +347,10 @@ def main():
     # The word that tells a piece at a glance: the rarest it has, not a short one (0 does nothing, and memory is full of it)
     often = collections.Counter(w for u in units for w in u.words)
     sign = [min(range(len(u.words)), key=lambda i, u=u: (u.words[i] < 0x10000 or not u.words[i] & 0xFFFF, often[u.words[i]], i)) for u in units]
+    if cartridge:
+        for_the_cartridge(units, files, keys, sign, sys.argv[2])
+        print(f"{len(units)} pieces of machine code from the level files, {len(keys)} entry points, for the cartridge")
+        return
     out.append("const struct level_unit level_units[] = {" + ",".join(f"{{WORDS(w_{n}),{len(u.words)},g_{n},0x{checksum(u.words):X}ull,{sign[n]},0x{u.words[sign[n]]:X}}}" for n, u in enumerate(units)) + "};")
     out.append("const struct level_key level_keys[] = {" + ",".join(f"{{0x{w:X},{n},{i}}}" for w, n, i in keys) + "};")
     out.append(f"const uint32_t level_nkeys = {len(keys)};")

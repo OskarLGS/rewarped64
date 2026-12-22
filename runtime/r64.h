@@ -616,6 +616,14 @@ extern const RecompFn recomp_fns[];
 typedef uint32_t (*LevelFn)(uint32_t pc, uint32_t base);
 struct level_unit { const uint32_t *words; uint32_t count; LevelFn fn; uint64_t sum; uint32_t sign_at, sign; }; /* words: not on the N64 (R64_SMALL); sum: checksum() in the tool; sign: its rarest word, and which one it is */
 struct level_key { uint32_t word; uint16_t unit, off; }; /* every entry point, sorted by its instruction word */
+#ifdef R64_CARTRIDGE_LEVELS /* the N64 with all of them in the cartridge: tools/levelcode.py, n64/levels.c, docs/06 "Code from level files" */
+struct level_place { uint32_t place, size, at; }; /* where in level_room, how much, and where in the file */
+extern const struct level_place level_places[];
+extern uint8_t level_room[];
+extern const uint32_t level_packed[];       /* the entry points in a word each: level_hash of its instruction, the piece (6 bits), the place in it (14) */
+#define level_hash(w) ((w) * 0x9E3779B1u >> 20)
+void level_bring(int n);                    /* reads piece n into its place */
+#endif
 void level_written(uint32_t at, uint32_t bytes); /* memory written in bulk: moves mem_epoch on if there was level code there */
 extern uint32_t mem_epoch;                /* moved on by DMA and kernel calls: level code may have changed (interp.c) */
 extern const struct level_unit level_units[];

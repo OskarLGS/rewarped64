@@ -335,6 +335,34 @@ static int level_here(uint32_t base, const struct level_unit *u)
  * video frames, and the instructions run inside (with whatever it calls), to choose the pieces the N64 keeps */
 unsigned long units_from, units_to;
 uint64_t units_in[1024], units_ran[1024];
+#ifdef R64_CARTRIDGE_LEVELS
+/* Is this piece in memory? If not it is brought, unless one that shares its place was in use a moment ago: two that take
+ * turns would be read from the cartridge again and again (the biggest takes as long as a picture and a half), so the one
+ * that is there stays and the interpreter runs the other. Half a second without use also makes sure that no C function of
+ * the piece that goes is still waiting for something it called: at each video frame all of them have returned. */
+static int level_ready(const struct level_unit *u)
+{
+    enum { MOMENT = 30 };
+    static uint8_t in[64];
+    static uint32_t used[64], wait[64]; /* the last frame it ran in; until which frame there is no asking again */
+    const int n = (int)(u - level_units), many = sizeof in;
+    const struct level_place *p = &level_places[n], *q;
+    int k;
+    if (in[n]) { used[n] = (uint32_t)hw_frames; return 1; }
+    if ((int32_t)((uint32_t)hw_frames - wait[n]) < 0) return 0;
+    for (k = 0; k < many; k++) {
+        q = &level_places[k];
+        if (!in[k] || q->place >= p->place + p->size || p->place >= q->place + q->size) continue;
+        if ((uint32_t)hw_frames - used[k] < MOMENT) { wait[n] = used[k] + MOMENT; return 0; }
+    }
+    for (k = 0; k < many; k++) if (in[k]) { q = &level_places[k]; if (q->place < p->place + p->size && p->place < q->place + q->size) in[k] = 0; }
+    level_bring(n);
+    in[n] = 1; used[n] = (uint32_t)hw_frames;
+    return 1;
+}
+#else
+#define level_ready(u) 1
+#endif
 static const struct level_unit *level_find(uint32_t pc, uint32_t *base)
 {
     /* 40 KB on the N64 (memory, docs/06): 4,096 places were no faster, and the other 40 KB hold translated pieces */
@@ -352,6 +380,15 @@ static const struct level_unit *level_find(uint32_t pc, uint32_t *base)
         else if (level_here(c->base, c->u)) { c->word = w; c->epoch = mem_epoch; *base = c->base; return c->u; }
     }
     c->pc = pc; c->word = w; c->u = 0; c->epoch = mem_epoch;
+#ifdef R64_CARTRIDGE_LEVELS
+    while (lo < hi) {
+        uint32_t mid = (lo + hi) / 2;
+        if (level_packed[mid] >> 20 < level_hash(w)) lo = mid + 1; else hi = mid;
+    }
+    for (; lo < level_nkeys && level_packed[lo] >> 20 == level_hash(w); lo++) {
+        const struct level_unit *u = &level_units[level_packed[lo] >> 14 & 63];
+        uint32_t off = (level_packed[lo] & 0x3FFF) * 4;
+#else
     while (lo < hi) {
         uint32_t mid = (lo + hi) / 2;
         if (level_keys[mid].word < w) lo = mid + 1; else hi = mid;
@@ -359,6 +396,7 @@ static const struct level_unit *level_find(uint32_t pc, uint32_t *base)
     for (; lo < level_nkeys && level_keys[lo].word == w; lo++) {
         const struct level_unit *u = &level_units[level_keys[lo].unit];
         uint32_t off = (uint32_t)level_keys[lo].off * 4;
+#endif
         if (pc - off < 0x80000000u + (recomp_base & 0xFFFFFF) || (u->count * 4 - off) > room) continue;
         if (level_here(pc - off, u)) { c->base = *base = pc - off; return c->u = u; }
     }
@@ -561,7 +599,7 @@ uint64_t interp_run(uint32_t pc, uint64_t budget)
             if (!code && interp_compiled && !interp_force && pc - recomp_base - recomp_words * 4 < 0x80200000u - recomp_base - recomp_words * 4 && !(pc & 3)) {
                 uint32_t base; /* above the executable: perhaps code from a level file */
                 const struct level_unit *u = level_find(pc, &base);
-                if (u) {
+                if (u && level_ready(u)) {
 #ifndef R64_SMALL
                     uint64_t before = interp_count;
                     int counted = hw_frames >= units_from && hw_frames < units_to;
