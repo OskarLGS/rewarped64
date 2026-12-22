@@ -322,6 +322,7 @@ static int command_length(uint32_t w)
 int gpu_nodraw;
 void (*gpu_draw)(const uint32_t *words, int n, int off_x, int off_y, int clip_x, int clip_y);
 int (*gpu_shadow)(const uint32_t *words, int n, int off_x, int off_y, int clip_x0, int clip_y0, int clip_x1, int clip_y1);
+int (*gpu_silhouette)(const uint32_t *corners, int triangles, int off_x, int off_y, int clip_x0, int clip_y0, int clip_x1, int clip_y1);
 void (*gpu_written)(int x, int y, int w, int h);
 void (*gpu_prepare)(uint32_t *words, int corners);
 void (*gpu_prepared)(const uint32_t *words, int corners, int off_x, int off_y);
@@ -447,12 +448,21 @@ void gpu_scene(Scene *s, int end, int slot)
     if (slot > s->slot) s->slot = slot; /* never back: the objects of a place would be drawn twice */
 }
 
+static APART void silhouette(const uint32_t *w, int n)
+{
+    static uint32_t one[4] = { SILHOUETTE_COMMAND };
+    int i;
+    if (gpu_silhouette && clip_y0 >= disp_y + disp_h && !set_mask && !check_mask && gpu_silhouette(w, n, off_x, off_y, clip_x0, clip_y0, clip_x1, clip_y1)) return;
+    for (cmd = one, cmd_len = 4, i = 0; i < n; i++, w += 3) { one[1] = w[0]; one[2] = w[1]; one[3] = w[2]; execute(); }
+}
+
 void gpu_packet(const uint32_t *w, int n)
 {
     if (w[0] >> 24 == GPU_PREPARED && gpu_prepared) { /* by our own routines, which put one in each packet, and only for the screen */
         gpu_prepared(w, n / 3, off_x - clip_x0, off_y - clip_y0);
         return;
     }
+    if (w[0] >> 24 == GPU_SILHOUETTE) { silhouette(w + 1, n / 3); return; }
     while (n > 0) {
         int need = fifo_len || load.i < load.n ? 0 : command_length(w[0]);
         if (need && need <= n) { cmd = w; cmd_len = need; execute(); }

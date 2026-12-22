@@ -535,12 +535,12 @@ static RARE SMALL KeptPose *find_pose(int i, uint32_t n)
 
 /* Fast path for SILHOUETTE (the hero's shadow): when the model and its poses are already cached in
  * object_hooks.memory by hand_object, decode straight from the SoA pose blocks, skip colours and
- * textures, keep the ordering table head in a local variable, and write 4-word packets inline. */
+ * textures, keep the ordering table head in a local variable, and write packets of many triangles inline (GPU_SILHOUETTE, r64.h). */
 static RARE SMALL int sil_draw(uint32_t edge)
 {
     uint32_t sil_xy[OBJECT_CORNERS] __attribute__((uninitialized)); /* skip libdragon's pattern fill on every shadow */
     const uint32_t *r = cpu.r;
-    uint32_t list = r[S2], table = r[FP] + 0x20, out = ram_r32(PAD(P_OUT)), head;
+    uint32_t list = r[S2], table = r[FP] + 0x20, out = ram_r32(PAD(P_OUT)), head, packet, held;
     uint32_t flags = ram_r32(PAD(P_FLAGS)), ox = model.origin_xy, oz = model.origin_z, k;
     Model *m = &models[(list * 2654435761u >> 25) * 2];
     KeptPose *p0, *p1;
@@ -561,6 +561,9 @@ static RARE SMALL int sil_draw(uint32_t edge)
     }
     faces = KEPT(ObjectFace, m->faces);
     head = ram_r32(MEM_AT(table));
+#define PACKET_BEGINS (packet = out, out += 8, held = 0)
+#define PACKET_ENDS do { ram_w32(MEM_AT(packet), head | (1 + 3 * held) << 24); ram_w32(MEM_AT(packet + 4), (uint32_t)GPU_SILHOUETTE << 24); head = packet & 0xFFFFFFu; } while (0)
+    PACKET_BEGINS;
     for (k = 0; k < m->n_parts; k++) {
         uint32_t off = (m->part[k].corner / 8) * 24u, nc = m->part[k].n_corners;
         uint32_t f_end = (uint32_t)m->part[k].face + m->part[k].n, f_i, c_i;
@@ -594,21 +597,20 @@ static RARE SMALL int sil_draw(uint32_t edge)
             some = (a_xy - edge) | (b_xy - edge) | (c_xy - edge);
             if ((all | ~some) & 0x80008000u) continue;
             n_drawn++;
-            {
+            { /* one more in the packet at hand (GPU_SILHOUETTE), which hangs in front of the ones before it when it is full */
                 uint8_t *op = MEM_AT(out);
 #if defined __mips__ && !defined NO_FILL_HINT
-                if (!((out + 4) & 8)) __asm__ volatile ("cache 0x0D, 0(%0)" : : "r" (op + (out & 4)) : "memory");
+                if ((out & 15) != 4) __asm__ volatile ("cache 0x0D, 0(%0)" : : "r" (((uintptr_t)op + 15) & ~(uintptr_t)15) : "memory"); /* the line that begins here or in the next two words: about_to_fill */
 #endif
-                ram_w32(op, head | 0x04000000u);
-                ram_w32(op + 4, 0x20204088u);
-                ram_w32(op + 8, a_xy);
-                ram_w32(op + 12, b_xy);
-                ram_w32(op + 16, c_xy);
+                ram_w32(op, a_xy);
+                ram_w32(op + 4, b_xy);
+                ram_w32(op + 8, c_xy);
             }
-            head = out & 0xFFFFFFu;
-            out += 20;
+            out += 12;
+            if (++held == IN_PACKET) { PACKET_ENDS; PACKET_BEGINS; }
         }
     }
+    if (held) PACKET_ENDS; else out = packet;
     PUT(table, head);
     ram_w32(PAD(P_OUT), out);
     if (r[GP]) {

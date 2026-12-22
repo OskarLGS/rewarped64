@@ -333,6 +333,11 @@ extern int (*gpu_shadow)(const uint32_t *words, int n, int off_x, int off_y, int
  * the list: gpu_prepare rewrites its words in place, as many as before, starting with GPU_PREPARED, in
  * whatever form suits the hardware; when the list is sent, gpu_prepared gets them back. */
 enum { GPU_PREPARED = 0x0B }; /* a command number the original chip ignores */
+/* Another of ours: the hero's shadow, drawn from below as some two hundred triangles of one colour, goes in the list as a few
+ * packets of up to IN_PACKET of them, three corners each, after a word with this number; as commands, each was a packet.
+ * gpu_silhouette takes a packet's triangles, as gpu_shadow would each; 0, or none: they are done one by one. */
+enum { GPU_SILHOUETTE = 0x0C, IN_PACKET = 84, SILHOUETTE_COMMAND = 0x20204088 };
+extern int (*gpu_silhouette)(const uint32_t *corners, int triangles, int off_x, int off_y, int clip_x0, int clip_y0, int clip_x1, int clip_y1);
 extern void (*gpu_prepare)(uint32_t *words, int corners);
 extern void (*gpu_prepared)(const uint32_t *words, int corners, int off_x, int off_y);
 

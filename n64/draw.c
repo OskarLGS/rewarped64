@@ -990,6 +990,22 @@ __attribute__((optimize("Os"))) int draw_shadow(const uint32_t *f, int n, int of
     return 0;
 }
 
+/* The same triangles, many at once (GPU_SILHOUETTE, r64.h). */
+__attribute__((optimize("Os"))) int draw_silhouette(const uint32_t *f, int n, int off_x, int off_y, int clip_x0, int clip_y0, int clip_x1, int clip_y1)
+{
+    static const uint32_t white[3] = { ~0u, ~0u, ~0u }, none[3];
+    if (!shadow_px || !run || !sh_valid || clip_x0 != sh_x || clip_y0 != sh_y || clip_x1 != sh_x + 63 || clip_y1 != sh_y + 63) return 0;
+    if (run_next + n > run_end) return 0; /* no room left for them in this picture */
+    if (!sh_active) shadow_begin();
+    for (off_x -= sh_x, off_y -= sh_y; n; n--, f += 3) {
+        uint32_t xy[3];
+        int k;
+        for (k = 0; k < 3; k++) xy[k] = pair((sx11(f[k]) + off_x) * 4, (sx11(f[k] >> 16) + off_y) * 4);
+        run_add(0, 0, 0, xy, white, none, 0);
+    }
+    return 1;
+}
+
 static __attribute__((noinline, optimize("Os"))) int from_shadow(const uint32_t *f, int off_x, int off_y)
 {
     uint32_t page = f[4] >> 16 & 0x1FF, clut = f[2] >> 16, c1, rgba, m;
