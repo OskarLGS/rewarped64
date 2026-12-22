@@ -405,8 +405,10 @@ class Function:
                 link = f" R[31] = 0x{ret:08X}u;" if op == 1 and rt & 0x10 else ""
                 t = pc + 4 + simm(w) * 4
                 target = jump(t)
-                native = "native_reflection" if is_reflection(exe, t) else "native_cut" if is_cut(exe, t) else None
-                if native and not t <= pc < t + 0x1000:  # runtime/objects.c draws the whole object, reflected or cut along the water
+                native = ("native_reflection" if is_reflection(exe, t)
+                          else "native_cut" if is_cut(exe, t)
+                          else "native_mirror" if is_mirror(exe, t) else None)
+                if native and not t <= pc < t + (0x3B8 if native == "native_mirror" else 0x1000):  # runtime/objects.c draws the whole object, reflected, cut or mirrored
                     hooks[t] = f"H_{t:08X}: if (native_on && {native}(0x{t:08X}u)) return R[31]; {target}"
                     target = f"goto H_{t:08X};"  # one call per function: the N64 has little memory to spare
                 if w >> 16 == 0x1000:  # beq zero,zero: always taken
@@ -562,6 +564,20 @@ def is_cut(exe, pc):
             and all(exe.word(pc + 0x98 + 4 * i) == w for i, w in enumerate((0x000825C0, 0x10800015, 0x310600FF)))
             and all(exe.word(pc + 0xFC + 4 * i) == w for i, w in enumerate((0x37180200,)))
             and exe.word(pc + 0x16C) >> 26 == 3)  # a call: to the cut along the water
+
+
+MIRROR = {4: (0xAC770018, 0x02E0F809, 0xAC68010C),  # the loop (without the branch offset to return)
+          0x68: (0x8C780138, 0x48190000, 0x48041000, 0x48052000),  # mirrored vertically about P_LEVEL_2
+          0xC0: (0x4A280030, 0x000825C0, 0x10800015, 0x310600FF),  # RTPT, texture lookup
+          0x134: (0x37180200,),  # the screen's far corner (its top half differs in Europe)
+          0x1DC: (0xAC770014, 0x8C6D0078, 0x8C6E0094, 0x8C6F00B0)}  # restore P_OUT and colours between passes
+
+
+def is_mirror(exe, pc):
+    """The third copy of the loop, 0x1000 bytes before the reflection: draws the object mirrored vertically and then as it is."""
+    return (exe.has(pc + 0x1000) and is_reflection(exe, pc + 0x1000)
+            and exe.word(pc) >> 16 == 0x1320
+            and all(exe.word(pc + at + 4 * i) == w for at, words in MIRROR.items() for i, w in enumerate(words)))
 
 
 def middles(good, owner, kept):

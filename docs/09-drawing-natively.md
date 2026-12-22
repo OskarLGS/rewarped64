@@ -146,7 +146,7 @@ The comparison is the same as for the scenery:
 | Europe, recorded session | 50,954 | 199 | 0 |
 | Japan, recorded start | 7,715 | not noted | 0 |
 
-With one bit of one coordinate broken on purpose, 65,060 of some 100,000 objects came out different. The other level files of Europe and Japan have not been run. The loops for reflections in water and for models cut by the water came later: see "Reflections in water" below. One more copy of the loop is still the translated one.
+With one bit of one coordinate broken on purpose, 65,060 of some 100,000 objects came out different. The other level files of Europe and Japan have not been run. The loops for reflections in water, for models cut by the water, and for the unclipped flat mirror came later: see "Reflections in water" below.
 
 ## What it gained
 
@@ -382,6 +382,40 @@ Measured in the emulator, unthrottled, with the same person's game in the ROM, s
 
 Two stretches gain a lot, and the water level loses 3%. A loss that small may be no more than where code and data fall in the console's caches (chapter 6), and it was not looked into: the build that measures where the time goes no longer had the memory to start.
 
+### The third loop: a flat mirror (`8003EC88`)
+
+A third copy of the object loop sits `0x1000` bytes before the water reflection (`8003EC88` on the USA disc), reached from `8003F360` when the mirror plane lies above its far threshold (both two-pose models and one-pose models jumping in at `8003F354`). Unlike the water reflection, it does not cut triangles along the surface. For every triangle it draws two passes:
+
+1. **Mirrored**, with every corner's vertical coordinate reflected about the height stored in scratchpad `0x138`, the front/back flag flipped, the depth base at `0xF8`, and every corner colour shifted right and masked by the values at `0x128` and `0x12C` (half brightness in level 1, quarter brightness in some other levels).
+2. **As it is**, with the original colours and the depth base at `0xF4`.
+
+It was the hidden cause of `f_8003D2C0` sitting at the top of the level 1 profile (4.2% at frame 15,000 of `build/level1s.rec`): `tools/recomp.py` hooked only `8003FC88` and `8003DC88`, so the loop ran translated and interleaved CPU-projected triangles with the RSP's scenery.
+
+`runtime/objects.c` now handles it (`native_mirror` / `mirror_floor`), hooked from `tools/recomp.py` (`is_mirror`, excluding the loop's own back-edge). On the PC reference path it reproduces both passes word for word. When `object_hooks.draw` is present (on the N64, and under `R64_NATIVE=objects` on the PC), both passes go straight to the existing `n64/rsp_object.S` with no change to its microcode: reflecting `y` about `L` before the rotation is the same as negating the middle column of the rotation matrix and subtracting `L` from the model's `y` origin, and the darkened pass gets its own prepared triangle buffer (`faces_m`) with the shifted and masked colours. Any case the RSP path cannot represent (a fractional `L`, an origin or matrix entry that would overflow 16 bits, or no room left in the frame's object ring) falls back cleanly to the C loop.
+
+Checked on the USA disc:
+
+- `R64_NATIVE=check` (mirror loop checked against the original, with `native_world` and `natives.c` bypassed for speed): 442 calls in `build/level1s.rec` from `frame14820-n64.snap` (frames 14,820–17,000), 0 left, 0 different; across the 7 of 42 USA level files that enter `8003EC88` with the automatic player (`0A`: 47, `0B`: 1,273, `0C`: 618, `0F`: 4,318, `10`: 904, `1D`: 7, `3B`: 47), 7,214 calls, 0 left, 0 different (including plain-byte poses and quarter-brightness shifts).
+- Broken on purpose (`shift + 1` instead of `shift`): caught immediately at frame 14,958 (`30034141` against the original `30070707`).
+- `make check IMAGE=usa.bin REC=build/level1s.rec` ends in `8B5E649D93B2ECAC` in both engines; `make test` passes.
+- `tools/samepicture.py` (`way=objects` vs `way=1`) across the 7 levels that use it: `0F` 0.40%, `10` 0.11%, `0B` 0.01%, and `0A`, `0C`, `1D`, `3B` 0.00%.
+
+On the console (ares, built identically from `frame14820-n64.snap` and `build/level1s.rec` against `HEAD`), milliseconds per 60 frames:
+
+| Frame | Before | After | Difference |
+|---|---|---|---|
+| 14,880 (caches filling) | 1,884 | 1,877 | -7 (-0.4%) |
+| 14,940 | 2,427 | 1,819 | -608 (-25.1%) |
+| 15,000 | 2,873 | 1,765 | -1,108 (-38.6%) |
+| 15,060 | 2,319 | 1,815 | -504 (-21.7%) |
+| 15,120 | 2,119 | 1,733 | -386 (-18.2%) |
+| 15,180 | 2,709 | 1,590 | -1,119 (-41.3%) |
+| 15,240 | 2,014 | 1,529 | -485 (-24.1%) |
+| 15,300 | 1,523 | 1,522 | -1 (-0.1%) |
+| **Mean (14,940–15,300)** | **2,283.4** | **1,681.9** | **-601.6 (-26.3%)** |
+
+On frame 15,180, where the mirror runs every game frame, removing the CPU-emitted triangles also stopped the drawing chip from thrashing between commands and RSP lists: mode changes dropped from 1,534 to 245 (-84%), texture loads from 613 to 216 (-65%), and drawing overhead from 233 ms to 60 ms (-74%). On frames 15,300 and 15,360, where the loop did not run, times were virtually identical (1,523 vs 1,522 ms, and 1,346 vs 1,346 ms), confirming there was no cache-placement drift. Five of the ten sampled pictures (`7410`, `7530`, `7620`, `7650`, `7680`) matched bit for bit; the other five, taken while the mirror was active, differed by 1 to 12 lit pixels out of 122,880 from quarter-pixel placement on the RSP. Free memory stayed at 488 KB (`text` +3,136 bytes, `data` +8, `bss` +4,104; `n64layout.py` clean).
+
 ## Who still asks the coprocessor, one point at a time
 
 After the scenery and the objects, the console's profile still gave the emulated 3D coprocessor about 5% of the time inside level 1 and 10% at the level hub: `gte_point`, `gte_project`, `gte_multiply` and their helpers. The profile says which of our functions is busy, not who called it, so the trace program counted, for each caller, how often it asked for each command, running the game the way the N64 does (`R64_NATIVE=objects R64_NODRAW=1`, from snapshots, 600 video frames of level 1 and 300 of the hub). The answer was not the one expected:
@@ -430,4 +464,4 @@ On the console it was 0.6% *slower* in level 1 (2,247 against 2,261 ms per 60 fr
 
 ## What comes next
 
-The depth of every corner, which the original throws away and which correct perspective needs, can now travel with our own polygons. And the three kinds of object left out, and the last copy of the loop (`8003EC88`), still go the old way; the shadow and the polished kinds are also what still asks the coprocessor for most single corners in level 1 (above). Reflections and cut models are made on the main processor: on the RSP, like the other objects, that work would leave the processor (not tried).
+The depth of every corner, which the original throws away and which correct perspective needs, can now travel with our own polygons. And the three kinds of object left out still go the old way; the shadow and the polished kinds are also what still asks the coprocessor for most single corners in level 1 (above). Water reflections and cut models (unlike the unclipped flat mirror above) are still made on the main processor: on the RSP, like the other objects, that work would leave the processor (not tried).
