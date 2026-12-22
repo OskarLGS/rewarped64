@@ -49,3 +49,5 @@
 80039C28 10474d769d0ab3d1c73102e7cce831cb script_back_plain 7
 8003CB24 aa26f1200f7b3f29874d2478e2832777 emit_fog_triangle
 80040B10 180ef1b1b72277f5f841d006c67840da emit_triangle
+# The first game (SCUS-94900, docs/12).
+80035438 278ddf5122f9d1a5f43845a567027b71 first_scenery
