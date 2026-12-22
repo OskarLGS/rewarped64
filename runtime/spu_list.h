@@ -44,12 +44,26 @@ static void spu_list_mix(const SoundList *l, int n, int16_t *out)
             if (s->at == MIX_START) pcm[v][27] = pcm[v][28] = 0;
         } else {
             uint32_t at = s->at;
+#ifdef R64_FIRST_GAMES
+            int lvl = s->level, ph = s->gone, slow = s->slow & 0x7F, is_exp = s->slow >> 7;
+            uint32_t mask = (1u << slow) - 1;
+#endif
             for (i = 0; i < s->n; i++, at += s->stride) {
                 const int16_t *p;
                 int x;
                 for (; at >= 28 << 12; at -= 28 << 12) spu_list_unpack(pcm[v], &next[v]);
                 p = pcm[v] + (at >> 12);
                 x = p[0] + (((p[1] - p[0]) * (int)(at & 0xFFF)) >> 12);
+#ifdef R64_FIRST_GAMES
+                if (is_exp) {
+                    int steps;
+                    x = (x * lvl) >> 15;
+                    ph += s->turn;
+                    steps = ph >> slow;
+                    ph &= (int)mask;
+                    while (steps--) lvl -= lvl >> s->down;
+                } else
+#endif
                 x = (x * (s->level - ((int)(s->gone + i * s->turn) >> s->slow << s->down))) >> 15;
                 sum[s->to + i][0] += (x * s->vol[0]) >> 15;
                 sum[s->to + i][1] += (x * s->vol[2]) >> 15;
