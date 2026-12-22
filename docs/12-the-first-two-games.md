@@ -62,7 +62,7 @@ Both start in ares, drawn by the console's own hardware, with the CD drive and t
 |---|---|---|
 | First, first level (frames 3,120 to 3,660 of a scripted game, from a snapshot) | 3.24 | 1.82 |
 | Second, opening scenes | up to 9.5 | 2.6 to 5.2 |
-| Second, its own demo of a river level (frames 8,520 to 8,880, from a snapshot) | 3.88 | 2.69 |
+| Second, its own demo of a river level (frames 8,520 to 8,880, from a snapshot) | 3.88 | 2.65 |
 
 The second one's first gain came from the translator: its busiest drawing loop, 400 bytes that only a table in the data points at, had been left to the interpreter. What made the third game fast is tied to its own routines, which the elder two have in other versions. For the first game the work has begun:
 
@@ -107,7 +107,7 @@ The effects are where they differ most. The game chooses one for each level, by 
 | Flash: everything towards white or a grey | none |
 | One that cuts triangles near a point | none: left to the translated code |
 
-**Checked** with `R64_NATIVE=check`, which runs the original at every call and compares. The recording: 1,404 calls of the scenery 28,110 of the objects and 1,541 of the ones cut along the water, 0 different. The 38 level files, entered one by one (`R64_POKE=80014C68,5,<level>,0`) and played for 3,500 frames by the automatic player: 61,000 calls of the scenery and 320,000 of the objects compared, 0 different. Some paths never came up by themselves, and a check that never gets there proves nothing. It showed when mistakes were put in on purpose: four were caught at once, and the one in "near corners are black" was not. So the marks of the level's corners were changed in memory before both routines ran, and the flash was forced in the same way: then the mistake was caught, and without it there are 0 differences.
+**Checked** with `R64_NATIVE=check`, which runs the original at every call and compares. The recording, 9,000 frames up to that river: 1,404 calls of the scenery 28,110 of the objects and 1,541 of the ones cut along the water, 0 different. The 38 level files, entered one by one (`R64_POKE=80014C68,5,<level>,0`) and played for 3,500 frames by the automatic player: 61,000 calls of the scenery and 320,000 of the objects compared, 0 different. Some paths never came up by themselves, and a check that never gets there proves nothing. It showed when mistakes were put in on purpose: four were caught at once, and the one in "near corners are black" was not. So the marks of the level's corners were changed in memory before both routines ran, and the flash was forced in the same way: then the mistake was caught, and without it there are 0 differences.
 
 **On the second processor.** The scenery goes as the third game's lists. Effects that change a colour with distance are new there: a polygon keeps its record while no corner of it is near enough (or far enough) to change, which is most of them, and otherwise gets one for that picture. The levels with lamps, where everything changes in every picture, still go as commands. The two programs of the second processor are shared too. The one for the scenery needed one thing: places are added letting them wrap around, as the original does, because in these smaller units a corner's number may pass 32,767. The one for objects is built with this game's units.
 
@@ -122,8 +122,9 @@ Seconds for 60 frames of the river demo, mean of the seven lines from 8,520 to 8
 | The scenery as lists | 3.16 |
 | The objects too | 2.83 |
 | Objects cut along the water, by hand but still as commands | 2.69 |
+| With what else changed in the shared code meanwhile | 2.65 |
 
-The pictures of the console were looked at beside the PC's (frame 8,700 and those around it): the same scene, the same places. One difference was there before any of this, and is there with our routines off: the shadow under the hero is lighter than it should be, as in the first game.
+The pictures of the console were looked at beside the PC's (frame 8,700 and those around it, and 8,880): the same scene, the same places. Two differences are there with our routines off too, so they belong to `n64/draw.c`: the shadow under the hero is lighter than it should be, as in the first game, and the letters and figures on the screen are darker.
 
 The third game pays nothing: its two files compile to the same code as before, byte for byte, its translated code is the same, and its level takes the same time with the same memory left.
 
