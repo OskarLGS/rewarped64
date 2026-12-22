@@ -448,21 +448,25 @@ void gpu_scene(Scene *s, int end, int slot)
     if (slot > s->slot) s->slot = slot; /* never back: the objects of a place would be drawn twice */
 }
 
-static APART void silhouette(const uint32_t *w, int n)
+/* A packet that starts with one of our own marks. Out of the way: gpu_packet has little room where it is (n64/code.ld). */
+static APART int by_ours(const uint32_t *w, int n)
 {
     static uint32_t one[4] = { SILHOUETTE_COMMAND };
-    int i;
-    if (gpu_silhouette && clip_y0 >= disp_y + disp_h && !set_mask && !check_mask && gpu_silhouette(w, n, off_x, off_y, clip_x0, clip_y0, clip_x1, clip_y1)) return;
-    for (cmd = one, cmd_len = 4, i = 0; i < n; i++, w += 3) { one[1] = w[0]; one[2] = w[1]; one[3] = w[2]; execute(); }
+    if (load.i < load.n) return 0; /* a picture's pixels, on their way to video memory: any word may be among them */
+    if (w[0] >> 24 == GPU_PREPARED && gpu_prepared) { /* by our own routines, which put one in each packet, and only for the screen */
+        gpu_prepared(w, n / 3, off_x - clip_x0, off_y - clip_y0);
+        return 1;
+    }
+    if (w[0] != GPU_SILHOUETTE) return 0;
+    w++; n /= 3;
+    if (gpu_silhouette && clip_y0 >= disp_y + disp_h && !set_mask && !check_mask && gpu_silhouette(w, n, off_x, off_y, clip_x0, clip_y0, clip_x1, clip_y1)) return 1;
+    for (cmd = one, cmd_len = 4; n; n--, w += 3) { one[1] = w[0]; one[2] = w[1]; one[3] = w[2]; execute(); }
+    return 1;
 }
 
 void gpu_packet(const uint32_t *w, int n)
 {
-    if (w[0] >> 24 == GPU_PREPARED && gpu_prepared && load.i >= load.n) { /* by our own routines, which put one in each packet, and only for the screen (nor is it a picture's pixels, on their way to video memory) */
-        gpu_prepared(w, n / 3, off_x - clip_x0, off_y - clip_y0);
-        return;
-    }
-    if (w[0] == GPU_SILHOUETTE && load.i >= load.n) { silhouette(w + 1, n / 3); return; }
+    if ((w[0] >> 24) - GPU_PREPARED < 2 && by_ours(w, n)) return; /* the two marks are neighbours */
     while (n > 0) {
         int need = fifo_len || load.i < load.n ? 0 : command_length(w[0]);
         if (need && need <= n) { cmd = w; cmd_len = need; execute(); }
