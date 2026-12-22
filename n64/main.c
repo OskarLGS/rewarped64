@@ -173,7 +173,9 @@ static __attribute__((noinline, noreturn)) void run_all(void)
     uint16_t pad_before = 0xFFFF;
     FILE *rec, *sticks;
     int replaying;
+#ifdef SHOW_COUNTER
     uint32_t counted = 0, count_since = 0, per_second = 0;
+#endif
     int dumped = 0;
     extern uint32_t draw_stat[6];
 
@@ -284,17 +286,14 @@ static __attribute__((noinline, noreturn)) void run_all(void)
         t = C0_COUNT();
         if (gpu_flips != flips) { /* the game shows the buffer it has just drawn: so do we */
             flips = gpu_flips;
-#ifdef SHOW_COUNTER /* in a replay too, to watch one: its pictures then depend on real time, so they cannot be compared */
-            const int count = 1;
-#else
-            const int count = !replaying;
-#endif
-            if (count) { /* pictures shown in the last second, in the corner */
+#ifdef SHOW_COUNTER /* for tests and videos: the original has none. The pictures then depend on real time, so a replay's cannot be compared */
+            { /* pictures shown in the last second, in the corner */
                 uint32_t ms = get_ticks_ms();
                 counted++;
                 if (ms - count_since >= 1000) { per_second = counted * 1000 / (ms - count_since); counted = 0; count_since = ms; }
                 draw_counter(per_second);
             }
+#endif
 #ifdef DUMP_PICTURE /* -DDUMP_COUNT=<n>: that many pictures in a row from that frame on, to see something that moves; -DDUMP_STEP=<frames>: one every so many, to go through a whole level */
 #ifndef DUMP_COUNT
 #define DUMP_COUNT 1

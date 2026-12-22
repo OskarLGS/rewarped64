@@ -572,6 +572,8 @@ Not tried: Project64, a real cartridge, and the other ways of saving this consol
 
 ### A counter in the corner
 
+**Only for tests and videos** since the evening of 22-12-2026 (the author): the version for playing is the original one to one, and that has no counter. `make -C n64 EXTRA=-DSHOW_COUNTER` puts it in, in a replay too. The start-up screen stays: it says whether the Expansion Pak and the Rumble Pak are there.
+
 Asked by the author on 21-12-2026: the number of pictures the console showed in the last second, in the top left corner, in green digits of seven bars like a digital clock (`draw_counter` in `n64/draw.c`). Each bar is a filled rectangle, so no font is needed and no memory is spent. The game wants 30 pictures a second; at the start of the opening it showed 23 in ares. The counter depends on the real time, so a ROM that replays a recording does not draw it: the pictures of a replay are compared with those of the game that was played, and they must not differ. To watch a replay with it, build with `EXTRA=-DSHOW_COUNTER`.
 
 ## The first screen
