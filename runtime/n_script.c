@@ -39,12 +39,18 @@ int script_operand(void), script_operand_address(void);
  * console's memory repeats (the original reads and writes there too). The N64 build reaches only main memory
  * and the scratchpad in one instruction (HAND, r64.h); anything else goes the long way. */
 #if defined N64 && defined HAND
-#define PLAIN(a) (((a) ^ 0x80000000u) < RAM_SIZE || ((a) ^ 0x1F800000u) < 0x400u)
-static inline uint32_t get(uint32_t a) { return PLAIN(a) ? mem_r32(a) : mem_r32_slow(a); }
-static inline uint32_t get16(uint32_t a) { return PLAIN(a) ? mem_r16(a) : mem_r16_slow(a); }
-static inline void put(uint32_t a, uint32_t v) { if (PLAIN(a)) mem_w32(a, v); else mem_w32_slow(a, v); }
-static inline void put16(uint32_t a, uint32_t v) { if (PLAIN(a)) mem_w16(a, v); else mem_w16_slow(a, v); }
+#define RAM_OK(a) (((a) ^ 0x80000000u) < RAM_SIZE)
+#define PLAIN(a) (RAM_OK(a) || ((a) ^ 0x1F800000u) < 0x400u)
+static inline uint32_t get(uint32_t a) { return __builtin_expect(PLAIN(a), 1) ? mem_r32(a) : mem_r32_slow(a); }
+static inline uint32_t get16(uint32_t a) { return __builtin_expect(PLAIN(a), 1) ? mem_r16(a) : mem_r16_slow(a); }
+static inline void put(uint32_t a, uint32_t v) { if (__builtin_expect(PLAIN(a), 1)) mem_w32(a, v); else mem_w32_slow(a, v); }
+static inline void put16(uint32_t a, uint32_t v) { if (__builtin_expect(PLAIN(a), 1)) mem_w16(a, v); else mem_w16_slow(a, v); }
+static inline uint32_t get_ram(uint32_t a) { return __builtin_expect(RAM_OK(a), 1) ? mem_r32(a) : mem_r32_slow(a); }
+static inline void put_ram(uint32_t a, uint32_t v) { if (__builtin_expect(RAM_OK(a), 1)) mem_w32(a, v); else mem_w32_slow(a, v); }
 #else
+#define RAM_OK(a) 0
+#define get_ram get
+#define put_ram put
 #define get mem_r32
 #define get16 mem_r16
 #ifndef R64_SMALL /* while checking, the words of main memory ours writes are listed (check() below) */
@@ -62,7 +68,22 @@ static void put16(uint32_t a, uint32_t v) { note(a); mem_w16(a, v); }
 
 #define R cpu.r
 enum { AT = 1, S0 = 16, S1, S2, S3, S4, S5, S6, S7 };
-enum { HEAD = 0x80038E80u, LEAVE = 0x80038EACu, CAP = 1000 };
+enum { HEAD = 0x80038E80u, LEAVE = 0x80038EACu, TABLE_ADDR = 0x8005D120u, TABLE_LEN = 82, CAP = 1000 };
+
+static const uint16_t op_off[TABLE_LEN] = {
+    0x0068, 0x008C, 0x00B0, 0x00D8, 0x0194, 0x0148, 0x0170, 0x0274,
+    0x0170, 0x01BC, 0x01E0, 0x0208, 0x022C, 0x0100, 0x0298, 0x02BC,
+    0x02E8, 0x0354, 0x0128, 0x074C, 0x0370, 0x0390, 0x03C0, 0x0254,
+    0x0438, 0x047C, 0x04A4, 0x04C4, 0x04F8, 0x0520, 0x057C, 0x05AC,
+    0x05D4, 0x09D8, 0x0600, 0x0804, 0x0830, 0x0698, 0x0400, 0x085C,
+    0x088C, 0x0898, 0x08A4, 0x0904, 0x0928, 0x09A8, 0x0D6C, 0x0000,
+    0x0A08, 0x0B7C, 0x0C2C, 0x0C48, 0x0C78, 0x0C9C, 0x0CA8, 0x0CD0,
+    0x0CFC, 0x0D08, 0x0A14, 0x0A80, 0x0D14, 0x0D38, 0x0D38, 0x0A2C,
+    0x0A5C, 0x0A38, 0x0A44, 0x0A20, 0x0D2C, 0x0D20, 0x0A2C, 0x0AF8,
+    0x0A50, 0x0A68, 0x0DB0, 0x0DBC, 0x0DC8, 0x0DD4, 0x08D4, 0x0DE0,
+    0x0DEC, 0x0DF8,
+};
+static int table_ok;
 
 /* The interpreter's code, summed once: another disc, or something else at these addresses, and ours stays out. */
 static int ready(void)
@@ -71,6 +92,7 @@ static int ready(void)
     uint32_t a, h = 0;
     if (!known) {
         for (a = 0x80038B40u; a < 0x80039E3Cu; a += 4) h = h * 31 + get(a);
+        { uint32_t t = 0; for (a = TABLE_ADDR; a < TABLE_ADDR + TABLE_LEN * 4; a += 4) t = t * 31 + get(a); table_ok = t == 0x1E4338E8u; }
         known = h == 0x231306E9u ? 1 : -1;
     }
     return known > 0;
@@ -79,7 +101,7 @@ static int ready(void)
 /* The helpers the handlers call, with their effects on registers. ra is set as the call leaves it. */
 static uint32_t operand(uint32_t a0, uint32_t ra) { R[A0] = a0; R[RA] = ra; script_operand(); return R[V0]; }
 static uint32_t destination(uint32_t a0, uint32_t ra) { R[A0] = a0; R[RA] = ra; script_operand_address(); return R[V0]; }
-static void push(uint32_t v) { R[S6] += 4; put(R[S6] - 4, v); }
+static inline void push(uint32_t v) { uint32_t p = R[S6]; R[S6] = p + 4; put_ram(p, v); }
 
 /* 80038B40: where an operand's value is, for handlers that want its address. A number written in the operand
  * is put in the scratchpad (fp + a2) and that place answered; a flag answers 1 or 0 itself, not an address. */
@@ -220,36 +242,61 @@ static unsigned seen; /* instructions done here whose handler is a block of its 
  * the original handler for that one, or at the way out. */
 static int loop(void)
 {
-    uint32_t *r = cpu.r;
-    int n = 0;
+    uint32_t *r = cpu.r, s5 = r[S5], s0 = r[S0], fp = r[FP];
+    uint32_t table = __builtin_expect(fp == 0x1F800000u, 1) ? mem_r32(0x1F80005Cu) : get(fp + 0x5C);
+    static uint32_t last_table;
+    static int last_ok;
+    int n = 0, fast_table, s0_ok;
 
+    if (__builtin_expect(table != last_table, 0)) {
+        uint32_t k, ok = table_ok;
+        for (k = 0; ok && k < TABLE_LEN; k++)
+            if (get(table + k * 4) != HEAD + op_off[k]) ok = 0;
+        last_table = table;
+        last_ok = (int)ok;
+    }
+    fast_table = last_ok;
+#if defined N64 && defined HAND
+    s0_ok = RAM_OK(s0 + 0xC0);
+#else
+    s0_ok = 0; (void)s0_ok;
+#endif
     for (;;) {
-        uint32_t w = get(r[S5]), table = get(r[FP] + 0x5C), h, v0, v1, a0, a2, a3;
+        uint32_t w = get_ram(s5), op = w >> 24, h, v0, v1, a0, a2, a3;
 
-        r[A1] = w; r[S5] += 4;
-        put(r[S0] + 0xC0, r[S5]);
-        r[A0] = table;
-        h = r[A3] = get(table + ((w >> 22) & 0x3FC));
-        if (n++ >= (int)CAP && h != HEAD) return 1; /* a long loop in a script: let the original take a turn, where time passes */
-        switch (h) {
+        s5 += 4;
+        if (__builtin_expect(!fast_table || op >= TABLE_LEN, 0)) {
+            h = get(table + ((w >> 22) & 0x3FC));
+            COUNT(left_at[op]++);
+            h = HEAD + op_off[op];
+            goto hand_over;
+        }
+        if (__builtin_expect(n++ >= (int)CAP && op != 0x2F, 0)) { h = HEAD + op_off[op]; goto hand_over; }
+        /* Keep s0 + 0xC0 up to date before calling helpers that may read field 0x20 / self-links. */
+#if defined N64 && defined HAND
+        if (__builtin_expect(s0_ok, 1)) mem_w32(s0 + 0xC0, s5); else put(s0 + 0xC0, s5);
+#else
+        put(s0 + 0xC0, s5);
+#endif
+        switch (op) {
         /* two operands, the result pushed: the second operand (low bits) in v0, the first in v1 */
-#define TWO(h) case h: v1 = operand(w >> 12, (h) + 8); r[V1] = v1; v0 = operand(w, (h) + 0x14);
-        TWO(0x80038EE8u) r[S6] += 4; v1 = v0 + v1; break;
-        TWO(0x80038F0Cu) r[S6] += 4; v1 = v0 - v1; break;
-        TWO(0x80038F30u) r[S6] += 4; mul(v1, v0); v1 = cpu.lo; break;
-        TWO(0x80038F58u) r[S6] += 4; sdiv(v0, v1); v1 = cpu.lo; break;
-        TWO(0x80038F80u) r[S6] += 4; sdiv(v0, v1); v1 = cpu.hi; break;
-        TWO(0x80038FC8u) r[S6] += 4; if (v1) v1 = v0; break;
-        TWO(0x80038FF0u) r[S6] += 4; v1 |= v0; break;
-        TWO(0x80039014u) r[S6] += 4; v1 = v0 == v1; break;
-        TWO(0x8003903Cu) r[S6] += 4; v1 = (int32_t)v0 < (int32_t)v1; break;
-        TWO(0x80039060u) r[S6] += 4; v1 = !((int32_t)v1 < (int32_t)v0); break;
-        TWO(0x80039088u) r[S6] += 4; v1 = (int32_t)v1 < (int32_t)v0; break;
-        TWO(0x800390ACu) r[S6] += 4; v1 = !((int32_t)v0 < (int32_t)v1); break;
-        TWO(0x800390F4u) r[S6] += 4; v1 &= v0; break;
-        TWO(0x80039118u) r[S6] += 4; v1 ^= v0; break;
-        TWO(0x8003913Cu) r[S6] += 4; r[V0] = v1 & v0; v1 = (r[V0] ^ v1) == 0; break;
-        TWO(0x80039168u) { /* a random number between the two: the game's generator, two words at 80060A2C */
+#define TWO(op_n, h) case op_n: v1 = operand(w >> 12, (h) + 8); r[V1] = v1; v0 = operand(w, (h) + 0x14);
+        TWO(0x00, 0x80038EE8u) r[S6] += 4; v1 = v0 + v1; break;
+        TWO(0x01, 0x80038F0Cu) r[S6] += 4; v1 = v0 - v1; break;
+        TWO(0x02, 0x80038F30u) r[S6] += 4; mul(v1, v0); v1 = cpu.lo; break;
+        TWO(0x03, 0x80038F58u) r[S6] += 4; sdiv(v0, v1); v1 = cpu.lo; break;
+        TWO(0x0D, 0x80038F80u) r[S6] += 4; sdiv(v0, v1); v1 = cpu.hi; break;
+        TWO(0x05, 0x80038FC8u) r[S6] += 4; if (v1) v1 = v0; break;
+        case 0x06: case 0x08: v1 = operand(w >> 12, 0x80038FF0u + 8); r[V1] = v1; v0 = operand(w, 0x80038FF0u + 0x14); r[S6] += 4; v1 |= v0; break;
+        TWO(0x04, 0x80039014u) r[S6] += 4; v1 = v0 == v1; break;
+        TWO(0x09, 0x8003903Cu) r[S6] += 4; v1 = (int32_t)v0 < (int32_t)v1; break;
+        TWO(0x0A, 0x80039060u) r[S6] += 4; v1 = !((int32_t)v1 < (int32_t)v0); break;
+        TWO(0x0B, 0x80039088u) r[S6] += 4; v1 = (int32_t)v1 < (int32_t)v0; break;
+        TWO(0x0C, 0x800390ACu) r[S6] += 4; v1 = !((int32_t)v0 < (int32_t)v1); break;
+        TWO(0x07, 0x800390F4u) r[S6] += 4; v1 &= v0; break;
+        TWO(0x0E, 0x80039118u) r[S6] += 4; v1 ^= v0; break;
+        TWO(0x0F, 0x8003913Cu) r[S6] += 4; r[V0] = v1 & v0; v1 = (r[V0] ^ v1) == 0; break;
+        TWO(0x10, 0x80039168u) { /* a random number between the two: the game's generator, two words at 80060A2C */
             uint32_t at = 0x80060A2Cu, s1 = get(at + 4), s0 = get(at);
             a2 = s1 << 24; s1 >>= 8; a3 = s0 + s1; s0 = (s0 >> 8) | a2; a2 = s0 >> 8; a3 = (a3 + a2) << 24; s1 |= a3;
             a2 = v1 - v0;
@@ -258,66 +305,66 @@ static int loop(void)
             r[AT] = at; r[A1] = s1; r[A0] = s0; r[A2] = a2; r[A3] = a3;
             r[S6] += 4; v1 = cpu.hi + v0; break;
         }
-        TWO(0x80039210u) /* shift left, or right by minus that */
+        TWO(0x15, 0x80039210u) /* shift left, or right by minus that */
             a0 = v0 << (v1 & 31);
             if ((int32_t)v1 < 0) { v1 = 0 - v1; a0 = (uint32_t)((int32_t)v0 >> (v1 & 31)); }
             r[V1] = v1; push(a0); goto next;
-        TWO(0x80039454u) v0 = (uint32_t)(((int32_t)v0 >> 8) << 2) + get(r[FP] + 0x58); r[A0] = get(r[FP] + 0x58); put(v0, v1); r[V0] = v0; goto next;
-        TWO(0x80039724u) v0 += (v1 >> 8) << 2; v1 = get(v0); r[V0] = v0; r[S6] += 4; break;
-        TWO(0x80039754u) v0 += (v1 >> 8) << 2; r[S6] -= 4; v1 = get(r[S6]); put(v0, v1); r[V0] = v0; r[V1] = v1; goto next;
-        TWO(0x80039858u) v1 <<= 20; r[V1] = v1; v0 = (uint32_t)((int32_t)(v1 - (v0 << 20)) >> 20); r[V0] = v0; push(v0); goto next;
+        TWO(0x20, 0x80039454u) v0 = (uint32_t)(((int32_t)v0 >> 8) << 2) + get(r[FP] + 0x58); r[A0] = get(r[FP] + 0x58); put(v0, v1); r[V0] = v0; goto next;
+        TWO(0x2A, 0x80039724u) v0 += (v1 >> 8) << 2; v1 = get(v0); r[V0] = v0; r[S6] += 4; break;
+        TWO(0x4E, 0x80039754u) v0 += (v1 >> 8) << 2; r[S6] -= 4; v1 = get(r[S6]); put(v0, v1); r[V0] = v0; r[V1] = v1; goto next;
+        TWO(0x21, 0x80039858u) v1 <<= 20; r[V1] = v1; v0 = (uint32_t)((int32_t)(v1 - (v0 << 20)) >> 20); r[V0] = v0; push(v0); goto next;
 #undef TWO
         /* one operand, written somewhere */
-#define ONE(h) case h: v1 = operand(w >> 12, (h) + 8); v0 = destination(w << 21, (h) + 0x14);
-        ONE(0x800391D4u) goto there;
-        ONE(0x80038FA8u) v1 = v1 == 0; goto there;
-        ONE(0x800390D4u) v1 = ~v1; goto there;
-        ONE(0x800392FCu) if ((int32_t)v1 < 0) { put(v0, v1); v1 = 0 - v1; } goto there;
-        ONE(0x800396DCu) a2 = get(get(r[S0] + 0xC) + 0x24); r[A2] = a2; v1 = ((v1 >> 8) << 2) + a2; goto there;
-        ONE(0x80039784u) r[V1] = v1; put(v0, sine(v1, (h) + 0x1C)); goto next;
-        ONE(0x800397A8u) r[V1] = v1; put(v0, sine(v1 + 0x400, (h) + 0x1C)); goto next;
+#define ONE(op_n, h) case op_n: v1 = operand(w >> 12, (h) + 8); v0 = destination(w << 21, (h) + 0x14);
+        ONE(0x11, 0x800391D4u) goto there;
+        ONE(0x12, 0x80038FA8u) v1 = v1 == 0; goto there;
+        ONE(0x17, 0x800390D4u) v1 = ~v1; goto there;
+        ONE(0x19, 0x800392FCu) if ((int32_t)v1 < 0) { put(v0, v1); v1 = 0 - v1; } goto there;
+        ONE(0x27, 0x800396DCu) a2 = get(get(r[S0] + 0xC) + 0x24); r[A2] = a2; v1 = ((v1 >> 8) << 2) + a2; goto there;
+        ONE(0x2B, 0x80039784u) r[V1] = v1; put(v0, sine(v1, 0x80039784u + 0x1C)); goto next;
+        ONE(0x2C, 0x800397A8u) r[V1] = v1; put(v0, sine(v1 + 0x400, 0x800397A8u + 0x1C)); goto next;
 #undef ONE
-        case 0x80038E80u: goto next; /* does nothing */
-        case 0x800391F0u: /* the address of an operand, written somewhere */
-            v1 = place(w >> 12, 0x1C, h + 0xC); v0 = destination(w << 21, h + 0x18); goto there;
-        case 0x80039240u: /* push an operand, and the value at another operand's address if it has one */
-            v1 = place(w >> 12, 0x1C, h + 0xC); r[V1] = v1;
-            v0 = operand(w, h + 0x18);
+        case 0x2F: goto next; /* does nothing */
+        case 0x14: /* the address of an operand, written somewhere */
+            v1 = place(w >> 12, 0x1C, 0x800391F0u + 0xC); v0 = destination(w << 21, 0x800391F0u + 0x18); goto there;
+        case 0x16: /* push an operand, and the value at another operand's address if it has one */
+            v1 = place(w >> 12, 0x1C, 0x80039240u + 0xC); r[V1] = v1;
+            v0 = operand(w, 0x80039240u + 0x18);
             if (v1) r[A0] = get(v1);
             push(v0);
             if (v1) push(r[A0]);
             goto next;
-        case 0x80039280u: /* push the addresses of two operands, the second only if it has one */
-            v1 = place(w >> 12, 0x1C, h + 0xC); r[V1] = v1;
-            v0 = place(w, 0x18, h + 0x1C);
+        case 0x26: /* push the addresses of two operands, the second only if it has one */
+            v1 = place(w >> 12, 0x1C, 0x80039280u + 0xC); r[V1] = v1;
+            v0 = place(w, 0x18, 0x80039280u + 0x1C);
             push(v0);
             if (v1) push(v1);
             goto next;
-        case 0x800392B8u: /* the address of a place in the object's code (or 0), pushed */
-            v0 = field((w >> 18) & 0x3F, h + 0xC, 1);
+        case 0x18: /* the address of a place in the object's code (or 0), pushed */
+            v0 = field((w >> 18) & 0x3F, 0x800392B8u + 0xC, 1);
             v1 = w & 0x3FFF; a0 = 0;
             if (v1 != 0x3FFF) { a0 = get(r[S0] + (w & 0x4000 ? 0x14 : 0xC)); v1 <<= 2; a0 = get(a0 + 0x14) + v1; }
             r[V1] = v1; r[A0] = a0; put(v0, a0); goto next;
-        case 0x80039344u: /* the first plus the second times a factor the game keeps, in 1,024ths */
+        case 0x1B: /* the first plus the second times a factor the game keeps, in 1,024ths */
             a3 = get(r[FP] + 0x54); r[A3] = a3;
-            v1 = operand(w >> 12, h + 0xC); r[V1] = v1; v0 = operand(w, h + 0x18);
+            v1 = operand(w >> 12, 0x80039344u + 0xC); r[V1] = v1; v0 = operand(w, 0x80039344u + 0x18);
             mul(v1, a3); a0 = (uint32_t)((int32_t)cpu.lo >> 10) + v0; r[A0] = a0; push(a0); goto next;
-        case 0x800393FCu: /* the remainder of (first + a number the game keeps) over the second */
+        case 0x1E: /* the remainder of (first + a number the game keeps) over the second */
             a3 = get(r[FP] + 0x50); r[A3] = a3;
-            v1 = operand(w >> 12, h + 0xC); r[V1] = v1; v0 = operand(w, h + 0x18);
+            v1 = operand(w >> 12, 0x800393FCu + 0xC); r[V1] = v1; v0 = operand(w, 0x800393FCu + 0x18);
             v1 += a3; sdiv(v1, v0); v1 = cpu.hi; r[S6] += 4; break;
-        case 0x8003942Cu: /* a word of a table the game keeps, by the operand's whole part */
-            v0 = operand(w, h + 8); a0 = get(r[FP] + 0x58); r[A0] = a0;
+        case 0x1F: /* a word of a table the game keeps, by the operand's whole part */
+            v0 = operand(w, 0x8003942Cu + 8); a0 = get(r[FP] + 0x58); r[A0] = a0;
             v0 = get((uint32_t)(((int32_t)v0 >> 8) << 2) + a0); r[V0] = v0; push(v0); goto next;
-        case 0x80039480u: /* bring a value towards another by a step, never past it */
-            v1 = towards_start(0x80039488u, 0x800394B4u, 1); a3 = r[A3];
+        case 0x22: /* bring a value towards another by a step, never past it */
+            r[A1] = w; v1 = towards_start(0x80039488u, 0x800394B4u, 1); a3 = r[A3];
             v0 = operand(w, 0x800394E0u);
             a2 = v1 - v0; r[A2] = a2;
             if ((int32_t)a2 >= 0) a0 = (int32_t)(a2 - a3) <= 0 ? v1 : v0 + a3;
             else a0 = (int32_t)(a2 + a3) >= 0 ? v1 : v0 - a3;
             r[V1] = v1; r[A0] = a0; push(a0); goto next;
-        case 0x80039518u: /* the same for an angle, the step scaled by a factor the game keeps */
-            v1 = towards_start(0x80039520u, 0x8003954Cu, 0); a3 = r[A3];
+        case 0x25: /* the same for an angle, the step scaled by a factor the game keeps */
+            r[A1] = w; v1 = towards_start(0x80039520u, 0x8003954Cu, 0); a3 = r[A3];
             v0 = operand(w, 0x8003956Cu);
             a2 = get(r[FP] + 0x54);
             mul(a2, a3);
@@ -327,9 +374,9 @@ static int loop(void)
             if ((int32_t)a0 <= 0) a0 = v1;
             else a0 = ((int32_t)a2 >= 0 ? v0 + a3 : v0 - a3) & 0xFFF;
             r[V1] = v1; r[A0] = a0; r[A2] = a2; r[A3] = a3; push(a0); goto next;
-        case 0x800395CCu: { /* a value that bounces between 0 and a limit: moved by a step, turned back at the ends */
+        case 0x13: { /* a value that bounces between 0 and a limit: moved by a step, turned back at the ends */
             uint32_t at;
-            v1 = towards_start(0x800395D4u, 0x80039600u, 0); a3 = r[A3];
+            r[A1] = w; v1 = towards_start(0x800395D4u, 0x80039600u, 0); a3 = r[A3];
             v0 = place(w, 0x18, 0x80039624u);
             at = get(v0);
             if ((int32_t)v1 >= 0) {
@@ -344,63 +391,73 @@ static int loop(void)
             put(v0, a2);
             r[V1] = v1; r[A0] = a0; r[A2] = a2; push(a0); goto next;
         }
-        case 0x80039684u: /* a half-word of a linked object, pushed */
+        case 0x23: /* a half-word of a linked object, pushed */
             a0 = get(r[S0] + ((w >> 10) & 0x1C) + 0x40); r[A0] = a0;
             v1 = (uint32_t)get_s16(((w >> 14) & 0x7E) + a0 + 0x20); r[S6] += 4; break;
-        case 0x800396B0u: /* and written */
-            v0 = operand(w, h + 8);
+        case 0x24: /* and written */
+            v0 = operand(w, 0x800396B0u + 8);
             a0 = get(r[S0] + ((w >> 10) & 0x1C) + 0x40); r[A0] = a0;
             v1 = ((w >> 14) & 0x7E) + a0; r[V1] = v1;
             put16(v1 + 0x20, v0); goto next;
-        case 0x800399FCu: /* end of a script or of a call inside one */
-            COUNT(done_by[w >> 24]++); COUNT(seen++);
-            if (finish()) { r[A3] = LEAVE; return 1; }
+        case 0x31: /* end of a script or of a call inside one */
+            COUNT(done_by[op]++); COUNT(seen++);
+            r[A1] = w; r[S5] = s5; if (finish()) { r[A3] = LEAVE; return 1; } s5 = r[S5];
             continue;
-        case 0x80039AACu: /* jump, and drop words from the stack */
-            r[S5] += (uint32_t)((int32_t)(w << 22) >> 20); r[A3] = (w >> 8) & 0x3C; r[S6] -= r[A3]; goto next;
-        case 0x80039AC8u: case 0x80039AF8u: /* the same if a field (or the stack's top, popped) is not 0, or is 0 */
+        case 0x32: /* jump, and drop words from the stack */
+            s5 += (uint32_t)((int32_t)(w << 22) >> 20); r[A3] = (w >> 8) & 0x3C; r[S6] -= r[A3]; goto next;
+        case 0x33: case 0x34: /* the same if a field (or the stack's top, popped) is not 0, or is 0 */
+            h = op == 0x33 ? 0x80039AC8u : 0x80039AF8u;
             v0 = field((w >> 14) & 0x3F, h + 0xC, 0); a0 = get(v0); r[A0] = a0;
             r[A3] = (uint32_t)((int32_t)(w << 22) >> 20);
-            if (!a0 == (h == 0x80039AF8u)) { r[S5] += r[A3]; r[A3] = (w >> 8) & 0x3C; r[S6] -= r[A3]; }
+            if (!a0 == (op == 0x34)) { s5 += r[A3]; r[A3] = (w >> 8) & 0x3C; r[S6] -= r[A3]; }
             goto next;
-        case 0x80039B28u: case 0x80039B50u: /* calls a routine of the game if a field is not 0 (or is 0): that is the original's */
-            if (!peek((w >> 14) & 0x3F) == (h == 0x80039B28u)) {
+        case 0x36: case 0x37: /* calls a routine of the game if a field is not 0 (or is 0): that is the original's */
+            h = op == 0x36 ? 0x80039B28u : 0x80039B50u;
+            if (!peek((w >> 14) & 0x3F) == (op == 0x36)) {
                 v0 = field((w >> 14) & 0x3F, h + 0xC, 0); r[A0] = get(v0);
                 r[A3] = (w >> 8) & 0x3C; r[S6] -= r[A3]; goto next;
             }
-            COUNT(left_at[w >> 24]++);
-            return 1;
-        case 0x80039900u: /* a call inside the script, to a place in this object's code or another's */
+            COUNT(left_at[op]++);
+            h = HEAD + op_off[op];
+            goto hand_over;
+        case 0x3B: /* a call inside the script, to a place in this object's code or another's */
             a0 = w & 0x3FFF;
-            enter_frame((w >> 20) & 0xF);
-            r[S5] = a0 - 0x3FFF; v0 = w & 0x4000;
-            if (r[S5]) { v0 = get(get(r[S0] + (v0 ? 0x14 : 0xC)) + 0x14); a0 <<= 2; r[S5] = v0 + a0; }
+            r[S5] = s5; enter_frame((w >> 20) & 0xF);
+            s5 = a0 - 0x3FFF; v0 = w & 0x4000;
+            if (s5) { v0 = get(get(r[S0] + (v0 ? 0x14 : 0xC)) + 0x14); a0 <<= 2; s5 = v0 + a0; }
             r[A0] = a0; r[V0] = v0; r[A2] = ~9u; r[S1] &= ~9u; goto next;
-        case 0x80039978u: /* the same to an address held in an operand, or drop the arguments if it is 0 */
-            v1 = operand(w >> 12, h + 8); r[V1] = v1;
-            v0 = place(w, 0x18, h + 0x18);
+        case 0x47: /* the same to an address held in an operand, or drop the arguments if it is 0 */
+            v1 = operand(w >> 12, 0x80039978u + 8); r[V1] = v1;
+            v0 = place(w, 0x18, 0x80039978u + 0x18);
             a2 = (uint32_t)((int32_t)v1 >> 8); r[A2] = a2;
             if (v0 && (a0 = get(v0)) != 0) {
-                enter_frame(a2);
-                r[S5] = a0; r[A0] = a0; r[A2] = ~9u; r[S1] &= ~9u;
+                r[S5] = s5; enter_frame(a2);
+                s5 = a0; r[A0] = a0; r[A2] = ~9u; r[S1] &= ~9u;
             } else {
                 r[A0] = v1 << 2; r[S6] -= r[A0];
             }
             goto next;
         default:
-            COUNT(left_at[w >> 24]++);
-            return 1;
+            COUNT(left_at[op]++);
+            h = HEAD + op_off[op];
+            goto hand_over;
         }
         r[V1] = v1; put(r[S6] - 4, v1); /* the result, on the stack (s6 has grown already) */
         goto next;
 there:
         r[V1] = v1; put(r[V0], v1); /* the result, where the destination operand says */
 next:
-        COUNT(done_by[w >> 24]++); COUNT(seen++);
+        COUNT(done_by[op]++); COUNT(seen++);
+        continue;
+hand_over:
+        r[A1] = w; r[S5] = s5; r[A0] = table; r[A3] = h;
+        put(s0 + 0xC0, s5);
+        return 1;
     }
 }
 
 /* The ways in. Each does what the original does from its address up to the loop head, then the loop. */
+#ifndef R64_SMALL
 static int run(uint32_t at)
 {
     uint32_t *r = cpu.r;
@@ -445,6 +502,7 @@ static int run(uint32_t at)
     return loop();
 }
 
+#endif
 #ifndef R64_SMALL
 #include <stdlib.h>
 static unsigned long tried, compared, wrong;
@@ -544,13 +602,12 @@ static int check(uint32_t at)
 }
 #endif
 
+#ifndef R64_SMALL
 static int way_in(uint32_t at)
 {
-#ifndef R64_SMALL
     static int told;
     if (!told) { told = 1; atexit(report); }
     if (native_check) return check(at);
-#endif
     return run(at);
 }
 
@@ -563,3 +620,88 @@ int script_back_reload(void) { return way_in(0x80039388u); }
 int script_back_answer(void) { return way_in(0x8003984Cu); }
 int script_back_flags(void) { return way_in(0x80039BD0u); }
 int script_back_plain(void) { return way_in(0x80039C28u); }
+#else
+int script_run(void)
+{
+    uint32_t *r = cpu.r, sp, s0;
+    if (!ready()) return 0;
+    sp = r[SP] - 0x3C;
+    r[SP] = sp;
+#if defined N64 && defined HAND
+    if (__builtin_expect(RAM_OK(sp) && RAM_OK(sp + 0x34), 1)) {
+        mem_w32(sp + 0x10, r[S0]); mem_w32(sp + 0x14, r[S1]); mem_w32(sp + 0x18, r[S2]); mem_w32(sp + 0x1C, r[S3]);
+        mem_w32(sp + 0x20, r[S4]); mem_w32(sp + 0x24, r[S5]); mem_w32(sp + 0x28, r[S6]); mem_w32(sp + 0x2C, r[S7]);
+        mem_w32(sp + 0x30, r[FP]); mem_w32(sp + 0x34, r[RA]);
+    } else
+#endif
+    {
+        put(sp + 0x10, r[S0]); put(sp + 0x14, r[S1]); put(sp + 0x18, r[S2]); put(sp + 0x1C, r[S3]);
+        put(sp + 0x20, r[S4]); put(sp + 0x24, r[S5]); put(sp + 0x28, r[S6]); put(sp + 0x2C, r[S7]);
+        put(sp + 0x30, r[FP]); put(sp + 0x34, r[RA]);
+    }
+    s0 = r[A0]; r[S0] = s0; r[S1] = r[A1]; r[S2] = r[A2]; r[FP] = 0x1F800000u;
+#if defined N64 && defined HAND
+    if (__builtin_expect(RAM_OK(s0) && RAM_OK(s0 + 0xC4), 1)) {
+        r[S5] = mem_r32(s0 + 0xC0); r[S6] = mem_r32(s0 + 0xBC); r[S7] = mem_r32(s0 + 0xC4);
+        r[S3] = get_ram(mem_r32(s0 + 0x14) + 0x18); r[S4] = get_ram(mem_r32(s0 + 0x10) + 0x18);
+    } else
+#endif
+    {
+        r[S5] = get(s0 + 0xC0); r[S6] = get(s0 + 0xBC); r[S7] = get(s0 + 0xC4);
+        r[S3] = get(get(s0 + 0x14) + 0x18); r[S4] = get(get(s0 + 0x10) + 0x18);
+    }
+    return loop();
+}
+int script_back_call(void)
+{
+    uint32_t *r = cpu.r, s0 = r[S0];
+    if (!ready()) return 0;
+#if defined N64 && defined HAND
+    if (__builtin_expect(RAM_OK(s0 + 0xBC) && RAM_OK(s0 + 0xC4), 1)) {
+        r[S5] = mem_r32(s0 + 0xC0); r[S6] = mem_r32(s0 + 0xBC); r[S7] = mem_r32(s0 + 0xC4);
+    } else
+#endif
+    {
+        r[S5] = get(s0 + 0xC0); r[S6] = get(s0 + 0xBC); r[S7] = get(s0 + 0xC4);
+    }
+    return loop();
+}
+int script_back_routine(void)
+{
+    if (!ready() || cpu.r[V0]) return 0;
+    return script_back_call();
+}
+int script_back_flags(void)
+{
+    uint32_t *r = cpu.r;
+    if (!ready() || r[V0]) return 0;
+    r[S1] = __builtin_expect(r[FP] == 0x1F800000u, 1) ? mem_r32(0x1F800048u) : get(r[FP] + 0x48);
+    return script_back_call();
+}
+int script_back_code(void)
+{
+    if (!ready()) return 0;
+    if (!cpu.r[S5] && finish()) { cpu.r[A3] = LEAVE; return 1; }
+    return loop();
+}
+int script_back_push(void)
+{
+    if (!ready()) return 0;
+    push(cpu.r[V0]);
+    return loop();
+}
+int script_back_answer(void) { return script_back_push(); }
+int script_back_reload(void)
+{
+    uint32_t *r = cpu.r, s0 = r[S0];
+    if (!ready()) return 0;
+    r[S3] = get_ram(get_ram(s0 + 0x14) + 0x18); r[S4] = get_ram(get_ram(s0 + 0x10) + 0x18);
+    r[S6] = get_ram(s0 + 0xBC);
+    return loop();
+}
+int script_back_plain(void)
+{
+    if (!ready()) return 0;
+    return loop();
+}
+#endif
