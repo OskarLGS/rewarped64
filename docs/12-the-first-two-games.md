@@ -60,9 +60,9 @@ Both start in ares, drawn by the console's own hardware, with the CD drive and t
 
 | | At first | On 22-12-2026 |
 |---|---|---|
-| First, title menu (`demo.snap`, frames 6,780 to 7,200) | 5.74 | 2.33 |
-| First, jungle demo (`jungle7800.snap`, frames 7,920 to 8,100) | 2.16 | 1.24 (frames down to 1.04) |
-| First, first level (frames 3,120 to 3,660 of a scripted game, from a snapshot) | 3.24 | 1.31 (1.82 before RSP objects) |
+| First, title menu (frames 6,780 to 7,200 of a game nobody plays, from a snapshot) | 5.74 | 2.14 |
+| First, jungle demo (the same, frames 7,920 to 8,100) | 2.16 | 1.18 |
+| First, first level (frames 3,120 to 3,660 of a scripted game, from a snapshot) | 3.24 | 1.28 |
 | Second, opening scenes | up to 9.5 | 2.6 to 5.2 |
 | Second, its own demo of a river level (frames 8,520 to 8,880, from a snapshot) | 3.88 | 2.24 |
 
@@ -78,7 +78,7 @@ The second one's first gain came from the translator: its busiest drawing loop, 
 
 **Why the menu letters were too dark (first and second games).** Both games tint mid-grey palettes with raw vertex colours up to `255`, which means double brightness (`2.0×`) on the original graphics chip. Clamping values above `127` to `1.0×` halved their brightness, turning orange-gold text muddy brown. Under `R64_FIRST_GAMES`, non-blended textured polygons in `n64/draw.c` with any corner channel above `128` switch to a two-cycle combiner (`2 * TEX0 * SHADE`, clamped to `1.0`). Both the first game's menu labels and the second game's demo labels and timer now match the PC's bright orange-gold-to-red gradient.
 
-**The shadow under the hero.** Measured in the first game's level 1 (both standing and running frames at frame 3,005), the shadow on the N64 is already slightly *darker* in luminance than on the PC (standing: PC `(111, 87, 33)` vs N64 `(100, 76, 24)`; running: PC `(103, 77, 26)` vs N64 `(91, 68, 21)`) because the subtractive-texture path already scales alpha by four to match the original chip's `2×` vertex colour scale. What differs visually is hue: the original subtracts each channel independently down to zero, whereas the console's blender multiplies all three channels equally.
+**The shadow under the hero is still wrong.** In the first game's beach (frame 3,151) and jungle demo (frame 9,800) the original has a dark round patch under his feet, and the N64 almost nothing. It was once written here that the console's shadow was as dark as it should be, from colours measured at another frame; the pictures side by side say no. Not fixed yet.
 
 - **Its faded/vertex-coloured objects** (`80034B08`, `runtime/n_first_object_fade.c`) keep their projected corners and compute the per-channel `DPCS` fade in integer arithmetic. Checking with `R64_NATIVE=check` caught two subtle coprocessor state differences: the original never writes the material word to `RGBC` before `RTPT`, and when trailing triangles are culled it leaves `RGBC` and `RGB0..2` from the last drawn triangle. Replaying that last triangle's three `DPCS` commands while preserving `ir0`, `ir1..3`, `mac1..3`, and `FLAG` brings both `first1.rec` (3,227 calls) and `demo.snap + none.rec` (4,950 calls up to frame 10,668) to **0 differences**. Title menu: **2.77 s -> 2.47 s**.
 - **Its lit objects** (`8003460C`, `runtime/n_first_object.c`) were rewritten in C first (0 differences in 10,383 calls, 8% faster), and then moved onto the second processor (`n64/rsp_first_obj.S` and `n64/first_obj.c`, `REGION=usa1` only). The RSP program projects and lights up to 480 corners eight at a time, drops behind-camera and back-facing triangles, and chains 48-byte records into `rsp_scene.S`'s shared ready buffer. Supporting up to 1,024 faces and 256 unique material keys (with a generation-stamped hash table) lets both the 638-triangle spinning hero in the jungle demo and the 732-triangle title-menu head run on the second processor. Compiling `n64/first_obj.c` with `-DHAND` and staging each transposed 8-corner pose block on the stack before writing 12 words to uncached memory saved another 10–16 ms per 60 frames. Three early pitfalls were caught and fixed along the way:
@@ -88,6 +88,8 @@ The second one's first gain came from the translator: its busiest drawing loop, 
   4. When no scenery scene preceded an object (as on the title menu), `s->centred` must be set to `1` so `gpu_scene` does not double-apply the drawing offset.
 
 With the lit objects on the second processor, the first game's jungle demo (`jungle7800.snap`) dropped from **2.16 s to ~1.24 s** per 60 frames (individual windows down to **1.04 s**; RDP busy fell from 84.3% to 49.9% with zero queue waits), level 1 (`frame3000.snap`, `first1.rec`, frames 3,120–3,660) dropped from **1.82 s to 1.31 s** average (frame 3,360 hits **0.98 s**), and the title menu (`demo.snap`, frames 6,780–7,200) dropped from **2.47 s to 2.33 s** (**2.47× faster** than the 5.74 s baseline).
+
+Together with the runs of triangles and the shorter ways of chapter 9, which came from the third game's side the same day, the figures are those of the table: the menu 2.14 s, the jungle 1.18, the beach 1.28. A run knows eight ways of drawing and all were taken, so polygons with the doubled brightness still go one by one through the queue.
 
 Left in the first: sound mixing (`spu.c`, now 17.4% of CPU in the jungle demo, with ~20,000 list entries lost in voice bursts), caching `FirstFace`/`FirstTex` per model in `n64/first_obj.c` (`first_obj_draw` + `object_texture` take 10.2% in the jungle demo), and the first game's script interpreter (`f_800201DC`, 4.4%).
 
