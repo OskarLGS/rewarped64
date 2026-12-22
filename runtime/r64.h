@@ -495,7 +495,7 @@ extern uint32_t spu_ram_at FAR_AREA;           /* where the mixer finds it: 0, o
 extern uint32_t spu_dirty_lo FAR_AREA, spu_dirty_hi FAR_AREA; /* written since the platform last looked (lo >= hi: nothing); it sets them back */
 void spu_list_start(SoundList *list); /* a new, empty list from now on; NULL: mix here again */
 extern int spu_list_n;                  /* what is in it so far */
-extern int spu_list_room FAR_AREA;             /* how much it can hold: LIST_STRETCHES unless the platform says less after spu_list_start */
+extern int spu_list_room;                      /* how much it can hold: LIST_STRETCHES unless the platform says less after spu_list_start */
 extern unsigned long spu_list_lost;     /* stretches there was no room for: not heard */
 void pad_report(void);
 void card_open(const char *path);                           /* the memory card file; 0 = a fresh card, never saved */

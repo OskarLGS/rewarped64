@@ -29,7 +29,7 @@
         *rt_world.o(.text.hand_over)
 
         . = ALIGN(. - 0x1400, 0x4000) + 0x1400; /* the sound, and what is done once for each object */
-        *rt_spu.o(.text.run .text.ramp .text.flush .text.step)
+        *rt_spu.o(.text.run_voice_list .text.finish_chunk .text.sync_voices .text.ramp .text.flush .text.step)
         *rt_objects.o(.text.hand_object)
         *draw.o(.text.convert)
 
