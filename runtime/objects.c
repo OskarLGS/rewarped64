@@ -40,7 +40,7 @@ enum { SLOTS = 0x800 };
  * lists and poses, in units eight times bigger. The third game's build has SECOND as a plain 0. */
 static int second;
 #define SECOND second
-enum { SECOND_ONE = 0x13200057, SECOND_SCREEN = 0x00D90200 }; /* the first word of the loop for one pose; the screen's far corner */
+enum { SECOND_ONE = 0x13200057, SECOND_CUT_ONE = 0x1320016F, SECOND_SCREEN = 0x00D90200 }; /* the first word of the loop for one pose, and of the one that cuts along the water; the screen's far corner */
 #else
 #define SECOND 0
 enum { SECOND_ONE, SECOND_SCREEN };
@@ -1096,6 +1096,109 @@ static SMALL int mirror_floor(uint32_t start)
     return 1;
 }
 
+#ifdef R64_FIRST_GAMES
+/* The second game's loop for objects standing in the water. The cut is the same; the pieces come in another order, and each
+ * is asked by itself which way it faces and how far it is. What is above the water (under >= 0) is darkened. */
+enum { P_SECOND_LEVEL = 0x128, P_SECOND_SHIFT = 0x12C, P_SECOND_MASK = 0x130 };
+static uint32_t away[5]; /* the distance of the corners of rec */
+
+static RARE void second_piece(const uint8_t *at, uint32_t dark, uint32_t base)
+{
+    uint32_t col[3], words[9], xy[3], depth = 0, len, i;
+    int32_t area;
+    for (i = 0; i < 3; i++) {
+        if (!away[at[i]]) return;
+        depth += away[at[i]]; xy[i] = rec[at[i]].sxy; col[i] = rec[at[i]].col;
+    }
+    area = (int16_t)xy[0] * (((int32_t)xy[1] >> 16) - ((int32_t)xy[2] >> 16)) + (int16_t)xy[1] * (((int32_t)xy[2] >> 16) - ((int32_t)xy[0] >> 16)) + (int16_t)xy[2] * (((int32_t)xy[0] >> 16) - ((int32_t)xy[1] >> 16));
+    if (!area || ((rf.word & 0x10000000) && (int32_t)((uint32_t)area ^ rf.flags ^ rf.word << 2) <= 0)) return;
+    if ((int32_t)dark >= 0) for (i = 0; i < 3; i++) col[i] = (col[i] >> (rf.shift & 31)) & rf.mask;
+    if ((rf.flags & 0xFFFF) && !(rf.word & 0x01000000)) {
+        gte_write(20, col[0]); gte_write(21, col[1]); gte_write(22, col[2]);
+        gte_write(8, rf.flags & 0xFFFF);
+        gte_command(0x4AF8002A); /* DPCT */
+        col[0] = gte_read(20); col[1] = gte_read(21); col[2] = gte_read(22);
+    }
+    len = rf.textured ? 3 : 2;
+    for (i = 0; i < 3; i++) {
+        words[i * len] = col[i]; words[i * len + 1] = xy[i];
+        if (rf.textured) words[i * len + 2] = (rf.tex[i] & 0xFFFF0000) | (rec[at[i]].uv & 0xFFFF);
+    }
+    words[0] |= !rf.textured ? 0x30000000 : (rf.tex[1] & 0x600000) == 0x600000 ? 0x34000000 : 0x36000000;
+    if (rf.textured) gpu_ready(words, 3);
+    depth = base - (depth >> 5);
+    rf.out = put_command(rf.out, rf.fp + TABLE + 4 * ((int32_t)depth < 0 ? 0 : depth >= SLOTS ? SLOTS - 1 : depth), words, 3 * len);
+}
+
+static RARE int second_cut(uint32_t start)
+{
+    /* As in r_clip: A, B or C alone on its side; the edges that cross the water; the pieces, all with X at the end. The last
+     * is on the other side. Which corner says if a piece is dark: never one of the two new ones. */
+    static const uint8_t cuts[3][4] = { { A, B, A, C }, { A, B, C, B }, { A, C, B, C } }, whole[3] = { A, B, C };
+    static const uint8_t pieces[3][3][4] = { { { B, C, X, B }, { C, Y, X, C }, { Y, A, X, A } },
+                                             { { C, A, X, A }, { Y, C, X, C }, { B, Y, X, B } },
+                                             { { A, B, X, A }, { B, Y, X, B }, { Y, C, X, C } } };
+    const uint32_t *r = cpu.r;
+    uint32_t word = r[T0], list = r[S2], time = ram_r32(PAD(P_TIME)), k, tex;
+    int one = mem_r32(start) == SECOND_CUT_ONE, i;
+
+    if (interp_load_reg || r[S3] - start != (one ? 0xC98u : -0x418u) || (!one && ((r[S4] ^ r[S5]) & 3))) { n_rleft++; return 0; }
+    take_model(one ? 1 : 2);
+    rf.out = r[S7]; rf.fp = r[FP]; rf.flags = ram_r32(PAD(P_FLAGS_SECOND)); rf.level = ram_r32(PAD(P_SECOND_LEVEL));
+    rf.shift = ram_r32(PAD(P_SECOND_SHIFT)); rf.mask = ram_r32(PAD(P_SECOND_MASK));
+    rf.p4 = ram_r32(PAD(P_BASE_2)); rf.p8 = ram_r32(PAD(P_BASE_3)); rf.f0 = ram_r32(PAD(P_BASE));
+    rf.cut = R_BLEND;
+
+    if (r[T9]) for (;;) {
+        int a, b, c, kind, most;
+        if (word & 0x80000000) {
+            if (word == 0xFFFFFFFF) break;
+            for (i = 0, k = word; i < 3; i++, k = mem_r32(list), list += 4) {
+                r_fetch(k, 0, &rec[i]);
+                gte_point(rec[i].xy, rec[i].z, &rec[i].sxy, &away[i]);
+                rec[i].col = color(k >> 9 & 0x7F, k & 0x08000000);
+            }
+            list -= 4;
+        } else if (word >> 16) {
+            if (!(word & 0x40000000)) { rec[A] = rec[B]; away[A] = away[B]; }
+            rec[B] = rec[C]; away[B] = away[C];
+            r_fetch(word, 0, &rec[C]);
+            gte_point(rec[C].xy, rec[C].z, &rec[C].sxy, &away[C]);
+            rec[C].col = color(word >> 9 & 0x7F, word & 0x08000000);
+        } else {
+            rec[A].col = rec[B].col = color(word >> 9 & 0x7F, word & 1);
+            rec[C].col = color(word >> 2 & 0x7F, word & 2);
+            goto next;
+        }
+        rf.word = word;
+        tex = texture(word, r[S0], time);
+        rf.textured = tex != 0;
+        if (tex) for (i = 0; i < 3; i++) rec[i].uv = rf.tex[i] = mem_r32(r[S1] + 12 * tex - 12 + 4 * (uint32_t)i);
+        a = (int32_t)rec[A].under >= 0; b = (int32_t)rec[B].under >= 0; c = (int32_t)rec[C].under >= 0;
+        most = a + b + c >= 2;
+        rf.f0 = most ? rf.p8 : rf.p4;
+        if (a == b && b == c) { second_piece(whole, rec[A].under, rf.f0); goto next; }
+        kind = b == c ? 0 : a == c ? 1 : 2;
+        r_cross(&rec[cuts[kind][0]], &rec[cuts[kind][1]], &rec[X]);
+        r_cross(&rec[cuts[kind][2]], &rec[cuts[kind][3]], &rec[Y]);
+        gte_point(rec[X].xy, rec[X].z, &rec[X].sxy, &away[X]);
+        gte_point(rec[Y].xy, rec[Y].z, &rec[Y].sxy, &away[Y]);
+        for (i = 0; i < 3; i++) {
+            if (i == 2) rf.f0 = most ? rf.p4 : rf.p8;
+            second_piece(pieces[kind][i], rec[pieces[kind][i][3]].under, rf.f0);
+        }
+    next:
+        word = mem_r32(list);
+        list += 4;
+    }
+    ram_w32(PAD(P_OUT), cpu.r[S7] = rf.out);
+    ram_w32(PAD(P_BASE), rf.f0);
+    if (r[GP]) for (i = 0; i < model.poses; i++) ram_w32(PAD(P_LAST + 4 * i), pose[i].last);
+    cpu.r[RA] = ram_r32(PAD(P_RETURN));
+    return 1;
+}
+#endif
+
 /* All that this code leaves behind and the original may leave different: the processor's
  * registers, the scratchpad, the 3D coprocessor. */
 typedef struct { uint32_t r[32], hi, lo, gte[64]; uint8_t pad[sizeof scratch]; } Rest;
@@ -1173,9 +1276,20 @@ int native_objects(uint32_t start)
     return checked(start, draw, &n_wrong);
 }
 static int reflect(uint32_t start) { return reflect_or_cut(start, 1); }
+#ifdef R64_FIRST_GAMES
+static int cut(uint32_t start) { return second ? second_cut(start) : reflect_or_cut(start, 0); }
+#else
 static int cut(uint32_t start) { return reflect_or_cut(start, 0); }
+#endif
 int native_reflection(uint32_t start) { n_rcalls++; return checked(start, reflect, &n_rwrong); }
-int native_cut(uint32_t start) { n_ccalls++; return checked(start, cut, &n_cwrong); }
+int native_cut(uint32_t start)
+{
+    n_ccalls++;
+#ifdef R64_FIRST_GAMES
+    second = mem_r32(start + 0xC) == 0xAC680120;
+#endif
+    return checked(start, cut, &n_cwrong);
+}
 int native_mirror(uint32_t start) { n_mcalls++; return checked(start, mirror_floor, &n_mwrong); }
 
 void native_objects_report(void)

@@ -398,8 +398,9 @@ class Function:
                 t = (pc & 0xF0000000) | ((w & 0x3FFFFFF) << 2)
                 to = (enter(t) if not self.late(pc + 4, pc) else call(t)) if t in compiled else f"0x{t:08X}u"
                 out.append(f"    {{ uint32_t p; R[31] = 0x{ret:08X}u; {slot} p = {to}; {check} }}")
-                if is_second_objects(exe, ret):  # the second game's loop has no way in of its own: it begins after this call
-                    out.append(f"    if (native_on && native_objects(0x{ret:08X}u)) return R[31];")
+                for loop, ours in (is_second_objects, "native_objects"), (is_second_cut, "native_cut"):  # the second game's loops have no way in of their own: they begin after this call
+                    if loop(exe, ret):
+                        out.append(f"    if (native_on && {ours}(0x{ret:08X}u)) return R[31];")
             else:  # conditional branches
                 S, T = reg(rs), reg(rt)
                 cond = {4: f"{S} == {T}", 5: f"{S} != {T}", 6: f"(int32_t){S} <= 0", 7: f"(int32_t){S} > 0",
@@ -546,8 +547,17 @@ def is_objects(exe, pc):
 
 def is_second_objects(exe, pc):
     """The same loop in the second game, which has one for each way to fetch a corner."""
-    return (exe.has(pc + 0x40) and exe.word(pc) in (0x13200057, 0x1320FC2B) and exe.word(pc + 8) >> 26 == 3
-            and all(exe.word(pc + 0xC + 4 * i) == w for i, w in enumerate((0xAC680120, 0x48990000, 0x48980800, 0x8E480000))))
+    return second_loop(exe, pc, (0x13200057, 0x1320FC2B), 0x8E480000)
+
+
+def is_second_cut(exe, pc):
+    """And its loops for objects cut along the water, which keep where each corner is."""
+    return second_loop(exe, pc, (0x1320016F, 0x1320FD43), 0xAC790080)
+
+
+def second_loop(exe, pc, starts, then):
+    return (exe.has(pc + 0x40) and exe.word(pc) in starts and exe.word(pc + 8) >> 26 == 3
+            and all(exe.word(pc + 0xC + 4 * i) == w for i, w in enumerate((0xAC680120, 0x48990000, 0x48980800, then))))
 
 
 REFLECTION = {8: (0x02E0F809, 0xAC68010C, 0xAC790070, 0xAC780074, 0x8C780124, 0x0019CC03, 0x0319C823),  # the loop
