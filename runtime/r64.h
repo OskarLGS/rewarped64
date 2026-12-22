@@ -296,6 +296,7 @@ void pack_sector(uint32_t lba, uint8_t *out);
 #ifdef SOUND_CART /* the recordings, left as they are at the end of the pack (tools/pack.py, sounds) */
 extern uint32_t pack_sounds;                    /* where they start in the pack */
 int pack_find(uint64_t sum, uint32_t blocks, uint32_t *first); /* whether one has that sum and length, and its first block among them */
+int pack_sound(uint32_t i, uint64_t *sum, uint32_t *first, uint32_t *blocks); /* the i-th of the index; 0: there are no more */
 void pack_sound_bytes(uint32_t at, uint8_t *out, uint32_t n);
 #endif
 
@@ -507,16 +508,16 @@ extern unsigned long spu_unheard, spu_crowded; /* both should stay 0 */
 void spu_fetch(uint32_t place, uint32_t at); /* the platform's: SPU_LINE bytes of the recordings to that place of spu_room, in its own time, in order */
 #endif
 typedef struct { uint32_t place, first, last; uint8_t flags, mark; } CartRun; /* blocks that follow one another in spu_room: from which place, the first and the last (addresses of the chip), the flags of the last, and whether the first is a loop point */
-void cart_init(void);
-void cart_upload(uint32_t to, uint32_t guest, const uint8_t *buf, uint32_t blocks);
-void cart_poke(uint32_t at, uint32_t v);
-void cart_block(uint32_t block, uint8_t *out);
-void cart_enter(uint32_t block, CartRun *r, int hear);
-void cart_ahead(uint32_t block);
-void cart_still(uint32_t place);
-int cart_flags(uint32_t block);
-void cart_snap(void);
-void cart_report(void);
+void rec_init(void);
+void rec_upload(uint32_t to, uint32_t guest, const uint8_t *buf, uint32_t blocks);
+void rec_poke(uint32_t at, uint32_t v);
+void rec_block(uint32_t block, uint8_t *out);
+void rec_enter(uint32_t block, CartRun *r, int hear);
+void rec_ahead(uint32_t block);
+void rec_still(uint32_t place);
+int rec_flags(uint32_t block);
+void rec_snap(void);
+void rec_report(void);
 #endif
 extern uint32_t spu_ram_at FAR_AREA;           /* where the mixer finds it: 0, or its physical address on the N64 */
 extern uint32_t spu_dirty_lo FAR_AREA, spu_dirty_hi FAR_AREA; /* written since the platform last looked (lo >= hi: nothing); it sets them back */

@@ -230,6 +230,14 @@ int pack_find(uint64_t sum, uint32_t blocks, uint32_t *first)
     return 0;
 }
 
+int pack_sound(uint32_t i, uint64_t *sum, uint32_t *first, uint32_t *blocks)
+{
+    if (i >= n_sounds) return 0;
+    at(sound_index + 16 * i);
+    *sum = (uint64_t)word() << 32; *sum |= word(); *first = word(); *blocks = word();
+    return 1;
+}
+
 void pack_sound_bytes(uint32_t from, uint8_t *out, uint32_t n)
 {
     at(pack_sounds + from);

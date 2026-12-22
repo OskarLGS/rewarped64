@@ -101,10 +101,21 @@ static int copy_room(uint32_t n) /* n blocks together that no piece has; -1: the
     return n <= COPIES ? (int)b : -1;
 }
 
-/* An upload: from the game's memory, or from a buffer as the chip would have it (buf). Cut as tools/pack.py cut it. */
-void cart_upload(uint32_t to, uint32_t guest, const uint8_t *buf, uint32_t n)
-{
 #define WORD(i) (buf ? le_r32(buf + (i) * 4) : mem_r32(guest + (i) * 4))
+/* n blocks that are not in the cartridge, from block i of an upload: a copy of them, if there is room. */
+static uint32_t copy(uint32_t guest, const uint8_t *buf, uint32_t i, uint32_t n)
+{
+    int c = copy_room(n);
+    uint32_t *o, k;
+    if (c < 0) { spu_unheard += n * 16; return NOTHING; }
+    o = (uint32_t *)ROOM(COPIES_AT + (uint32_t)c * 16);
+    for (k = 0; k < n * 4; k++) le_w32((uint8_t *)&o[k], WORD(i * 4 + k));
+    return COPY | (uint32_t)c;
+}
+
+/* An upload: from the game's memory, or from a buffer as the chip would have it (buf). Cut as tools/pack.py cut it. */
+void rec_upload(uint32_t to, uint32_t guest, const uint8_t *buf, uint32_t n)
+{
     uint32_t i, j, k, w = n ? WORD(0) : 0;
     int p, q, table = (w & 0xFFFF) == 0x1234; /* a page of the game's, whole: nobody plays its table */
     p = cut_at(to); q = cut_at(to + n);
@@ -133,32 +144,22 @@ void cart_upload(uint32_t to, uint32_t guest, const uint8_t *buf, uint32_t n)
             continue;
         }
         h ^= h >> 32;
-        if (pack_find(h, j - i, &first)) w = CART | first;
-        else {
-            int c = copy_room(j - i);
-            if (c < 0) { w = NOTHING; spu_unheard += (j - i) * 16; }
-            else {
-                uint32_t *o = (uint32_t *)ROOM(COPIES_AT + (uint32_t)c * 16);
-                w = COPY | (uint32_t)c;
-                for (k = i * 4; k < j * 4; k++) le_w32((uint8_t *)&o[k - i * 4], WORD(k));
-            }
-        }
+        w = pack_find(h, j - i, &first) ? CART | first : copy(guest, buf, i, j - i);
         insert(p++, to + i, w | flags);
         if (marks) for (k = mark; k < j; k++) { /* nearly always one, and nearly always the first block */
             if (k == mark || (WORD(k * 4) & 0x400)) { p = cut_at(to + k); what[p++] |= MARK; }
             if (marks == 1) break;
         }
     }
-#undef WORD
 }
 
 /* A word written by hand: the game does it eight times when it starts, to have one block to rest voices on. */
-void cart_poke(uint32_t at, uint32_t v) /* at: in bytes */
+void rec_poke(uint32_t at, uint32_t v) /* at: in bytes */
 {
     uint32_t b = at >> 4;
     uint8_t is[16];
     int p;
-    cart_block(b, is);
+    rec_block(b, is);
     is[at & 14] = (uint8_t)v; is[(at & 14) + 1] = (uint8_t)(v >> 8);
     p = cut_at(b); cut_at(b + 1);
     p = find(b);
@@ -171,7 +172,7 @@ void cart_poke(uint32_t at, uint32_t v) /* at: in bytes */
     what[p] = (what[p] & (KIND | NUMBER)) | (is[1] & 1 ? END : 0) | (is[1] & 2 ? REPEAT : 0) | (is[1] & 4 ? MARK : 0);
 }
 
-void cart_block(uint32_t b, uint8_t *out) /* a block as the chip would have it, there and then */
+void rec_block(uint32_t b, uint8_t *out) /* a block as the chip would have it, there and then */
 {
     int p = find(b);
     uint32_t n = (what[p] & NUMBER) + b - from[p];
@@ -210,7 +211,7 @@ static int line(uint32_t l, int must) /* the place where a line of the cartridge
 
 /* A voice gets to a block: how far it can go from there as one piece of memory (r), and where in spu_room that is.
  * hear: 0 when nothing is mixed from it, and nothing need be brought. */
-void cart_enter(uint32_t b, CartRun *r, int hear)
+void rec_enter(uint32_t b, CartRun *r, int hear)
 {
     int p = find(b), s;
     uint32_t off = b - from[p], left = (uint32_t)(from[p + 1] - b), n = (what[p] & NUMBER) + off, w = what[p], room;
@@ -230,43 +231,104 @@ void cart_enter(uint32_t b, CartRun *r, int hear)
     r->last = (b + room - 1) * 16;
 }
 
-void cart_ahead(uint32_t b) /* a voice will soon be there */
+void rec_ahead(uint32_t b) /* a voice will soon be there */
 {
     int p = find(b);
     if ((what[p] & KIND) == CART) line(((what[p] & NUMBER) + b - from[p]) / LINE_BLOCKS, 0);
 }
 
-void cart_still(uint32_t place) /* the list being written goes on using that place */
+void rec_still(uint32_t place) /* the list being written goes on using that place */
 {
     if (place < SILENCE) used[place / SPU_LINE] = spu_list_no;
 }
 
 /* The last block of a run, when what comes after it may no longer be what it was: its flags. */
-int cart_flags(uint32_t b)
+int rec_flags(uint32_t b)
 {
     int p = find(b);
     return b + 1 == from[p + 1] ? (what[p] & END ? 1 : 0) | (what[p] & REPEAT ? 2 : 0) : 0;
 }
 
-void cart_init(void)
+void rec_init(void)
 {
+    int k;
     pieces = 1; from[0] = 0; from[1] = BLOCKS; what[0] = NOTHING;
     memset(ROOM(SILENCE), 0, SPU_LINE);
+    for (k = 0; k < SPU_LINES; k++) used[k] = 0xC0000000u; /* long ago */
 }
 
-/* Snapshots hold the chip's 512 KB as they would be: what is loaded is looked up like an upload. */
-void cart_snap(void)
+#if !defined(N64) || defined(R64_SNAPSHOTS)
+/* Snapshots hold the chip's 512 KB as they would be. They are not one upload: they are what many have left on top of one
+ * another, and it is not known where each started. So every block that is not silence is looked up as the first of a
+ * recording, and the longest that is there whole is taken. What is left are recordings that a later upload has spoilt. */
+enum { TABLE = 4096 };
+struct first { uint32_t sum, at, n; uint64_t whole; };
+#define FIRST(w, i) (((((w(i) * 0x9E3779B1u) ^ w((i) + 1)) * 0x9E3779B1u ^ w((i) + 2)) * 0x9E3779B1u ^ w((i) + 3)) * 0x9E3779B1u)
+#define NEXT(e) ((e) == t + TABLE - 1 ? t : (e) + 1)
+
+static int silent(const uint8_t *buf, uint32_t i) { const uint32_t guest = 0; return !(WORD(i * 4) | WORD(i * 4 + 1) | WORD(i * 4 + 2) | WORD(i * 4 + 3)); }
+
+static uint32_t whole(struct first *t, const uint8_t *buf, uint32_t i, uint32_t *at) /* the length of the longest recording that is whole from block i on; 0: none */
+{
+    const uint32_t guest = 0;
+    uint32_t k = FIRST(WORD, i * 4), best = 0, j;
+    struct first *e;
+    for (e = t + (k >> 20); e->n; e = NEXT(e)) {
+        uint64_t h = 0xCBF29CE484222325ull;
+        if (e->sum != k || e->n <= best || i + e->n > BLOCKS) continue;
+        for (j = i * 4; j < (i + e->n) * 4; j++) h = (h ^ WORD(j)) * 0x100000001B3ull;
+        if ((h ^ h >> 32) == e->whole) best = e->n, *at = CART | e->at;
+    }
+    return best;
+}
+
+static void look_through(const uint8_t *buf)
+{
+    struct first *t = calloc(TABLE, sizeof *t), *e;
+    const uint32_t guest = 0;
+    uint32_t i, j, k, at, n, best, flags;
+    uint64_t sum;
+    if (!t) fatal("no memory to load the sound chip's part of a snapshot");
+    for (i = 0; pack_sound(i, &sum, &at, &n); i++) {
+        uint8_t b[16];
+#define OF_B(i) le_r32(b + (i) * 4)
+        pack_sound_bytes(at * 16, b, 16);
+        k = FIRST(OF_B, 0);
+        for (e = t + (k >> 20); e->n; e = NEXT(e)) {}
+        e->sum = k; e->at = at; e->n = n; e->whole = sum;
+    }
+    pieces = 0; from[0] = BLOCKS;
+    for (i = 0; i < BLOCKS; i = j) {
+        for (j = i; j < BLOCKS && silent(buf, j); j++) {}
+        if (j > i) { insert(pieces, i, NOTHING); continue; }
+        best = whole(t, buf, i, &at);
+        if (best) j = i + best;
+        else { /* what is left of a spoilt one: up to its end, silence, or the start of one that is whole */
+            do j++; while (j < BLOCKS && !(WORD(j * 4 - 4) & 0x100) && !silent(buf, j) && !whole(t, buf, j, &k));
+            at = copy(guest, buf, i, j - i);
+        }
+        flags = WORD(j * 4 - 4);
+        insert(pieces, i, at | (flags & 0x100 ? END : 0) | (flags & 0x100 && flags & 0x200 ? REPEAT : 0));
+        for (k = i; k < j; k++) if (WORD(k * 4) & 0x400) what[cut_at(k)] |= MARK;
+    }
+    free(t);
+}
+#endif
+
+void rec_snap(void)
 {
     uint8_t *all = malloc(BLOCKS * 16);
     uint32_t b;
     if (!all) fatal("no memory to load the sound chip's part of a snapshot");
-    if (!snap_loading) for (b = 0; b < BLOCKS; b++) cart_block(b, all + b * 16);
+    if (!snap_loading) for (b = 0; b < BLOCKS; b++) rec_block(b, all + b * 16);
     snap_bytes(all, BLOCKS * 16);
-    if (snap_loading) { cart_init(); cart_upload(0, 0, all, BLOCKS); }
+#if !defined(N64) || defined(R64_SNAPSHOTS)
+    if (snap_loading) { rec_init(); look_through(all); }
+#endif
     free(all);
 }
 
-void cart_report(void)
+void rec_report(void)
 {
     int p, n[3] = { 0, 0, 0 };
     for (p = 0; p < pieces; p++) n[what[p] >> 30]++;
