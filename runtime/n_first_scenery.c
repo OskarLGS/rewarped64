@@ -44,6 +44,7 @@ int first_scenery(void)
     if (!(++stamp & 0x3FF)) { memset(corners, 0, sizeof corners); stamp = 1; }
     for (i = 0; i < 16; i++) mem_w32(PAD + 4 * i, i == 15 && native_check ? RETURN_TO_HOST : cpu.r[16 + i]); /* the original keeps every register here; compared, it returns elsewhere */
     mem_w32(PAD + 0xE0, moves);
+    if (scene_hooks.make && first_hand_over(list, n, table, bias, moves, uvs, &last, &slot)) { cpu.r[V0] = last; cpu.r[V1] = slot; return 1; }
 
     for (; n; n--) {
         uint32_t item = mem_r16(list + 2 + 2 * n), w0, w1, at[3], a[3], b[3], info, kind, depth, xy[3], to;

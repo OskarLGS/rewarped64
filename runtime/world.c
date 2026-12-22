@@ -292,6 +292,9 @@ static Scene *begin(uint32_t table, uint32_t screen)
     sc->begun = sc->objects = sc->faces = 0;
     sc->slot = -1;
     sc->turn = picture;
+#ifdef R64_FIRST_GAMES
+    sc->centred = 0;
+#endif
     sc->since = object_given;
     return sc;
 }
@@ -520,6 +523,128 @@ static RARE int hand_over(const Section *sec, uint32_t list, int32_t n, uint32_t
     for (i = 0; i < SLOTS; i++) PUT(table + 4 * i, i == SLOTS - 1 ? 0x00FFFFFF : (table + 4 * i + 4) & 0xFFFFFF);
     return 1;
 }
+
+#ifdef R64_FIRST_GAMES
+/* The same for the first game (n_first_scenery.c says what its list and its triangles are). Two differences. It
+ * turns a corner and then adds where the piece is, already turned; the list wants the piece's place before
+ * turning, so that is turned back, once a piece. And it leaves nothing out, so neither does this. */
+static uint32_t first_record(SceneRecord *out, const uint32_t *at, uint32_t w0, uint32_t info, uint32_t moves, uint32_t palettes, uint32_t uvs)
+{
+    uint32_t words[9], last = w0, kind = mem_r32(info) >> 24, k, n;
+    SceneRecord r;
+    memset(&r, 0, sizeof r);
+    for (k = 0; k < 4; k++) {
+        uint32_t a = mem_r32(at[k < 3 ? k : 2]), b = mem_r32(at[k < 3 ? k : 2] + 4);
+        r.x[k] = (int16_t)(b & 0xFFF8); r.y[k] = (int16_t)(b >> 16 & 0xFFF8);
+        r.z[k] = (int16_t)(a >> 24 << 3 | (b & 6) << 10 | (b & 0x70000) >> 3);
+        if (k < 3) words[k * (kind & 0x80 ? 3 : 2)] = a & 0xFFFFFF;
+    }
+    if (kind & 0x80) {
+        uint32_t frames = last & 0x1E, t, palette, corner0, shift, base;
+        if (frames) info += (((moves >> (last >> 5 & 7)) + (last >> 12 & 31)) & (frames | 1)) * 4;
+        t = mem_r32(info + 4);
+        palette = mem_r32(palettes + (last >> 15 & 0x1C));
+        corner0 = mem_r32(uvs + (t >> 22) * 8);
+        shift = t >> 20 & 3;
+        base = ((t & 31) << 2 | (palette & 0x80)) << 8 | (t >> 10 & 0xF8) >> shift;
+        words[0] |= (kind & 0x60) == 0x60 ? 0x34000000u : 0x36000000u;
+        words[2] = ((kind & 15) | (t & 0x1FC0) | (palette >> 4 & 0xFFF0)) << 16 | ((corner0 & 0xFFFF) + base);
+        words[5] = (shift << 7 | (palette & 0x1C) | (t >> 18 & 3) | (kind & 0x60)) << 16 | ((corner0 >> 16) + base);
+        words[8] = (uint16_t)(mem_r16(uvs + (t >> 22) * 8 + 4) + base);
+    } else words[0] |= 0x30000000u;
+    k = scene_hooks.make(&r, words, 3);
+    for (n = 0; n < sizeof r / 8; n++) ((uint64_t __attribute__((may_alias)) *)out)[n] = ((const uint64_t __attribute__((may_alias)) *)&r)[n];
+    return k;
+}
+
+int first_hand_over(uint32_t list, uint32_t n, uint32_t table, uint32_t bias, uint32_t moves, uint32_t uvs, uint32_t *last, uint32_t *lowest)
+{
+    enum { PIECES = PAD + 0x100 };
+    Section sec[8];
+    uint32_t names_now[8] = { 0 }, piece = 8, slot = SLOTS - 1, i, k;
+    int32_t m[9], tz = 0;
+    int pos = SCENE_MAX;
+    Scene *sc;
+
+    if (n > SCENE_MAX) return 0;
+    for (i = 0; i < 9; i++) m[i] = (int16_t)(gte_read(32 + (int)i / 2) >> 16 * (i & 1));
+    sc = begin(table, 0);
+    sc->centred = 1;
+    for (i = 0; i < 5; i++) sc->view[i] = (int32_t)gte_read(32 + (int)i);
+    sc->view[5] = (int32_t)gte_read(32 + 26);
+    for (; n; n--) {
+        uint32_t item = mem_r16(list + 2 + 2 * n), number = item >> 12 & 7, key, where, poly, w0, at[3], depth = 0;
+        const Section *s = &sec[number];
+        Known *e;
+        if (number != piece) {
+            uint32_t p = PIECES + number * 64;
+            piece = number;
+            tz = (int32_t)mem_r32(p + 12);
+            if (!names_now[number]) {
+                float t[3], c0, c1, c2, whole;
+                Section *f = &sec[number];
+                for (i = 0; i < 3; i++) t[i] = (float)(int32_t)mem_r32(p + 4 + 4 * i) * 4096.0f;
+                c0 = (float)m[4] * (float)m[8] - (float)m[5] * (float)m[7]; c1 = (float)m[5] * (float)m[6] - (float)m[3] * (float)m[8]; c2 = (float)m[3] * (float)m[7] - (float)m[4] * (float)m[6];
+                whole = (float)m[0] * c0 + (float)m[1] * c1 + (float)m[2] * c2;
+                if (whole == 0.0f) whole = 1.0f;
+                for (i = 0; i < 3; i++) { /* the inverse of the rotation, a row at a time */
+                    uint32_t a = (i + 1) % 3, b = (i + 2) % 3; /* columns */
+                    float v = t[0] * ((float)m[3 + a] * (float)m[6 + b] - (float)m[3 + b] * (float)m[6 + a])
+                            + t[1] * ((float)m[6 + a] * (float)m[b] - (float)m[6 + b] * (float)m[a])
+                            + t[2] * ((float)m[a] * (float)m[3 + b] - (float)m[b] * (float)m[3 + a]);
+                    v /= whole;
+                    sc->place[number][i] = (int16_t)(v < 0 ? v - 0.5f : v + 0.5f);
+                }
+                sc->place[number][3] = 0;
+                f->xy = f->z = f->quads = f->colors = 0;
+                f->tris = mem_r32(p + 0x14); f->verts = mem_r32(p + 0x18); f->info = mem_r32(p + 0x1C); f->coords = uvs;
+                names_now[number] = name_of(f) << 16;
+            }
+        }
+        poly = s->tris + (item & 0xFFF) * 8;
+        key = names_now[number] | (item & 0xFFF);
+        e = look_up(key);
+        if (e && e->key == key && e->kind == FIXED) {
+            const uint64_t __attribute__((may_alias)) *q = (const uint64_t *)(const void *)&scene_hooks.records[e - known];
+            union { uint64_t q[3]; int16_t h[12]; } r;
+            r.q[0] = q[0]; r.q[1] = q[1]; r.q[2] = q[2];
+            where = (uint32_t)(e - known);
+            for (k = 0; k < 3; k++) { int32_t z = tz + ((m[6] * r.h[k] + (int64_t)(m[7] * r.h[4 + k]) + m[8] * r.h[8 + k]) >> 12); depth += z < 0 ? 0 : z > 0xFFFF ? 0xFFFF : (uint32_t)z; }
+            e->used = picture;
+            if (n > 1 && scene_hooks.still(e->info)) goto placed;
+        }
+        {
+            const int16_t *x, *y, *zz;
+            uint32_t w1 = mem_r32(poly + 4), info;
+            w0 = mem_r32(poly);
+            w0 = w0 << 12 | (w1 & 0xFF);
+            *last = w0;
+            at[0] = s->verts + (w1 >> 17 & 0x7FF8); at[1] = s->verts + (w1 >> 5 & 0x7FF8); at[2] = s->verts + (mem_r32(poly) >> 17 & 0x7FF8);
+            info = s->info + (w0 >> 20) * 4;
+            if (e && !(mem_r32(info) >> 31 && (w0 & 0x1E))) {
+                where = (uint32_t)(e - known);
+                e->key = key; e->kind = FIXED; e->used = picture;
+                e->info = first_record(&scene_hooks.records[where], at, w0, info, moves, PIECES + number * 64 + 0x20, uvs);
+            } else { /* its texture moves, or no place to keep it */
+                where = SCENE_KEPT + passing;
+                passing = (passing + 1) % SCENE_PASSING;
+                first_record(&scene_hooks.records[where], at, w0, info, moves, PIECES + number * 64 + 0x20, uvs);
+            }
+            x = scene_hooks.records[where].x; y = scene_hooks.records[where].y; zz = scene_hooks.records[where].z;
+            for (depth = k = 0; k < 3; k++) { int32_t z = tz + ((m[6] * x[k] + (int64_t)(m[7] * y[k]) + m[8] * zz[k]) >> 12); depth += z < 0 ? 0 : z > 0xFFFF ? 0xFFFF : (uint32_t)z; }
+        }
+    placed:
+        k = ((bias - (depth >> 5 << 2)) & 0x1FFC) / 4;
+        if (k < slot) slot = k;
+        pos--;
+        sc->items[pos] = (scene_hooks.records_at + where * (uint32_t)sizeof(SceneRecord)) | number | (slot & 7) << 3 | slot >> 3 << 24;
+        sc->slots[pos] = (uint16_t)slot;
+    }
+    sc->first = pos;
+    *lowest = slot * 4;
+    return 1;
+}
+#endif
 
 /* Returns 0, having changed nothing, if this call is not one it knows how to do. */
 static int draw(uint32_t start)

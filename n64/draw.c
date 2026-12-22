@@ -638,6 +638,11 @@ static void command(const uint32_t *f, int n, int off_x, int off_y, int clip_x, 
     else if (op == 0x02) { /* fill: its coordinates are places in video memory, not on the screen */
         int x = (int)(f[1] & 0x3F0) - clip_x, y = (int)((f[1] >> 16) & 0x1FF) - clip_y;
         int w = (int)(((f[2] & 0x3FF) + 15) & ~15u), h = (int)((f[2] >> 16) & 0x1FF);
+#ifdef R64_FIRST_GAMES
+        /* The first game fills its window in two stretches, the sky's colour and the rest: it is as high as the lowest one reaches. */
+        if (!x && y >= 0 && w >= screen_w && y + h >= 128) h += y, y = 0;
+        else if (h < 128) { box(x, y + top, w, h, f[0]); return; }
+#endif
         if (!x && !y) { /* a picture starts with one of its whole window: that is how we know its height. Centred, as the
                          * original shows it, and nothing drawn outside: the game counts on its window to cut what sticks out */
             window_h = h < screen_h ? h : screen_h;

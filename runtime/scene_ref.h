@@ -103,7 +103,7 @@ static void ref_scenery(Scene *s, int end)
         if ((all | ~some) & 0x80008000u) continue;
         for (k = 0; k < n; k++) {
             words[k * r->how] = r->rgba[k];
-            words[k * r->how + 1] = xy[k];
+            words[k * r->how + 1] = !s->centred ? xy[k] : ((xy[k] - ((uint32_t)s->view[6] >> 16)) & 0xFFFF) | ((xy[k] >> 16) - ((uint32_t)s->view[7] >> 16)) << 16; /* the chip adds the middle itself */
             if (r->how == 3) words[k * 3 + 2] = r->st[k];
         }
         gpu_packet(words, n * r->how);

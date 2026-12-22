@@ -354,6 +354,9 @@ typedef struct {
     int slot;                  /* drawn up to this place of the table, -1 at first */
     uint32_t ahead;            /* the command that was first in the farthest place when the last object was handed over: that one and those behind it are drawn after the objects there */
     int objects, faces;        /* handed over for this picture (below): how many, and their triangles */
+#ifdef R64_FIRST_GAMES
+    int centred;               /* the first game: the corners' places are from the middle of the picture, which the chip's drawing offset says (gpu_scene) */
+#endif
     uint32_t turn, since;      /* counts pictures; how much object_hooks.memory had been given out when it began */
 } Scene;
 extern struct SceneHooks {     /* all zero: this platform takes commands */
@@ -366,6 +369,7 @@ extern struct SceneHooks {     /* all zero: this platform takes commands */
 } scene_hooks;
 enum { SCENE_KEPT = 4096, SCENE_PASSING = 2048, SCENE_RECORDS = SCENE_KEPT + SCENE_PASSING };
 Scene *scene_at(uint32_t addr); /* the list still to be drawn whose table has that place in it, or 0 */
+int first_hand_over(uint32_t list, uint32_t n, uint32_t table, uint32_t bias, uint32_t moves, uint32_t uvs, uint32_t *last, uint32_t *lowest); /* the first game's scenery as a list (n_first_scenery.c); 0: no */
 void scene_done(void);         /* the last one found is drawn */
 void gpu_scene(Scene *s, int end, int slot); /* draws it up to there (not included), and its objects up to that place of the table */
 Scene *scene_now(uint32_t table, uint32_t screen); /* the one being made for that table, or a new one; 0: this platform takes commands */

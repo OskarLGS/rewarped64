@@ -391,6 +391,15 @@ struct SceneHooks scene_hooks;
 struct ObjectHooks object_hooks;
 void gpu_scene(Scene *s, int end, int slot)
 {
+#ifdef R64_FIRST_GAMES
+    if (s->centred) { /* the middle is where the drawing offset says: the lists count from the picture's corner */
+        if (!s->begun) {
+            s->view[6] = (off_x - clip_x0) * 65536; s->view[7] = (off_y - clip_y0) * 65536;
+            s->screen = (uint32_t)(clip_y1 - clip_y0 + 1) << 16 | (uint32_t)(clip_x1 - clip_x0 + 1);
+        }
+        if (s->first < end) scene_hooks.draw(s, end, slot, 0, 0);
+    } else
+#endif
     if (s->first < end || (s->objects && s->slot < slot)) scene_hooks.draw(s, end, slot, off_x - clip_x0, off_y - clip_y0);
     s->first = end;
     if (slot > s->slot) s->slot = slot; /* never back: the objects of a place would be drawn twice */

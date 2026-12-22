@@ -56,16 +56,22 @@ It is `runtime/pack_old.c`, 100 lines, and only the first game's builds have it.
 
 ## On the N64
 
-Both start in ares, drawn by the console's own hardware, with the CD drive and the controller port imitated as in the third game's first ROMs. Seconds of the console's time for 60 video frames (1 is full speed), with nothing done for speed:
+Both start in ares, drawn by the console's own hardware, with the CD drive and the controller port imitated as in the third game's first ROMs. Seconds of the console's time for 60 video frames (1 is full speed):
 
-| | Seconds |
-|---|---|
-| First, opening scenes | about 2.8 |
-| Second, opening scenes | 2.6 to 5.2 |
+| | At first | On 22-12-2026 |
+|---|---|---|
+| First, first level (frames 3,120 to 3,660 of a scripted game, from a snapshot) | 3.24 | 1.99 |
+| Second, opening scenes | up to 9.5 | 2.6 to 5.2 |
 
-Inside the first level of the first game (`tools/padscript.py`, frames 3,120 to 3,660, from a snapshot): 3.2 at first, 2.5 with a fast road for the colours by light, which took a sixth of the time, and the translator's changes of the same night (chapter 4).
+The second one's first gain came from the translator: its busiest drawing loop, 400 bytes that only a table in the data points at, had been left to the interpreter. What made the third game fast is tied to its own routines, which the elder two have in other versions. For the first game the work has begun:
 
-The second took up to 9.5 at first. Its busiest drawing loop had been left to the interpreter: 400 bytes that only a table in the data points at, which the translator now follows too. What made the third game fast (scenery and objects by the second processor, chapter 9) is tied to the places of its own code. The elder two have the same routines elsewhere and in other versions, so that work is still to be done for them.
+- **Colours by light**, a sixth of its time, have a fast road in the coprocessor.
+- **Its scenery** is one hand-written loop of triangles (`80035438`, `runtime/n_first_scenery.c`): 0 differences with the original in 1,430 calls. Written again in C with every corner projected only once, it was hardly faster on the console (1%): its time goes in fetching triangles and corners from all over the memory. So it does what the third game's does (chapter 9) and hands the second processor a list of triangles prepared once. 20% faster. Two things had to be translated between the games. The first turns a piece of scenery and *then* moves it into place, already turned, where the lists expect the place before turning; turning it back gives whole numbers, near enough, since that is what the game started from. And its places on the screen count from the middle of the picture.
+- With the PC drawing the same lists (`R64_NATIVE=scene`), 0.2% of the pixels differ visibly from the original's commands.
+
+**A strip of a picture.** The first ROMs of this game were called good because they ran and lit pixels. The first look at a picture from inside the level showed a strip 20 lines high. The height of the picture is taken from the command that clears it, and this game clears it in two goes: the ground, and a band of 20 lines at the top in the colour of the sky. The band came last and was believed. A comparison had been fooled just before in the same way: the run to compare had been stopped for taking too long, so the "same" picture was the other run's own. Now the script says when a run does not finish. Numbers that agree are worth what the look behind them is worth.
+
+Left: the objects of the first game (`8003460C`), the largest share now; the shadow under the hero, lighter than it should be; and everything of the second's.
 
 ## Checked
 
