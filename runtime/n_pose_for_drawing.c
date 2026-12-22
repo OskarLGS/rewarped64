@@ -6,7 +6,7 @@
  * state but 1 to 7 clears that turn. Then, unless the object has no picture or a picture of kind 4, the
  * rotation it is drawn with (+0x26 and the three halfwords from +0x3A) is copied from the set at +0x22,
  * or from the one at +0x20 if its first halfword is not 0, or from the one at +0x24 if that one's is not. */
-#include "r64.h"
+#include "parts.h"
 
 enum { CLOCK = 0x80068EEC, COUNTER = 0x80069034 };
 

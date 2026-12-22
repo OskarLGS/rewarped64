@@ -660,6 +660,9 @@ void native_report(void), native_objects_report(void);
 int native_call(int (*fn)(void), uint32_t start, int link); /* link: the register holding where it returns to */ /* natives.c: a function rewritten by hand, in place of the original; 1 = done */
 void natives_report(void);
 extern uint32_t native_also;
+/* One that calls the game's code half way (parts.h): from its start or from where a call came back, to its next call
+ * or its end. 1 = done, going on at *next. Only on the PC: the N64 calls it as it is. */
+int native_part(uint32_t (*fn)(uint32_t pc), uint32_t at, int start, uint32_t *next);
 uint64_t state_hash(void);                  /* memory, processor and video memory in one number, the same on any host */
 /* Snapshots (snapshot.c): the whole machine between two video frames, in a file any host reads. */
 void snapshot_save(const char *path);

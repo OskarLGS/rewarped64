@@ -5,7 +5,7 @@
  * distances from the start of the stack, the frame's in the upper half; the new frame starts where the
  * first word went. Answers -255 in v0 (the script interpreter reads it as "go on"); v1 is the remembering
  * word, as the original leaves it. */
-#include "r64.h"
+#include "parts.h"
 
 int push_frame(void)
 {
