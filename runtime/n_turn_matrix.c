@@ -6,57 +6,62 @@
  *       0x14 the three scales it was made with
  *   a1  three angles, a2 three scales (4,096 is one), a3 three more scales, those of the model, or 0
  *
- * The turns go one after the other: the first becomes the coprocessor's rotation, the others multiply it
- * (multiply_matrix, which works out what the coprocessor would). The rotation is left there as the original does. */
+ * The original has the 3D coprocessor multiply whole matrices, one for each turn and one for the scales. A turn about
+ * an axis only mixes two columns, and the scales go each to a column, so ours does just that, on the main processor.
+ * The rotation is left in the coprocessor too, as the original leaves it; what is left in its other registers, the
+ * vectors and answers of the last multiplication, is not copied (nothing uses them without filling them first). */
 #include "parts.h"
+#include "n_math.h"
 
-int set_rotation(void), multiply_matrix(void), sine_cosine(void);
+static int32_t times(int32_t a, int32_t b) { return (int32_t)((uint32_t)a * (uint32_t)b); }
 
-/* One turn about an axis as a matrix in t0-t4. */
-static void turn(int axis, uint32_t angle, int first)
+/* Columns p and q of m mixed by a turn. */
+static void turn(int32_t *m, int p, int q, uint32_t angle)
 {
-    uint32_t c, s, minus;
-    if (!angle && !first) return;
-    R[A0] = angle;
-    sine_cosine();
-    c = R[V0]; s = R[A1]; /* (that function calls sine what is the cosine here) */
-    minus = 0 - s;
-    if (axis == 1) { R[T0] = R[12] = c; R[T1] = s; R[T2] = 0x1000; R[11] = minus & 0xFFFF; }
-    else if (axis == 0) { R[T0] = 0x1000; R[T1] = 0; R[T2] = minus << 16 | c; R[11] = s << 16; R[12] = c; }
-    else { R[T0] = s << 16 | c; R[T1] = minus << 16; R[T2] = c; R[11] = 0; R[12] = 0x1000; }
-    if (first) set_rotation(); else multiply_matrix();
+    int32_t s, c, i, a, b;
+    if (!angle) return;
+    s = sine_of(angle); c = cosine_of(angle);
+    if (p == 1) s = -s; /* the sideways one goes the other way */
+    for (i = 0; i < 3; i++, m += 3) {
+        a = m[p]; b = m[q];
+        m[p] = (times(a, c) - times(b, s)) >> 12;
+        m[q] = (times(a, s) + times(b, c)) >> 12;
+    }
 }
-
-static void put(uint32_t to, uint32_t i, uint32_t v) { w32(to + i * 4, v); }
 
 void turn_matrix(int order, uint32_t to, uint32_t angles, uint32_t scales, uint32_t more)
 {
-    uint32_t x = r32(angles), y = r32(angles + 4), z = r32(angles + 8), s[3], i, one;
+    uint32_t x = r32(angles), y = r32(angles + 4), z = r32(angles + 8), i, j, w;
+    int32_t m[9], v;
 
-    if (order == 0) { turn(1, y, 1); turn(0, x, 0); turn(2, z, 0); }
-    else if (order == 1) { turn(1, z, 1); turn(0, x, 0); turn(1, y - z, 0); }
-    else { turn(2, z, 1); turn(0, x, 0); if (order == 3) turn(1, y, 0); }
+    for (i = 0; i < 9; i++) m[i] = i & 3 ? 0 : 0x1000;
+    if (order == 0) turn(m, 0, 2, y);
+    else if (order == 1) turn(m, 0, 2, z);
+    else turn(m, 0, 1, z);
+    turn(m, 1, 2, x);
+    if (order == 0) turn(m, 0, 1, z);
+    else if (order != 2) turn(m, 0, 2, order == 1 ? y - z : y);
+
     for (i = 0; i < 3; i++) {
-        s[i] = r32(scales + i * 4);
-        if (more) s[i] = (uint32_t)((int32_t)(r32(more + i * 4) * s[i]) >> 12);
-        put(to, 5 + i, s[i]);
+        w = r32(scales + i * 4);
+        if (more) w = (uint32_t)((int32_t)(r32(more + i * 4) * w) >> 12);
+        w32(to + 0x14 + i * 4, w);
+        if (w != 0x1000) for (j = i; j < 9; j += 3) { /* cut to 16 bits, as the coprocessor's answers are */
+            v = times(m[j], (int16_t)w) >> 12;
+            m[j] = v < -0x8000 ? -0x8000 : v > 0x7FFF ? 0x7FFF : v;
+        }
     }
-    s[0] &= 0xFFFF; s[1] &= 0xFFFF;
-    one = (s[0] | s[1] | s[2]) == 0x1000; /* all three are one (or one is and the others 0: the original does not look further) */
-    if (!one) {
-        R[T0] = s[0]; R[T1] = 0; R[T2] = s[1]; R[11] = 0; R[12] = s[2];
-        multiply_matrix();
+    for (i = 0; i < 5; i++) {
+        w = i == 4 ? (uint32_t)m[8] : (uint32_t)(uint16_t)m[i * 2] | (uint32_t)m[i * 2 + 1] << 16;
+        gte_reg[32 + i] = w;
+        w32(to + i * 4, w);
     }
-    put(to, 0, gte_read(32)); put(to, 1, gte_read(33)); put(to, 2, gte_read(34)); put(to, 3, gte_read(35)); put(to, 4, gte_read(36));
 }
 
 static int from_registers(int order)
 {
     turn_matrix(order, R[A0], R[A1], R[A2], R[A3]);
-#ifndef R64_SMALL
-    native_also = 0; /* the functions called above are compared on more registers than this one */
-#endif
-    SPARE(NO_V0 | NO_V1 | NO_HI_LO);
+    SPARE(COMPILED | NO_V0);
     return 1;
 }
 int turn_matrix_yxz(void) { return from_registers(0); }

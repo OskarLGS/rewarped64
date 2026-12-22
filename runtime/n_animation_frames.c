@@ -5,7 +5,7 @@
  * same one twice, or, in an animation of every second frame at an odd position, the stored frames on either
  * side (unless that runs past the end). Answers the whole frame number. The entry is found with find_entry,
  * and when that has to be left to the original, so is this (nothing touched). v1 as the original leaves it. */
-#include "r64.h"
+#include "parts.h"
 
 int entry_address(uint32_t ref, uint32_t flags, uint32_t keep, uint32_t *at);
 

@@ -42,5 +42,5 @@ uint32_t root_of(uint32_t x)
 
 int sine(void) { SPARE(NO_V1); R[V0] = (uint32_t)sine_of(R[A0]); return 1; }
 int cosine(void) { SPARE(NO_V1); R[V0] = (uint32_t)sine_of(R[A0] + 0x400); return 1; }
-int direction(void) { SPARE(NO_V1 | NO_HI_LO); R[V0] = (uint32_t)angle_of((int32_t)R[A0], (int32_t)R[A1]); return 1; }
+int direction(void) { SPARE(COMPILED); R[V0] = (uint32_t)angle_of((int32_t)R[A0], (int32_t)R[A1]); return 1; }
 int square_root(void) { R[V0] = root_of(R[A0]); return 1; }

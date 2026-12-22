@@ -23,7 +23,8 @@ uint32_t native_also; /* set by a native function: registers to compare besides 
 enum { KEPT = 256 };
 static struct { uint32_t start; unsigned long calls, left, wrong; } tally[KEPT];
 #ifndef R64_SMALL
-uint32_t native_spare; /* set by a native function (parts.h): registers not to compare, one bit each; bit 0, hi and lo */
+uint32_t native_spare; /* set by a native function (parts.h): registers not to compare, one bit each; bit 0, hi and lo; bit 1, the coprocessor's vectors and answers */
+#define SPARED(i) ((native_spare & 2) && ((i) < 32 || (i) == 63))
 int native_stopped;
 static int busy;
 static unsigned long odd;
@@ -108,7 +109,7 @@ int native_call(int (*fn)(void), uint32_t start, int link)
             if (ram_r32(ours + a) != ram_r32(ram + a) && sp - a - 1 >= 0x1000) bad = 0x80000000u + a;
     }
     if (!bad && memcmp(scratch_ours, scratch, sizeof scratch)) { what = "the scratchpad"; bad = 1; }
-    for (i = 0; !bad && i < 64; i++) if (gte_mine[i] != gte_read((int)i)) { what = "the 3D coprocessor, register"; bad = i + 1; }
+    for (i = 0; !bad && i < 64; i++) if (gte_mine[i] != gte_read((int)i) && !SPARED(i)) { what = "the 3D coprocessor, register"; bad = i + 1; }
     for (i = 0; !bad && i < sizeof handed_back; i++) if (mine.r[handed_back[i]] != cpu.r[handed_back[i]] && !(native_spare >> handed_back[i] & 1)) { what = "register"; bad = handed_back[i]; }
     for (i = 0; !bad && i < 32; i++) if ((native_also >> i & 1) && mine.r[i] != cpu.r[i]) { what = "register"; bad = i; }
     if (!bad && !(native_spare & 1) && (mine.hi != cpu.hi || mine.lo != cpu.lo)) { what = "hi or lo"; bad = 1; }
@@ -154,7 +155,7 @@ int native_part(uint32_t (*fn)(uint32_t pc), uint32_t at, int start, uint32_t *n
     if (!backup || !ours) fatal("no memory for the check");
     memcpy(scratch_before, scratch, sizeof scratch);
     memcpy(gte_before, gte_reg, sizeof gte_before);
-    busy = 1; native_spare = (1u << 3 | 1u); native_stopped = -1;
+    busy = 1; native_also = 0; native_spare = 1u << 3 | 3u; /* COMPILED, parts.h */ native_stopped = -1;
     n_dirty = 0; mem_dirty_on = 1;
     t = fn(start ? 0 : at);
     args = native_stopped;
@@ -191,6 +192,7 @@ int native_part(uint32_t (*fn)(uint32_t pc), uint32_t at, int start, uint32_t *n
     else goto out;
     for (j = mine_n; j < n_dirty; j++) { uint32_t p = dirty_list[j] * (uint32_t)PAGE; memcpy(ours + p, backup + p, PAGE); }
     for (i = 16; !bad[0] && i < 32; i++) if (i != 24 && i != 25 && i != 26 && i != 27 && !(native_spare >> i & 1) && mine.r[i] != cpu.r[i]) tell(bad, "register", i, mine.r[i], cpu.r[i]);
+    for (i = 1; !bad[0] && args >= 0 && i < 32; i++) if ((native_also >> i & 1) && mine.r[i] != cpu.r[i]) tell(bad, "register", i, mine.r[i], cpu.r[i]);
     if (args < 0) {
         for (i = 2; !bad[0] && i < 4; i++) if (mine.r[i] != cpu.r[i] && !(native_spare >> i & 1)) tell(bad, "register", i, mine.r[i], cpu.r[i]);
         if (!bad[0] && !(native_spare & 1) && (mine.hi != cpu.hi || mine.lo != cpu.lo)) tell(bad, "hi and", 10, mine.lo, cpu.lo);
@@ -201,7 +203,7 @@ int native_part(uint32_t (*fn)(uint32_t pc), uint32_t at, int start, uint32_t *n
             if (ram_r32(ours + a) != ram_r32(ram + a) && sp - a - 1 >= 0x1000) tell(bad, "memory at", 0x80000000u + a, ram_r32(ours + a), ram_r32(ram + a));
     }
     for (a = 0; !bad[0] && a < sizeof scratch; a += 4) if (ram_r32(scratch_ours + a) != ram_r32(scratch + a)) tell(bad, "the scratchpad at", a, ram_r32(scratch_ours + a), ram_r32(scratch + a));
-    for (i = 0; !bad[0] && i < 64; i++) if (gte_mine[i] != gte_read((int)i)) tell(bad, "the 3D coprocessor, register", i, gte_mine[i], gte_read((int)i));
+    for (i = 0; !bad[0] && i < 64; i++) if (gte_mine[i] != gte_read((int)i) && !SPARED(i)) tell(bad, "the 3D coprocessor, register", i, gte_mine[i], gte_read((int)i));
 out:
     for (j = 0; j < n_dirty; j++) { uint32_t p = dirty_list[j] * (uint32_t)PAGE; memcpy(ram + p, backup + p, PAGE); }
     memcpy(scratch, scratch_before, sizeof scratch);

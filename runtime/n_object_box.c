@@ -43,9 +43,6 @@ int object_box(uint32_t o, uint32_t out)
 int object_matrix(void)
 {
     if (!object_box(R[A0], R[A1])) return 0;
-#ifndef R64_SMALL
-    native_also = 0; /* set by the matrix routines, which are compared on more registers */
-#endif
-    SPARE(NO_V0 | NO_V1 | NO_HI_LO);
+    SPARE(COMPILED | NO_V0);
     return 1;
 }

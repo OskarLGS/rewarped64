@@ -9,7 +9,7 @@
  * The entries are found with find_entry; when any of them would have to be left to the original (a name not
  * looked up yet, a page not loaded), so is this whole call, and ours touches nothing: they are all looked
  * at first. v0, v1, hi and lo as the original leaves them, by the path taken. */
-#include "r64.h"
+#include "parts.h"
 
 int entry_address(uint32_t ref, uint32_t flags, uint32_t keep, uint32_t *at);
 int animation_frames(void);

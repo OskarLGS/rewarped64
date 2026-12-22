@@ -108,6 +108,6 @@ int32_t follow_path(uint32_t o, int32_t along, uint32_t out)
 int path_followed(void)
 {
     R[V0] = (uint32_t)follow_path(R[A0], (int32_t)R[A1], R[A2]);
-    SPARE(NO_V1 | NO_HI_LO);
+    SPARE(COMPILED);
     return 1;
 }

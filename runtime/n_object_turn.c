@@ -94,7 +94,7 @@ uint32_t each_list(uint32_t pc)
             R[S1]++;
             R[S0] += 8;
         } while (R[S1] < 8);
-        SPARE(NO_V0 | NO_V1 | NO_HI_LO);
+        SPARE(COMPILED | NO_V0);
         return frame_out(0x28, 0x10, 5);
     default:
         return leave_it(pc);
@@ -128,7 +128,7 @@ uint32_t objects_turn(uint32_t pc)
             }
         }
         w32(0x1F80005C, 0x8005D120);
-        SPARE(NO_V0 | NO_V1 | NO_HI_LO);
+        SPARE(COMPILED | NO_V0);
         return frame_out(0x20, 0x10, 2);
     default:
         return leave_it(pc);

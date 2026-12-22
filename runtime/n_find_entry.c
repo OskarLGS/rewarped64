@@ -8,7 +8,7 @@
  * (the lookup by name, loading a page, counting) is left to the original, which calls the code that pages
  * from the disc; ours then answers 0 having touched nothing. A reference with the special value that means
  * "no entry" answers -10, as the original does. Only v0 changes. */
-#include "r64.h"
+#include "parts.h"
 
 int entry_address(uint32_t ref, uint32_t flags, uint32_t keep, uint32_t *at) /* 1 with *at, or 0: the original's case */
 {

@@ -104,7 +104,7 @@ int place_turned(void)
     get(v, R[A0]);
     turned_place(v, R[A1], R[A2], R[A3]);
     put(r32(R[SP] + 0x14), v);
-    SPARE(NO_V0 | NO_V1 | NO_HI_LO);
+    SPARE(COMPILED | NO_V0);
     return 1;
 }
 int way_from_camera(void)
@@ -114,13 +114,13 @@ int way_from_camera(void)
     turned_by_camera(v);
     put(R[A1], v);
     R[V0] = (uint32_t)-0xFF;
-    SPARE(NO_V1 | NO_HI_LO);
+    SPARE(COMPILED);
     return 1;
 }
 int box_turned(void)
 {
     turned_box(R[A0], R[A1], R[A2], R[A3]);
-    SPARE(NO_V0 | NO_V1 | NO_HI_LO);
+    SPARE(COMPILED | NO_V0);
     return 1;
 }
 int matrix_times(void)

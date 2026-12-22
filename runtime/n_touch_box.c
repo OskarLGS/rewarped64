@@ -91,5 +91,5 @@ uint32_t touch_box(uint32_t o, int32_t which)
     return rec;
 }
 
-int touch_box_added(void) { R[V0] = touch_box(R[A0], (int32_t)R[A2]); SPARE(NO_V1 | NO_HI_LO); return 1; }
+int touch_box_added(void) { R[V0] = touch_box(R[A0], (int32_t)R[A2]); SPARE(COMPILED); return 1; }
 int touch_box_dropped(void) { drop_touch_box(); SPARE(NO_V0 | NO_V1); return 1; }

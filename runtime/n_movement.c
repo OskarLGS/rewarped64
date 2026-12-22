@@ -231,7 +231,7 @@ static void collisions_ready(void)
 }
 
 enum { FRAME = 0x80, SAVED = 0x58, WENT = 0x18, WAS = 0x28, NORMAL = 0x38, PLACE = 0x48, FLOOR_ROOM = 0x800676B0 };
-#define DEAD(regs) SPARE(regs) /* registers the original has just used and nobody reads again: not copied */
+#define DEAD(regs) SPARE(COMPILED | (regs)) /* registers the original has just used and nobody reads again: not copied */
 enum { S0_ = 1u << 16, S1_ = 1u << 17, S3_ = 1u << 19, S4_ = 1u << 20 };
 
 uint32_t object_movement(uint32_t pc)
@@ -274,12 +274,12 @@ uint32_t object_movement(uint32_t pc)
         if (d & 0x2000) w32(o + O_TURN, turned_towards(r32(o + O_TURN), r32(o + O_PITCH), i32(o + 0x124), 0));
         R[A0] = o; R[A1] = o + O_SIZE;
         if (!object_frame()) {
-            DEAD(S0_ | S1_ | S3_ | S4_ | NO_V1);
+            DEAD(S0_ | S1_ | S3_ | S4_);
             CALL(8001B0BC, 2, 8001F0F8);
         }
         R[A0] = o; R[A1] = R[S8];
         if (!object_box(o, R[S8])) {
-            DEAD(S0_ | S1_ | S3_ | S4_ | NO_V1);
+            DEAD(S0_ | S1_ | S3_ | S4_);
             CALL(8001B630, 2, 8001F104);
         }
         w32(o + O_CARRIED, 0);
@@ -296,7 +296,7 @@ uint32_t object_movement(uint32_t pc)
                     R[S3] = r32(r32(o + O_REACH) + 0x10);
                     R[S0] = FLOOR_ROOM;
                     R[A0] = sp + NORMAL; R[A1] = o; R[A2] = FLOOR_ROOM; R[A3] = sp + WENT;
-                    DEAD(S1_ | S4_ | NO_V1);
+                    DEAD(S1_ | S4_);
                     CALL(80044CA0, 4, 8001F27C);
                     w32(o + O_FLOOR, R[V0]);
                     w32(FLOOR_ROOM + 0x348, r32(HERO));
@@ -315,7 +315,7 @@ uint32_t object_movement(uint32_t pc)
                 } else {
                     collisions_ready();
                     R[A0] = o; R[A1] = sp + WENT; R[A2] = 0x80067E40;
-                    DEAD(S0_ | S1_ | S3_ | S4_ | NO_V1);
+                    DEAD(S0_ | S1_ | S3_ | S4_);
                     CALL(8002AA94, 3, 8001F360);
                     if ((R[S6] & 0x2000000) && (R[S6] & 1) && !(r32(o + O_IS) & 1)) set_bits(o + O_IS, 0x2000000);
                 }
@@ -371,7 +371,7 @@ uint32_t object_movement(uint32_t pc)
     default:
         return leave_it(pc);
     }
-    SPARE(NO_V0 | NO_V1 | NO_HI_LO);
+    SPARE(COMPILED | NO_V0);
     return frame_out(FRAME, SAVED, 9);
 #undef o
 }

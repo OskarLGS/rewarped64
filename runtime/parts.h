@@ -39,7 +39,8 @@ enum { S0 = 16, S1, S2, S3, S4, S5, S6, S7, S8 = 30 };
 
 /* What the original leaves in v1, hi, lo (and sometimes v0) as it returns is chance when it is compiled C: nothing
  * that is compiled can read it. A function says here which of them it does not copy. */
-enum { NO_V0 = 1u << 2, NO_V1 = 1u << 3, NO_HI_LO = 1u << 0 };
+enum { NO_V0 = 1u << 2, NO_V1 = 1u << 3, NO_HI_LO = 1u << 0, NO_VECTORS = 1u << 1 /* the 3D coprocessor's vectors and answers: its registers 0 to 31, and the flags */,
+       COMPILED = NO_V1 | NO_HI_LO | NO_VECTORS };
 
 #ifndef R64_SMALL
 extern uint32_t native_spare;  /* the above, for the function under check */

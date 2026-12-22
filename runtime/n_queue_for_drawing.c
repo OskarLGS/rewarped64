@@ -10,10 +10,8 @@
  *      is first looked up by a function of the game (80019090) that, once it has found it, marks it with
  *      bit 0x200 and from then on does nothing; a sprite not yet marked leaves the whole call to the original.
  * The registers it leaves (v0, v1, hi, lo) are copied too: a caller is compared on them. */
-#include "r64.h"
+#include "parts.h"
 
-static uint32_t r32(uint32_t a) { return mem_r32(a); }
-static void w32(uint32_t a, uint32_t v) { mem_w32(a, v); }
 static int32_t s16(uint32_t a) { return (int16_t)mem_r16(a); }
 
 static int32_t mul(int32_t a, int32_t b)
