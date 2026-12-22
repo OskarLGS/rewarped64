@@ -163,7 +163,7 @@ static void longer_queue(void)
     rspq_ctx->words = QUEUE;
 }
 
-int main(void)
+static __attribute__((noinline, noreturn)) void run_all(void)
 {
     static stdio_t out = { 0, to_debug, 0 };
     unsigned long flips = 0, frames_then = 0;
@@ -361,4 +361,17 @@ int main(void)
         }
     }
     for (;;) {}
+}
+
+/* Our stack starts at the top of memory and the game's at the top of its own, which begins at a multiple of 8 KB: in
+ * the data cache, of that size, the busy ends of both were in the same places, and each pushed the other out. Ours
+ * goes down a little, to places of the cache that have less to do (docs/06, "Two stacks in one place"). */
+#ifndef STACK_DOWN
+#define STACK_DOWN 0x480
+#endif
+int main(void)
+{
+    volatile uint8_t room[STACK_DOWN + 16];
+    room[0] = 0;
+    run_all();
 }
