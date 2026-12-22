@@ -249,12 +249,16 @@ static uint32_t texture(const Section *s, uint32_t tex, uint32_t depth, uint32_t
  * left for each picture: how far its middle is, which decides its place in the table and the size of its
  * texture. Polygons that change by themselves (water, textures in motion) get a record for the occasion. */
 enum { FIXED, SIZES, MOVING }; /* kinds: one record for ever; one per size of the texture; one per picture */
-typedef struct {
+typedef struct {        /* two lines of the N64's data cache: finding a polygon again and placing it reads nothing else */
     uint32_t key;       /* which piece of scenery, texture size, shape and number */
     uint32_t info;      /* SIZES: the texture's entry; FIXED: what make answered */
-    uint32_t used;      /* the last picture it was in */
-    uint8_t kind;
-} Known;
+    uint32_t used;      /* the last picture it was in; of the record of one size, see last_seen */
+    uint8_t kind, size; /* size: the one it had the last time, from 1; 0: none yet */
+    uint16_t sub;       /* the record to draw: its own, or that size's. Of a record of one size: the polygon it belongs to */
+    uint16_t x, y, z;   /* the sums of its corners' places, divided by 4: each is a multiple of 4, from 0 to 0x3FFC */
+    uint16_t reach;     /* how far from their middle the farthest of them is, x, y and z added up, times the number of corners. 0xFFFF: too much to say */
+    uint32_t what;      /* of the record to draw: what make answered */
+} __attribute__((aligned(16))) Known;
 static Known known[SCENE_KEPT];
 static struct { uint32_t tables[6], loads, name, used; } pieces[16];
 static uint32_t picture = 2, names; /* pictures: the last two may still be waiting to be drawn */
@@ -388,20 +392,68 @@ static RARE uint32_t record(SceneRecord *out, const Section *s, uint32_t shape, 
 
 /* The place of a polygon among the known ones, or one to write it in: two to choose from. 0 if
  * both are in pictures still being drawn. */
-static Known *look_up(uint32_t key)
+/* When it was last needed. While a polygon keeps the size of its texture, only the polygon's own entry is touched, and that
+ * of the size counts as used with it. */
+static uint32_t last_seen(const Known *e)
 {
-    Known *e = &known[(key * 2654435761u >> 21) * 2];
-    if (e->key == key || e[1].key == key) return e->key == key ? e : e + 1;
-    if (e[1].used < e->used) e++;
-    if (e->used + 2 >= picture) return 0;
-    e->key = 0;
+    const Known *of = &known[e->sub];
+    return (e->key >> 13 & 7) && of->sub == e - known && of->used > e->used ? of->used : e->used;
+}
+static RARE Known *new_place(Known *e)
+{
+    uint32_t a = last_seen(e), b = last_seen(e + 1);
+    if (b < a) { e++; a = b; }
+    if (a + 2 >= picture) return 0;
+    memset(e, 0, sizeof *e);
     return e;
 }
+static inline Known *look_up(uint32_t key)
+{
+    Known *e = &known[(key * 2654435761u >> 21) * 2];
+    if (e->key == key) return e;
+    if (e[1].key == key) return e + 1;
+    return new_place(e);
+}
 
+/* What the place of a polygon in the table is worked out from: see Known. */
+static RARE void measure(Known *e, const Section *s, const uint32_t *v, uint32_t n)
+{
+    int32_t at[3][4], sum[3] = { 0, 0, 0 }, reach = 0, i;
+    uint32_t k;
+    for (k = 0; k < n; k++) {
+        uint32_t a = mem_r32(s->verts - 4 - 4 * v[k]);
+        at[0][k] = (int32_t)(a >> 4 & 0xFFF); at[1][k] = (int32_t)(a >> 20); at[2][k] = (int32_t)(mem_r16(s->verts + 2 * v[k]) >> 4 & 0xFFF);
+        for (i = 0; i < 3; i++) sum[i] += at[i][k];
+    }
+    for (k = 0; k < n; k++) {
+        int32_t far = 0;
+        for (i = 0; i < 3; i++) far += abs(at[i][k] * (int32_t)n - sum[i]) * 4;
+        if (far > reach) reach = far;
+    }
+    e->x = (uint16_t)sum[0]; e->y = (uint16_t)sum[1]; e->z = (uint16_t)sum[2];
+    e->reach = (uint16_t)(reach > 0xFFFF ? 0xFFFF : reach);
+}
+
+/* The corners of a polygon whose record keeps them, in the scenery's place. */
+static inline void kept_corners(const Known *e, const Section *s, uint32_t n, uint32_t *xy, uint32_t *z)
+{
+    const uint64_t __attribute__((may_alias)) *q = (const uint64_t *)(const void *)&scene_hooks.records[e - known];
+    union { uint64_t q[3]; int16_t h[12]; } r;
+    uint32_t k;
+    r.q[0] = q[0]; r.q[1] = q[1]; r.q[2] = q[2];
+    for (k = 0; k < n; k++) {
+        xy[k] = (((uint32_t)(uint16_t)r.h[4 + k] << 16 | (uint16_t)r.h[k]) + s->xy) & 0xFFFEFFFFu; /* as corner_xy */
+        z[k] = (uint32_t)(int16_t)(r.h[8 + k] + s->z);
+    }
+}
+
+#define FAR_OFF ((int64_t)1 << 62)
 static RARE int hand_over(const Section *sec, uint32_t list, int32_t n, uint32_t table, uint32_t screen, uint32_t detail, uint32_t time)
 {
     uint32_t sizes[32], names_now[8], slot = SLOTS - 1, i, k;
     int pos = SCENE_MAX, waving = ripple.on != 0;
+    int64_t middle[8];  /* of each piece of scenery: how far it is, before the coprocessor's shift. FAR_OFF: not one for the short way */
+    int32_t steep;
     Scene *sc;
 
     int32_t r31 = (int16_t)gte_read(32 + 3), r32 = (int32_t)gte_read(32 + 3) >> 16, r33 = (int16_t)gte_read(32 + 4), tz = (int32_t)gte_read(32 + 7);
@@ -415,12 +467,19 @@ static RARE int hand_over(const Section *sec, uint32_t list, int32_t n, uint32_t
         sc->place[i][0] = (int16_t)sec[i].xy; sc->place[i][1] = (int16_t)(sec[i].xy >> 16); sc->place[i][2] = (int16_t)sec[i].z; sc->place[i][3] = 0;
     }
     for (i = 0; i < 32; i++) sizes[i] = mem_r8(PAD + 0xD0 + i) & 31;
+    steep = abs(r31) > abs(r32) ? abs(r31) : abs(r32);
+    if (abs(r33) > steep) steep = abs(r33);
+    for (i = 0; i < 8; i++) { /* corners go from 0 to 0x3FFC: with these nothing goes round, and what x carries into y is cut off again */
+        const int16_t *p = sc->place[i];
+        middle[i] = p[0] > 0x4000 || p[1] > 0x4000 || p[2] > 0x4000 || (p[1] & 1) ? FAR_OFF : (int64_t)(r31 * p[0]) + r32 * p[1] + r33 * p[2];
+    }
 
     for (; n > 0; n--) { /* from the nearest to the farthest */
         uint32_t item = mem_r16(list + 2 + 2 * (uint32_t)n), number = item >> 13, key, depth, at, v[4], where;
         const Section *s = &sec[number];
         Known *e;
-        uint32_t corners_n = (item >> 11 & 3) == 3 ? 4 : 3, xy[4], z[4], moving_tex = 0;
+        uint32_t corners_n = (item >> 11 & 3) == 3 ? 4 : 3, xy[4], z[4], moving_tex = 0, was;
+        int here = 0; /* are its corners in xy and z? */
 
         if (!names_now[number]) names_now[number] = name_of(s) << 16;
         key = names_now[number] | (item & 0x1FFF);
@@ -437,9 +496,11 @@ static RARE int hand_over(const Section *sec, uint32_t list, int32_t n, uint32_t
             } else if (tex) t = s->coords + 12 * tex - 12;
             if (waving && (marks & (MARK_A | MARK_B))) e->kind = MOVING;
             e->key = e == &once ? 0 : key;
+            e->size = 0; e->sub = (uint16_t)(e - known);
+            if (e != &once && e->kind != MOVING) measure(e, s, v, corners_n);
             if (e->kind == FIXED) {
                 if (e == &once) e->kind = MOVING; /* no place to keep it */
-                else e->info = record(&scene_hooks.records[e - known], s, item >> 11 & 3, v, t, 0);
+                else e->what = e->info = record(&scene_hooks.records[e - known], s, item >> 11 & 3, v, t, 0);
             } else if (e->kind == SIZES && e != &once) { /* its own record is never drawn (each size has one): it keeps the corners, for the depth */
                 SceneRecord *r = &scene_hooks.records[e - known];
                 for (k = 0; k < 4; k++) {
@@ -448,33 +509,45 @@ static RARE int hand_over(const Section *sec, uint32_t list, int32_t n, uint32_t
                 }
             }
         }
+        was = e->used;
+        if (e->size && was + 2 < picture) { e->size = 0; e->sub = (uint16_t)(e - known); } /* so long ago that its size's record may have been given away */
         e->used = picture;
 
         /* Its place in the table, as the game works it out: from the depths of its corners, so that
          * what the game puts in the table itself (the reflections in water) goes in front or behind
          * as it does there. From its middle instead, one in six went a place or two too far. Only
          * the depth: the whole projection, with its division, only where it matters (below). */
-        if (e->kind != MOVING && e->key) { /* its corners are in its record: no need to look in the game's memory again */
-            const uint64_t __attribute__((may_alias)) *q = (const uint64_t *)(const void *)&scene_hooks.records[e - known];
-            union { uint64_t q[3]; int16_t h[12]; } r;
-            r.q[0] = q[0]; r.q[1] = q[1]; r.q[2] = q[2];
-            for (k = 0; k < corners_n; k++) {
-                xy[k] = (((uint32_t)(uint16_t)r.h[4 + k] << 16 | (uint16_t)r.h[k]) + s->xy) & 0xFFFEFFFFu; /* as corner_xy */
-                z[k] = (uint32_t)(int16_t)(r.h[8 + k] + s->z);
-            }
+        if (e->kind != MOVING && e->key) {
             v[0] = ~0u; /* not taken apart */
+            if (middle[number] != FAR_OFF) {
+                /* The short way: the coprocessor cuts each corner's depth to a whole number and the game adds those up. The sum
+                 * of all of them before cutting is one sum instead of four, and more than theirs by 3 at most: nine times
+                 * in ten that is the same place. (Nor may any of them be cut for being behind the camera or too far.) */
+                int32_t spread = (steep * e->reach >> 12) + 8, most, least;
+                most = (int32_t)corners_n * tz + (int32_t)(((int64_t)corners_n * middle[number] + 4 * (int64_t)(r31 * e->x + r32 * e->y + r33 * e->z)) >> 12);
+                least = most - (int32_t)corners_n + 1;
+                if (e->reach != 0xFFFF && least > spread && most + spread < 0x30000) {
+                    uint32_t scale = corners_n == 4 ? 0x400u : 0x555u, nearest = (uint32_t)least * scale >> 15;
+                    depth = (uint32_t)most * scale >> 15;
+                    if (depth == nearest || ((depth < 0x770 ? 0x770 - depth : 0) >= slot && (e->kind == FIXED || depth >> (detail & 31) == nearest >> (detail & 31)))) goto placed;
+                }
+            }
+            kept_corners(e, s, corners_n, xy, z); /* its corners are in its record: no need to look in the game's memory again */
         } else {
             moving_tex = take_apart(s, item >> 11 & 3, item & 0x7FF, v);
             for (k = 0; k < corners_n; k++) corner_place(s, v[k], &xy[k], &z[k]);
         }
+        here = 1;
         for (depth = k = 0; k < corners_n; k++) { /* the depth RTPS gives (SZ3), with the matrix's last row in hand: no division */
             int64_t m3 = tz + (((int64_t)(r31 * (int16_t)xy[k]) + r32 * ((int32_t)xy[k] >> 16) + r33 * (int16_t)z[k]) >> 12);
             depth += m3 < 0 ? 0 : m3 > 0xFFFF ? 0xFFFF : (uint32_t)m3;
         }
         depth = (depth * (corners_n == 4 ? 0x400u : 0x555u)) >> 15;
+    placed:
         at = depth < 0x770 ? 0x770 - depth : 0;
         if (at < slot) { /* the list's order rules: never nearer than the one before. The game leaves out what is off the screen, and that does not count */
             uint32_t all = 15;
+            if (!here) kept_corners(e, s, corners_n, xy, z);
             for (k = 0; k < corners_n && all; k++) all &= gte_sides(xy[k], z[k], screen & 0xFFFF, screen >> 16); /* one corner on the screen is enough */
             if (all & 16) { /* too near to tell that way */
                 uint32_t some = 0;
@@ -487,17 +560,23 @@ static RARE int hand_over(const Section *sec, uint32_t list, int32_t n, uint32_t
         } /* nearer: off the screen or not, it does not change the order, and what is off the screen is not seen */
 
         if (e->kind == SIZES) {
-            uint32_t size = e->info >> sizes[(depth >> (detail & 31)) & 31] & 3, info = e->info;
-            Known *base = e;
-            e = look_up(key | (size + 1) << 13);
-            if (!e) { e = base; goto once_only; }
-            if (e->key != (key | (size + 1) << 13)) {
-                take_apart(s, item >> 11 & 3, item & 0x7FF, v);
-                e->key = key | (size + 1) << 13;
-                e->kind = FIXED;
-                e->info = record(&scene_hooks.records[e - known], s, item >> 11 & 3, v, s->coords + 12 * ((info & 0x7FF) + size) - 12, 0);
+            uint32_t size = (e->info >> sizes[(depth >> (detail & 31)) & 31] & 3) + 1, info = e->info;
+            if (e->size != size) { /* not the one of the picture before */
+                Known *r;
+                if (e->size && known[e->sub].sub == e - known && known[e->sub].used < was) known[e->sub].used = was; /* that one is on its own from here on */
+                e->size = 0; e->sub = (uint16_t)(e - known);
+                r = look_up(key | size << 13);
+                if (!r) goto once_only;
+                if (r->key != (key | size << 13)) {
+                    take_apart(s, item >> 11 & 3, item & 0x7FF, v);
+                    r->key = key | size << 13;
+                    r->kind = FIXED;
+                    r->info = record(&scene_hooks.records[r - known], s, item >> 11 & 3, v, s->coords + 12 * ((info & 0x7FF) + size - 1) - 12, 0);
+                }
+                r->used = picture;
+                r->sub = (uint16_t)((e->key ? e : r) - known);
+                e->size = (uint8_t)size; e->sub = (uint16_t)(r - known); e->what = r->info;
             }
-            e->used = picture;
         }
         if (e->kind == MOVING) {
             uint32_t tex;
@@ -507,11 +586,11 @@ static RARE int hand_over(const Section *sec, uint32_t list, int32_t n, uint32_t
             passing = (passing + 1) % SCENE_PASSING;
             record(&scene_hooks.records[where], s, item >> 11 & 3, v, tex ? texture(s, tex, depth, detail, time) : 0, waving);
         } else {
-            where = (uint32_t)(e - known);
-            if (!scene_hooks.still(e->info)) { /* its texture has lost its place: again */
-                uint32_t size = e->key >> 13 & 7, tex = take_apart(s, item >> 11 & 3, item & 0x7FF, v), t = tex ? s->coords + 12 * tex - 12 : 0;
+            where = e->sub;
+            if (!scene_hooks.still(e->what)) { /* its texture has lost its place: again */
+                uint32_t size = e->size, tex = take_apart(s, item >> 11 & 3, item & 0x7FF, v), t = tex ? s->coords + 12 * tex - 12 : 0;
                 if (size) t = s->coords + 12 * ((mem_r32(s->info + 4 * (tex & 0x7FF)) & 0x7FF) + size - 1) - 12;
-                e->info = record(&scene_hooks.records[where], s, item >> 11 & 3, v, t, 0);
+                e->what = known[where].info = record(&scene_hooks.records[where], s, item >> 11 & 3, v, t, 0);
             }
         }
         pos--;
@@ -520,7 +599,13 @@ static RARE int hand_over(const Section *sec, uint32_t list, int32_t n, uint32_t
     }
     sc->first = pos;
     /* the game's own table, empty, for the objects */
-    for (i = 0; i < SLOTS; i++) PUT(table + 4 * i, i == SLOTS - 1 ? 0x00FFFFFF : (table + 4 * i + 4) & 0xFFFFFF);
+    {
+        uint8_t *to = MEM_AT(table);
+        uint32_t next = (table + 4) & 0xFFFFFF;
+        about_to_fill(to, 4 * SLOTS);
+        for (i = 0; i < SLOTS; i += 4, to += 16, next += 16) { ram_w32(to, next); ram_w32(to + 4, next + 4); ram_w32(to + 8, next + 8); ram_w32(to + 12, next + 12); }
+        ram_w32(to - 4, 0x00FFFFFF);
+    }
     return 1;
 }
 

@@ -278,6 +278,19 @@ Measured with snapshots, the same ROM with and without the change, milliseconds 
 
 3.4% less in level 1, which is what the timer says the depth gained. Nothing in the hub, where few polygons have textures of several sizes. Same memory left. The lists are the same as before: on the PC, `R64_NATIVE=scene` from frame 4,800 to the end of the session leaves video memory exactly as it did before the change, and `tools/samepicture.py` over the 42 USA level files still gives 0.12% at most.
 
+### The same choice, with fewer trips to memory
+
+On 22-12-2026 the profile gave this work, all its functions together, 14% of level 1 once more: 23,000 polygons every 60 frames at more than a thousand cycles each. The sums are some two hundred instructions. The rest was waiting: for the entry in the table of known polygons (16 bytes, in one of two places), for that of its texture's size (another place of the same table), and for the corners, three readings from the records, which are not kept in the cache. With memory to spare now, the table's entries went from 16 bytes to 32, and hold what makes most of those trips unnecessary:
+
+- **The size it had in the last picture.** Nine in ten polygons have textures of several sizes, and in 60 frames only some 200 of 20,000 change from one to another. While it does not change, the polygon's own entry says which record to draw, and the other is not even looked at.
+- **The sum of its corners instead of its corners.** The game's depth of a polygon is the sum of its corners' depths, each cut to a whole number. Cut at the end instead, the sum of the corners is one point, and turning one point costs a quarter of turning four. The two results differ by 3 at most, and the depth is then divided by 32, so nine times in ten both ends of that doubt fall in the same place of the table and there is nothing more to ask. In the tenth, unless the polygon is nearer than the last one anyway, the corners are fetched and it is done as before. For this to be exact no corner may be behind the camera, so the entry also keeps how far the farthest corner is from the middle.
+
+One mistake is worth telling. An entry that belongs to a size counts as used when its polygon is, or its place would be given to somebody else. But a polygon out of the picture for a while loses that protection, and when it came back, first off the screen and then on it, it still believed its note: it drew a stranger. No picture of level 1 showed it. What did was comparing every list with the ones from before the change, polygon by polygon and record by record, on the PC: 1.98 million polygons in the session to level 1. With that mended 80 differ (corners of the water a few units away, where a polygon found no place in the table), and in level files `11`, `0A` and `03`, 16, 0 and 0 of 3.4 million.
+
+Two smaller things on the same road: the walk over the game's drawing list goes over the empty places of the table, nine in ten, four instructions each, and asks for scenery once per place and not once per command; and the table is emptied four words at a time.
+
+`hand_over` and what it calls to find the polygons went from 611 samples of the profile to 433, and the whole of `level1s.rec` with this, the new placement of the code (chapter 6) and the change of the clock, from a mean of 1,979 to 1,763 ms per 60 frames over five placements (1,733 to 1,824). It costs 64 KB.
+
 ## The objects too
 
 The scenery went to the second processor because its polygons never change. The objects' corners change with every step of an animation, each object has its own turn and place, and a picture has many. So first, a count over the recorded session (10,039 pictures):
