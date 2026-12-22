@@ -120,6 +120,9 @@ void draw_begin(surface_t *fb)
     }
     rdpq_set_tile(LOAD_TEXELS, FMT_RGBA16, 0, 0, NULL); /* whatever they are, texels travel in 16-bit pieces */
     rdpq_set_tile(LOAD_PALETTE, FMT_I4, 0x800, 256, NULL);
+#ifdef R64_FIRST_GAMES
+    rdpq_set_env_color(RGBA32(255, 255, 255, 255)); /* used to double TEX0*SHADE in 2-cycle overbright mode */
+#endif
     now++;
     mode = -1;
     loaded = 0;
@@ -553,12 +556,24 @@ static const Tile *tile_for(uint32_t page, uint32_t clut, int u0, int v0, int u1
  * textures (no palette); +8 mixed with what is already drawn; +16 the palette (or the texture) is
  * whiteness and alpha: the colour is the corners', taken that far towards white. The black of a primitive that takes stays black */
 #define WHITENED(colour) RDPQ_COMBINER1((1, colour, TEX0, colour), (TEX0, 0, colour, 0))
+#ifdef R64_FIRST_GAMES
+/* Bit 32: 2 * TEX0 * SHADE in 2-cycle mode (raw PSX vertex colour 0..255 = 0..2.0x), clamped cleanly to 1.0. */
+static int overbright, allow_overbright;
+#define DOUBLED_TEX_SHADE RDPQ_COMBINER2((TEX0, 0, SHADE, 0), (TEX0, 0, SHADE, 0), (COMBINED, 0, ENV, COMBINED), (0, 0, 0, COMBINED))
+#endif
 static rdpq_combiner_t combiner(int m)
 {
+#ifdef R64_FIRST_GAMES
+    if (m & 32) return DOUBLED_TEX_SHADE;
+#endif
     if (m & 16) return (m & 3) == 2 ? WHITENED(SHADE) : WHITENED(PRIM);
     return (m & 3) == 0 ? RDPQ_COMBINER_SHADE : (m & 3) == 2 ? RDPQ_COMBINER_TEX_SHADE : RDPQ_COMBINER_TEX_FLAT;
 }
+#ifdef R64_FIRST_GAMES
+static uint64_t ready_modes[64]; /* what rdpq made of each mode, the first time it was needed */
+#else
 static uint64_t ready_modes[32]; /* what rdpq made of each mode, the first time it was needed */
+#endif
 static void set_mode(int m)
 {
     rdpq_combiner_t colour;
@@ -569,8 +584,13 @@ static void set_mode(int m)
     if (busy) rdpq_sync_pipe();
     if (ready_modes[m]) { rdpq_set_combiner_raw(colour); rdpq_set_other_modes_raw(ready_modes[m]); return; }
     rdpq_set_mode_standard();
+#ifdef R64_FIRST_GAMES
+    rdpq_mode_combiner(colour);
+    if (m & 8) rdpq_mode_blender(RDPQ_BLENDER_MULTIPLY);
+#else
     if (m & 8) rdpq_mode_blender(RDPQ_BLENDER_MULTIPLY);
     rdpq_mode_combiner(colour);
+#endif
     if (m & 3) {
         rdpq_mode_alphacompare(1); /* see-through texels are not drawn (the threshold stays in the hardware: nobody else sets it) */
         rdpq_mode_tlut((m & 4) ? TLUT_NONE : (m & 16) ? TLUT_IA16 : TLUT_RGBA16);
@@ -648,7 +668,11 @@ static uint32_t paint(uint32_t c, int tint, const Tile *t)
     int how = bl ? (int)(texpage >> 5) & 3 : -1;
     if (tint & 4) {
         if (tint & 1) r = g = b = 128; /* "raw": the texture alone */
+#ifdef R64_FIRST_GAMES
+        if (!overbright && !(bl && t->twice)) { r = r > 127 ? 255 : r * 2; g = g > 127 ? 255 : g * 2; b = b > 127 ? 255 : b * 2; }
+#else
         if (!(bl && t->twice)) { r = r > 127 ? 255 : r * 2; g = g > 127 ? 255 : g * 2; b = b > 127 ? 255 : b * 2; }
+#endif
         if (how == 1 || how == 3) { r = r * t->hue[0] / 255; g = g * t->hue[1] / 255; b = b * t->hue[2] / 255; }
     }
     if (how == 0) a = 127;
@@ -737,7 +761,22 @@ static inline __attribute__((always_inline)) const Tile *make_up(const uint32_t 
         cu = (int)(t->patch & 255); cv = (int)(t->patch >> 8 & 255); s = (int)(t->patch >> 16 & 15);
         if (t->solid) bl = 0; /* the original mixes only the marked texels: with few of them (a character's skin) better not at all */
         *m = tex_mode(t, 2);
-    } else *m = bl ? 8 : 0;
+#ifdef R64_FIRST_GAMES
+        overbright = 0;
+        if (allow_overbright && !(op & 1) && !(*m & 16)) {
+            int nchk = (op & 0x10) ? corners : 1;
+            for (k = 0; k < nchk; k++) {
+                uint32_t c = q[k * step - 1];
+                if ((c & 0x808080u) && ((c & 255) > 128 || (c >> 8 & 255) > 128 || (c >> 16 & 255) > 128)) { overbright = 1; *m |= 32; break; }
+            }
+        }
+#endif
+    } else {
+        *m = bl ? 8 : 0;
+#ifdef R64_FIRST_GAMES
+        overbright = 0;
+#endif
+    }
     for (k = 0; k < corners; k++, q += step) {
         p[k].rgba = k && !(op & 0x10) ? p[0].rgba : paint(q[-1], op & 5, t);
         if (t) {
@@ -932,7 +971,13 @@ static void command(const uint32_t *f, int n, int off_x, int off_y, int clip_x, 
         const Tile *t;
         if (op == 0x2E && from_shadow(f, off_x, off_y)) return;
         if (textured && corners == 4 && !(op & 0x10) && (f[4] >> 23 & 3) == 2 && from_picture(f, step, off_x, off_y)) return; /* only plain textured quads of direct colours are looked at */
+#ifdef R64_FIRST_GAMES
+        allow_overbright = 1;
         t = make_up(f, corners, step, p, &m);
+        allow_overbright = 0;
+#else
+        t = make_up(f, corners, step, p, &m);
+#endif
         set_mode(m);
         if (t) use(t);
         for (k = 0; k < corners; k++) p[k].xy = pair((sx11(f[1 + k * step]) + off_x) * 4, (sx11(f[1 + k * step] >> 16) + off_y) * 4);
