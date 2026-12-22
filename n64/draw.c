@@ -836,6 +836,9 @@ static uint32_t paint(uint32_t c, int tint, const Tile *t)
             if (t->bright[1] && g * t->bright[1] > 184u * 255u) g = 184u * 255u / t->bright[1];
             if (t->bright[2] && b * t->bright[2] > 184u * 255u) b = 184u * 255u / t->bright[2];
         }
+        /* A texel's 31 is 255 here and 248 in the original's sums, which cut what is under a step of its 32: as it was, one dot in
+         * five came out a step lighter. A colour that much smaller gives texel * colour / 128 of the original's, cut the same (249 of 256 on paper; 250 measured nearer). */
+        if (how < 0) { r = r * 250 >> 8; g = g * 250 >> 8; b = b * 250 >> 8; }
         if (how == 1 || how == 3) { r = r * t->hue[0] / 255; g = g * t->hue[1] / 255; b = b * t->hue[2] / 255; }
     }
 #ifdef R64_FIRST_GAMES

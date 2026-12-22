@@ -748,6 +748,10 @@ Two more routines that belong to the sea were written by hand after that (`runti
 
 **The picture was 70 rows too low.** The game clears a picture with one fill of its whole window, and the N64's drawing code took the height of the picture from it (chapter 6). On the sea there are two: the sky's 75 rows, and the rest. The first one was taken for the whole: everything was drawn 70 rows farther down, in a band 75 rows high. Now it is how far down a fill reaches that counts, and only if it is past row 128.
 
+## One step too light
+
+The sand in the shade of the first game's beach has faint ripples in the original, and on the console it was flat. The ripples are one step of green, 3 against 4 out of 31. That was not a fault of the sand: over nine pairs of pictures, one dot in five came out a step lighter than the original's, and only one in twelve darker. The original multiplies a texel of 0 to 31 by the colour and cuts what is left under a step. This console first makes the 31 a 255, a little more than 31 steps of 8, and then multiplies: the same sum with 3% more, which often is enough for the next step. `paint` (`n64/draw.c`) now takes that 3% off the colour. Mean distance to the original, in steps, over four pictures each: level file `12` 0.505 before and about 0.32 after; `0B` 0.963 and about 0.96, where what counts is the hero's place, not the colours.
+
 ## What comes next
 
 The depth of every corner, which the original throws away and which correct perspective needs, can now travel with our own polygons. And the three kinds of object left out still go the old way; the shadow and the polished kinds are also what still asks the coprocessor for most single corners in level 1 (above). Water reflections and cut models (unlike the unclipped flat mirror above) are still made on the main processor: on the RSP, like the other objects, that work would leave the processor (not tried).
