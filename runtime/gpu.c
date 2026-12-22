@@ -458,11 +458,11 @@ static APART void silhouette(const uint32_t *w, int n)
 
 void gpu_packet(const uint32_t *w, int n)
 {
-    if (w[0] >> 24 == GPU_PREPARED && gpu_prepared) { /* by our own routines, which put one in each packet, and only for the screen */
+    if (w[0] >> 24 == GPU_PREPARED && gpu_prepared && load.i >= load.n) { /* by our own routines, which put one in each packet, and only for the screen (nor is it a picture's pixels, on their way to video memory) */
         gpu_prepared(w, n / 3, off_x - clip_x0, off_y - clip_y0);
         return;
     }
-    if (w[0] >> 24 == GPU_SILHOUETTE) { silhouette(w + 1, n / 3); return; }
+    if (w[0] == GPU_SILHOUETTE && load.i >= load.n) { silhouette(w + 1, n / 3); return; }
     while (n > 0) {
         int need = fifo_len || load.i < load.n ? 0 : command_length(w[0]);
         if (need && need <= n) { cmd = w; cmd_len = need; execute(); }

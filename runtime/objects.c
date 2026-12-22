@@ -562,7 +562,7 @@ static RARE SMALL int sil_draw(uint32_t edge)
     faces = KEPT(ObjectFace, m->faces);
     head = ram_r32(MEM_AT(table));
 #define PACKET_BEGINS (packet = out, out += 8, held = 0)
-#define PACKET_ENDS do { ram_w32(MEM_AT(packet), head | (1 + 3 * held) << 24); ram_w32(MEM_AT(packet + 4), (uint32_t)GPU_SILHOUETTE << 24); head = packet & 0xFFFFFFu; } while (0)
+#define PACKET_ENDS do { ram_w32(MEM_AT(packet), head | (1 + 3 * held) << 24); ram_w32(MEM_AT(packet + 4), GPU_SILHOUETTE); head = packet & 0xFFFFFFu; } while (0)
     PACKET_BEGINS;
     for (k = 0; k < m->n_parts; k++) {
         uint32_t off = (m->part[k].corner / 8) * 24u, nc = m->part[k].n_corners;
