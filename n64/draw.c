@@ -33,7 +33,7 @@ static const struct { uint8_t w, h, depth, pitch; uint16_t bytes, format; } kind
     { 32, 32, 0, 16, 512, FMT_CI4 }, { 32, 32, 1, 32, 1024, FMT_CI8 }, { 32, 32, 2, 64, 2048, FMT_IA16 },
 };
 /* The cache has small places, for kind 3 (the most common by far), and big ones for all others: texels, then palette. */
-enum { SMALL = 192, TILES = SMALL + 96, SMALL_TEXELS = 512, SMALL_BYTES = 512 + 32, BIG_TEXELS = 2048, BIG_BYTES = 2048 + 512 };
+enum { SMALL = 256, TILES = SMALL + 96, SMALL_TEXELS = 512, SMALL_BYTES = 512 + 32, BIG_TEXELS = 2048, BIG_BYTES = 2048 + 512 };
 
 typedef struct {
     uint32_t page, patch;           /* texture page and palette; corner of the patch, how much it is shrunk and its kind */
@@ -263,13 +263,34 @@ static uint16_t pixel(uint32_t p, int dark, uint32_t pale)
 /* Fills a tile from video memory. Memory outside the cache is slow to write whatever the size
  * of the piece: always eight bytes at a time. */
 typedef uint64_t __attribute__((may_alias)) Eight;
+static int allow_mixed; /* command() can draw two passes (solid texels, then marked ones) */
+static __attribute__((noinline)) int is_mixed_tile(const uint16_t *colours, int depth, int w, int h, int tx, int ty, int cu, int cv, int s, int cx)
+{
+    /* Sample 8x8 texels from cached guest VRAM to check if both kinds are common (>= ~10%). */
+    int du = w >> 3, dv = h >> 3, solid_px = 0, mark_px = 0, i, j;
+    for (j = 0; j < h; j += dv) {
+        const uint16_t *row = gpu_row(ty + ((cv + (j << s)) & 255));
+        for (i = 0; i < w; i += du) {
+            int u = (cu + (i << s)) & 255;
+            uint32_t idx = depth == 0 ? ((row[(tx + u / 4) & (VW - 1)] >> ((u & 3) * 4)) & 15)
+                                      : ((row[(tx + u / 2) & (VW - 1)] >> ((u & 1) * 8)) & 255);
+            uint32_t c = colours[(cx + idx) & (VW - 1)];
+            if (c & 0x8000) mark_px++; else if (c) solid_px++;
+        }
+    }
+    return solid_px >= 6 && mark_px >= 6;
+}
+
 static void convert(Tile *t, int tx, int ty, int cu, int cv, int s, int cx, int cy, int dark)
 {
     const uint16_t *colours = gpu_row(cy);
     int depth = kinds[t->kind].depth, w = kinds[t->kind].w, h = kinds[t->kind].h, i, j, n = depth ? 256 : 16, marked = 0, plain = 0;
+    int orig_dark = dark, solid_only = dark < 0;
+    uint8_t orig_twice = t->twice, orig_pale = t->pale;
     uint32_t br = 0, bg = 0, bb = 0;
     uint64_t *out = (uint64_t *)t->texels, v = 0;
 
+    if (solid_only) dark = 0;
     if (depth < 2) {
         for (i = 0; i < n; i++) {
             uint32_t c = colours[(cx + i) & (VW - 1)];
@@ -278,10 +299,20 @@ static void convert(Tile *t, int tx, int ty, int cu, int cv, int s, int cx, int 
             if ((c >> 5 & 31) > bg) bg = c >> 5 & 31;
             if ((c >> 10 & 31) > bb) bb = c >> 10 & 31;
         }
-        t->solid = plain > marked;
-        if (t->solid && dark) { dark = 1; t->twice = t->pale = 0; } /* it will be drawn in its own colours */
+        t->solid = solid_only ? 1 : plain > marked;
+        if (allow_mixed && dark > 0 && plain && marked && is_mixed_tile(colours, depth, w, h, tx, ty, cu, cv, s, cx)) {
+            t->solid = 2; /* two-pass: solid twin first, then marked texels blended here */
+            t->twice = orig_twice;
+            t->pale = orig_pale;
+        }
+        if (t->solid == 1 && dark) { dark = 1; t->twice = t->pale = 0; } /* it will be drawn in its own colours */
         for (i = 0; i < n; i++) {
-            v = v << 16 | pixel(colours[(cx + i) & (VW - 1)], dark, t->pale);
+            uint32_t c = colours[(cx + i) & (VW - 1)];
+            uint16_t px;
+            if (solid_only && (c & 0x8000)) px = 0;
+            else if (t->solid == 2 && !(c & 0x8000)) px = 0;
+            else px = pixel(c, t->solid == 2 ? orig_dark : dark, t->pale);
+            v = v << 16 | px;
             if ((i & 3) == 3) t->palette[i >> 2] = v;
         }
     } else t->solid = 0;
@@ -379,11 +410,11 @@ void draw_wait(void)
 static Tile *place(int small)
 {
     static int hand[2] = { SMALL, 0 };
-    int from = small ? 0 : SMALL, to = small ? SMALL : TILES, n = to - from;
+    int from = small ? 0 : SMALL, to = small ? SMALL : TILES, n = to - from, pass = 0;
     for (;;) {
         Tile *t = &tiles[hand[small]];
         if (++hand[small] == to) hand[small] = from;
-        if (t->used + 1 < now) {
+        if (pass == 0 ? (t->used + 1 < now) : (t->used <= now)) {
             int16_t *p = &first[t->hash];
             while (*p >= 0 && *p != t - tiles) p = &tiles[*p].next;
             if (*p >= 0) *p = t->next;
@@ -391,7 +422,12 @@ static Tile *place(int small)
             t->turn = (t->turn + 1) & 31;
             return t;
         }
-        if (--n == 0) { draw_wait(); now += 2; n = to - from; }
+        if (--n == 0) {
+            draw_wait();
+            if (pass == 0) pass = 1; /* reuse finished command tiles, but keep unsent scene/object tiles (used > now) */
+            else { now += 2; pass = 0; }
+            n = to - from;
+        }
     }
 }
 
@@ -565,7 +601,7 @@ static const Tile *tile_for(uint32_t page, uint32_t clut, int u0, int v0, int u1
             if (u1 < cu + w && v1 < cv + h) break;
         }
     }
-    key = (page & 0x19F) | (depth < 2 ? clut << 9 : 0) | (uint32_t)dark << 30;
+    key = (page & 0x19F) | (depth < 2 ? clut << 9 : 0) | (uint32_t)dark << 30 | (allow_mixed && dark && depth < 2 ? 1u << 28 : 0);
     patch = (uint32_t)cu | (uint32_t)cv << 8 | (uint32_t)s << 16 | (uint32_t)kind << 20;
 #ifdef R64_FIRST_GAMES
     /* not a rectangle's: its palette is not after its texels, where rsp_scene.S looks for a triangle's */
@@ -857,6 +893,38 @@ void draw_counter(unsigned n)
 
 /* All of a polygon but its places: the corners, the mode it needs and its tile (0: no texture).
  * Inline by force: on its own it fell outside the part of the cache that code.ld keeps for commands, and they got 10% slower. */
+/* Solid-only twin of a mixed tile (t->solid == 2): same texels, marked entries left transparent. */
+static __attribute__((noinline)) const Tile *solid_twin(const Tile *mixed, uint32_t page, uint32_t clut)
+{
+    int kind = mixed->kind, cu = (int)(mixed->patch & 255), cv = (int)(mixed->patch >> 8 & 255), s = (int)(mixed->patch >> 16 & 15);
+    int tx = (int)(page & 15) * 64, ty = (int)((page >> 4) & 1) * 256, i;
+    uint32_t key = (page & 0x19F) | clut << 9 | 1u << 29, patch = mixed->patch;
+    uint32_t hash = ((key * 2654435761u) ^ (patch * 2246822519u)) >> 24;
+    Tile *t;
+    for (i = first[hash]; i >= 0; i = tiles[i].next) {
+        t = &tiles[i];
+        if (t->page == key && t->patch == patch && t->live) { t->used = now; return t; }
+    }
+    draw_stat[2]++;
+    {
+        uint32_t saved_used = mixed->used;
+        ((Tile *)mixed)->used = now + 1; /* protect mixed tile if place() falls back to pass 1 */
+        t = place(kind == 3);
+        ((Tile *)mixed)->used = saved_used;
+    }
+    t->page = key; t->patch = patch; t->kind = (uint8_t)kind; t->used = now;
+    t->hash = (uint8_t)hash; t->next = first[hash]; first[hash] = (int16_t)(t - tiles);
+    t->x0 = mixed->x0; t->y0 = mixed->y0; t->x1 = mixed->x1; t->y1 = mixed->y1;
+    t->px0 = mixed->px0; t->px1 = mixed->px1; t->py = mixed->py;
+    t->twice = t->pale = 0;
+#ifdef R64_FIRST_GAMES
+    t->many = 0;
+#endif
+    live(t);
+    convert(t, tx, ty, cu, cv, s, t->px0, t->py, -1);
+    return t;
+}
+
 static inline __attribute__((always_inline)) const Tile *make_up(const uint32_t *f, int corners, int step, Corner *p, int *m)
 {
     const uint32_t *q = f + 1; /* a corner: its place, its texture coordinate, the next one's colour */
@@ -875,7 +943,7 @@ static inline __attribute__((always_inline)) const Tile *make_up(const uint32_t 
         texpage = (q[step + 1] >> 16) & 0x1FF;
         t = tile_for(texpage, q[1] >> 16, u0, v0, u1, v1);
         cu = (int)(t->patch & 255); cv = (int)(t->patch >> 8 & 255); s = (int)(t->patch >> 16 & 15);
-        if (t->solid) bl = 0; /* the original mixes only the marked texels: with few of them (a character's skin) better not at all */
+        if (t->solid == 1) bl = 0; /* the original mixes only the marked texels: with few of them (a character's skin) better not at all */
         *m = tex_mode(t, 2);
         overbright = 0;
         if (allow_overbright && !(op & 1) && !(*m & 24)) {
@@ -945,9 +1013,10 @@ static __attribute__((noinline)) int from_picture(const uint32_t *f, int step, i
         }
     }
     draw_flush();
-    bl = 0;
+    bl = ((f[0] >> 24) & 2) && !(page & 0x60);
+    texpage = page;
     colour = paint(f[0], (int)(f[0] >> 24 & 5), 0);
-    set_mode(6); /* textured, colours of its own, solid */
+    set_mode(bl ? 14 : 6); /* textured, direct colours; 50% blend when asked (the whirl into a level) */
     for (t = 0; t < vmax - vmin; t += 32) for (s = 0; s < umax - umin; s += 32) {
         int w = umax - umin - s < 32 ? umax - umin - s : 32, h = vmax - vmin - t < 32 ? vmax - vmin - t : 32, i;
         Corner c[4];
@@ -1215,6 +1284,40 @@ static __attribute__((noinline)) int add_to_ground(const uint32_t *f, int corner
 }
 #endif
 
+/* Pass 1 of a mixed-tile polygon: solid texels only (marked entries left out by alpha compare). */
+static __attribute__((noinline)) void draw_solid_pass(const uint32_t *f, int corners, int step, int off_x, int off_y, const Corner *p, const Tile *t)
+{
+    const Tile *st = solid_twin(t, texpage, f[2] >> 16);
+    int op = (int)(f[0] >> 24), saved_bl = bl, saved_ob = overbright, sm = 2, k;
+    uint32_t srgba[4], xy[4], sst[4];
+    bl = overbright = 0;
+    if (!(op & 1)) {
+        int nchk = (op & 0x10) ? corners : 1;
+        for (k = 0; k < nchk; k++) {
+            uint32_t c = f[k * step];
+            if ((c & 0x808080u) && ((c & 255) > 128 || (c >> 8 & 255) > 128 || (c >> 16 & 255) > 128)) { overbright = 1; sm |= 32; break; }
+        }
+    }
+    for (k = 0; k < corners; k++) srgba[k] = k && !(op & 0x10) ? srgba[0] : paint(f[k * step], op & 5, st);
+    for (k = 0; k < 3 || k < corners; k++) {
+        uint32_t at = f[1 + k * step];
+        xy[k] = pair((sx11(at) + off_x) * 4, (sx11(at >> 16) + off_y) * 4);
+        sst[k] = p[k].st;
+    }
+    if (run && run_next + 4 <= run_end) {
+        run_add(sm, st, 0x7FFF, xy, srgba, sst, 0);
+        if (corners == 4) run_add(sm, st, 0x7FFF, xy, srgba, sst, 3);
+    } else {
+        Corner sp[4];
+        draw_flush();
+        set_mode(sm);
+        use(st);
+        for (k = 0; k < corners; k++) sp[k] = (Corner){ xy[k], srgba[k], sst[k], 0x10000, 0x10000 };
+        polygon(TEXTURED | st->kind, sp, corners);
+    }
+    bl = saved_bl; overbright = saved_ob;
+}
+
 static void command(const uint32_t *f, int n, int off_x, int off_y, int clip_x, int clip_y)
 {
     int op = (int)(f[0] >> 24), textured = op & 4;
@@ -1234,16 +1337,17 @@ static void command(const uint32_t *f, int n, int off_x, int off_y, int clip_x, 
 #ifdef R64_FIRST_GAMES
         uint32_t more[4];
         int again;
-        allow_overbright = true_light = 1;
+        allow_overbright = true_light = allow_mixed = 1;
         t = make_up(f, corners, step, p, &m);
-        allow_overbright = true_light = 0;
+        allow_overbright = true_light = allow_mixed = 0;
         again = bl && (texpage & 0x20) && !(t && t->many) && add_to_ground(f, corners, step, off_x, off_y, p, t, more);
         if (t && bl && (texpage >> 5 & 3) == 2) take_from_ground(f, corners, step, off_x, off_y, p);
 #else
-        allow_overbright = 1;
+        allow_overbright = allow_mixed = 1;
         t = make_up(f, corners, step, p, &m);
-        allow_overbright = 0;
+        allow_overbright = allow_mixed = 0;
 #endif
+        if (t && t->solid == 2) draw_solid_pass(f, corners, step, off_x, off_y, p, t);
 #ifdef R64_FIRST_GAMES
     layer:
 #endif
