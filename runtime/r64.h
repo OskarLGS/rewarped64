@@ -295,6 +295,12 @@ uint32_t disc_size(void);                       /* in sectors */
 void disc_sector(uint32_t lba, uint8_t *raw);   /* 2352 bytes, as the drive reads them */
 int pack_open(FILE *file);                      /* sectors on the disc, 0 if the file is not a packed disc */
 void pack_sector(uint32_t lba, uint8_t *out);
+#ifdef SOUND_CART /* the recordings, left as they are at the end of the pack (tools/pack.py, sounds) */
+extern uint32_t pack_sounds;                    /* where they start in the pack */
+int pack_find(uint64_t sum, uint32_t blocks, uint32_t *first); /* whether one has that sum and length, and its first block among them */
+int pack_sound(uint32_t i, uint64_t *sum, uint32_t *first, uint32_t *blocks); /* the i-th of the index; 0: there are no more */
+void pack_sound_bytes(uint32_t at, uint8_t *out, uint32_t n);
+#endif
 
 /* The CD library's calls done by hand (n_cd.c): data straight from the disc into the game's memory,
  * no drive. Off on the PC unless R64_CD=direct; on the N64 always, unless built with DRIVE=1. */
@@ -512,7 +518,29 @@ enum { LIST_STRETCHES = 1664, LIST_UNPACK = 255 };
 #endif
 enum { MIX_JUMP, MIX_START, MIX_ON };
 typedef struct { Stretch stretch[LIST_STRETCHES]; } SoundList;
+#ifndef SOUND_CART
 extern uint8_t spu_ram[0x80000];        /* the sound chip's memory, where the mixer reads the recordings */
+#else /* no such memory: they are read from the cartridge as they sound (spu_cart.c) */
+enum { SPU_LINE = 512, SPU_LINES = 96, SPU_COPIES = 2048 };
+extern uint8_t spu_room[(SPU_LINES + 1) * SPU_LINE + SPU_COPIES]; /* where the mixer reads those that are sounding */
+extern uint32_t spu_list_no, spu_mixed_no; /* the number of the list being written; the platform's: of the last one it has done with */
+extern uint32_t spu_needs;              /* the fetch (they are numbered from 1) that this list cannot be mixed before */
+extern unsigned long spu_unheard, spu_crowded; /* both should stay 0 */
+#ifdef N64
+void spu_fetch(uint32_t place, uint32_t at); /* the platform's: SPU_LINE bytes of the recordings to that place of spu_room, in its own time, in order */
+#endif
+typedef struct { uint32_t place, first, last; uint8_t flags, mark; } CartRun; /* blocks that follow one another in spu_room: from which place, the first and the last (addresses of the chip), the flags of the last, and whether the first is a loop point */
+void rec_init(void);
+void rec_upload(uint32_t to, uint32_t guest, const uint8_t *buf, uint32_t blocks);
+void rec_poke(uint32_t at, uint32_t v);
+void rec_block(uint32_t block, uint8_t *out);
+void rec_enter(uint32_t block, CartRun *r, int hear);
+void rec_ahead(uint32_t block);
+void rec_still(uint32_t place);
+int rec_flags(uint32_t block);
+void rec_snap(void);
+void rec_report(void);
+#endif
 extern uint32_t spu_ram_at FAR_AREA;           /* where the mixer finds it: 0, or its physical address on the N64 */
 extern uint32_t spu_dirty_lo FAR_AREA, spu_dirty_hi FAR_AREA; /* written since the platform last looked (lo >= hi: nothing); it sets them back */
 void spu_list_start(SoundList *list); /* a new, empty list from now on; NULL: mix here again */

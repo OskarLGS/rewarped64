@@ -195,6 +195,56 @@ static void unpack(uint8_t *out, uint32_t size, uint32_t packed, uint32_t settin
     if (o != size) fatal("packed disc: bad data");
 }
 
+#ifdef SOUND_CART
+uint32_t pack_sounds;
+static uint32_t sound_index, n_sounds;
+static void sounds_open(void)
+{
+    char mark[4];
+    fseek(f, -16, SEEK_END);
+    if (fread(mark, 1, 4, f) != 4 || memcmp(mark, "R64O", 4)) fatal("this pack does not have its recordings apart: make it with tools/pack.py <image> <out> nodemo sounds");
+    pack_sounds = word(); sound_index = word(); n_sounds = word();
+}
+
+/* The index is in order of sum, and sums are spread evenly: so a guess at the place is a few lines off at most. */
+int pack_find(uint64_t sum, uint32_t blocks, uint32_t *first)
+{
+    enum { AT_ONCE = 16 };
+    uint8_t b[16 * AT_ONCE];
+    uint32_t hi = (uint32_t)(sum >> 32), i, k, n;
+    int back = 0;
+    i = (uint32_t)((uint64_t)hi * n_sounds >> 32);
+    for (i = i > AT_ONCE / 2 ? i - AT_ONCE / 2 : 0; i < n_sounds; ) {
+        n = n_sounds - i < AT_ONCE ? n_sounds - i : AT_ONCE;
+        at(sound_index + 16 * i);
+        if (fread(b, 16, n, f) != n) fatal("packed disc: short read");
+        for (k = 0; k < n; k++) {
+            uint64_t s = (uint64_t)le_r32(b + 16 * k) << 32 | le_r32(b + 16 * k + 4);
+            if (s == sum && le_r32(b + 16 * k + 12) == blocks) { *first = le_r32(b + 16 * k + 8); return 1; }
+            if (s > sum) break;
+        }
+        if (k == 0 && i) { i = i > AT_ONCE ? i - AT_ONCE : 0; back = 1; } /* it is before these */
+        else if (k < n || back) return 0;
+        else i += n;
+    }
+    return 0;
+}
+
+int pack_sound(uint32_t i, uint64_t *sum, uint32_t *first, uint32_t *blocks)
+{
+    if (i >= n_sounds) return 0;
+    at(sound_index + 16 * i);
+    *sum = (uint64_t)word() << 32; *sum |= word(); *first = word(); *blocks = word();
+    return 1;
+}
+
+void pack_sound_bytes(uint32_t from, uint8_t *out, uint32_t n)
+{
+    at(pack_sounds + from);
+    if (fread(out, 1, n, f) != n) fatal("packed disc: short read");
+}
+#endif
+
 int pack_open(FILE *file)
 {
     uint8_t magic[4];
@@ -206,6 +256,9 @@ int pack_open(FILE *file)
     extents = malloc(16 * (size_t)n_extents);
     if (!extents) fatal("packed disc: no memory");
     for (i = 0; i < n_extents * 4; i++) extents[i] = word();
+#ifdef SOUND_CART
+    sounds_open();
+#endif
     return (int)sectors;
 }
 

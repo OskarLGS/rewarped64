@@ -17,6 +17,10 @@ HW = 1
 N64_CFLAGS += -DR64_FIRST_GAMES$(if $(filter usa1,$(REGION)), -DR64_OLD_PAGES, -DR64_SECOND_GAME)
 N64_RSPASFLAGS += $(if $(filter usa2,$(REGION)),-DR64_SECOND_GAME) -DR64_FIRST_GAMES # rsp_object.S, rsp_sound.S
 endif
+# The sound chip without its 512 KB: the recordings are read from the cartridge as they sound (runtime/spu_cart.c, docs/06).
+# IMAGE has to be a pack made with tools/pack.py <image> <out> nodemo sounds. SOUND_CART= puts the chip's memory back.
+SOUND_CART ?= $(if $(filter test_sound.z64,$(MAKECMDGOALS)),,$(if $(filter usa,$(REGION)),1))
+N64_CFLAGS += $(if $(SOUND_CART),-DSOUND_CART)
 # The SDK fills every variable that the C leaves unset with a pattern, to show mistakes: here it is code and time
 # in the busiest places (docs/06, "What the compiler was told").
 N64_CFLAGS += -ftrivial-auto-var-init=uninitialized
@@ -24,7 +28,7 @@ N64_CFLAGS += -DR64_NEVER_ISOLATED -DR64_SMALL $(EXTRA) $(if $(SNAPSHOT),-DR64_S
 
 EXE := $(firstword $(wildcard ../extracted/$(REGION)/S[CL][UEP][SM]_*.* ../extracted/$(REGION)/PAPX_*.*))
 # No CD drive: the CD library's calls are done by hand (runtime/n_cd.c, docs/08). DRIVE=1 puts the drive back, to compare.
-RUNTIME = interp bios hw $(if $(DRIVE),cdrom) pack $(if $(filter usa1,$(REGION)),pack_old) gte gpu pad cardfs spu world objects log natives snapshot $(patsubst ../runtime/%.c,%,$(wildcard ../runtime/n_*.c))
+RUNTIME = interp bios hw $(if $(DRIVE),cdrom) pack $(if $(filter usa1,$(REGION)),pack_old) gte gpu pad cardfs spu $(if $(SOUND_CART),spu_cart) world objects log natives snapshot $(patsubst ../runtime/%.c,%,$(wildcard ../runtime/n_*.c))
 PARTS = 0 1 2 3 4 5 6 7 # the translated functions, in parts compiled side by side (tools/recomp.py)
 OBJS = $(BUILD_DIR)/main.o $(BUILD_DIR)/splash.o $(BUILD_DIR)/draw.o $(BUILD_DIR)/sound.o $(BUILD_DIR)/rsp_sound.o $(BUILD_DIR)/rsp_scene.o $(BUILD_DIR)/rsp_object.o $(if $(filter usa1,$(REGION)),$(BUILD_DIR)/first_obj.o $(BUILD_DIR)/rsp_first_obj.o) $(BUILD_DIR)/mem.o $(BUILD_DIR)/guest.o $(RUNTIME:%=$(BUILD_DIR)/rt_%.o) $(BUILD_DIR)/recomp.o $(PARTS:%=$(BUILD_DIR)/recomp_p%.o) $(BUILD_DIR)/recomp_module.o $(if $(CARTRIDGE_LEVELS),$(BUILD_DIR)/levels.o)
 PYTHON ?= $(firstword $(wildcard /c/Python3*/python.exe) python3)
@@ -41,7 +45,7 @@ R64_CFLAGS = $(N64_CFLAGS) -Wno-error $(OPT) -I../runtime
 # Objects are rebuilt when the options change (make only looks at file dates otherwise).
 $(BUILD_DIR)/options: FORCE
 	@mkdir -p $(BUILD_DIR)
-	@[ "$$(cat $@ 2>/dev/null)" = "$(EXTRA) $(OPT) $(if $(SNAPSHOT),snapshots) $(if $(DRIVE),drive) $(if $(HW),hw) $(if $(CHECKS),checks) $(LEVEL_CODE) $(CARTRIDGE_LEVELS)" ] || echo "$(EXTRA) $(OPT) $(if $(SNAPSHOT),snapshots) $(if $(DRIVE),drive) $(if $(HW),hw) $(if $(CHECKS),checks) $(LEVEL_CODE) $(CARTRIDGE_LEVELS)" > $@
+	@[ "$$(cat $@ 2>/dev/null)" = "$(EXTRA) $(OPT) $(if $(SNAPSHOT),snapshots) $(if $(DRIVE),drive) $(if $(HW),hw) $(if $(CHECKS),checks) $(LEVEL_CODE) $(CARTRIDGE_LEVELS) $(if $(SOUND_CART),cart)" ] || echo "$(EXTRA) $(OPT) $(if $(SNAPSHOT),snapshots) $(if $(DRIVE),drive) $(if $(HW),hw) $(if $(CHECKS),checks) $(LEVEL_CODE) $(CARTRIDGE_LEVELS) $(if $(SOUND_CART),cart)" > $@
 FORCE:
 $(OBJS): $(BUILD_DIR)/options Makefile
 
@@ -124,6 +128,7 @@ $(BUILD_DIR)/files: FORCE
 	@[ "$$(cat $@ 2>/dev/null)" = "$(IMAGE) $(REC) $(SNAPSHOT)" ] || echo "$(IMAGE) $(REC) $(SNAPSHOT)" > $@
 $(BUILD_DIR)/rewarped64.dfs: $(EXE) ../assets/logo.png ../tools/splash.py $(BUILD_DIR)/files
 	@mkdir -p $(N64_MKDFS_ROOT)
+	$(if $(SOUND_CART),@tail -c 16 "$(IMAGE)" | grep -aq R64O || { echo 'IMAGE has no recordings apart: make it with tools/pack.py <image> <out> nodemo sounds (or build with SOUND_CART=)'; exit 1; })
 	# SNAPSHOT=<file>: the ROM starts where the PC's trace left the game (make snapshot, docs/06), with REC played from that frame.
 	# Compressed (3.8 MB become 2.2): over about 64 MB of ROM ares turns its debug channel off.
 	rm -f $(N64_MKDFS_ROOT)/snap.bin
