@@ -1003,9 +1003,10 @@ static __attribute__((noinline)) int from_picture(const uint32_t *f, int step, i
         }
     }
     draw_flush();
-    bl = 0;
+    bl = ((f[0] >> 24) & 2) && !(page & 0x60);
+    texpage = page;
     colour = paint(f[0], (int)(f[0] >> 24 & 5), 0);
-    set_mode(6); /* textured, colours of its own, solid */
+    set_mode(bl ? 14 : 6); /* textured, direct colours; 50% blend when asked (the whirl into a level) */
     for (t = 0; t < vmax - vmin; t += 32) for (s = 0; s < umax - umin; s += 32) {
         int w = umax - umin - s < 32 ? umax - umin - s : 32, h = vmax - vmin - t < 32 ? vmax - vmin - t : 32, i;
         Corner c[4];
