@@ -36,7 +36,7 @@ That makes replacing it easier than it looks. Our routine reads the same address
 
 The plain set and the water came first. Then the rest:
 
-- **Glittering water**, in level files `0E` and `1C`.
+- **Glittering water**, in level files `02`, `04`, `0E` and `1C`.
 - **Two lamps**, in `24` and `25`: each corner is lit by its distance to two lights. Only the lamps that reach a polygon's first corner count for that polygon; if none does, and no corner is marked, the original draws a plain black patch.
 - **Darkness**, which the code knows how to draw but no level of any disc was seen asking for. It was written all the same and tested by forcing it on.
 
@@ -296,6 +296,48 @@ Two smaller things on the same road: the walk over the game's drawing list goes 
 Those figures are from the morning's program. Put together that afternoon with the reflections of `8003EC88` on the second processor and the shadow on the drawing hardware (below), level 1 takes a mean of 1,345 ms per 60 frames over five placements (1,324 to 1,370), where the same program without this section, without the runs and without the clock's change takes 1,534 (1,507 to 1,570).
 
 The second game's routine shares `hand_over`, with two differences: its corners go four times as far, so their sums with the scenery's place may go round 16 bits, and of four corners it averages the last three. The short way takes that into account (an entry notes its highest corner, and each piece of scenery says up to which one nothing goes round) and is not used by the effects that need every corner's distance. In the three games the lists are the same as before, record by record: 1.95, 1.87 and 0.90 million polygons, 0 different.
+
+### The effects too
+
+Until 23-12-2026 only plain scenery and simple waves went to the second processor as a list. With any other effect the main processor turned every corner, worked out every colour and wrote every command, as in the first version of this chapter. In a level under water, or one lit by lamps, that and what follows from it was a third to a half of all the time.
+
+**Which effects there are.** Counted on the PC over the 42 level files, ten seconds at each of two moments. Only two took the long road:
+
+| Effect | Level files | Polygons in a picture's list |
+|---|---|---|
+| Glittering water, with a backdrop | `02`, `04`, `0E`, `1C` | 340 to 610 |
+| Two lamps | `24`, `25` | 320 to 680 |
+
+Every polygon in them had one texture that never changes: no series of pictures, no four sizes. So everything about such a polygon can be kept in its record for good, as with plain scenery. What changes is only where some corners are and how bright they are, and that comes from a few numbers.
+
+**What goes where.**
+
+- **In the record, for good:** the corners, the texture, and the colours as the level has them. Also two marks for each corner that say what it takes part in (does it move with the waves? does it shine?). A record is 64 bytes and all of them were taken, but places in the level are multiples of 4, so the two lowest bits of a corner's depth were always 0. The marks travel there.
+- **In a block of 560 bytes for each picture** (`SceneEffect`): where the two lamps are, or the waves. A wave looks like a long sum for every corner, but which part of it a corner is in is a number from 0 to 63 and nothing else. The main processor works out those 64 cases once a picture, and a corner only has to look its own up.
+- **In the second processor** (`n64/rsp_scene.S`): it moves the corners before turning them. Polygons outside the screen are dropped as before, and only for the others does it work out the colours. Both effects end in the same sum, "this colour, so far on its way to that one"; for the lamps the other colour is black.
+
+The main processor still chooses the order, as for plain scenery. For a polygon that the waves move it uses the same table of 64, because the game orders by where the corners are after moving. The backdrop needed one more thing. The first piece of scenery goes behind everything, wherever it comes in the game's list, so its polygons are set aside and put in front of the list at the end, which is what is drawn first.
+
+Plain waves (`0A`, `0C`, `0F`, `10`...) now go the same way. Before, each of their polygons that moved had a new record written in every picture.
+
+**What the pictures caught.** Three mistakes that no number had shown:
+
+- *A test that compared nothing.* The first comparison on the PC gave 0.00% of difference in every level, which looked perfect. To see whether the test could fail, the light was taken out on purpose, and it gave 0.00% again: a switch had left the new code out of the PC's program. If a test has never failed, make it fail once before believing it.
+- *Shafts of light too bright.* A see-through polygon that adds light has a texture made for it, sometimes already doubled, and the new road doubled all of them again. Seen on the console beside the original.
+- *Everything a little brighter.* The original cuts a colour to a whole number and then the console doubles it. Doubling first and cutting later is brighter by half a step on average: too little to see in one place, but 26% of the pixels were brighter than the original's where it had been 14%.
+
+**How it was checked.** The PC draws the same lists with the same rules written in plain C (`runtime/scene_ref.h`), and its pictures were compared with those of the game's own code. In level `24`, whenever both had drawn the same moment, not one pixel was different. In `04` 0.23% were, nearly all by one step of 31. On the console the pictures are as far from the original's as the plain scenery's are: places fall in quarters of a pixel and not in whole ones, which shifts textures slightly (in `24` the mean distance goes from 0.26 to 0.43 steps of 31). To be sure that it was only that, a ROM was made that cuts places to whole pixels. In it whole polygons came out equal to the old road's, light and all, and the others were only shifted.
+
+**What it gained.** Milliseconds per 60 frames (1,000 is full speed), mean of seven lines from 120 frames after each moment, each program with its functions placed for it by the same tool (chapter 6, "Placed from what really happens"):
+
+| Level file, frame | Before | After | |
+|---|---|---|---|
+| `02`, 6,000 | 1,747 | 1,425 | -18% |
+| `0E`, 6,000 | 1,730 | 1,406 | -19% |
+| `10`, 6,000 (waves) | 1,672 | 1,506 | -10% |
+| Level 1 (`level1s.rec`) | 998 | 996 | the same |
+
+**What is left.** The program for the second processor takes 3,888 of its 4,096 bytes, so there is room for some 50 instructions more; its working memory is just over half full. Darkness, which no level has been seen asking for, stays on the long road, and so do the second game's lamps and flashes: the program for the first two games is another, without any of this. One detail is not imitated in the lists. With lamps the original spoils a piece of its table of texture sizes (above), which would change the size of some textures; no polygon of those two levels has more than one size.
 
 ## The objects too
 
