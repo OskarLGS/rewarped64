@@ -33,26 +33,31 @@ static void ref_paint(uint32_t *rgba, const uint32_t *colors, uint32_t code, con
     (void)code; (void)uv; (void)t;
     rgba[0] = colors[0]; rgba[1] = colors[1]; rgba[2] = colors[2];
 }
-/* What is over the water of a triangle that crosses it, as rsp_object.S cuts it: on the screen. high: of its corners. Returns how many corners it has then. */
+/* What is over the water of a triangle that crosses it, as rsp_object.S cuts it: on the screen. high: of its corners. Returns
+ * how many corners are left: a triangle, or four corners to be drawn as two with the diagonal the game gives them. */
 static int ref_cut(uint32_t place[4], uint32_t colors[4], uint32_t st[4], const int32_t *high)
 {
-    uint32_t p[3], c[3], t[3];
-    int32_t over[3];
-    int k, j, n = 0;
-    for (k = 0; k < 3; k++) { p[k] = place[k]; c[k] = colors[k]; t[k] = st[k]; over[k] = high[k]; }
-    for (k = 0; k < 3; k++) {
-        int q = (k + 1) % 3;
-        if (over[k] > 0) { place[n] = p[k]; colors[n] = c[k]; st[n++] = t[k]; }
-        if ((over[k] > 0) != (over[q] > 0)) {
-            int64_t part = over[k], all = over[k] - over[q];
+    int over[3], n = 0, o, k, j;
+    uint32_t p[5], c[5], t[5]; /* the three corners and the two new ones */
+    for (k = 0; k < 3; k++) { p[k] = place[k]; c[k] = colors[k]; t[k] = st[k]; over[k] = high[k] > 0; n += over[k]; }
+    if (!n || n == 3) return n;
+    for (o = 0; over[o] != (n == 1); o++) {} /* the one alone on its side */
+    {
+        const int other[2] = { !o, o == 2 ? 1 : 2 };
+        for (k = 0; k < 2; k++) {
+            int q = other[k];
+            int64_t part = abs(high[o]), all = part + abs(high[q]);
 #define BETWEEN(a, b) ((int32_t)(a) + (int32_t)(((int64_t)(b) - (a)) * part / all))
-            place[n] = (uint32_t)(BETWEEN((int16_t)p[k], (int16_t)p[q]) & 0xFFFF) | (uint32_t)BETWEEN((int32_t)p[k] >> 16, (int32_t)p[q] >> 16) << 16;
-            st[n] = (t[k] & 0xFFFF0000) | (uint32_t)BETWEEN((int32_t)(t[k] & 255), (int32_t)(t[q] & 255)) | (uint32_t)BETWEEN((int32_t)(t[k] >> 8 & 255), (int32_t)(t[q] >> 8 & 255)) << 8;
-            for (colors[n] = 0, j = 0; j < 24; j += 8) colors[n] |= (uint32_t)BETWEEN((int32_t)(c[k] >> j & 255), (int32_t)(c[q] >> j & 255)) << j;
-            n++;
+            p[3 + k] = (uint32_t)(BETWEEN((int16_t)p[o], (int16_t)p[q]) & 0xFFFF) | (uint32_t)BETWEEN((int32_t)p[o] >> 16, (int32_t)p[q] >> 16) << 16;
+            t[3 + k] = (uint32_t)BETWEEN((int32_t)(t[o] & 255), (int32_t)(t[q] & 255)) | (uint32_t)BETWEEN((int32_t)(t[o] >> 8 & 255), (int32_t)(t[q] >> 8 & 255)) << 8;
+            for (c[3 + k] = 0, j = 0; j < 24; j += 8) c[3 + k] |= (uint32_t)BETWEEN((int32_t)(c[o] >> j & 255), (int32_t)(c[q] >> j & 255)) << j;
+        }
+        {
+            const int left[4] = { 3, n == 1 ? o : other[0], n == 1 ? 4 : other[1], 4 };
+            for (k = 0; k < 4; k++) { place[k] = p[left[k]]; colors[k] = c[left[k]]; st[k] = t[left[k]]; }
         }
     }
-    return n;
+    return n + 2;
 }
 static int ref_object(Scene *s, const ObjectCall *o)
 {

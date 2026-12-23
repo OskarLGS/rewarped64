@@ -606,16 +606,15 @@ Cut:
 	sw t1, %lo(VERT) + 16
 	sw t2, %lo(VERT) + 32
 	lw v0, %lo(ALONE)
-	li t5, 48
-	addiu a0, v0, 16
-	bne a0, t5, 1f
-	addiu t4, a0, 16
 	li a0, 0
-	li t4, 16
-1:	bne t4, t5, 1f
+	bnez v0, 1f
+	li t4, 32
+	li a0, 16
+1:	addiu t0, v0, -32
+	bnez t0, 1f
 	nop
-	li t4, 0
-1:	# v0 alone, a0 and t4 the other two, as they turn
+	li t4, 16
+1:	# v0 alone, a0 and t4 the other two, in their order: the diagonal of what has four corners goes as in the game
 	lw t0, %lo(VERT) + 12(v0)
 	lw t1, %lo(VERT) + 12(a0)
 	lw t2, %lo(VERT) + 12(t4)
