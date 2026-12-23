@@ -416,7 +416,7 @@ Draw:
 
 Triangle:
 	lhu a0, 26(record)
-	andi a0, 0xFF07
+	andi a0, 0xEF07                 # without the mode and an effect's marks
 	move s3, output
 	li t0, %lo(OUTPUT)
 	beq output, t0, 1f
@@ -577,7 +577,7 @@ Shine:
 	vge v_y, v_y, vzero
 	vand v_x, v_x, v_effects.e6     # whole before they are doubled, as in the original
 	vand v_y, v_y, v_effects.e6
-	andi t2, t1, 0x40
+	andi t2, t1, 0x1000
 	beqz t2, 1f
 	li t2, 0x77                     # red, green and blue of two corners
 	vadd v_x, v_x, v_x              # (stops at the most there is)

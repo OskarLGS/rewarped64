@@ -1580,6 +1580,7 @@ static void scene_raw(SceneRecord *r, uint32_t what, const uint32_t *f, int corn
     int textured = f[0] >> 26 & 1, step = textured ? 3 : 2, k;
     const Tile *t = textured ? &tiles[what & 511] : 0;
     int mixed = textured && (f[0] >> 25 & 1) && !t->solid, adds = mixed && (f[5] >> 21 & 3); /* (no scenery without texture is see-through) */
+    if (r->how & 0x40) r->how ^= r->how & 8 ? 0x50 : 0x48; /* not modes 8 and 9, which double too (to 1 and 3): the effect stops at white and those may go past it */
     if (adds) r->how |= SCENE_LIT_ALPHA;
     if (adds && (f[5] >> 21 & 3) == 3) return; /* a quarter of it: no level has one with an effect. As painted, near enough */
     if (textured && !(mixed && t->twice)) r->how |= SCENE_LIT_TWICE;
