@@ -71,11 +71,7 @@ MOVE:    .ds.b 16                 # DELTA, four times
 HEADS:   .ds.b 64                 # a piece of the table: the first triangle of each chain, 0: none
 VIEW:    .ds.b 32                 # the rotation's nine numbers; nearest distance; scale, whole and fraction; centre; screen's end
 PLACES:  .ds.b 64                 # of the eight pieces of scenery
-#ifdef R64_FIRST_GAMES
 MODES:   .ds.b MODE * 10          # what sets up the hardware for each (8-9: 2-cycle doubled brightness)
-#else
-MODES:   .ds.b MODE * 8           # what sets up the hardware for each
-#endif
 HEADS_AT: .ds.l 1                 # the table, 0: no objects
 READY_AT: .ds.l 1                 # and the triangles
 VIEW_END:
@@ -301,11 +297,7 @@ Colours:
 
 	lhu t4, 26(record)              # how to draw it: first, the mode
 	lw t1, %lo(MODE_NOW)
-#ifdef R64_FIRST_GAMES
 	andi t4, 0x78
-#else
-	andi t4, 0x38
-#endif
 	beq t4, t1, Same_mode
 	sll t1, t4, 1
 	sw t4, %lo(MODE_NOW)
