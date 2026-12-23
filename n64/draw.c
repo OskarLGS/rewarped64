@@ -1115,9 +1115,11 @@ static __attribute__((noinline)) void take_from_ground(const uint32_t *f, int co
     had = corners; when = now;
 }
 
+#endif
+
 /* Upright flat-shaded textured quads drawn as RDP texture rectangles: avoids RSP triangle setup
- * drift on 1:1 text quads (e.g. "PRESS START" shifting rows by 1 px) and splits tall CI8 quads
- * (e.g. the first game's 64x64 title logo) into 32-row strips so they stay at full resolution (s=0). */
+ * drift on 1:1 text quads (e.g. "PRESS START" and the names of the bosses, shifting rows by 1 px)
+ * and splits tall CI8 quads (e.g. the first game's 64x64 title logo) into 32-row strips so they stay at full resolution (s=0). */
 static int first_rect_quad(const uint32_t *f, int off_x, int off_y)
 {
     int op = (int)(f[0] >> 24), x0 = sx11(f[1]) + off_x, y0 = sx11(f[1] >> 16) + off_y;
@@ -1158,6 +1160,8 @@ static int first_rect_quad(const uint32_t *f, int off_x, int off_y)
     }
     return 1;
 }
+
+#ifdef R64_FIRST_GAMES
 
 /* A polygon that adds light. The blender gives front * a + back * (1 - a); if the front's colour is the light's plus the
  * back's, that is light * a + back: a true sum, whatever each texel's a. So the back is needed here too, and is read
@@ -1210,8 +1214,8 @@ static void command(const uint32_t *f, int n, int off_x, int off_y, int clip_x, 
         const Tile *t;
         if (op == 0x2E && from_shadow(f, off_x, off_y)) return;
         if (textured && corners == 4 && !(op & 0x10) && (f[4] >> 23 & 3) == 2 && from_picture(f, step, off_x, off_y)) return; /* only plain textured quads of direct colours are looked at */
-#ifdef R64_FIRST_GAMES
         if (corners == 4 && first_rect_quad(f, off_x, off_y)) return;
+#ifdef R64_FIRST_GAMES
         uint32_t more[4];
         int again;
         allow_overbright = true_light = 1;
