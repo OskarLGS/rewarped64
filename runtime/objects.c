@@ -620,6 +620,7 @@ static RARE SMALL int sil_draw(uint32_t edge)
     return 1;
 }
 
+uint32_t object_colours;
 /* Returns 0, having changed nothing, if this call is not one it knows how to do. */
 static int draw(uint32_t start)
 {
@@ -658,6 +659,7 @@ static int draw(uint32_t start)
     }
     if (object_hooks.draw && (emit == NORMAL || emit == TWO_BASES) && hand_object(emit == TWO_BASES, SECOND ? 0x400 : (uint32_t)average, edge, 0, 0, ~0u, 0)) return 1;
     if (object_hooks.draw && emit == SILHOUETTE && sil_draw(edge)) return 1;
+    for (; object_colours; object_colours--) ram_w32(PAD(P_KEPT + 4 * (object_colours - 1)), mem_r32(model.colors + 4 * (object_colours - 1)));
     if (!++now) { memset(kept_in, 0, sizeof kept_in); now = 1; }
 
     if (r[T9]) for (;;) {

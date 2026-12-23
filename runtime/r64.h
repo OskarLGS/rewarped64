@@ -653,6 +653,7 @@ extern int native_check;
                                            /* run both and compare what they leave */
 int native_world(uint32_t start);           /* the scenery; 1 = done */
 int native_objects(uint32_t start);         /* an object (objects.c); 1 = done */
+extern uint32_t object_colours FAR_AREA;    /* how many colours of the model are still to be copied to the scratchpad, if it goes as commands; 0: they are there already */
 int native_reflection(uint32_t start);      /* an object reflected in water (objects.c); 1 = done */
 int native_cut(uint32_t start);             /* an object cut along the water (objects.c); 1 = done */
 int native_mirror(uint32_t start);          /* an object drawn mirrored and then as it is (objects.c); 1 = done */

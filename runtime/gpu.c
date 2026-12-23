@@ -47,7 +47,7 @@ static int clip_x0, clip_y0, clip_x1 = VW - 1, clip_y1 = VH - 1, off_x, off_y;
 static uint16_t set_mask;
 static int check_mask, dma_dir, display_off;
 static int disp_x, disp_y, disp_w = 320, disp_h = 240;
-static unsigned long n_polygons FAR_AREA, n_lines FAR_AREA, n_rects FAR_AREA, n_loads FAR_AREA, n_fills FAR_AREA;
+static unsigned long n_unknown FAR_AREA, n_polygons FAR_AREA, n_lines FAR_AREA, n_rects FAR_AREA, n_loads FAR_AREA, n_fills FAR_AREA;
 unsigned long gpu_flips;
 static int lines = 240, tall;
 
@@ -397,7 +397,7 @@ static void execute(void)
     case 0xE4: told = 0; clip_x1 = (int)(w & 0x3FF); clip_y1 = (int)((w >> 10) & 0x1FF); break;
     case 0xE5: off_x = sx11(w); off_y = sx11(w >> 11); break;
     case 0xE6: set_mask = (w & 1) ? 0x8000 : 0; check_mask = (int)(w >> 1) & 1; break;
-    default: log_once(0x69000000 | (uint32_t)op, "GPU command %02X not implemented", op);
+    default: n_unknown++; log_once(0x69000000 | (uint32_t)op, "GPU command %02X not implemented", op);
     }
 }
 
@@ -529,6 +529,7 @@ void gpu_report(void)
 {
     printf("GPU: %lu polygons, %lu rectangles, %lu lines, %lu fills, %lu texture loads; display %dx%d at (%d,%d)%s\n",
            n_polygons, n_rects, n_lines, n_fills, n_loads, disp_w, disp_h, disp_x, disp_y, display_off ? ", switched off" : "");
+    if (n_unknown) printf("GPU: %lu commands it does not know: something wrote them wrong\n", n_unknown);
 }
 
 /* Writes video memory as raw 16-bit pixels; tools/vram2png.py turns it into a picture. */

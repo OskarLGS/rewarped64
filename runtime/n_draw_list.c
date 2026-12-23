@@ -123,7 +123,7 @@ static int seen(void)
     return 0;
 }
 
-/* The colours of the model where the original's loop wants them. Ours reads them where they are. */
+/* The colours of the model where the original's loop wants them, and ours when it writes commands. An object handed over does not need the copy. */
 static void colours_copied(uint32_t from, uint32_t n) { uint32_t i; for (i = 0; i < n; i++) to_pad(P_COLORS + i * 4, r32(from + i * 4)); }
 
 uint32_t drawn_list(uint32_t pc)
@@ -223,7 +223,9 @@ uint32_t drawn_list(uint32_t pc)
 #ifdef N64
             interp_until_tick = kept_countdown;
 #endif
+            object_colours = r32(R[S2] - 8);
             i = (uint32_t)native_objects(0x8003CC88u);
+            object_colours = 0;
 #ifdef N64
             kept_countdown = interp_until_tick;
 #endif
