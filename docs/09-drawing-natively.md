@@ -127,6 +127,33 @@ A trap on the way: the number of rows kept was first an `enum`, and `gpu.c` chos
 
 **The screen to name a saved game** keeps the drawing chip busy 93% of the time with 16,000 texture loads per 60 frames (chapter 6). A log of every load there shows why: the letters take turns between a 64 by 32 tile of the font and its two 32 by 32 halves, and almost every letter (571 of 600 logged) comes after a list of objects, which the second processor draws with textures of its own, so the chip's texture memory has to be filled again. Tried: when a primitive needs a small tile that lies inside the big one already loaded, use the big one. Loads went down by 15% (16,073 to 13,604 per 60 frames), but the letters are light that adds, whose colour is worked out from the texels of the first primitive that needs each tile (`light_of`), so their colours changed slightly; and the screen did not get faster, because there the main processor sets the pace, not the drawing chip (3.9 s per 60 frames of game code; the chip is never waited for). Dropped. The loads after each list of objects would go if the second processor's programs told which tile they left loaded.
 
+### A full shelf
+
+Level file `05` converted some 3,500 pieces of texture a second, picture after picture, while nothing in video memory changed. The cache has room for 192 small tiles (32 by 32 texels of 4 bits) and 96 big ones. Counted on the console, a picture of that level needs up to 166 small ones and 53 big: they fit. So why make any again?
+
+Because of what happened when a place was needed and none was free. The hardware draws behind the processor, so a tile used in this picture or in the last one may not be written over: as the camera moves, those of two pictures together pass 192. Then the program waited until everything sent was drawn, after which any place is safe to take, and went on taking them round and round, **any** of them: also the ones this picture had already asked for, which the next one was going to want again. Those had to be made again, in the places of others, and so on: some 150 tiles made again and one wait for the hardware in every picture, for as long as the level lasted. Nothing was wrong with the size of the shelf; it was emptied by hand each time.
+
+Now, in `place` (`n64/draw.c`):
+
+1. the next place, round and round, that neither this picture nor the last one has used, as before;
+2. for a small tile, if there is none, a big place in the same condition. The programs of the second processor find a small tile's palette right after its texels, whatever the place, so nothing else had to change;
+3. if there is none there either, wait once, and take the ones of the last picture that this one has not asked for. No more waits in that picture;
+4. only if one picture needs more than there are, what was done before.
+
+Milliseconds per 60 frames, mean of six lines, the same ROM without and with it, and pieces converted in each line:
+
+| Level file `05` | Before | After | Pieces before | Pieces after |
+|---|---|---|---|---|
+| from frame 6,000 | 2,583 | 1,908 | 45 to 4,450 | 7 to 53 |
+| from frame 9,000 | 2,703 | 1,939 | 1,922 to 4,855 | 30 to 48 |
+
+Tried first: taking always the one that had gone longest unused. It is what one would do by the book, and it is wrong here: when the tiles go round in the same order in every picture, the one longest unused is the next to be asked for (2,300 pieces a line instead of 3,700), and looking for it reads all 192 places each time.
+
+Of eight other level files counted, the one that needs the most is `13`, 159 small tiles in a picture; none of them was in this trap at the moments looked at.
+
+`n64/test_draw.c` had stopped compiling and compiles again. It now tests the third game's drawing (the lights of the first two have no reference there), knows the mode that doubles a texture's colours, and has a case for this: a picture that needs 172 small tiles, coming after others with tiles of their own, must make none again from the third time on.
+
+
 ## The objects
 
 The hero, the crates and the enemies are drawn by another loop, replaced by `runtime/objects.c`. A model is a list of words, one per corner, that form strips and fans: each new corner makes a triangle with the two before it. The work is in the corners.

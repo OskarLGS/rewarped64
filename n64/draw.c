@@ -110,7 +110,6 @@ void draw_begin(surface_t *fb)
         shadow_surf = surface_make(shadow_px, FMT_I8, 64, 64, 64);
         for (i = 0; i < TILES; i++) {
             tiles[i].texels = pool + (i < SMALL ? i * SMALL_BYTES : SMALL * SMALL_BYTES + (i - SMALL) * BIG_BYTES);
-            tiles[i].palette = (uint64_t *)(tiles[i].texels + (i < SMALL ? SMALL_TEXELS : BIG_TEXELS));
             tiles[i].next = -1;
         }
         memset(first, -1, sizeof first);
@@ -404,31 +403,40 @@ void draw_wait(void)
 
 /* A place for a new tile, small or big. The hardware runs behind the processor, so a tile of
  * this picture or the last may not have been read yet, and writing over it would put the new
- * texture where the old one belongs (a stretch of stone wall once came out as grass). Take the
- * next one, round and round, that has not been needed since; if there is none, wait until
- * everything sent has been drawn. */
-static Tile *place(int small)
+ * texture where the old one belongs (a stretch of stone wall once came out as grass). So: the next
+ * one, round and round, that has not been needed since. If there is none, a small tile goes in a big place (texels first
+ * and palette after them, as in its own), and if there is none there either: wait until everything sent has been drawn,
+ * and take those of the last picture that this one has not asked for. After a wait any would do, but the
+ * ones already asked for in this picture are needed in the next one too: with them given away as well, a level that uses
+ * 166 small tiles a picture made nearly all of them again in each, and waited in each, and never got out of it. */
+static __attribute__((noinline)) int next_free(int small, uint32_t before)
 {
     static int hand[2] = { SMALL, 0 };
-    int from = small ? 0 : SMALL, to = small ? SMALL : TILES, n = to - from, pass = 0;
-    for (;;) {
-        Tile *t = &tiles[hand[small]];
+    int from = small ? 0 : SMALL, to = small ? SMALL : TILES, n;
+    for (n = to - from; n; n--) {
+        int i = hand[small];
         if (++hand[small] == to) hand[small] = from;
-        if (pass == 0 ? (t->used + 1 < now) : (t->used <= now)) {
-            int16_t *p = &first[t->hash];
-            while (*p >= 0 && *p != t - tiles) p = &tiles[*p].next;
-            if (*p >= 0) *p = t->next;
-            if (loaded == t) loaded = 0;
-            t->turn = (t->turn + 1) & 31;
-            return t;
-        }
-        if (--n == 0) {
-            draw_wait();
-            if (pass == 0) pass = 1; /* reuse finished command tiles, but keep unsent scene/object tiles (used > now) */
-            else { now += 2; pass = 0; }
-            n = to - from;
-        }
+        if (tiles[i].used < before) return i;
     }
+    return -1;
+}
+static Tile *place(int small)
+{
+    static uint32_t waited; /* the last picture in which everything sent before was waited for */
+    int i = next_free(small, waited == now ? now : now - 1);
+    int16_t *p;
+    Tile *t;
+    if (i < 0 && small) i = next_free(0, now - 1);
+    if (i < 0 && waited != now) { draw_wait(); waited = now; i = next_free(small, now); }
+    while (i < 0) { draw_wait(); now += 2; loaded = 0; i = next_free(small, now - 1); } /* one picture needs more than there are: any (loaded: tile_for hands that one out without marking it) */
+    t = &tiles[i];
+    p = &first[t->hash];
+    while (*p >= 0 && *p != i) p = &tiles[*p].next;
+    if (*p >= 0) *p = t->next;
+    if (loaded == t) loaded = 0;
+    t->turn = (t->turn + 1) & 31;
+    t->palette = (uint64_t *)(t->texels + (small ? SMALL_TEXELS : BIG_TEXELS));
+    return t;
 }
 
 static void live(Tile *t) /* its texels have just been made */
