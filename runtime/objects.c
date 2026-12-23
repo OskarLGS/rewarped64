@@ -352,8 +352,9 @@ static RARE uint32_t copied(uint32_t from, uint32_t bytes)
 
 /* Returns 0, having changed nothing that matters, if this object has to go as commands.
  * mirror: the third loop (8003EC88), which draws the object mirrored vertically (column 1 of the rotation negated,
- * origin moved by level_2, colours shifted and masked, base P_BASE_3) and then as it is (base P_BASE_2). */
-static RARE int hand_object(int two_bases, uint32_t average, uint32_t screen, int mirror, uint32_t shift, uint32_t mask, uint32_t level_2)
+ * origin moved by level_2, colours shifted and masked, base P_BASE_3) and then as it is (base P_BASE_2).
+ * water, or 0: with mirror, the height the object is cut at both times: only what is over it (its y greater) is seen. */
+static RARE int hand_object(int two_bases, uint32_t average, uint32_t screen, int mirror, uint32_t shift, uint32_t mask, uint32_t level_2, const int32_t *water)
 {
     const uint32_t *r = cpu.r;
     Scene *s = scene_now(r[FP] + TABLE, screen);
@@ -386,6 +387,7 @@ static RARE int hand_object(int two_bases, uint32_t average, uint32_t screen, in
     m->used = s->turn;
     need = mirror ? 2u * m->n_faces : m->n_faces;
     if (!m->n_faces || s->faces + need > OBJECT_FACES || object_given - scene_since() > OBJECT_MEMORY / 4) { n_refused++; return 0; }
+    if (water) for (k = 0; k < m->n_parts; k++) if (m->part[k].n_corners > OBJECT_CUT_CORNERS) { n_refused++; return 0; }
     s->faces += (int)need;
 
     for (k = 0; k < 3; k++) { uint32_t c = gte_read(32 + 21 + (int)k); far |= ((int32_t)c < 0 ? 0 : c > 0xFF0 ? 255 : c >> 4) << (8 * k); }
@@ -439,12 +441,15 @@ static RARE int hand_object(int two_bases, uint32_t average, uint32_t screen, in
     o.origin[0] = (int16_t)model.origin_xy; o.origin[1] = origin_y; o.origin[2] = (int16_t)model.origin_z;
     o.base[0] = (int32_t)ram_r32(PAD(two_bases || mirror ? P_BASE_2 : P_BASE)); o.base[1] = (int32_t)ram_r32(PAD(P_BASE_3));
     o.average = (int32_t)average;
+    o.cut = water != 0;
+    o.level = water ? *water : 0;
 #ifdef R64_FIRST_GAMES
     o.small = second;
 #endif
     o.side = flags & 0x80000000; o.fog = flags & 0xFFFF; o.screen = screen;
     if (mirror) {
         o.origin[1] = origin_y_m;
+        o.level -= origin_y - origin_y_m;
         if (!two_bases) o.base[0] = o.base[1]; /* P_BASE_3 for the mirrored pass */
         o.side ^= 0x80000000u;
         gte_write(32 + 0, (g0 & 0xFFFFu) | ((uint32_t)(uint16_t)(-r12) << 16));
@@ -468,6 +473,7 @@ static RARE int hand_object(int two_bases, uint32_t average, uint32_t screen, in
         gte_write(32 + 0, g0); gte_write(32 + 2, g2); gte_write(32 + 3, g3);
         o.pose[0] = pose0[0]; o.pose[1] = pose0[1];
         o.origin[1] = origin_y;
+        o.level = water ? *water : 0;
         o.base[0] = (int32_t)ram_r32(PAD(P_BASE_2));
         o.side = flags & 0x80000000;
     }
@@ -659,7 +665,7 @@ static int draw(uint32_t start)
         uint32_t at = start + (emit == SHINY ? 0xEE8 : 0x1D14);
         glints = (mem_r32(at) << 16) + (uint32_t)(int16_t)mem_r32(at + 4);
     }
-    if (object_hooks.draw && (emit == NORMAL || emit == TWO_BASES) && hand_object(emit == TWO_BASES, SECOND ? 0x400 : (uint32_t)average, edge, 0, 0, ~0u, 0)) return 1;
+    if (object_hooks.draw && (emit == NORMAL || emit == TWO_BASES) && hand_object(emit == TWO_BASES, SECOND ? 0x400 : (uint32_t)average, edge, 0, 0, ~0u, 0, 0)) return 1;
     if (object_hooks.draw && emit == SILHOUETTE && sil_draw(edge)) return 1;
     for (; object_colours; object_colours--) ram_w32(PAD(P_KEPT + 4 * (object_colours - 1)), mem_r32(model.colors + 4 * (object_colours - 1)));
     if (!++now) { memset(kept_in, 0, sizeof kept_in); now = 1; }
@@ -958,6 +964,11 @@ static SMALL int reflect_or_cut(uint32_t start, int mirror)
     rf.edge = mem_r32(edge) << 16 | (mem_r32(edge + 4) & 0xFFFF); /* the screen's far corner, written in the code */
     rf.dark = ram_r32(PAD(P_DARK)); rf.f0 = ram_r32(PAD(P_BASE));
 
+    /* The only kind seen in level 1 and nearly the only one anywhere: the reflection darker, and both times only what is over the
+     * water. That is the whole object drawn twice and cut at a height, which the platform can do by itself. */
+    if (object_hooks.draw && mirror && !turn_it && rf.piece == R_UNDER && rf.cut == R_BLEND && rf.emit == R_NORMAL && r[T9]
+        && (int32_t)rf.level == (int16_t)rf.level && hand_object(0, (uint32_t)(int16_t)gte_read(32 + 29), rf.edge, 1, rf.shift, rf.mask, ram_r32(PAD(P_LEVEL_2)), (const int32_t *)&rf.level)) return 1;
+
     if (r[T9]) for (;;) {
         uint32_t tex, *f = rf.fs, *fz = rf.fz;
         if (word & 0x80000000) { /* a new strip: three corners, as they are (os) and mirrored (fs) */
@@ -1046,7 +1057,7 @@ static SMALL int mirror_floor(uint32_t start)
     take_model(poses);
     shift = ram_r32(PAD(P_SHIFT)); mask = ram_r32(PAD(P_MASK)); level_2 = ram_r32(PAD(P_LEVEL_2));
     edge = mem_r32(start + 0x130) << 16 | (mem_r32(start + 0x134) & 0xFFFF);
-    if (object_hooks.draw && hand_object(rf.emit == R_TWO_BASES, (uint32_t)(int16_t)gte_read(32 + 29), edge, 1, shift, mask, level_2)) return 1;
+    if (object_hooks.draw && hand_object(rf.emit == R_TWO_BASES, (uint32_t)(int16_t)gte_read(32 + 29), edge, 1, shift, mask, level_2, 0)) return 1;
 
     rf.out = ram_r32(PAD(P_OUT)); rf.fp = r[FP]; rf.flags = ram_r32(PAD(P_FLAGS));
     rf.edge = edge; rf.f0 = ram_r32(PAD(P_BASE));

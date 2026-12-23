@@ -11,6 +11,12 @@
 # R64_SECOND_GAME: that game's models are in units eight times bigger, its triangles go in the table by the sum
 # of their depths over 32, and are left out if a corner is behind (docs/12).
 
+# Objects reflected in water come twice, as any object, and with a height (CUT): of each triangle only what is over it
+# is drawn. One that crosses it is cut here, on the screen: for each of the two edges that cross, how far along it that
+# is, from the heights of its ends; and by that share place, colour and texture change. What is left has three corners
+# or four, two triangles. The heights and what this needs go in the room of the corners an object like that cannot have:
+# CUT_CORNERS (r64.h too) is the most.
+
 #include <rsp_queue.inc>
 
 	.set noreorder
@@ -68,6 +74,13 @@ TEXTURE: .ds.b 32                 # the last one needed
 OUTPUT:  .ds.b RECORD * 4         # triangles on their way out
 OUTPUT_END:
 #define POSE_2      POSE_1 + EIGHT * 4
+#define CUT         OBJECT + 0x64
+#define CUT_CORNERS 296
+#define HEIGHT      PLACE + CUT_CORNERS * 4   /* of each corner over the water, 16 bits */
+#define VERT        DEPTH + CUT_CORNERS * 2   /* the triangle to cut and the two new corners, 16 bytes each: colour, place, texture, height */
+#define ALONE       VERT + 80                 /* which corner is alone on its side (0, 16, 32), and whether that is the side seen */
+#define ALONE_SEEN  VERT + 84
+#define CUTTING     VERT + 88                 /* the triangle at hand crosses it: 1, or the corner for its second one, plus 1 */
 
 	.text
 
@@ -77,6 +90,8 @@ OUTPUT_END:
 #define to_place    s5
 #define to_depth    s6
 #define here        t8
+#define to_height   s7
+#define height_step k0
 
 #define v_m         $v01
 #define v_n         $v02          /* m33, nearest, scale (2), centre (2) */
@@ -142,6 +157,12 @@ Corners:
 	lw eights, %lo(N_EIGHTS)
 	li to_place, %lo(PLACE)
 	li to_depth, %lo(DEPTH)
+	lw t0, %lo(CUT)
+	li to_height, %lo(TEXTURE)      # to nowhere
+	beqz t0, More_corners
+	li height_step, 0
+	li to_height, %lo(HEIGHT)
+	li height_step, 16
 
 More_corners:
 	move s0, from_1
@@ -173,6 +194,9 @@ Eight:
 	vmudm v__, v_1, UNITS
 	vmadm v__, v_2, UNITS
 	vmadh v_z, v_ones, v_t.e5
+	vsub v_1, v_y, v_n.e6           # over the water
+	sqv v_1, 0x00,to_height
+	addu to_height, height_step
 
 	# turned, and moved to its place
 	vmudh v__, v_x, v_m.e0
@@ -291,6 +315,8 @@ Eight:
 #undef to_place
 #undef to_depth
 #undef here
+#undef to_height
+#undef height_step
 #define more        s1            /* triangles still in main memory: where */
 #define left        s2            /* how many to go */
 #define face        s3            /* the one at hand */
@@ -317,6 +343,7 @@ Eight:
 #define v_lo        $v13
 #define v_far       $v14
 #define v_mask      $v15
+#define v_num       $v16
 
 Triangles:
 	lw more, %lo(FACES_AT)
@@ -395,6 +422,40 @@ Next:
 Seen:
 	li t0, DRAWN
 	beq number, t0, Drop
+	lw t0, %lo(CUT)
+	beqz t0, Whole
+	li v0, 0                        # with CUT: not one to be cut, for now
+
+	srl t0, t4, 1
+	srl t1, t5, 1
+	srl t2, t6, 1
+	lh t0, %lo(HEIGHT)(t0)
+	lh t1, %lo(HEIGHT)(t1)
+	lh t2, %lo(HEIGHT)(t2)
+	sw t0, %lo(VERT) + 12
+	sw t1, %lo(VERT) + 28
+	sw t2, %lo(VERT) + 44
+	slt t0, zero, t0
+	slt t1, zero, t1
+	slt t2, zero, t2
+	addu t3, t0, t1
+	addu t3, t2                     # how many are over it
+	beqz t3, Drop
+	li a0, 3
+	beq t3, a0, Whole
+	andi t3, 1                      # one: it is alone. Two: the other is
+	sw t3, %lo(ALONE_SEEN)
+	li v0, 32
+	beq t2, t3, 1f                  # the third is the one unlike the rest, if it is as the one alone has to be
+	nop
+	li v0, 16
+	beq t1, t3, 1f
+	nop
+	li v0, 0
+1:	sw v0, %lo(ALONE)
+	li v0, 1
+Whole:
+	sw v0, %lo(CUTTING)
 
 	# its place in the table
 	srl t4, 1
@@ -506,6 +567,12 @@ Seen:
 	sw t0, 32(output)
 	sw t1, 36(output)
 	sw t2, 40(output)
+	lw t4, %lo(CUT)
+	beqz t4, Send
+	lw t4, %lo(CUTTING)
+	bnez t4, Cut
+	nop
+Send:
 	move s0, record
 	addiu record, RECORD
 	li t0, DMA_SIZE(RECORD, 1)
@@ -513,12 +580,146 @@ Seen:
 	move s4, output
 	addiu output, RECORD
 	li t0, %lo(OUTPUT_END)
-	bne output, t0, Drop
-	nop
+	bne output, t0, 8f
+	lw t0, %lo(CUT)
 	li output, %lo(OUTPUT)
+8:	beqz t0, Drop
+	lw t0, %lo(CUTTING)
+	bnez t0, More_of_it
+	nop
 Drop:
 	j Next
 	addiu face, FACE
+
+	# what is seen of a triangle that crosses the water. The record has it whole: its corners out of there first
+Cut:
+	sw xy_1, %lo(VERT) + 4
+	sw xy_2, %lo(VERT) + 20
+	sw xy_3, %lo(VERT) + 36
+	sw t0, %lo(VERT) + 8
+	sw t1, %lo(VERT) + 24
+	sw t2, %lo(VERT) + 40
+	lw t0, 16(output)
+	lw t1, 20(output)
+	lw t2, 24(output)
+	sw t0, %lo(VERT) + 0
+	sw t1, %lo(VERT) + 16
+	sw t2, %lo(VERT) + 32
+	lw v0, %lo(ALONE)
+	li a0, 0
+	bnez v0, 1f
+	li t4, 32
+	li a0, 16
+1:	addiu t0, v0, -32
+	bnez t0, 1f
+	nop
+	li t4, 16
+1:	# v0 alone, a0 and t4 the other two, in their order: the diagonal of what has four corners goes as in the game
+	lw t0, %lo(VERT) + 12(v0)
+	lw t1, %lo(VERT) + 12(a0)
+	lw t2, %lo(VERT) + 12(t4)
+	subu t1, t0, t1                 # the whole of each edge, with the sign of the part
+	subu t2, t0, t2
+	bgez t0, 1f
+	nop
+	subu t0, zero, t0
+	subu t1, zero, t1
+	subu t2, zero, t2
+1:	mtc2 t0, v_num.e0
+	mtc2 t0, v_num.e1
+	mtc2 t1, v_lo.e0
+	mtc2 t2, v_lo.e1
+	vrcph v_ri.e0, vzero.e0         # 2 to the 31st over each
+	vrcpl v_rf.e0, v_lo.e0
+	vrcph v_ri.e0, vzero.e0
+	vrcpl v_rf.e1, v_lo.e1
+	vrcph v_ri.e1, vzero.e0
+	vmudm v__, v_num, v_rf
+	vmadh v_num, v_num, v_ri        # the share, of 32,768
+	addiu t0, v0, %lo(VERT)
+	addiu t1, a0, %lo(VERT)
+	addiu t2, t4, %lo(VERT)
+	luv v_a, 0,t0
+	luv v_b, 0,t1
+	luv v_c, 0,t2
+	vsub v_b, v_b, v_a
+	vsub v_c, v_c, v_a
+	vmulf v_b, v_b, v_num.e0
+	vmulf v_c, v_c, v_num.e1
+	vadd v_b, v_b, v_a
+	vadd v_c, v_c, v_a
+	li t3, %lo(VERT) + 48
+	suv v_b, 0,t3
+	suv v_c, 16,t3
+	addiu t0, 4                     # place and texture
+	addiu t1, 4
+	addiu t2, 4
+	ldv v_a, 0,t0
+	ldv v_b, 0,t1
+	ldv v_c, 0,t2
+	vsub v_b, v_b, v_a
+	vsub v_c, v_c, v_a
+	vmulf v_b, v_b, v_num.e0
+	vmulf v_c, v_c, v_num.e1
+	vadd v_b, v_b, v_a
+	vadd v_c, v_c, v_a
+	slv v_b.e0, 4,t3
+	slv v_b.e2, 8,t3
+	slv v_c.e0, 20,t3
+	slv v_c.e2, 24,t3
+	lw t0, %lo(ALONE_SEEN)
+	bnez t0, Corners_out            # alone and the two new ones
+	sw zero, %lo(CUTTING)
+	addiu t0, t4, 1                 # or, first, a new one and the other two
+	sw t0, %lo(CUTTING)
+	move v0, a0
+	move a0, t4
+	li t4, 48
+	j Corners_in
+	nop
+Corners_out:
+	li a0, 48
+	li t4, 64
+Corners_in:
+	lw t0, %lo(VERT) + 4(v0)
+	lw t1, %lo(VERT) + 4(a0)
+	lw t2, %lo(VERT) + 4(t4)
+	sw t0, 0(output)
+	sw t1, 4(output)
+	sw t2, 28(output)
+	lw t0, %lo(VERT) + 0(v0)
+	lw t1, %lo(VERT) + 0(a0)
+	lw t2, %lo(VERT) + 0(t4)
+	sw t0, 16(output)
+	sw t1, 20(output)
+	sw t2, 24(output)
+	lw t0, %lo(VERT) + 8(v0)
+	lw t1, %lo(VERT) + 8(a0)
+	lw t2, %lo(VERT) + 8(t4)
+	sw t0, 32(output)
+	sw t1, 36(output)
+	j Send
+	sw t2, 40(output)
+
+	# its second triangle: the same place in the table, another number; both new corners and the last of the old (t0, plus 1)
+More_of_it:
+	sw zero, %lo(CUTTING)
+	li t1, DRAWN
+	beq number, t1, Drop
+	addiu a0, t0, -1
+	addiu number, 1
+	andi t0, slot, 31
+	sll t0, 1
+	lhu t1, %lo(HEADS)(t0)
+	sh number, %lo(HEADS)(t0)
+	sw t1, 44(output)
+	lw t3, %lo(TEXTURE) + 12
+	lw t4, %lo(TEXTURE) + 24
+	sw t3, 12(output)
+	sw t4, 8(output)
+	li v0, 48
+	j Corners_in
+	li t4, 64
 
 Finished:
 	bltz piece, 1f
