@@ -19,7 +19,7 @@ N64_RSPASFLAGS += $(if $(filter usa2,$(REGION)),-DR64_SECOND_GAME) -DR64_FIRST_G
 endif
 # The sound chip without its 512 KB: the recordings are read from the cartridge as they sound (runtime/spu_cart.c, docs/06).
 # IMAGE has to be a pack made with tools/pack.py <image> <out> nodemo sounds. SOUND_CART= puts the chip's memory back.
-SOUND_CART ?= $(if $(filter usa,$(REGION)),1)
+SOUND_CART ?= $(if $(filter test_sound.z64,$(MAKECMDGOALS)),,$(if $(filter usa,$(REGION)),1))
 N64_CFLAGS += $(if $(SOUND_CART),-DSOUND_CART)
 # The SDK fills every variable that the C leaves unset with a pattern, to show mistakes: here it is code and time
 # in the busiest places (docs/06, "What the compiler was told").
@@ -101,6 +101,7 @@ $(BUILD_DIR)/files: FORCE
 	@[ "$$(cat $@ 2>/dev/null)" = "$(IMAGE) $(REC) $(SNAPSHOT)" ] || echo "$(IMAGE) $(REC) $(SNAPSHOT)" > $@
 $(BUILD_DIR)/rewarped64.dfs: $(EXE) ../assets/logo.png ../tools/splash.py $(BUILD_DIR)/files
 	@mkdir -p $(N64_MKDFS_ROOT)
+	$(if $(SOUND_CART),@tail -c 16 "$(IMAGE)" | grep -aq R64O || { echo 'IMAGE has no recordings apart: make it with tools/pack.py <image> <out> nodemo sounds (or build with SOUND_CART=)'; exit 1; })
 	# SNAPSHOT=<file>: the ROM starts where the PC's trace left the game (make snapshot, docs/06), with REC played from that frame.
 	# Compressed (3.8 MB become 2.2): over about 64 MB of ROM ares turns its debug channel off.
 	rm -f $(N64_MKDFS_ROOT)/snap.bin

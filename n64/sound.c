@@ -23,7 +23,12 @@
 #ifndef TURNS
 #define TURNS 3
 #endif
-enum { OUT = 2 * 1024, RING = 2 * LIST_STRETCHES }; /* values in a frame's output: a frame is 368 pairs, and a list may hold a little more */
+#ifdef SOUND_CART
+enum { RING = 3 * LIST_STRETCHES }; /* the ends of the lines of recordings are entries too, and a level with 550 a frame lost a few; now none up to 900 */
+#else
+enum { RING = 2 * LIST_STRETCHES };
+#endif
+enum { OUT = 2 * 1024 }; /* values in a frame's output: a frame is 368 pairs, and a list may hold a little more */
 static struct {
     int16_t out[OUT] __attribute__((aligned(16))); /* the other processor writes 8 bytes at a time */
     int at, n, made;       /* where its list is in the ring, its entries, the values they will give; made = 0: nothing on its way */
