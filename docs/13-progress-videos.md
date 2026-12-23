@@ -12,7 +12,7 @@ python3 tools/video.py videos/today.json render       # a whole video: title, pa
 What is filmed is in a small file, and everything comes out in a folder beside it with its name:
 
 ```json
-{ "file": "third-game-demo", "rom": ["IMAGE=../build/usa/nodemo.pack"], "last_frame": 7080, "crop": [124, 84, 768, 576] }
+{ "file": "third-game-demo", "rom": ["IMAGE=../build/usa/sounds.pack"], "last_frame": 7080, "crop": [124, 84, 768, 576] }
 ```
 
 `rom` is what `make -C n64` is given (a snapshot, a recording and `EXTRA=-DSHOW_COUNTER` go here too), or `rom_file` a ROM built before, to film an old version beside the new. Left alone, the third game plays its own demo of the first level from about frame 4,000 to 7,000. `last_frame` is where to stop, in frames of the game; `from_second` leaves out the beginning; `crop` is where the picture is on the emulator's screen (x, y, width, height). `render` needs the texts of the video as well: title, news, what comes next, the speed of each version.
