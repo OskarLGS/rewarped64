@@ -60,7 +60,6 @@ BLOCK:   .ds.b 128                # as surface_draw in draw.c writes it
 #define TILE        BLOCK + 0x74
 #define COLOUR      BLOCK + 0x78
 #define WHOSE       BLOCK + 0x7C  /* which line's piece of coast tells of a cell: 0 the one before, 1 the last made */
-#define BRIGHT      BLOCK + 0x7E  /* the most its texture gives, of 32,768 */
 LINE:    .ds.b 16
 #define MAP_AT      LINE + 0      /* the first column's corner in the map (column 0 of the map, or the line's row of it) */
 #define FIXED       LINE + 4      /* the lines' place across */
@@ -327,10 +326,7 @@ Eight:
 #ifdef SEA
 	li t0, %lo(LIGHT)
 	lqv v_light, 0x00,t0
-	lh t0, %lo(BRIGHT)
 	vmulf v_3, v_3, v_light
-	mtc2 t0, v_1.e0
-	vmulf v_3, v_3, v_1.e0
 #endif
 	li t0, %lo(ALPHA)
 	suv v_3, 0x00,t0

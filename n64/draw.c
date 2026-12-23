@@ -1611,7 +1611,7 @@ typedef struct {
     int16_t view[16], ramp[8], fade[8], up, mix;
     uint16_t first, last, behind, ahead, each, round;
     uint32_t heads, ready, screen, lines, size, pitch, second, along_x, how, tile, colour;
-    uint16_t whose, bright;
+    uint16_t whose, unused;
 } SurfaceBlock;
 typedef struct { uint32_t at; int16_t fixed; uint8_t begin, end, from, to; uint16_t index; union { struct { uint16_t row, column; } land; uint32_t coast; } u; } SurfaceLine;
 typedef struct { uint32_t solid, mixed, tile, st[4], unused; } SurfacePattern;
@@ -1652,18 +1652,18 @@ static const SurfacePattern *land_patterns(const Surface *o)
     return known;
 }
 
-/* The sea's texture, 64 by 64 in 256 colours, only ever adds light: a tile of it all, with the amount of light of each colour and
- * how near to white it is (its foam is white, the rest one blue: the colour of the light, which goes in the corners). With its
- * palette only 64 by 32 fit in the hardware: every other row. */
-static const Tile *sea_tile(const Surface *o, uint16_t *bright)
+/* The sea's texture, 64 by 64 in 256 colours, only ever adds light. Elsewhere such a texture becomes amounts of one colour of
+ * light (see paint), but a sea at sunset is red here and blue there. So this one keeps its colours, and the amount of light, all of
+ * it in the corners, is how much of the sea covers what is behind: over black, and there is little else under the sea, the same sum.
+ * With its palette only 64 by 32 fit in the hardware: every other row. */
+static const Tile *sea_tile(const Surface *o)
 {
     static Tile *t;
-    static uint8_t turn, most;
+    static uint8_t turn;
     const uint32_t *w = in_game(o->patterns);
     uint32_t page = w[2] >> 16 & 0x1FF, clut = w[1] >> 16, key = (page & 0x19F) | clut << 9;
     int u0 = (int)(w[1] & 255), v0 = (int)(w[1] >> 8 & 255), i, j, tx = (int)(page & 15) * 64, ty = (int)(page >> 4 & 1) * 256, cx = (int)(clut & 0x3F) * 16, cy = (int)(clut >> 6 & 0x1FF);
     if (!t || !t->live || t->turn != turn || t->page != key) {
-        uint32_t light[3] = { 0, 0, 0 }, strong = 1, c;
         uint64_t v = 0;
         if ((page >> 7 & 3) != 1) return 0;
         t = place(0);
@@ -1675,29 +1675,16 @@ static const Tile *sea_tile(const Surface *o, uint16_t *bright)
         t->px0 = (uint16_t)cx; t->px1 = (uint16_t)(cx + 256); t->py = (uint16_t)cy;
         t->solid = t->twice = t->pale = 0;
         live(t);
-        for (j = 0, most = 1; j < 64; j++) for (i = 0; i < 64; i++) {
-            uint32_t p = gpu_row(ty + v0 + j)[(tx + (u0 + i) / 2) & (VW - 1)] >> (((u0 + i) & 1) * 8) & 255, least;
-            uint8_t rgb[3];
-            if (!(j & 1)) { v = v << 8 | p; if ((i & 7) == 7) ((uint64_t *)t->texels)[j / 2 * 8 + i / 8] = v; }
-            p = gpu_row(cy)[(cx + (int)p) & (VW - 1)];
-            c = pixel((uint16_t)p, 3, 0) & 255u;
-            if ((p & 0x8000) && c > most) most = (uint8_t)c;
-            rgb[0] = p & 31; rgb[1] = p >> 5 & 31; rgb[2] = p >> 10 & 31;
-            least = rgb[0] < rgb[1] ? rgb[0] : rgb[1];
-            if (rgb[2] < least) least = rgb[2];
-            light[0] += rgb[0] - least; light[1] += rgb[1] - least; light[2] += rgb[2] - least;
+        for (j = 0; j < 32; j++) for (i = 0; i < 64; i++) {
+            v = v << 8 | (gpu_row(ty + v0 + j * 2)[(tx + (u0 + i) / 2) & (VW - 1)] >> (((u0 + i) & 1) * 8) & 255);
+            if ((i & 7) == 7) ((uint64_t *)t->texels)[j * 8 + i / 8] = v;
         }
-        for (j = 0; j < 3; j++) if (light[j] > strong) strong = light[j];
-        for (j = 0; j < 3; j++) t->hue[j] = (uint8_t)(light[j] * 255 / strong); /* 4,096 texels of up to 31: it fits */
         for (i = 0; i < 256; i++) {
-            uint32_t p = gpu_row(cy)[(cx + i) & (VW - 1)];
-            c = p & 0x8000 ? pixel((uint16_t)p, 3, 0) : 0;
-            v = v << 16 | (c & 0xFF00) | ((c & 255) >= most ? 255 : (c & 255) * 255 / most);
+            v = v << 16 | pixel(gpu_row(cy)[(cx + i) & (VW - 1)], 0, 0);
             if ((i & 3) == 3) t->palette[i >> 2] = v;
         }
     }
     t->used = now + 1;
-    *bright = (uint16_t)(most * 128u);
     return t;
 }
 
@@ -1712,7 +1699,7 @@ static int surface_draw(Scene *s, const Surface *o)
     uint32_t c_along = o->along_x ? o->cell_x : o->cell_z, c_across = o->along_x ? o->cell_z : o->cell_x, at, map = PhysicalAddr(in_game(o->map)), size;
     if (surface_turn == s->turn) return 0; /* one in a picture */
     for (i = 0; i < 3; i++) if (gte_read(32 + 5 + i)) return 0;
-    if (o->sea) { if (!(t = sea_tile(o, &q->bright))) return 0; } else patterns = land_patterns(o);
+    if (o->sea) { if (!(t = sea_tile(o))) return 0; } else patterns = land_patterns(o);
     surface_turn = s->turn; surface_most = o->sea ? SEA_DRAWN : LAND_DRAWN;
     if (!s->objects) { ObjectCall none; memset(&none, 0, sizeof none); if (!object_draw(s, &none)) return 0; s->objects++; } /* it empties the table */
     data_cache_hit_writeback(in_game(o->map), (unsigned long)(n * n * 4));
@@ -1737,10 +1724,8 @@ static int surface_draw(Scene *s, const Surface *o)
     q->pitch = (uint32_t)n * 4;
     q->second = o->sea ? PhysicalAddr(in_game(o->waves)) - map : at + sizeof b;
     if (o->sea) {
-        uint32_t c = 0;
-        for (i = 0; i < 3; i++) c = c << 8 | t->hue[i];
-        q->how = 0x7FFFu << 17 | TEXTURED | t->kind | (uint32_t)mode_code(26) << 3;
-        q->tile = PhysicalAddr(t->texels); q->colour = c << 8;
+        q->how = (t->page >> 9 & 0x7FFF) << 17 | TEXTURED | t->kind | (uint32_t)mode_code(10) << 3;
+        q->tile = PhysicalAddr(t->texels); q->colour = 0xFFFFFF00;
         q->along_x = (uint32_t)o->along_x;
         q->whose = (uint16_t)(o->along_x ? o->back : !o->back);
     }
