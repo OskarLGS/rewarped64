@@ -16,10 +16,11 @@ static uint32_t ref_make(SceneRecord *r, const uint32_t *words, int corners)
 static int ref_still(uint32_t what) { (void)what; return 1; }
 
 /* The triangles of the objects that are to be drawn: ready but for the order, which is a chain for each place of the table. */
-static struct { uint32_t words[9]; int n, next; } ref_faces[2][OBJECT_DRAWN];
-static int ref_heads[2][0x800], ref_n[2];
+enum { REF_SURFACE = LAND_DRAWN / 2 * 5 }; /* a far cell of the land takes five here: two triangles, twice, and the mode */
+static struct { uint32_t words[9]; int n, next; } ref_faces[2][OBJECT_DRAWN + REF_SURFACE];
+static int ref_heads[2][0x800], ref_n[4]; /* the last two: of the land and the sea */
 static unsigned long ref_objects, ref_lost;
-static int ref_most;
+static int ref_most, ref_cells;
 
 static void ref_texture(ObjectTexture *t, uint32_t code, const uint32_t *uv, uint32_t far, uint32_t *tint)
 {
@@ -84,7 +85,98 @@ static int ref_object(Scene *s, const ObjectCall *o)
     }
     return 1;
 }
-static void ref_report(void) { printf("objects drawn the RSP's way: %lu; at most %d triangles in a picture, %lu lost\n", ref_objects, ref_most + 1, ref_lost); }
+
+/* The land and the sea: the corners and cells as n64/rsp_surface.inc makes them, drawn as the original does. */
+typedef struct { uint32_t xy, z, colour, amount, place; } RefCorner;
+static uint32_t ref_game(uint32_t a) { return ram_r32(ram + (a & (RAM_SIZE - 1))); }
+static uint32_t *ref_face(int which, int slot, int n)
+{
+    int j = ref_n[which + 2]++;
+    if (j >= REF_SURFACE) fatal("more land or sea than there is room for");
+    j += OBJECT_DRAWN;
+    ref_faces[which][j].n = n;
+    ref_faces[which][j].next = ref_heads[which][slot];
+    ref_heads[which][slot] = j;
+    return ref_faces[which][j].words;
+}
+static void ref_triangle(int which, int slot, uint32_t code, const RefCorner *a, const RefCorner *b, const RefCorner *c, uint32_t clut, uint32_t page)
+{
+    uint32_t *w = ref_face(which, slot, code & 4 ? 9 : 6);
+    const RefCorner *p[3];
+    int k;
+    p[0] = a; p[1] = b; p[2] = c;
+    for (k = 0; k < 3; k++) {
+        *w++ = (code & 4 ? p[k]->colour : p[k]->amount * 0x010101) | (k ? 0 : code << 24);
+        *w++ = p[k]->xy;
+        if (code & 4) *w++ = p[k]->place | (k == 0 ? clut : k == 1 ? page : 0) << 16;
+    }
+}
+static int ref_surface(Scene *s, const Surface *o)
+{
+    static const uint8_t halves[4][3] = { { 1, 2, 3 }, { 0, 1, 3 }, { 0, 1, 2 }, { 0, 2, 3 } };
+    static RefCorner line[2][SURFACE_COLUMNS];
+    int which = (int)(s->turn & 1), k, c, i, n = o->sea ? 32 : 64, cell = o->sea ? 0x100 : 0x400, cells = 0;
+    if (!s->objects) { for (i = 0; i < 0x800; i++) ref_heads[which][i] = -1; ref_n[which] = 0; s->objects++; }
+    ref_n[which + 2] = 0;
+    for (k = 0; k < SURFACE_LINES; k++) {
+        int r = o->back ? 48 - k : k;
+        for (c = 0; c <= 48; c++) {
+            RefCorner *p = &line[k & 1][c];
+            int cx = o->along_x ? c : r, cz = o->along_x ? r : c, x = o->from_x + cx * cell, z = o->from_z + cz * cell, y, ax = x < 0 ? -x : x, az = z < 0 ? -z : z, left;
+            uint32_t at = (((o->cell_z + (uint32_t)cz) & (uint32_t)(n - 1)) * (uint32_t)n + ((o->cell_x + (uint32_t)cx) & (uint32_t)(n - 1))) * 4, a = ref_game(o->map + at);
+            left = (o->sea ? 0x1800 : 0x5000) - (ax > az ? ax + az / 4 : az + ax / 4);
+            left = left < 0 ? 0 : left > 0x1000 ? 0x1000 : left;
+            if (o->sea) {
+                uint32_t b = ref_game(o->waves + at), light;
+                int m = (int)o->mix, mixed[4];
+                for (i = 0; i < 4; i++) {
+                    int va = (int)(a >> 8 * i & 255), vb = (int)(b >> 8 * i & 255);
+                    if (i == 3) { va = (int8_t)va; vb = (int8_t)vb; }
+                    mixed[i] = (va * 4096 + (vb - va) * m) >> 9; /* times 8 */
+                }
+                y = (mixed[3] * (o->coast[k][c] & 31) >> 7) + o->up;
+                light = (uint32_t)(mixed[2] * left) >> 16;
+                p->colour = light * 0x010101;
+                p->place = ((uint32_t)mixed[0] >> 3 | (uint32_t)mixed[1] >> 3 << 8) + (ref_game(o->patterns + 4) & 0xFFFF);
+                p->place &= 0xFFFF;
+                p->amount = light;
+            } else {
+                y = (int)(a >> 22 & 0x3FC) + o->up;
+                p->colour = 0;
+                for (i = 0; i < 24; i += 8) p->colour |= ((a >> i & 255) * (uint32_t)left >> 12) << i;
+                p->amount = (uint32_t)left >> 5;
+            }
+            gte_point(((uint32_t)x & 0xFFFF) | (uint32_t)y << 17, (uint32_t)z, &p->xy, &p->z);
+        }
+        if (k) for (c = o->row[k - 1][0]; c < o->row[k - 1][1]; c++) {
+            int behind = c + o->back, ahead = c + !o->back, slot;
+            RefCorner p[4];
+            uint32_t all = ~0u, some = 0, left = 0, z = 0, what = o->sea ? o->coast[k - (o->along_x ? !o->back : o->back)][c + o->along_x] >> 5 : 1, least = 0x80;
+            p[0] = line[~k & 1][behind]; p[1] = line[k & 1][behind]; p[2] = line[~k & 1][ahead]; p[3] = line[k & 1][ahead];
+            for (i = 0; i < 4; i++) { all &= p[i].xy; some |= p[i].xy - o->screen; left |= p[i].amount; if (p[i].amount < least) least = p[i].amount; z += p[i].z; }
+            if (((all | ~some) & 0x80008000u) || !left || !what) continue;
+            cells++;
+            slot = 0x770 - (int)(z >> 5);
+            if (slot < 0) slot = 0;
+            if (o->sea) {
+                uint32_t clut = ref_game(o->patterns + 4) >> 16, page = (ref_game(o->patterns + 8) >> 16 & ~0x60u) | 0x20;
+                if (what >= 4) ref_triangle(which, slot, 0x36, &p[halves[what - 4][0]], &p[halves[what - 4][1]], &p[halves[what - 4][2]], clut, page);
+                else { ref_triangle(which, slot, 0x36, &p[0], &p[1], &p[2], clut, page); ref_triangle(which, slot, 0x36, &p[1], &p[2], &p[3], clut, page); }
+            } else {
+                uint32_t along = (o->along_x ? o->cell_x : o->cell_z) + (uint32_t)(c + o->along_x), across = (o->along_x ? o->cell_z : o->cell_x) + (uint32_t)(o->back ? r + !o->along_x : r - o->along_x);
+                uint32_t w = o->patterns + (uint32_t)(o->back + !o->along_x * 2) * 0x400 + (across & 7) * 128 + (along & 7) * 16, page = ref_game(w + 8) >> 16;
+                p[0].place = ref_game(w + 4) & 0xFFFF; p[1].place = ref_game(w + 8) & 0xFFFF; p[2].place = ref_game(w + 12) & 0xFFFF; p[3].place = ref_game(w + 12) >> 16;
+                for (i = 0; i < 6; i += 3) ref_triangle(which, slot, least == 0x80 ? 0x34 : 0x36, &p[i], &p[1], &p[2], ref_game(w + 4) >> 16, least == 0x80 ? page : page ^ 0x40);
+                if (least == 0x80) continue;
+                for (i = 0; i < 6; i += 3) ref_triangle(which, slot, 0x32, &p[i], &p[1], &p[2], 0, 0);
+                { uint32_t *e = ref_face(which, slot, 1); e[0] = 0xE1000A40; }
+            }
+        }
+    }
+    if (cells > ref_cells) ref_cells = cells;
+    return 1;
+}
+static void ref_report(void) { if (ref_cells) printf("land or sea drawn the RSP's way: at most %d cells in a picture; there is room for %d of land, %d of sea\n", ref_cells, LAND_DRAWN / 2, SEA_DRAWN / 2); printf("objects drawn the RSP's way: %lu; at most %d triangles in a picture, %lu lost\n", ref_objects, ref_most + 1, ref_lost); }
 
 static void ref_scenery(Scene *s, int end)
 {
@@ -141,5 +233,6 @@ static void scene_reference(int objects)
     object_hooks.texture = ref_texture;
     object_hooks.paint = ref_paint;
     object_hooks.draw = ref_object;
+    object_hooks.surface = ref_surface;
     atexit(ref_report);
 }

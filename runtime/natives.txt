@@ -98,8 +98,8 @@
 8003A234 147a2cb229c0a755110e048c89597acb list_backwards
 8003B874 56f27389a78ed8cf07e243b8457947d4 walls_on_plan pc
 8002EC2C a4ae0736c1e5e60a06b4ec7bf8909024 walls_around pc parts 8002ED70 8002ED8C
-800435DC e87bef2ab20a6efb8027c2246c52d299 draw_land pc
-80043FFC 64ac65a6942b7524fbbc8888996e8328 draw_sea pc
+800435DC e87bef2ab20a6efb8027c2246c52d299 draw_land whole
+80043FFC 64ac65a6942b7524fbbc8888996e8328 draw_sea whole
 # The first game (SCUS-94900, docs/12).
 80035438 278ddf5122f9d1a5f43845a567027b71 first_scenery
 8003460C 1248e997d8bda521f00ebd01ebcb204e first_object

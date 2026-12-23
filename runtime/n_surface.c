@@ -41,7 +41,7 @@ static struct {
     int along_x, back;          /* which way: rows run along x; rows and columns count down */
     uint32_t cell_x, cell_z;    /* the camera's own cell, in the map */
     int32_t from_x, from_z, up; /* the grid's corner and height, from the camera */
-    uint32_t map, patterns;
+    uint32_t map, patterns;     /* the sea: only the second, its texture */
     uint32_t waves, waves2, mix, coast, place; /* the sea only: two tables, how much of the second, the map, where its texture is */
     uint32_t wedge;             /* the table of the first and last column of each row */
 } on;
@@ -239,6 +239,42 @@ static void begin(uint32_t state, uint32_t block, uint32_t middle_x, uint32_t mi
     mem_w32(V, R[SP] - 0x40);
 }
 
+/* The short way (docs/09, "The land and the sea"): a platform whose second processor makes the corners, looks at the cells
+ * and draws them by itself gets only what is in `Surface`. Three differences with the above, all meant: every cell
+ * in the wedge is looked at, where the game stops a row at the first one off the screen; places on the screen are
+ * not cut to whole pixels; and far away the land's cells are really mixed with what is behind. 0: not done. */
+static int hand_over(int sea)
+{
+    static Surface o;
+    Scene *s;
+    int32_t k, c;
+    if (!object_hooks.surface || native_check) return 0;
+    s = scene_now(on.state + 0x20, EDGES);
+    if (!s) return 0;
+    o.sea = sea; o.along_x = on.along_x; o.back = on.back;
+    o.from_x = on.from_x; o.from_z = on.from_z; o.up = on.up; o.cell_x = on.cell_x; o.cell_z = on.cell_z;
+    o.map = sea ? on.waves : on.map; o.patterns = on.patterns; o.waves = on.waves2; o.mix = on.mix; o.screen = EDGES;
+    for (k = 0; k < SURFACE_LINES - 1; k++) {
+        uint32_t pair = on.wedge + (uint32_t)(on.back + k) * 2;
+        o.row[k][0] = (uint8_t)(mem_r8(pair) >> (sea ? 0 : 2)); o.row[k][1] = (uint8_t)(mem_r8(pair + 1) >> (sea ? 0 : 2));
+    }
+    if (sea) for (k = 0; k < SURFACE_LINES; k++) { /* what the coast says, line by line, for the corners wanted */
+        int32_t from = o.row[k < SURFACE_LINES - 1 ? k : k - 1][0], to = o.row[k < SURFACE_LINES - 1 ? k : k - 1][1], row = on.back ? 48 - k : k;
+        uint32_t here = on.coast + ((uint32_t)row + (on.along_x ? on.cell_z : on.cell_x)) % 256 * (on.along_x ? 256 : 1), other = on.along_x ? on.cell_x : on.cell_z;
+        if (k) { if (o.row[k - 1][0] < from) from = o.row[k - 1][0]; if (o.row[k - 1][1] > to) to = o.row[k - 1][1]; }
+        if (on.along_x && here - on.coast == 255 * 256) here = on.coast; /* the map's last row is not used */
+        for (c = from; c <= to; c++) {
+            uint32_t i = (other + (uint32_t)c) & 0xFF, b;
+            if (!on.coast) { o.coast[k][c] = 16 | 1 << 5; continue; }
+            b = mem_r8(here + (on.along_x ? i : i == 255 ? 0 : i * 256));
+            if (b & 0x80) b = (b & 31) | 0x80 | ((on.along_x ? b + (on.back ? 0x40 : 0) : (on.back ? 0xC0 : 0x80) - (b & 0xE0)) & 0x60);
+            else if (b & 0x60) b = (b & 31) | 1 << 5;
+            o.coast[k][c] = (uint8_t)b;
+        }
+    }
+    return object_hooks.surface(s, &o);
+}
+
 int draw_land(void)
 {
     uint32_t block = R[A1];
@@ -249,7 +285,7 @@ int draw_land(void)
     gte_write(32 + 21, 0); gte_write(32 + 22, 0); gte_write(32 + 23, 0);
     mem_w32(V + 0x370, on.patterns); mem_w32(V + 0x374, on.along_x ? 0x80043C24 : 0x80043BE4);
     mem_w32(V + 0x378, R[RA]); mem_w32(V + 0x37C, on.back ? 0x800439E8 : 0x80043750); mem_w32(V + 0x380, EDGES);
-    walk(land_corner, land_cell, 0);
+    if (!hand_over(0)) walk(land_corner, land_cell, 0);
     mem_w32(on.state + 8, on.next);
     SPARE(COMPILED | NO_V0);
     return 1;
@@ -261,13 +297,13 @@ int draw_sea(void)
     begin(R[A1], block, 0x6400, 0x6000, 10);
     on.up = (int32_t)(mem_r32(block + 0x9C) - mem_r32(mem_r32(block + 12) + 0x18)) >> 3;
     on.waves = mem_r32(wave); on.waves2 = mem_r32(wave + 4); on.mix = (when & 7) << 9;
-    on.coast = mem_r32(block + 0xAC); on.place = mem_r32(texture + 4);
+    on.coast = mem_r32(block + 0xAC); on.patterns = texture; on.place = mem_r32(texture + 4);
     on.wedge = 0x8005D31C;
     mem_w32(block + 0xA0, when & 7); mem_w32(block + 0xA4, on.waves); mem_w32(block + 0xA8, on.waves2);
     mem_w32(V + 0x370, on.place); mem_w32(V + 0x374, (mem_r32(texture + 8) & 0xFF9FFFFF) | 0x200000); mem_w32(V + 0x378, mem_r32(texture + 12));
     mem_w16(V + 0x37C, on.place); mem_w32(V + 0x380, on.along_x ? 0x800446B0 : 0x80044674);
     mem_w32(V + 0x384, R[RA]); mem_w32(V + 0x388, on.back ? 0x80044464 : 0x800441B8); mem_w32(V + 0x38C, EDGES); mem_w32(V + 0x398, on.mix);
-    walk(sea_corner, sea_cell, 1);
+    if (!hand_over(1)) walk(sea_corner, sea_cell, 1);
     mem_w32(on.state + 8, on.next);
     SPARE(COMPILED | NO_V0);
     return 1;
