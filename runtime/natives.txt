@@ -100,6 +100,8 @@
 8002EC2C a4ae0736c1e5e60a06b4ec7bf8909024 walls_around pc parts 8002ED70 8002ED8C
 800435DC e87bef2ab20a6efb8027c2246c52d299 draw_land whole
 80043FFC 64ac65a6942b7524fbbc8888996e8328 draw_sea whole
+800450D4 4f38137be0b9c786d8da0fc155003213 sea_height pc
+800452A0 a0cf82e0c885bdbc3b80756d8f44aaf8 draw_floats pc
 # The first game (SCUS-94900, docs/12).
 80035438 278ddf5122f9d1a5f43845a567027b71 first_scenery
 8003460C 1248e997d8bda521f00ebd01ebcb204e first_object
