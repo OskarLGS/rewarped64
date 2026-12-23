@@ -1688,6 +1688,68 @@ static const Tile *sea_tile(const Surface *o)
     return t;
 }
 
+#ifdef CHECK_SURFACE
+/* EXTRA=-DCHECK_SURFACE: what the second processor has left in memory against the same worked out in plain C, for every
+ * triangle: places on the screen (a pixel and a half, the original's being whole, and what two units more or less are at that
+ * distance: the waves here are not cut to whole heights), how much is left of each corner, and how many. */
+#include "surface_ref.h"
+static struct { const Ready *at, *end; unsigned made, found, edge, missing, wide, worst, pictures; } check;
+static int apart(uint32_t a, uint32_t b) { int d = (int16_t)a - (int16_t)b; return d < 0 ? -d : d; }
+static void check_triangle(const Surface *o, const RefCorner *a, const RefCorner *b, const RefCorner *c)
+{
+    const RefCorner *p[3] = { a, b, c };
+    const Ready *r;
+    int x0 = 9999, x1 = -9999, y0 = 9999, y1 = -9999, k;
+    for (k = 0; k < 3; k++) {
+        int x = (int16_t)p[k]->xy, y = (int32_t)p[k]->xy >> 16;
+        if (x < x0) x0 = x;
+        if (x > x1) x1 = x;
+        if (y < y0) y0 = y;
+        if (y > y1) y1 = y;
+    }
+    if (x1 - x0 > 1023 || y1 - y0 > 511) { check.wide++; return; }
+    check.made++;
+    for (r = check.at; r < check.end && r < check.at + 8; r++) {
+        const uint32_t xy[3] = { r->xy0, r->xy1, r->xy2 };
+        int most = 0, fade = 0;
+        for (k = 0; k < 3; k++) {
+            int dx = apart(xy[k] >> 16, (p[k]->xy & 0xFFFF) * 4), dy = apart(xy[k], (p[k]->xy >> 16) * 4), da = (int)(r->rgba[k] & 255) - (int)(o->sea ? p[k]->amount * 2 : p[k]->amount * 255 / 128);
+            { int near = p[k]->z ? (int)(8 * (gte_read(32 + 26) & 0xFFFF) / p[k]->z) : 16; dx -= near; dy -= near; }
+            if (dx > most) most = dx;
+            if (dy > most) most = dy;
+            if (da < 0) da = -da;
+            if (da > fade) fade = da;
+        }
+        if (most > 6 || fade > 6) continue;
+        if ((unsigned)most > check.worst) check.worst = (unsigned)most;
+        check.found++;
+        check.at = r + 1;
+        return;
+    }
+    if (x1 <= 1 || x0 >= (int)(o->screen & 0xFFFF) - 1 || y1 <= 1 || y0 >= (int)(o->screen >> 16) - 1) { check.edge++; return; } /* whether a cell there shows is a matter of quarters */
+    if (check.missing++ < 8) debugf("surface: no triangle %d,%d %d,%d %d,%d (left %lX %lX %lX); the next one is %08lX %08lX %08lX, colours %08lX %08lX %08lX\n", (int)(int16_t)a->xy, (int)((int32_t)a->xy >> 16),
+        (int)(int16_t)b->xy, (int)((int32_t)b->xy >> 16), (int)(int16_t)c->xy, (int)((int32_t)c->xy >> 16), a->amount, b->amount, c->amount, check.at->xy0, check.at->xy1, check.at->xy2, check.at->rgba[0], check.at->rgba[1], check.at->rgba[2]);
+}
+static void check_cell(const Surface *o, RefCorner *p, int slot, uint32_t what, uint32_t least, uint32_t w)
+{
+    (void)slot; (void)least; (void)w;
+    if (what >= 4) { const uint8_t *h = ref_halves[what - 4]; check_triangle(o, what == 4 ? &p[3] : &p[h[0]], what == 4 ? &p[1] : &p[h[1]], what == 4 ? &p[2] : &p[h[2]]); return; }
+    check_triangle(o, &p[0], &p[1], &p[2]);
+    check_triangle(o, &p[3], &p[1], &p[2]);
+}
+static void surface_check(const Surface *o, const Ready *from)
+{
+    static unsigned written;
+    const Ready *r;
+    draw_wait();
+    for (r = from; r < from + surface_most && r->next != 0xDEADBEEF; r++) {}
+    check.at = from; check.end = r; written += (unsigned)(r - from);
+    ref_cells_of(o, check_cell);
+    if (++check.pictures % 30 == 0) debugf("surface check: %u pictures, %u triangles in memory, %u worked out in C (and %u too big for the original), %u found, %u not, besides %u right at the edge; places at most %u quarters of a pixel away\n",
+        check.pictures, written, check.made, check.wide, check.found, check.missing, check.edge, check.worst);
+}
+#endif
+
 static int surface_draw(Scene *s, const Surface *o)
 {
     static struct { SurfaceBlock block; SurfaceLine line[SURFACE_LINES]; } b __attribute__((aligned(16)));
@@ -1758,6 +1820,16 @@ static int surface_draw(Scene *s, const Surface *o)
     { static int once; if (once++ < 6) { uint32_t t0; rspq_syncpoint_t sp = rspq_syncpoint_new(); do rspq_flush(); while (!rspq_syncpoint_check(sp)); t0 = C0_COUNT();
       rspq_write(surface_overlay[o->sea], 0, at); sp = rspq_syncpoint_new(); do rspq_flush(); while (!rspq_syncpoint_check(sp));
       debugf("surface took %lu\n", C0_COUNT() - t0); return 1; } }
+#endif
+#ifdef CHECK_SURFACE
+    {
+        Ready *from = (Ready *)(void *)(ready + (s->turn & 1) * (HEADS_BYTES + READY_BYTES) + HEADS_BYTES) + q->first;
+        draw_wait();
+        for (i = 0; i < (int)surface_most; i++) from[i].next = 0xDEADBEEF;
+        rspq_write(surface_overlay[o->sea], 0, at);
+        surface_check(o, from);
+        return 1;
+    }
 #endif
     rspq_write(surface_overlay[o->sea], 0, at);
     return 1;
