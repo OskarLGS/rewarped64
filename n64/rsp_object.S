@@ -157,7 +157,7 @@ Corners:
 	lw eights, %lo(N_EIGHTS)
 	li to_place, %lo(PLACE)
 	li to_depth, %lo(DEPTH)
-	lw t0, %lo(CUT)
+	lhu t0, %lo(CUT)
 	li to_height, %lo(TEXTURE)      # to nowhere
 	beqz t0, More_corners
 	li height_step, 0
@@ -422,7 +422,7 @@ Next:
 Seen:
 	lhu t0, %lo(MOST)
 	beq number, t0, Drop
-	lw t0, %lo(CUT)
+	lhu t0, %lo(CUT)
 	beqz t0, Whole
 	li v0, 0                        # with CUT: not one to be cut, for now
 
@@ -567,7 +567,7 @@ Whole:
 	sw t0, 32(output)
 	sw t1, 36(output)
 	sw t2, 40(output)
-	lw t4, %lo(CUT)
+	lhu t4, %lo(CUT)
 	beqz t4, Send
 	lw t4, %lo(CUTTING)
 	bnez t4, Cut
@@ -581,7 +581,7 @@ Send:
 	addiu output, RECORD
 	li t0, %lo(OUTPUT_END)
 	bne output, t0, 8f
-	lw t0, %lo(CUT)
+	lhu t0, %lo(CUT)
 	li output, %lo(OUTPUT)
 8:	beqz t0, Drop
 	lw t0, %lo(CUTTING)
@@ -704,7 +704,7 @@ Corners_in:
 	# its second triangle: the same place in the table, another number; both new corners and the last of the old (t0, plus 1)
 More_of_it:
 	sw zero, %lo(CUTTING)
-	li t1, DRAWN
+	lhu t1, %lo(MOST)
 	beq number, t1, Drop
 	addiu a0, t0, -1
 	addiu number, 1
