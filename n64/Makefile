@@ -141,11 +141,11 @@ $(BUILD_DIR)/rewarped64.dfs: $(EXE) ../assets/logo.png ../tools/splash.py $(BUIL
 
 # Where code sits matters on this console (docs/06): code.ld says what goes where, and is put inside the SDK's linker script.
 N64_LDFLAGS := $(subst -Tn64.ld,-T$(BUILD_DIR)/n64.ld,$(N64_LDFLAGS))
-# The third game's (USA) goes by the order in code_usa.ld instead, unless LAYOUT=hand: worked out from what really runs (docs/06,
+# The American discs go by the order in code_usa*.ld instead, unless LAYOUT=hand: worked out from what really runs (docs/06,
 # "Placed from what really happens"); sh tools/cachetrace/again.sh makes it again after a change. AT(n) there: go on at n bytes
 # from the start. If the program has grown past it, a whole turn of the instruction cache farther (16 KB), where everything
 # has its place again; three turns at most, or it stays where it falls.
-LAYOUT ?= $(if $(filter usa,$(REGION)),traced,hand)
+LAYOUT ?= $(if $(filter usa usa1 usa2,$(REGION)),traced,hand)
 CODE_LD = $(if $(filter traced,$(LAYOUT)),code_$(REGION).ld,code.ld)
 $(BUILD_DIR)/code.ld: FORCE
 	@mkdir -p $(BUILD_DIR)

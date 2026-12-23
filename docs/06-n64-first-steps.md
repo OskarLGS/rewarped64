@@ -740,7 +740,18 @@ What if two that share a place do run at the same time? Bringing one, then the o
 
 Milliseconds per 60 frames, the worse of the two moments of each level file:
 
-LEVELTABLE
+| | Up to 1,200 | 1,200 to 1,500 | 1,500 to 2,000 | Over 2,000 | Mean of the 42 |
+|---|---|---|---|---|---|
+| Before | 14 files | 11 | 4 | 13 | 1,622 |
+| After | 18 | 7 | 7 | 10 | 1,469 |
+
+| Plane levels | Before | After | |
+|---|---|---|---|
+| `13` | 3,370 | 2,023 | -40% |
+| `1F` | 2,788 | 1,719 | -38% |
+| `17` | 2,598 | 1,733 | -33% |
+
+(Before: the ROM of the evening, without the rarest word. The new placement of the functions is in it too, some 5% in most files.) Of the 84 moments one was slower, `03` at frame 9,120, by 2.6%. The interpreter did not run a thing there: the lists of misses said that the corners of the object at hand (`kept`, `model` and `pose` in `objects.c`) had fallen, with everything that moved, on the places of our own stack in the data cache. They are now beside the other busy data (`n64/data.ld`): 7% less in that file, 4.6% in the second game's river. In the planes the interpreter is now 3% of the time and the slowest thing is drawing. The slowest file is now `05` (2,366), and a seventh of its time is textures converted again and again, some 3,500 pieces a second: not looked into.
 
 Level 1 takes 1,044 ms (1,061 before: its pieces are the same as always, but now `tools/cachetrace` knows where they are and keeps the rest of the program out of their way), with the same pictures and the same 384 KB left. The least that any level leaves is 352 KB, as before. The states of the machine every 60 frames were compared with those of the ROM as it was (`LINKED_LEVELS=1`): in a plane level the seven are equal; in one that goes back to the hub, six. In the other three words of memory differ, just past the last drawing command of a picture: whoever writes a command tells the data cache not to fetch the line it is about to fill (`about_to_fill`), and the end of the last line keeps what the cache had there, which depends on where our own code is. Nobody reads it. On the PC, with those pieces translated or interpreted, all of memory is the same.
 
@@ -867,7 +878,10 @@ A list that comes from one stretch of one level could be good for that stretch o
 
 The three last lines of level 1 are now at 987 to 990 ms: full speed, the picture waiting for the screen. And the luck of the placement is over: with the translated code pushed by 0, 0xC00, 0x1800 and 0x2800 bytes the four means are 1,076 to 1,077. The same pictures, the same 384 KB left.
 
-It is for the third game's American disc, whose functions it names. The others, and the first two games, go on with `n64/code.ld`, which `LAYOUT=hand` brings back; `tools/n64layout.py` looks at that one, and at the data in both. The model of the cache is ares's: 48 cycles a line, which is about what a real console takes. Not tried on one.
+It is for the third game's American disc, whose functions it names. The European and the Japanese go on with `n64/code.ld`, which `LAYOUT=hand` brings back; `tools/n64layout.py` looks at that one, and at the data in both.
+
+**The first two games** have an order each (`n64/code_usa1.ld`, `code_usa2.ld`), since `code.ld` was drawn for the third and its turns did not fit them any more. `again.sh` makes them from the frames it is given (its first lines say how). Milliseconds per 60 frames, by hand and from the lists: the first game's beach 1,295 and 1,194 (-8%), its title menu 1,766 and 1,476 (-16%); the second's river 2,137 and 1,724 (-19%), its demo, not in the lists, 1,607 and 1,387 (-14%). And 64 KB more left in both.
+ The model of the cache is ares's: 48 cycles a line, which is about what a real console takes. Not tried on one.
 
 `python3 -I tools/cachetrace/misses.py` prints a report by function: running, waiting for code, waiting for data, writing back.
 

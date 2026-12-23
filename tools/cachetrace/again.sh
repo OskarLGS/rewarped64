@@ -4,10 +4,33 @@
 # as make -C n64 takes them, absolute paths; the snapshot is the one of frame 14,820 of level1s.rec. N64_INST and PATH as for
 # the ROM, and the PC's program (make) up to date. It looks at two seconds of level 1 and one each of level files 03, 05, 0A, 13, 1C
 # and 20, entered as tools/sweep.py does and played by tools/autoplay.py. Ten minutes; 1 GB of memory for place.
+#
+#   sh tools/cachetrace/again.sh <where> <disc pack> <region: usa1 or usa2> <snapshot> <recording> <frame>... [-- <snapshot> <recording> <frame>...]
+# The same for the first two games, from a second of the console's time at each of those frames (multiples of 60).
 set -e
 tool=$(cd "$1" && pwd); pack=$2; snap=$3; rec=$4
 cd "$(dirname "$0")/../.."
 tmp=$PWD/build/cachetrace; mkdir -p "$tmp"
+if [ "$3" = usa1 ] || [ "$3" = usa2 ]; then
+  region=$3; shift 3; n=0; lists=
+  build="REGION=$region BUILD_DIR=../build/n64$region"
+  while [ $# -gt 0 ]; do
+    snap=$1; rec=$2; shift 2
+    make -C n64 -j3 LAYOUT=hand $build SNAPSHOT="$snap" REC="$rec" IMAGE="$pack" > "$tmp/make.txt" 2>&1 || { tail -30 "$tmp/make.txt"; exit 1; }
+    while [ $# -gt 0 ] && [ "$1" != -- ]; do
+      RUNS="$tmp/list$n" "$tool/cachetrace" n64/rewarped64.z64 "$tmp/report" "$1" $(($1 + 60)) > /dev/null
+      lists="$lists list$n"; n=$((n + 1)); shift
+    done
+    [ "$1" != -- ] || shift
+  done
+  map=build/n64$region/rewarped64.map
+  python3 -I tools/cachetrace/layout.py pieces $map > "$tmp/pieces"
+  (cd "$tmp" && "$tool/place" pieces answer $lists && rm report $lists)
+  python3 -I tools/cachetrace/layout.py order $map "$tmp/answer" > "$tmp/code_$region.ld"
+  mv "$tmp/code_$region.ld" n64/code_$region.ld
+  echo "n64/code_$region.ld written"
+  exit
+fi
 rom() { make -C n64 -j3 LAYOUT=hand SNAPSHOT="$1" REC="$2" IMAGE="$pack" > "$tmp/make.txt" 2>&1 || { tail -30 "$tmp/make.txt"; exit 1; }; }
 look() { RUNS="$tmp/$2" "$tool/cachetrace" n64/rewarped64.z64 "$tmp/report" "$1" $(($1 + 60)) > /dev/null; }
 rom "$snap" "$rec"
