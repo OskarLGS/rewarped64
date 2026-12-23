@@ -727,6 +727,25 @@ The mean gain (-0.55%) is well under 2% with large cache-placement swings (+2.42
 
 How often is now and then? Even eight times in 60 frames, that check was 1.7% of level 1. So the trace was made to work out the sums at every single entry into level code, with no check by time at all, and to say when the remembered answer was out of date: never, in the session to level 1 (102,000 entries) nor in the 42 level files played by the automatic player (6.3 million entries). It is now made once in 64 frames, a little more than once a second.
 
+### All of it, from the cartridge
+
+Six pieces of 57 were chosen looking at level 1, and when every level was timed ("All the levels, at last", below) the planes showed what that means: their code was not among the six. All of it, compiled, is 1.4 MB. But a cartridge is read twenty times faster than a CD, and no level uses more than twelve pieces. So since 22-12-2026 every piece is translated and in the ROM, and in memory only the ones running.
+
+- **One stretch of memory, 272 KB** (`level_room`, `n64/levels.c`), where the pieces take turns. It is less than the six pieces took when they were part of the program, always there.
+- **Each piece has its place in it**, always the same, so it can be compiled and linked like any program and copied as it is, with nothing to correct after reading it. Two pieces may have the same place, or part of it, if they never run in the same level. `tools/levelcode.py place` works the places out: a list (`n64/level_use.txt`, counted on the PC with `R64_UNITS`) says how much each runs in each level, and overlaps are paid for with the instructions of the one that runs less. With 272 KB nearly nothing is paid; with 240, three times as much.
+- **They are linked after the program**, each on its own (`levelcode.py bind`), because they call it: they need its addresses, and it needs from them only their places. All go in one file of the ROM, 1.5 MB.
+- **They are brought when the game first runs them.** Finding out that a stretch of the game's memory is a piece we have translated was done already (`level_find`). Now it asks one thing more: is the translation in memory? If not it is read, 1 to 28 milliseconds, once per level. The table of entry points of all the pieces went from two words each to one: 30 KB.
+
+What if two that share a place do run at the same time? Bringing one, then the other, picture after picture, would cost more than interpreting. So the one that is there stays while it has been used in the last four frames, and meanwhile the interpreter runs the other, as before. (With half a second instead of four frames, going back from a level to the hub took a second longer: the hub's code, 145 KB, waited for pieces that nobody used any more.) And one whose functions are still under way, waiting for something they called, is never written over.
+
+Milliseconds per 60 frames, the worse of the two moments of each level file:
+
+LEVELTABLE
+
+Level 1 takes 1,044 ms (1,061 before: its pieces are the same as always, but now `tools/cachetrace` knows where they are and keeps the rest of the program out of their way), with the same pictures and the same 384 KB left. The least that any level leaves is 352 KB, as before. The states of the machine every 60 frames were compared with those of the ROM as it was (`LINKED_LEVELS=1`): in a plane level the seven are equal; in one that goes back to the hub, six. In the other three words of memory differ, just past the last drawing command of a picture: whoever writes a command tells the data cache not to fetch the line it is about to fill (`about_to_fill`), and the end of the last line keeps what the cache had there, which depends on where our own code is. Nobody reads it. On the PC, with those pieces translated or interpreted, all of memory is the same.
+
+Only for the American disc of the third game: the others have no list of what runs where. The first game has no use for it; the second links five pieces.
+
 ### What is left
 
 Thirty pictures a second need seven times the speed first measured. No tuning gives that. The drawing routines, the coprocessor they drive and the commands they emit are 57% together, and they exist only to feed a graphics chip this console does not have: that block has to be understood and rewritten for the chip it does have. The plan is in [the roadmap](roadmap.md).
@@ -879,7 +898,7 @@ The list of what the planes waited for (`tools/cachetrace/misses.py`) had two na
 | `1F` | 2,788 | 2,301 |
 | `02`, `0D` | 1,879, 1,990 | 1,866, 1,965 |
 
-The interpreter's part is code of those levels that is not in the ROM translated: six pieces of 57 are linked, and all of them do not fit in memory at once.
+The interpreter's part was code of those levels that was not in the ROM translated: six pieces of 57 were linked, and all of them do not fit in memory at once. That night they all went in, from the cartridge ("All of it, from the cartridge", above).
 
 ## How busy each processor is
 
