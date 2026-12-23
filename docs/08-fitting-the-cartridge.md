@@ -69,6 +69,27 @@ The figures above are those of the first version. Looking again at the sound, on
 
 Together: the USA pack goes from 60.6 to 52.6 million bytes, the European from 88.1 to 79.7, the Japanese from 88.4 to 76.6, and the European in Spanish from 63.3 to 55.4. Not one bit of the game is different. The same cut was tried on everything else, at places chosen by the content itself: there was little left to find (70.1 MB become 67.2).
 
+## Recordings left as they are
+
+Everything above was about making the cartridge smaller. This goes the other way, on purpose. The sound chip of the PSX is fed with recordings in its own compact format, blocks of 16 bytes that give 28 samples, and the N64 unpacks that format as it plays. If those blocks lie in the cartridge as they are, the console can read them straight from there while they sound, and needs no copy in memory ([chapter 6](06-n64-first-steps.md#the-recordings-stay-in-the-cartridge)). Compressed on top with LZMA, it could not.
+
+`python -I tools/pack.py <image> <out> nodemo sounds` makes such a pack (add `fast` for the quicker compressor). Three things change:
+
+- **Where sound is cut.** Until now a wrong cut did no harm: the pieces still added up to the entry. Now the console has to find the same pieces in what the game uploads, so the packer first works out what that is. Of a page of sound effects the game uploads the whole page, table and all; of an entry with instruments or speech, only its data. From there, the rule is in the blocks themselves: silence apart, a piece ends where a recording does, and the two blocks of the head of each entry are kept out of the recordings.
+- **Where it goes.** The recordings, each one once, are the last entries of the pack: uncompressed, one behind another, at a multiple of 16 bytes. To rebuild a page nothing changes, an entry that is not compressed is a thing the pack already had; so any program reads this pack, and the PC does not notice.
+- **An index at the end.** For each recording, a sum of its contents (64 bits), where it starts and how long it is, in order of sum. The sums are spread evenly, so the place in the index is a guess with a multiplication and one read of 256 bytes, hardly ever two. The packer refuses to finish if two recordings had the same sum.
+
+| USA, without the demo | Bytes |
+|---|---|
+| Pack, everything compressed | 52,574,996 |
+| Pack, recordings left as they are | 54,255,712 |
+| Recordings | 1,006, 14.28 million bytes |
+| ROM before and after | 56,344,576 and 58,032,128 |
+
+1.7 million bytes more: the sound compressed badly anyway (it is already compressed), and the new cut finds a few more repeats. It still fits a 64 MB cartridge, and also stays under the size from which the emulator no longer passes on what a ROM prints. With `fast` the pack is even smaller than before, 62.1 million bytes instead of 62.8: aPLib could do little with the recordings.
+
+It also makes the start of a level quicker. A page of sound used to be unpacked, handed to the game, and copied by it to the sound chip; now the unpacking is only a read. A stretch with four pages of instruments went from 982 to 183 ms.
+
 ## Is it the same disc?
 
 Three checks, in growing order of trust:

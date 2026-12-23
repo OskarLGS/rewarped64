@@ -470,7 +470,7 @@ The plan for the N64 (roadmap, phase 1b) is to stop imitating the PSX where the 
 
 So the chip's registers are not something to get rid of: they *are* the game's requests, written by its own sound library. What could go is the imitation behind them, and most of it now has.
 
-**The RSP reads the recordings itself.** Until now every block of 28 samples a voice reached travelled in the list: 16 bytes copied by the main processor, an entry of its own, and a cut in the voice's stretch. Now the list only says where a voice starts and where it jumps back (a recording that loops). The RSP keeps, with each voice's expanded block, the address of the next one, and fetches it from the chip's memory with its own DMA when the samples it is asked for run past the end (`Cross` in `n64/rsp_sound.S`). A stretch can therefore run over any number of blocks. The 512 KB stay: they are the table of recordings, uploaded once by the game, and the only copy; what went is the second, partial copy that travelled every frame. The main processor still walks through each block's flag byte (end of recording, loop point), because the game can tell when a voice ends.
+**The RSP reads the recordings itself.** Until now every block of 28 samples a voice reached travelled in the list: 16 bytes copied by the main processor, an entry of its own, and a cut in the voice's stretch. Now the list only says where a voice starts and where it jumps back (a recording that loops). The RSP keeps, with each voice's expanded block, the address of the next one, and fetches it from the chip's memory with its own DMA when the samples it is asked for run past the end (`Cross` in `n64/rsp_sound.S`). A stretch can therefore run over any number of blocks. The 512 KB stay (they did until 23-12-2026: "The recordings stay in the cartridge", below): they are the table of recordings, uploaded once by the game, and the only copy; what went is the second, partial copy that travelled every frame. The main processor still walks through each block's flag byte (end of recording, loop point), because the game can tell when a voice ends.
 
 **Only voices that play are visited.** A mask of the voices that may be playing; before, each call looked at all 24.
 
@@ -520,6 +520,63 @@ Level 1 from the snapshot (`level1s.rec`, frames 14,940 to 15,300), four placeme
 | **Mean of four** | **1,348.7 ms** | **1,316.9 ms** | **-31.8 ms (-2.36%)** |
 
 Memory left stays 384 KB in level 1 (356 KB later in the run), with 0 list entries lost, all picture sums matching across all four placements, and every `sound:` sample count and peak matching verbatim. In the `spu3` profile (`+0x0000`, 4,052 samples), `run_voice_list` fell from 4.44% to 2.64%, `load_block` from 0.12% to 0.02%, `quick_ok` from 0.53% to 0.15%, `envelope` from 0.50% to 0.17%, the hot SPU subtotal from 5.69% (`run` + `step` + `flush` + `ramp`) to 4.49% (`run_voice_list` + `finish_chunk` + `sync_voices` + `flush` + `step` + `ramp`), and total SPU/sound from 7.92% to 6.00% (excluding `take` and `begin`: 7.35% to 5.38%). Verified with `make test`, `make check` (normal and `FEW=1`), `R64_NATIVE=check` over `level1s.rec` (0 different), power-on WAV comparison (`LIST+HALF == QUICK+HALF`, 24.99 MB; `LIST+FULL == SLOW+FULL`, 49.98 MB), and `-DSOUND_CHECK` on the N64 (132,300 values identical, 0 not). Writing the sound ring through the cache instead of `UncachedAddr` was also tried in `n64/sound.c` and reverted: flushing it cost 0.80% (+2–3 ms per 60 frames in `sound_frame`).
+
+### The recordings stay in the cartridge
+
+The PSX's sound chip has 512 KB of memory of its own, and until 23-12-2026 the console kept all of it: the game fills it with recordings when a level starts, and the RSP read them from there. That is a seventh of what the game's machine had, spent on a copy of something that is also in the cartridge. N64 games do not do that: they read each recording from the cartridge as it sounds, a little ahead. The third game now does the same (`runtime/spu_cart.c`, `n64/sound.c`; `SOUND_CART`).
+
+**First, what the game really does with that memory.** Measured on the PC over the reference recording and the 42 level files:
+
+| | |
+|---|---|
+| Of the 512 KB, ever played between one load and the next | 241 KB in the middle case, 377 the most |
+| Read by the voices | about 150 blocks of 16 bytes a frame inside a level (2.4 KB), 350 the most |
+| Memory read back by the game | never |
+| Something written over a recording that sounds | never |
+| Reverb, noise, one voice bending another | never |
+| Written by hand, not by DMA | one block, when a level starts: a loop where idle voices rest |
+
+So at any moment only a couple of KB matter, and which ones is known in advance: a recording is read from its start to its end.
+
+**What the game uploads, and how it is recognised.** An upload is 64 KB at most, a piece of a page of the level file just as it was on the disc. The cartridge has all those pages, and the packer now leaves the recordings in them uncompressed ([chapter 8](08-fitting-the-cartridge.md#recordings-left-as-they-are)). So nothing has to be copied: the upload is cut into recordings, a sum of each is worked out, and the sum is looked up in an index in the cartridge. What is written down is only "at this place of the chip there is that recording". It takes 6 bytes a piece, and there are some 200 pieces.
+
+The cut has to come out the same in the packer and in the console, so it goes only by what is in the blocks: a piece ends at a block with the "end" flag; silent blocks (all zeros) are apart from the rest and need no copy anywhere; and the heads of the game's own files, which come along with an upload and which nobody plays, are taken as silence. (They could not be looked up: the game has already written its own addresses in some.) Over the 43 runs, 17,794 pieces were looked up, and the only ones not found were 402 single blocks, the last of an upload, half of it whatever lay behind in the game's memory. What is not found is copied: there are 2 KB for that.
+
+**The flags.** The main processor has to know, block by block, whether a recording ends there or goes back to a loop point, because the game asks. It used to look at the block itself. Now it knows by the piece: only the last block of a piece can be an end, and a piece is cut in two at a loop point, so only the first can be one. That also made a loop go away: how many blocks a voice can still go without anything happening is a subtraction.
+
+**Lines.** Recordings come from the cartridge in lines of 512 bytes, into 96 places (48 KB) that all the voices share. When a voice gets to a line, that line is asked for if it is not there, and so is the next one it will want: the one behind it, or the one with the loop point. A line stays until its place is wanted, and the place that goes is the one unused for longest. So a note played again and again, or a short loop, is brought once. Two voices on the same instrument read the same line.
+
+| Place for lines | Lines brought a frame, mean | Wanted at once (four frames), most |
+|---|---|---|
+| 128 of 256 bytes, 32 KB | 5.1 | 108: sometimes no room |
+| 64 of 512 bytes, 32 KB | 3.0 | 68: often no room |
+| **96 of 512 bytes, 48 KB** | **2.0** | **68** |
+
+**The RSP did not change.** It reads blocks one after another from an address, and there was already an entry in the lists to say "the next block is at this other place" (a recording that loops). The end of a line is one more of those.
+
+**Hardly anybody waits for the cartridge.** A line takes a tenth of a millisecond to arrive, by DMA, while the game goes on. Requests go into a queue, and the interrupt that says "the cartridge has finished" starts the next one. Lists carry the number of the last request they need. At the end of the frame a list goes to the RSP if its lines are here; if not, it goes with the next frame's: there are three lists precisely because the sound is made ahead. (Only if the oldest of the three were still not ready would the program stand and wait.) With the ends of the lines among them the lists are a little longer, and in one level the ring they share could not hold three of 550 entries: it is half as long again now (40 KB more). A place is not given to another line until the lists that use it are mixed. In all that was measured no list was ever late, thanks to the line asked for ahead; the late road was tried by lying to the program about when lines arrive, and played the same.
+
+**The sound is the same, and once better.** Compared bit by bit on the PC, where a build made with `make SOUND_CART=1` runs the same code with a file for a cartridge: the reference recording from power-on (17,000 frames) and the 42 level files (12,000 frames each, with the opening, the music's changes and the loads), all equal to the mixing done on the spot. The old way was *not* always equal to it: a list is mixed at the end of the frame, and if a new level's sounds are uploaded in that same frame, the last notes of the old one were played from the new data. It happened in a few frames, a few dozen values each, and nobody would have heard it; now the pieces a list uses are still the ones it was written with.
+
+On the console, `-DSOUND_CHECK` compares the RSP's output with the C version, as before, and now also prints a sum of everything played: the ROM with the chip's memory and the one without give the same sums. (Not the same as the PC's: there the game's notes start some samples earlier or later, because the two count its instructions in another way.) Compared like that: ten level files (02, 05, 0A, 0D, 10, 13, 17, 1C, 1F and 20), 11 to 12 seconds each from a snapshot, and two starts of a level inside the reference recording (from frames 12,180 and 14,400), 19 seconds each: no value different, no entry of the lists lost.
+
+**What it gives.** Level 1 from the snapshot at frame 14,820, seven lines (14,940 to 15,300):
+
+| | Memory left | ms per 60 frames |
+|---|---|---|
+| With the chip's 512 KB | 320 KB | 1,058 |
+| The same, functions placed again | 448 KB | 999 |
+| **Recordings in the cartridge, placed again** | **832 KB** | **1,003** |
+
+The first row is the ROM as it was, its functions in the order worked out for a slightly older program. That order has to be made again for each program to be fair, and doing it also frees memory (fewer gaps); so what the recordings are worth is the difference between the last two: 384 KB more, for 0.3% of the time. (The game's memory starts at a multiple of 64 KB, so memory comes and goes in such steps.) With the old order of functions the new ROM takes 1,070 to 1,084 ms.
+
+The start of level 1 is quicker, because a page of sound no longer has to be unpacked: the 60 frames of its first load go from 5.8 to 5.2 seconds, and the next stretch with loads from 2.2 to 1.3 (both ROMs with `-DSOUND_CHECK`, which slows them down).
+
+**What went wrong on the way.** The first ROM sounded wrong in two frames of every three. Each list's output had moved 12 bytes, because of three numbers put in front of it in the same structure, and the RSP can only write at multiples of 8. And the first measurement was 3% slower, for no reason in the code: with 512 KB less in the middle, four small variables of the sound had landed on the same places of the data cache as four others. Those that are looked at for each voice now sit next to the voices ("Where the data sits matters more"). The rest was the order of the functions, which has to be worked out again after a change like this one ("Placed from what really happens").
+
+**Snapshots** hold the chip's memory as it was: not one upload, but what is left of many, one on top of another. So when one is loaded, every block that is not silence is looked up as the possible start of a recording. Of the few KB that are left over (recordings that a later upload has half covered) a part is copied and the rest is not heard; in 84 snapshots of level files, all the sound that followed was the same.
+
+Not done: the first two games still keep the 512 KB. They share the page format, so the same way should serve, but their uploads have not been looked at.
 
 ## The controller
 
@@ -807,7 +864,7 @@ The same recording has to bring the console to the same place, and the console r
 ```sh
 python3 -I tools/level1s.py build/level1s.rec
 make snapshot IMAGE="<image>.bin" REC=build/level1s.rec FRAME=14820 N64=1
-make -C n64 SNAPSHOT=../build/usa/frame14820-n64.snap REC=../build/level1s.rec IMAGE=../build/usa/nodemo.pack
+make -C n64 SNAPSHOT=../build/usa/frame14820-n64.snap REC=../build/level1s.rec IMAGE=../build/usa/sounds.pack
 ```
 
 In ares (21-12-2026, the build of that day), level 1 from the snapshot, milliseconds per 60 frames: 1,962 for the first 60 (caches filling), then 2,643, 3,153, 2,474, 2,255, 3,016, 2,178 and 1,563 up to frame 15,300: 2,469 on average over those seven, from 14,940 to 15,300. Two runs gave the same numbers to the millisecond. It is another stretch of the level than the one of `level1b.rec` (about 2.0 s that day), and slower: the two series are not to be compared with each other, only each with itself. The ROM plays the whole recording, to frame 17,280, in 150 seconds of ares.

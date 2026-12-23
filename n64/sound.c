@@ -11,7 +11,7 @@
  * much for itself: 40 KB less.
  *
  * With -DSOUND_CHECK every list is mixed here as well, in C, and the two results compared; and a sum of all that was
- * played is printed, for tools/wavsum.py to compare with a file of the PC's. */
+ * played is printed, to compare two ROMs. */
 #include <libdragon.h>
 #ifdef SOUND_CHECK
 #include "../runtime/spu_list.h"
@@ -141,7 +141,7 @@ static void compare(int k)
 {
     static int16_t here[OUT];
     static unsigned long same, wrong, looks, values;
-    static uint32_t sum = 2166136261u; /* of all that was played, to compare with the PC's (R64_WAV): FNV, 16 bits at a time */
+    static uint32_t sum = 2166136261u; /* of all that was played, to compare two ROMs: FNV, 16 bits at a time */
     const int16_t *there = UncachedAddr(turn[k].out);
     int i;
     spu_list_mix(UncachedAddr(&ring[turn[k].at]), turn[k].n, here);
