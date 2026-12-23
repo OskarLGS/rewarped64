@@ -61,3 +61,15 @@ for e in (b"", b"x", bytes(range(256)) * 3, words(*range(0, 90000, 7)), one * 50
     assert pack.unpack(*pack.squeeze(e)) == e
 assert {pack.squeeze(words(*range(0, 90000, 7)))[1] >> 24} != {0}, "other settings than the usual ones are never used"
 print("pack.py: recordings cut and put back, every setting of the compressor undone")
+
+# Recordings left as they are: cut from what the game uploads, they still add up to the page, and each is found alone.
+loud = lambda n, flag: b"".join(bytes([0x1C, 0]) + bytes([n]) * 14 for _ in range(n)) + bytes([0x1C, flag]) + bytes([n]) * 14
+a, b, c = loud(3, 1), loud(5, 7), loud(9, 1)
+effects = page(pack.SOUND[0], 0, *[entry(f"s{i}AA0", 12, x + bytes(8)) for i, x in enumerate((a, b, c, a))])
+effects = page(pack.SOUND[0], -(pack.places(effects)[0][0] + 24) % 16, *[entry(f"s{i}AA0", 12, x + bytes(8)) for i, x in enumerate((a, b, c, a))])
+music = page(pack.SOUND[1], 0, entry("i0AA0", 14, bytes(8), b + bytes(32) + c + a[:16]))
+for p, all_ in ((effects, [a, b, c, a]), (music, [b, c, a[:16]])):
+    got = pack.sounds_apart(p)
+    assert b"".join(e for e, _ in got) == p.rstrip(b"\0") or b"".join(e for e, _ in got).ljust(pack.PAGE, b"\0") == p
+    assert [e for e, sound in got if sound] == all_, [(len(e), s) for e, s in got]
+print("pack.py: recordings apart, the same page")

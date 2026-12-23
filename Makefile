@@ -93,12 +93,14 @@ $(OUT)/recomp_levels.o: $(LEVELS) runtime/r64.h
 	mkdir -p $(OUT)
 	$(CC) $(CFLAGS) -O1 -Wno-unused-label -Wno-unused-function -Iruntime -c -o $@ $(LEVELS)   # -O1: huge functions, and almost no time is spent in them
 
-test: runtime/gte.c runtime/test_gte.c runtime/spu.c runtime/test_spu.c runtime/gpu.c runtime/test_gpu.c runtime/pad.c runtime/test_pad.c runtime/r64.h runtime/spu_list.h
+test: runtime/gte.c runtime/test_gte.c runtime/spu.c runtime/test_spu.c runtime/spu_cart.c runtime/test_spu_cart.c runtime/gpu.c runtime/test_gpu.c runtime/pad.c runtime/test_pad.c runtime/r64.h runtime/spu_list.h
 	mkdir -p build/pc
 	$(CC) $(CFLAGS) -o build/pc/test_gte$(EXE_EXT) runtime/gte.c runtime/test_gte.c
 	build/pc/test_gte$(EXE_EXT)
 	$(CC) $(CFLAGS) -o build/pc/test_spu$(EXE_EXT) runtime/spu.c runtime/test_spu.c
 	build/pc/test_spu$(EXE_EXT)
+	$(CC) $(CFLAGS) -DSOUND_CART -o build/pc/test_spu_cart$(EXE_EXT) runtime/spu_cart.c runtime/test_spu_cart.c
+	build/pc/test_spu_cart$(EXE_EXT)
 	$(CC) $(CFLAGS) -o build/pc/test_gpu$(EXE_EXT) runtime/gpu.c runtime/test_gpu.c
 	build/pc/test_gpu$(EXE_EXT)
 	$(CC) $(CFLAGS) -o build/pc/test_pad$(EXE_EXT) runtime/pad.c runtime/test_pad.c
