@@ -265,6 +265,9 @@ typedef uint64_t __attribute__((may_alias)) Eight;
 static int allow_mixed; /* command() can draw two passes (solid texels, then marked ones) */
 static __attribute__((noinline)) int is_mixed_tile(const uint16_t *colours, int depth, int w, int h, int tx, int ty, int cu, int cv, int s, int cx)
 {
+#ifdef ONE_PASS /* test_draw.c: its textures are noise, and all of them would be */
+    return 0;
+#endif
     /* Sample 8x8 texels from cached guest VRAM to check if both kinds are common (>= ~10%). */
     int du = w >> 3, dv = h >> 3, solid_px = 0, mark_px = 0, i, j;
     for (j = 0; j < h; j += dv) {

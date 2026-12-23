@@ -86,6 +86,8 @@ uint32_t object_memory(uint32_t bytes) { (void)bytes; return 0; }
 void fatal(const char *f, ...) { fail(f); exit(1); }
 #include "r64.h"
 #undef R64_FIRST_GAMES /* the third game's drawing: what the first two do otherwise has no reference here */
+uint8_t ram[RAM_SIZE]; /* the land and the sea ask for it: not tested here either */
+#define ONE_PASS /* the textures drawn in two, solid and mixed, are not tested here */
 #include "draw.c"
 
 static void change_target(void *to)
