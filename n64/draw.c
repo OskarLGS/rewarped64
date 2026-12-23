@@ -1457,6 +1457,28 @@ static uint32_t scene_make(SceneRecord *r, const uint32_t *f, int corners)
     return (uint32_t)(t - tiles) | (uint32_t)t->turn << 9;
 }
 
+#ifndef R64_FIRST_GAMES
+/* A record's colours for an effect that the second processor works out (SceneEffect): the game's own, not doubled yet. Where
+ * light is added or taken (paint), how much is in the fourth value, and that is what the effect changes. */
+static void scene_raw(SceneRecord *r, uint32_t what, const uint32_t *f, int corners)
+{
+    int textured = f[0] >> 26 & 1, step = textured ? 3 : 2, k;
+    const Tile *t = textured ? &tiles[what & 511] : 0;
+    int mixed = textured && (f[0] >> 25 & 1) && !t->solid, adds = mixed && (f[5] >> 21 & 3); /* (no scenery without texture is see-through) */
+    if (adds) r->how |= SCENE_LIT_ALPHA;
+    if (adds && (f[5] >> 21 & 3) == 3) return; /* a quarter of it: no level has one with an effect. As painted, near enough */
+    if (textured && !(mixed && t->twice)) r->how |= SCENE_LIT_TWICE;
+    for (k = 0; k < corners; k++) {
+        uint32_t c = f[k * step], red = c & 255, green = c >> 8 & 255, blue = c >> 16 & 255;
+        if (adds) {
+            red = red * t->hue[0] / 255; green = green * t->hue[1] / 255; blue = blue * t->hue[2] / 255;
+            if (green > red) red = green;
+            r->rgba[k] = (r->rgba[k] & ~255u) | (red > blue ? red : blue);
+        } else r->rgba[k] = red << 24 | green << 16 | blue << 8 | (r->rgba[k] & 255);
+    }
+}
+#endif
+
 static int scene_still(uint32_t what)
 {
     Tile *t;
@@ -1471,6 +1493,7 @@ static int scene_still(uint32_t what)
 typedef struct {
     int16_t view[16], place[8][4];
     uint32_t modes[10][6], heads, ready;
+    uint32_t effect, unused;
 } View;
 static void view_of(int16_t *v, const int32_t *view, uint32_t screen)
 {
@@ -1507,6 +1530,8 @@ static void scene_draw(Scene *s, int end, int slot, int off_x, int off_y)
         memcpy(v->modes, modes, sizeof v->modes);
         v->heads = s->objects ? PhysicalAddr(ready + (s->turn & 1) * (HEADS_BYTES + READY_BYTES)) : 0;
         v->ready = v->heads + HEADS_BYTES;
+        v->effect = s->effect ? PhysicalAddr(s->effect) : 0;
+        if (s->effect) data_cache_hit_writeback((void *)(uintptr_t)s->effect, sizeof *s->effect);
         data_cache_hit_writeback(v, sizeof *v);
         data_cache_hit_writeback(s->items + s->first, (unsigned long)(s->end - s->first) * 4);
     }
@@ -1610,6 +1635,9 @@ void draw_scenes(void)
     scene_hooks.records_at = PhysicalAddr(scene_hooks.records);
     scene_hooks.make = scene_make;
     scene_hooks.still = scene_still;
+#ifndef R64_FIRST_GAMES
+    scene_hooks.raw = scene_raw;
+#endif
     scene_hooks.draw = scene_draw;
     for (i = 0; i < sizeof used; i++) {
         uint32_t *c = modes[mode_code(used[i])];

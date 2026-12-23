@@ -352,6 +352,17 @@ typedef struct {
     uint16_t quad, how;        /* how and what follows belong to the platform, which fills them in (make) */
     uint32_t tile, rgba[4], st[4];
 } SceneRecord;
+/* What an effect does to all the scenery of a picture (docs/09, "The effects too"): whoever draws the list works it out for
+ * each corner. A corner says in the two low bits of its z, which are 0 in the level's data, what it takes part in (1: it moves
+ * with the waves, or no lamp changes it; 2: it does not shine, or it has some light of its own). Third game only. */
+enum { SCENE_WAVES = 1, SCENE_SHINE = 2, SCENE_LAMPS = 4 };
+typedef struct {
+    int16_t kind, phase, unused[6];
+    int16_t far[8];            /* the colour that shining corners go towards: red, green, blue and the strongest of the three, times 128; twice */
+    int16_t lamp[2][4];        /* x, y, z */
+    int16_t wave[64][4];       /* for (x + z + phase) / 4, going round: how much x moves, and z, and how far towards that colour (32,768 would be all the way; below 0, away from it) */
+} SceneEffect;
+enum { SCENE_LIT_TWICE = 0x40, SCENE_LIT_ALPHA = 0x80 }; /* in a record's how, from raw: its colours are to be doubled after the effect; the effect is for the fourth value only */
 enum { SCENE_MAX = 2048 };     /* items in a list: the game's has 11 bits for the number, and has been seen with 949 */
 typedef struct {
     uint32_t table;            /* the ordering table it belongs to, as a place in main memory */
@@ -361,6 +372,7 @@ typedef struct {
     int16_t place[8][4];       /* of each piece of scenery: x, y, z */
     int32_t view[8];           /* the coprocessor's rotation (5 words), distance to the screen, and the screen's centre */
     uint32_t screen;           /* its far corner: y, x */
+    const SceneEffect *effect; /* 0: none */
     int begun;
     int slot;                  /* drawn up to this place of the table, -1 at first */
     uint32_t ahead;            /* the command that was first in the farthest place when the last object was handed over: that one and those behind it are drawn after the objects there */
@@ -375,6 +387,8 @@ extern struct SceneHooks {     /* all zero: this platform takes commands */
     uint32_t records_at;
     /* words: the command as the original would have it, but for the places. Returns a number for still */
     uint32_t (*make)(SceneRecord *r, const uint32_t *words, int corners);
+    /* the same record again, right after make (which answered what), with colours as an effect wants them: before anything that cannot be undone */
+    void (*raw)(SceneRecord *r, uint32_t what, const uint32_t *words, int corners);
     int (*still)(uint32_t what); /* is what make prepared still good? It will be used in this picture */
     void (*draw)(Scene *s, int end, int slot, int off_x, int off_y);
 } scene_hooks;
