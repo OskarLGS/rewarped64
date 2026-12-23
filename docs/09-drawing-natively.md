@@ -36,7 +36,7 @@ That makes replacing it easier than it looks. Our routine reads the same address
 
 The plain set and the water came first. Then the rest:
 
-- **Glittering water**, in level files `0E` and `1C`.
+- **Glittering water**, in level files `02`, `04`, `0E` and `1C`.
 - **Two lamps**, in `24` and `25`: each corner is lit by its distance to two lights. Only the lamps that reach a polygon's first corner count for that polygon; if none does, and no corner is marked, the original draws a plain black patch.
 - **Darkness**, which the code knows how to draw but no level of any disc was seen asking for. It was written all the same and tested by forcing it on.
 
@@ -126,6 +126,33 @@ A trap on the way: the number of rows kept was first an `enum`, and `gpu.c` chos
 **Not done: converting textures when they are uploaded, or when the cartridge is built.** What a block of texels means is decided by each primitive, not by the upload: the same bytes are read as 4-bit or 8-bit indices, through whichever palette the primitive names, and palettes are themselves rows of pixels. A converted copy would be at least as big as the 512 KB kept, and the tiles would still be made per primitive. What would save memory and time is the console's drawing chip loading a tile's texels straight from the kept rows (it can load a rectangle out of a wider picture), so that only palettes are converted and the 350 KB of tiles shrink to almost nothing. That needs the programs of the second processor that draw the scenery and the objects, which today load each tile as one block, to load rectangles instead.
 
 **The screen to name a saved game** keeps the drawing chip busy 93% of the time with 16,000 texture loads per 60 frames (chapter 6). A log of every load there shows why: the letters take turns between a 64 by 32 tile of the font and its two 32 by 32 halves, and almost every letter (571 of 600 logged) comes after a list of objects, which the second processor draws with textures of its own, so the chip's texture memory has to be filled again. Tried: when a primitive needs a small tile that lies inside the big one already loaded, use the big one. Loads went down by 15% (16,073 to 13,604 per 60 frames), but the letters are light that adds, whose colour is worked out from the texels of the first primitive that needs each tile (`light_of`), so their colours changed slightly; and the screen did not get faster, because there the main processor sets the pace, not the drawing chip (3.9 s per 60 frames of game code; the chip is never waited for). Dropped. The loads after each list of objects would go if the second processor's programs told which tile they left loaded.
+
+### A full shelf
+
+Level file `05` converted some 3,500 pieces of texture a second, picture after picture, while nothing in video memory changed. The cache has room for 192 small tiles (32 by 32 texels of 4 bits) and 96 big ones. Counted on the console, a picture of that level needs up to 166 small ones and 53 big: they fit. So why make any again?
+
+Because of what happened when a place was needed and none was free. The hardware draws behind the processor, so a tile used in this picture or in the last one may not be written over: as the camera moves, those of two pictures together pass 192. Then the program waited until everything sent was drawn, after which any place is safe to take, and went on taking them round and round, **any** of them: also the ones this picture had already asked for, which the next one was going to want again. Those had to be made again, in the places of others, and so on: some 150 tiles made again and one wait for the hardware in every picture, for as long as the level lasted. Nothing was wrong with the size of the shelf; it was emptied by hand each time.
+
+Now, in `place` (`n64/draw.c`):
+
+1. the next place, round and round, that neither this picture nor the last one has used, as before;
+2. for a small tile, if there is none, a big place in the same condition. The programs of the second processor find a small tile's palette right after its texels, whatever the place, so nothing else had to change;
+3. if there is none there either, wait once, and take the ones of the last picture that this one has not asked for. No more waits in that picture;
+4. only if one picture needs more than there are, what was done before.
+
+Milliseconds per 60 frames, mean of six lines, the same ROM without and with it, and pieces converted in each line:
+
+| Level file `05` | Before | After | Pieces before | Pieces after |
+|---|---|---|---|---|
+| from frame 6,000 | 2,583 | 1,908 | 45 to 4,450 | 7 to 53 |
+| from frame 9,000 | 2,703 | 1,939 | 1,922 to 4,855 | 30 to 48 |
+
+Tried first: taking always the one that had gone longest unused. It is what one would do by the book, and it is wrong here: when the tiles go round in the same order in every picture, the one longest unused is the next to be asked for (2,300 pieces a line instead of 3,700), and looking for it reads all 192 places each time.
+
+Of eight other level files counted, the one that needs the most is `13`, 159 small tiles in a picture; none of them was in this trap at the moments looked at.
+
+`n64/test_draw.c` had stopped compiling and compiles again. It now tests the third game's drawing (the lights of the first two have no reference there), knows the mode that doubles a texture's colours, and has a case for this: a picture that needs 172 small tiles, coming after others with tiles of their own, must make none again from the third time on.
+
 
 ## The objects
 
@@ -296,6 +323,62 @@ Two smaller things on the same road: the walk over the game's drawing list goes 
 Those figures are from the morning's program. Put together that afternoon with the reflections of `8003EC88` on the second processor and the shadow on the drawing hardware (below), level 1 takes a mean of 1,345 ms per 60 frames over five placements (1,324 to 1,370), where the same program without this section, without the runs and without the clock's change takes 1,534 (1,507 to 1,570).
 
 The second game's routine shares `hand_over`, with two differences: its corners go four times as far, so their sums with the scenery's place may go round 16 bits, and of four corners it averages the last three. The short way takes that into account (an entry notes its highest corner, and each piece of scenery says up to which one nothing goes round) and is not used by the effects that need every corner's distance. In the three games the lists are the same as before, record by record: 1.95, 1.87 and 0.90 million polygons, 0 different.
+
+### The effects too
+
+Until 23-12-2026 only plain scenery and simple waves went to the second processor as a list. With any other effect the main processor turned every corner, worked out every colour and wrote every command, as in the first version of this chapter. In a level under water, or one lit by lamps, that and what follows from it was a third to a half of all the time.
+
+**Which effects there are.** Counted on the PC over the 42 level files, ten seconds at each of two moments. Only two took the long road:
+
+| Effect | Level files | Polygons in a picture's list |
+|---|---|---|
+| Glittering water, with a backdrop | `02`, `04`, `0E`, `1C` | 340 to 610 |
+| Two lamps | `24`, `25` | 320 to 680 |
+
+Every polygon in them had one texture that never changes: no series of pictures, no four sizes. So everything about such a polygon can be kept in its record for good, as with plain scenery. What changes is only where some corners are and how bright they are, and that comes from a few numbers.
+
+**What goes where.**
+
+- **In the record, for good:** the corners, the texture, and the colours as the level has them. Also two marks for each corner that say what it takes part in (does it move with the waves? does it shine?). A record is 64 bytes and all of them were taken, but places in the level are multiples of 4, so the two lowest bits of a corner's depth were always 0. The marks travel there.
+- **In a block of 560 bytes for each picture** (`SceneEffect`): where the two lamps are, or the waves. A wave looks like a long sum for every corner, but which part of it a corner is in is a number from 0 to 63 and nothing else. The main processor works out those 64 cases once a picture, and a corner only has to look its own up.
+- **In the second processor** (`n64/rsp_scene.S`): it moves the corners before turning them. Polygons outside the screen are dropped as before, and only for the others does it work out the colours. Both effects end in the same sum, "this colour, so far on its way to that one"; for the lamps the other colour is black.
+
+The main processor still chooses the order, as for plain scenery. For a polygon that the waves move it uses the same table of 64, because the game orders by where the corners are after moving. The backdrop needed one more thing. The first piece of scenery goes behind everything, wherever it comes in the game's list, so its polygons are set aside and put in front of the list at the end, which is what is drawn first.
+
+Plain waves (`0A`, `0C`, `0F`, `10`...) now go the same way. Before, each of their polygons that moved had a new record written in every picture.
+
+**What the pictures caught.** Three mistakes that no number had shown:
+
+- *A test that compared nothing.* The first comparison on the PC gave 0.00% of difference in every level, which looked perfect. To see whether the test could fail, the light was taken out on purpose, and it gave 0.00% again: a switch had left the new code out of the PC's program. If a test has never failed, make it fail once before believing it.
+- *Shafts of light too bright.* A see-through polygon that adds light has a texture made for it, sometimes already doubled, and the new road doubled all of them again. Seen on the console beside the original.
+- *Everything a little brighter.* The original cuts a colour to a whole number and then the console doubles it. Doubling first and cutting later is brighter by half a step on average: too little to see in one place, but 26% of the pixels were brighter than the original's where it had been 14%.
+
+**How it was checked.** The PC draws the same lists with the same rules written in plain C (`runtime/scene_ref.h`), and its pictures were compared with those of the game's own code. In level `24`, whenever both had drawn the same moment, not one pixel was different. In `04` 0.23% were, nearly all by one step of 31. On the console the pictures are as far from the original's as the plain scenery's are: places fall in quarters of a pixel and not in whole ones, which shifts textures slightly (in `24` the mean distance goes from 0.26 to 0.43 steps of 31). To be sure that it was only that, a ROM was made that cuts places to whole pixels. In it whole polygons came out equal to the old road's, light and all, and the others were only shifted.
+
+**What it gained.** Milliseconds per 60 frames (1,000 is full speed), mean of seven lines from 120 frames after each moment. The first column is the program as it was, the other two are both programs with their functions placed for them by the same tool (chapter 6, "Placed from what really happens"):
+
+| Level file, frame | As it was | Before, placed again | After, placed again | |
+|---|---|---|---|---|
+| `02`, 6,000 | 1,696 | 1,747 | 1,425 | -18% |
+| `02`, 9,000 | 2,145 | 2,205 | 1,737 | -21% |
+| `04`, 9,000 | 2,034 | 2,081 | 1,404 | -33% |
+| `1C`, 6,000 | 1,757 | 1,798 | 1,255 | -30% |
+| `24`, 6,000 | 1,896 | 2,116 | 1,307 | -38% |
+| `25`, 6,000 | 997 | 1,069 | 1,004 | at full speed |
+| `0A`, 9,000 (waves) | 1,249 | 1,174 | 1,086 | -7% |
+| `10`, 6,000 (waves) | 1,745 | 1,672 | 1,506 | -10% |
+| `0F`, 9,000 (waves) | 1,225 | 1,207 | 1,186 | -2% |
+| Level 1 (`level1s.rec`) | 999 | 998 | 996 | the same |
+
+In `24` six of the seven lines are at full speed, and the seventh, 3.2 seconds with or without this, is something else.
+
+How far to trust the last column: eight level files that never ask for this scenery at all (`05`, `0D`, `13`, `17`, `19`, `1F`, `21`, `27`) also came out 6 to 10% faster, so that much can be the luck of the placement alone. The levels with waves are within it; for them the profile would have to say how much is real. No level file measured was slower by more than 0.3%.
+
+`02` was hoped to lose a third and does not. What it has left is the surface of the sea, which the game draws with other routines of its own that still go corner by corner and command by command: about a third of a second of every one and a half.
+
+**It has to be placed again.** The routine that makes the lists outgrew the place it had in `n64/code_usa.ld`. Everything after it then moves on by 16 KB at a time, and until `tools/cachetrace/again.sh` is run there are 64 KB of memory less (384 KB left and not 448) and levels with waves lose up to 2%.
+
+**What is left.** The program for the second processor takes 3,888 of its 4,096 bytes, so there is room for some 50 instructions more; its working memory is just over half full. Darkness, which no level has been seen asking for, stays on the long road, and so do the second game's lamps and flashes: the program for the first two games is another, without any of this. One detail is not imitated in the lists. With lamps the original spoils a piece of its table of texture sizes (above), which would change the size of some textures; no polygon of those two levels has more than one size.
 
 ## The objects too
 
@@ -481,6 +564,19 @@ Because the RDP natively supports 8-bit intensity (`FMT_I8`) render targets and 
 
 On the N64 (`ares`, `frame14820-n64.snap`, `build/level1s.rec`), tile conversions fell from 40–43 per 60 frames to 0–11 (0 in frames 15,120–15,300), and the frames 14,940–15,300 mean dropped from 1,602.0 ms to **1,487.7 ms** (-114.3 ms, -7.1%; **-237.4 ms, -13.8%** combined against 1,725.1 ms), reaching 1,142 ms (52 frames per second) at frame 15,360. On dumped frame 15,001, 283 of 122,880 pixels differed (0.23%), all inside the hero's shadow (`x=219..278, y=181..226`): inspected visually side by side, the hero's shadow keeps the exact same position and darkness as before (and as the enemy's shadow) while gaining 4x vertical resolution — hands, ears, legs, and feet all appear sharply at 1:1 `64x64`. An earlier version that scaled alpha once instead of twice like `paint()` showed 913 differing pixels and a visibly washed-out shadow, confirming the comparison caught it. One side effect: the extra code initially pushed `.data` past `801EC000`, shifting `.sdata` and `.guest_ram` up by 64 KB (`548 KB` free vs `616 KB` minus the 4 KB `shadow_px` buffer); `SOFT` brought `.data` to `0x1F0` bytes past `801EC000`.
 
+### Its triangles in one packet
+
+With the drawing on the graphics hardware, what was left of the shadow was carrying it there: 218 triangles a picture, each a command of its own in a packet of its own in the game's list. For each, the walk over the list, the measuring of the command, the question whether it is for a texture, whether it is the shadow, whether its box is the same as the last one's. 95 ms of every 1,076 for one shadow (22-12-2026, with everything it calls).
+
+Now `sil_draw` writes them in packets of up to 84 under a number the original chip does not know (`GPU_SILHOUETTE`, like `GPU_PREPARED` before it): one word and then three corners each. `gpu.c` hands a packet over whole (`gpu_silhouette`), the questions are asked once, and what does not fit the usual case is done one by one as the command it stands for. All are opaque and of one colour, so it does not matter which goes first.
+
+| Milliseconds per 60 frames, level 1 | Before | After |
+|---|---|---|
+| By hand (`LAYOUT=hand`), mean of four placements | 1,220 | 1,205 |
+| As it is built (chapter 6, "Placed from what really happens") | 1,076 | 1,060 |
+
+In the count of cycles what the shadow takes went from 95 ms to 65; what is left is turning its corners and writing the triangles down for the second processor. The first four lines, the ones not yet at full speed, gain 2%. Video memory is the same on the PC after 180, 480, 1,180 and 2,180 frames with the objects as lists (`R64_NATIVE=objects`), and the pictures of the console have the same sums.
+
 ### Placing `sil_draw` in `group 2` and reclaiming 64 KB
 
 With the shadow moved to the RDP, `sil_draw` (0x7A4 bytes at `-O2`) still collided with `native_objects` in the 16 KB instruction cache and `.data` sat `0x1F0` bytes past `801EC000`. Marking `sil_draw` and `find_pose` as `SMALL` (`-Os`), dropping redundant arguments from `find_pose`, simplifying the `0xFFFEFFFF` wrap mask to `~0x10000u`, writing the five-word shadow packet from a single `MEM_AT(out)` base pointer, and inlining the four-instruction `cache 0x0D` hint for 20-byte writes (`!((out + 4) & 8)`) shrunk `sil_draw` to `0x610` bytes (1,552 bytes) so it fits inside `group 2` of `n64/code.ld` with 24 bytes to spare and no overlap with `native_objects` (and no out-of-line call to `about_to_fill`). Better yet, placing `.text.sil_draw` into the alignment gap before `group 2` reduced `.text` by 1,632 bytes, snapping `.sdata` back to `801EC000` and `.guest_ram` back to `80350000` — reclaiming the entire 64 KB step (**612 KB free**, exact `-4 KB` for the `shadow_px` buffer). Verified word for word against the MIPS interpreter on level 1 (`frame14820-n64.snap` to frame 17,000): 792 of 792 shadows checked, 0 differences; breaking one bit of `a_xy` was caught on the first shadow (`00230021` vs `00230020`). On the N64 (`ares`, `frame14820-n64.snap`, `build/level1s.rec`), the seven-window mean for frames 14,940–15,300 was **1,507.4 ms** (all 13 sampled picture sums identical bit for bit to the Step 1 build): +19.7 ms (+1.3%, inside the 2% cache-placement band) compared with `sil_draw` at `-O2` outside `group 2` (`1,487.7 ms`, `548 KB` free), and still **-94.6 ms (-5.9%)** faster than `1,602.0 ms`.
@@ -538,7 +634,21 @@ On the console it was 0.6% *slower* in level 1 (2,247 against 2,261 ms per 60 fr
 | Before | 1,251 | 1,236 | 1,230 | 1,237 | 1,239 |
 | After | 1,215 | 1,230 | 1,198 | 1,239 | 1,220 |
 
-1.5% less; in the count of cycles, 57 ms became 26. 0 differences in 134,000 calls of the four in `level1s.rec`; with one bit wrong on purpose in two places the check found 58,861. The states of both engines are the usual ones.
+1.5% less; in the count of cycles, 57 ms became 26. 0 differences in 134,000 calls of the four in `level1s.rec` and in 19.6 million over the 42 level files; with one bit wrong on purpose in two places the check found 58,861. The states of both engines are the usual ones.
+
+## Checking all 42 levels of the third game
+
+On 22-12-2026 every level file of the USA disc was compared visually against the PC software graphics chip, four pictures a hundred frames apart from the snapshots at frame 6,000 (`build/tour3/6000/sheets/`). Forty-one rendered gameplay or menus (`3A` drew zero primitives at frame 6,000 and stayed blank). Three fixes from the first two games' work (chapter 12) went straight into the third game, one commit each:
+
+- **Two-band screen clears (`f228afe`).** Levels `03`, `0D` and `19` clear the screen in two horizontal bands (ground and sky: `33+183`, `76+140` and `95+121`). Because the window height check only ran under `R64_FIRST_GAMES`, the short sky band shrunk `window_h` and clipped the whole level to a narrow strip. Taking the height from any full-width fill with `y + h >= 128` (and drawing only the requested band, avoiding overdraw) brought `gt80` (share of pixels differing by more than 80 in L1) down from `83.7%` to `3.3%` in `03`, `87.7%` to `5.0%` in `0D`, and `89.3%` to `4.5%` in `19`.
+- **Overbright textured colours, modes 8 and 9 (`7ea313b`).** Warp room titles (`04`, `0A`, `18`, `1B`, `1E`, `23`), HUD counters (`0B`, `0D`, `10`, `13`, `14`, `15`, `17`, `19`, `1A`, `1F`, `20`, `22`, `24`, `25`), the save/name screen (`3C`), the credits (`29`), sunlit sandstone (`16`) and the clock in `26` use vertex colours above `0x80` (`> 1.0x`), which were clamped to `1.0x`. Enabling the 2-cycle `2 * TEX0 * SHADE` modes in `n64/draw.c` and `n64/rsp_scene.S` uncovered an RDP colour-combiner wrap: on level `26`'s bright orange lava (`orig=(255,139,0)`), `2 * TEX0 * SHADE` reached `1.5` (`384/255`) and wrapped red to `0`, turning the lava neon green (`(0,144,0)`). Recording each tile's brightest channel (`Tile.bright[3]`) in `convert()` and capping overbright vertex colours below `184 * 255 / bright[i]` fixed the wrap completely: `26` dropped from `11.7%` (`5.2%` before overbright) to `0.9%–1.0%`, `16` from `19.2%` to `2.1%–2.5%`, `29` from `10.1%` to `2.4%`, `3C` frame 6,360 from `3.6%` to `0.6%`, and `04` from `27.8%` to `14.1%`.
+- **1:1 upright HUD quads.** The names and portraits of the bosses in `06` (an `I` read as `!`) and `07` (an `R` read as `A`, blocky portrait) suffered from RSP triangle setup drift. Enabling `first_rect_quad()` for the third game sends upright flat-shaded `0x2C`/`0x2E` quads with channels `<= 128` as RDP texture rectangles; both zoomed boss banners now match the original to the pixel (`06` `gt80` `6.7% -> 5.5%`, `07` `4.95% -> 4.50%`, `8.94% -> 8.22%`, `13.39% -> 12.66%`).
+
+**Why `add_to_ground` was reverted.** Bringing the first two games' `add_to_ground()` directly to the third game caused a positive feedback loop on persistent additive layers: on level `02`'s underwater surface, reading `shown[1]` (which already contained the previous frame's additive water glow) and adding the light again with `a` near `255` snowballed to solid white (`gt80` rose from `16.3%` to `23.9%`, `gt150` from `0.5%` to `16.8%`). It stays under `R64_FIRST_GAMES`.
+
+**Checked:** `make test` passes (GTE, SPU, GPU, pad). Level 1 (`level1s.rec`, seven lines `14,940–15,300`) averaged `1,099.7 ms` per 60 frames (`+0.7%` against `1,092 ms` in `AGENTS.md`, `320 KB` free vs `384 KB` before: the small `.bss` and code additions crossed a 64 KB alignment boundary). The first two games' reference pictures are unchanged to the pixel (`0/122,880` different on `usa1` `3,151`, `usa1` `9,800`, and `usa2` `8,701`). Not checked: `levels.sh` across all 42 levels after the fixes, and `tools/sweep.py` (no file in `runtime/` changed).
+
+**Left open in the third game:** additive lights dimmer/paler without `add_to_ground` (underwater `02`/`0E`/`1C`, warp rooms `04`/`0A`/`18`/`1B`/`1E`/`23`/`3B`/`3C`, bosses `05`/`07`, sun/glow in `10`/`13`/`1F`/`21`/`27`, dust puffs), the whirl transition in `1B` (`from_picture()` draws `0x2E` half-blend quads solid with `set_mode(6)` instead of `set_mode(14)` with `a = 127`), corrupted mech textures on a single frame of `05` (`f=6161`), multi-hue additive lights in `21`/`27` (`many`), mixed solid/blended texels in `03`/`0D`/`19`/`21`/`26`/`27` (`Tile.solid`), the PC trace corruption on `2A` (unimplemented GPU commands `FF/06/0A/E0` in `gpu.c`; the N64 side renders the cutscene), and `3A` (zero primitives at frame 6,000).
 
 ## The land and the sea
 

@@ -34,9 +34,36 @@ static void ref_paint(uint32_t *rgba, const uint32_t *colors, uint32_t code, con
     (void)code; (void)uv; (void)t;
     rgba[0] = colors[0]; rgba[1] = colors[1]; rgba[2] = colors[2];
 }
+/* What is over the water of a triangle that crosses it, as rsp_object.S cuts it: on the screen. high: of its corners. Returns
+ * how many corners are left: a triangle, or four corners to be drawn as two with the diagonal the game gives them. */
+static int ref_cut(uint32_t place[4], uint32_t colors[4], uint32_t st[4], const int32_t *high)
+{
+    int over[3], n = 0, o, k, j;
+    uint32_t p[5], c[5], t[5]; /* the three corners and the two new ones */
+    for (k = 0; k < 3; k++) { p[k] = place[k]; c[k] = colors[k]; t[k] = st[k]; over[k] = high[k] > 0; n += over[k]; }
+    if (!n || n == 3) return n;
+    for (o = 0; over[o] != (n == 1); o++) {} /* the one alone on its side */
+    {
+        const int other[2] = { !o, o == 2 ? 1 : 2 };
+        for (k = 0; k < 2; k++) {
+            int q = other[k];
+            int64_t part = abs(high[o]), all = part + abs(high[q]);
+#define BETWEEN(a, b) ((int32_t)(a) + (int32_t)(((int64_t)(b) - (a)) * part / all))
+            p[3 + k] = (uint32_t)(BETWEEN((int16_t)p[o], (int16_t)p[q]) & 0xFFFF) | (uint32_t)BETWEEN((int32_t)p[o] >> 16, (int32_t)p[q] >> 16) << 16;
+            t[3 + k] = (uint32_t)BETWEEN((int32_t)(t[o] & 255), (int32_t)(t[q] & 255)) | (uint32_t)BETWEEN((int32_t)(t[o] >> 8 & 255), (int32_t)(t[q] >> 8 & 255)) << 8;
+            for (c[3 + k] = 0, j = 0; j < 24; j += 8) c[3 + k] |= (uint32_t)BETWEEN((int32_t)(c[o] >> j & 255), (int32_t)(c[q] >> j & 255)) << j;
+        }
+        {
+            const int left[4] = { 3, n == 1 ? o : other[0], n == 1 ? 4 : other[1], 4 };
+            for (k = 0; k < 4; k++) { place[k] = p[left[k]]; colors[k] = c[left[k]]; st[k] = t[left[k]]; }
+        }
+    }
+    return n + 2;
+}
 static int ref_object(Scene *s, const ObjectCall *o)
 {
     static uint32_t xy[OBJECT_CORNERS], z[OBJECT_CORNERS];
+    static int32_t high[OBJECT_CORNERS];
     const ObjectFace *f = (const ObjectFace *)(void *)(object_hooks.memory + o->faces);
     int k, i, j, which = (int)(s->turn & 1);
     if (!s->objects) { for (i = 0; i < 0x800; i++) ref_heads[which][i] = -1; ref_n[which] = 0; }
@@ -48,11 +75,13 @@ static int ref_object(Scene *s, const ObjectCall *o)
         uint32_t x = (uint32_t)((a[0] + b[0]) * units + o->origin[0]), y = (uint32_t)((a[8] + b[8]) * units + o->origin[1]);
         gte_point((x & 0xFFFF) | y << 16, (uint32_t)((a[16] + b[16]) * units + o->origin[2]), &xy[k], &z[k]);
         z[k] = z[k] * (uint32_t)o->average >> 11;
+        high[k] = (int16_t)y - o->level;
     }
     for (i = 0; i < o->n_faces; i++, f++) {
         const ObjectTexture *t = (const ObjectTexture *)(void *)(object_hooks.memory + o->textures) + (f->how >> 5);
-        uint32_t c[3], place[3], colors[3], all, some;
+        uint32_t c[3], place[4], colors[4], st[4], all, some;
         int32_t area, side, slot;
+        int corners = 3, first;
         for (k = 0; k < 3; k++) { place[k] = xy[f->corner[k] / 4]; c[k] = z[f->corner[k] / 4]; colors[k] = f->rgba[k]; }
 #define X(k) ((int32_t)(int16_t)place[k])
 #define Y(k) ((int32_t)place[k] >> 16)
@@ -70,18 +99,28 @@ static int ref_object(Scene *s, const ObjectCall *o)
             v += (far - v) * (int32_t)o->fog >> 12;
             colors[k] = (colors[k] & ~(255u << j)) | (uint32_t)(v < 0 ? 0 : v > 255 ? 255 : v) << j;
         }
-        if (ref_n[which] == OBJECT_DRAWN) { ref_lost++; continue; }
-        j = ref_n[which]++;
-        if (j > ref_most) ref_most = j;
-        ref_faces[which][j].n = t->how & 4 ? 9 : 6;
-        for (k = 0; k < 3; k++) {
-            uint32_t *w = &ref_faces[which][j].words[k * ref_faces[which][j].n / 3];
-            w[0] = colors[k]; w[1] = place[k];
-            if (t->how & 4) w[2] = t->st[k];
+        for (k = 0; k < 3; k++) st[k] = t->st[k];
+        if (o->cut) {
+            int32_t h[3];
+            for (k = 0; k < 3; k++) h[k] = high[f->corner[k] / 4];
+            corners = ref_cut(place, colors, st, h);
         }
-        ref_faces[which][j].words[0] = (ref_faces[which][j].words[0] & 0xFFFFFF) | (uint32_t)t->how << 24;
-        ref_faces[which][j].next = ref_heads[which][slot];
-        ref_heads[which][slot] = j;
+        for (first = 0; first + 3 <= corners; first++) { /* one, or two that share the first corner, or none */
+            uint32_t *w;
+            if (ref_n[which] == OBJECT_DRAWN) { ref_lost++; continue; }
+            j = ref_n[which]++;
+            if (j > ref_most) ref_most = j;
+            ref_faces[which][j].n = t->how & 4 ? 9 : 6;
+            for (k = 0; k < 3; k++) {
+                int from = k ? first + k : 0;
+                w = &ref_faces[which][j].words[k * ref_faces[which][j].n / 3];
+                w[0] = colors[from]; w[1] = place[from];
+                if (t->how & 4) w[2] = (t->st[k] & 0xFFFF0000) | (st[from] & 0xFFFF);
+            }
+            ref_faces[which][j].words[0] = (ref_faces[which][j].words[0] & 0xFFFFFF) | (uint32_t)t->how << 24;
+            ref_faces[which][j].next = ref_heads[which][slot];
+            ref_heads[which][slot] = j;
+        }
     }
     return 1;
 }
@@ -145,25 +184,69 @@ static int ref_surface(Scene *s, const Surface *o)
 }
 static void ref_report(void) { if (ref_cells) printf("land or sea drawn the RSP's way: at most %d cells in a picture; there is room for %d of land, %d of sea\n", ref_cells, LAND_DRAWN / 2, SEA_DRAWN / 2); printf("objects drawn the RSP's way: %lu; at most %d triangles in a picture, %lu lost\n", ref_objects, ref_most + 1, ref_lost); }
 
+/* What an effect does to a corner: moves it (before the scenery's place is added: x, y, z with it) and says how far its colour goes
+ * towards the effect's, of 4,096. */
+static int32_t ref_effect(const SceneEffect *f, int marks, int32_t *at, const int *near)
+{
+    if (f->kind & SCENE_WAVES) {
+        const int16_t *w = f->wave[(uint32_t)(at[0] + at[2] + f->phase) >> 2 & 63];
+        if (marks & 1) { at[0] += w[0]; at[2] += w[1]; }
+        return marks & 2 ? 0 : w[2] >> 3;
+    } else {
+        int32_t light = marks & 2 ? 0x4CB : 0, l;
+        if (marks == 1) return 0;
+        for (l = 0; l < 2; l++) {
+            int32_t far = abs(at[0] - f->lamp[l][0]) + abs(at[1] - f->lamp[l][1]) + abs(at[2] - f->lamp[l][2]);
+            if (near[l] && far < 1300) light += 4 * (1300 - far);
+        }
+        return light > 4096 ? 0 : 4096 - light;
+    }
+}
+static uint32_t ref_shine(uint32_t c, const int16_t *far, int32_t t)
+{
+    uint32_t out = c & 0xFF000000;
+    int j;
+    for (j = 0; j < 3; j++) {
+        int32_t v = (int32_t)(c >> 8 * j & 255);
+        v = (v * 65536 + (far[j] / 8 - 16 * v) * t) >> 16;
+        out |= (uint32_t)(v < 0 ? 0 : v > 255 ? 255 : v) << 8 * j;
+    }
+    return out;
+}
+
 static void ref_scenery(Scene *s, int end)
 {
     static const int from[8] = { 32, 33, 34, 35, 36, 58, 56, 57 }; /* the coprocessor's registers, as view has them */
     uint32_t kept[11];
-    int i, k;
+    int i, k, i_lamp;
     for (i = 0; i < 8; i++) { kept[i] = gte_read(from[i]); gte_write(from[i], (uint32_t)s->view[i]); }
     for (i = 0; i < 3; i++) { kept[8 + i] = gte_read(37 + i); gte_write(37 + i, 0); }
     for (i = s->first; i < end; i++) {
         const SceneRecord *r = &scene_hooks.records[(s->items[i] & 0xFFFFC0) / sizeof(SceneRecord)];
         const int16_t *place = s->place[s->items[i] & 7];
         uint32_t words[12], xy[4], z, all = ~0u, some = 0;
-        int n = r->quad ? 4 : 3;
+        int n = r->quad ? 4 : 3, near[2] = { 0, 0 }, dark = 0;
+        int32_t t[4] = { 0, 0, 0, 0 };
         for (k = 0; k < n; k++) {
-            gte_point(((uint32_t)(r->x[k] + place[0]) & 0xFFFF) | (uint32_t)(r->y[k] + place[1]) << 16, (uint32_t)(r->z[k] + place[2]), &xy[k], &z);
+            int marks = s->effect ? r->z[k] & 3 : 0;
+            int32_t at[3] = { r->x[k] + place[0], r->y[k] + place[1], r->z[k] - marks + place[2] };
+            if (s->effect) {
+                if (!k) for (i_lamp = 0; i_lamp < 2; i_lamp++) near[i_lamp] = abs(at[0] - s->effect->lamp[i_lamp][0]) + abs(at[1] - s->effect->lamp[i_lamp][1]) + abs(at[2] - s->effect->lamp[i_lamp][2]) <= 2100;
+                dark |= marks;
+                t[k] = ref_effect(s->effect, marks, at, near);
+            }
+            gte_point(((uint32_t)at[0] & 0xFFFF) | (uint32_t)at[1] << 16, (uint32_t)at[2], &xy[k], &z);
             all &= xy[k]; some |= xy[k] - s->screen;
         }
         if ((all | ~some) & 0x80008000u) continue;
+        if (s->effect && (s->effect->kind & SCENE_LAMPS) && !dark && !near[0] && !near[1]) { /* no light at all: a black patch */
+            words[0] = n == 4 ? 0x28000000u : 0x20000000u;
+            for (k = 0; k < n; k++) words[k + 1] = xy[k];
+            gpu_packet(words, n + 1);
+            continue;
+        }
         for (k = 0; k < n; k++) {
-            words[k * r->how] = r->rgba[k];
+            words[k * r->how] = t[k] ? ref_shine(r->rgba[k], s->effect->far, t[k]) : r->rgba[k];
             words[k * r->how + 1] = !s->centred ? xy[k] : ((xy[k] - ((uint32_t)s->view[6] >> 16)) & 0xFFFF) | ((xy[k] >> 16) - ((uint32_t)s->view[7] >> 16)) << 16; /* the chip adds the middle itself */
             if (r->how == 3) words[k * 3 + 2] = r->st[k];
         }

@@ -104,5 +104,6 @@
 800452A0 a0cf82e0c885bdbc3b80756d8f44aaf8 draw_floats pc
 # The first game (SCUS-94900, docs/12).
 80035438 278ddf5122f9d1a5f43845a567027b71 first_scenery
+80013970 9f57c74eb3aeade78b38514f0ef8f24c open_page whole
 8003460C 1248e997d8bda521f00ebd01ebcb204e first_object
 80034B08 8ded134f33d15fdd8826e69924238314 first_object_fade

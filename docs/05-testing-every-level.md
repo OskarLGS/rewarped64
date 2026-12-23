@@ -203,3 +203,18 @@ The picture is then no longer part of what is compared, so the quick sweep is fo
 Since level-file code is translated in runs (chapter 7), the interpreter takes over for the few runs a clock tick or an interrupt falls into. "Nothing interpreted" therefore no longer holds for level files: a sweep shows around a hundred thousand interpreted instructions per level, out of thousands of millions. The states still have to match.
 
 Seeds 4 to 7 of the made-up-state test start with interrupts let through and registers pointing at the interrupt controller, which reaches the paths where an interrupt becomes due in the middle of a block.
+
+## A player that remembers
+
+The automatic player presses buttons blindly, so it enters every level and hardly ever gets far. Tool-assisted recordings of whole games exist (made by people, frame by frame, in an emulator), and one was tried on 22-12-2026: it walks through the menus and the first room, and then drifts, because it counts on every load and every late frame lasting what they last there.
+
+`make explore` (`runtime/main_explore.c`) builds another kind of player. It knows two things: where the hero is (three numbers in the game's memory, found by comparing memory after walking forwards, sideways and not at all) and the number of the level. The level is cut into places some thirty frames' walk wide. Whenever the hero is somewhere for the first time, the whole machine is kept, as a snapshot. Then, over and over: go back to one of the kept places, rather a new one from which little has been tried; play at random for a second, rather in the direction that led there; keep what is new. Dying costs nothing, it goes back. The PC plays some 500 frames a second this way.
+
+On the night it was written it found its way through the whole first level: from its start to the portal at the end, over the pits and past the guards, in twenty minutes, 7,187 frames of play (two minutes). Through the portal the game takes 1,012 frames more to close the level and change its number, which is how it knows that it is out. What it leaves is a recording like any other (`best.rec`), which the trace and the console can play from the same snapshot: a whole level to look at and to time, and not only its beginning.
+
+```sh
+make explore
+build/pc/explore <executable> <pack> <snapshot at the level's start> <empty folder on a big disk> 1200
+```
+
+It needs room: 4 MB for each place, up to 8,000 of them. The hero's three numbers are the USA disc's, and mean nothing in the levels with a plane or a boss.

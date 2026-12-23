@@ -4,7 +4,7 @@
  *   place <pieces> <answer> <runs>...
  *
  * pieces: a line for each piece of the program, sorted: address and size (hexadecimal), as layout.py takes them from the
- * linker's map. runs: what cachetrace writes with RUNS=<file>, of this same ROM; several are added up. The answer: the
+ * linker's map, and a 1 after them if it cannot be moved. runs: what cachetrace writes with RUNS=<file>, of this same ROM; several are added up. The answer: the
  * address of each piece that needs a place and the line of the cache (0 to 511) it should start at.
  *
  * The cache has 512 lines of 32 bytes, and each address has one place in it. So a line of the program that runs again is
@@ -23,7 +23,7 @@
 using std::vector;
 
 enum { LINES = 512, FAR = 900 }; /* FAR: this many other lines in between, and it is gone wherever it is put */
-struct Piece { unsigned at, size; vector<int> lines; double busy = 0; int place = 0; };
+struct Piece { unsigned at, size; int fixed = 0; vector<int> lines; double busy = 0; int place = 0; };
 static vector<Piece> pieces;
 static vector<int> owner, offset;  /* of each line that ran: its piece, and which of its lines */
 
@@ -61,7 +61,7 @@ int main(int argc, char** argv) {
   FILE* f = fopen(argv[1], "r");
   Piece one;
   if(!f) { perror(argv[1]); return 1; }
-  while(fscanf(f, "%x %x", &one.at, &one.size) == 2) pieces.push_back(one);
+  for(char line[99]; fgets(line, sizeof line, f); one.fixed = 0) if(sscanf(line, "%x %x %d", &one.at, &one.size, &one.fixed) >= 2) pieces.push_back(one);
   fclose(f);
   vector<vector<int>> lists;
   for(int i = 3; i < argc; i++) lists.push_back(lines_of(argv[i]));
@@ -102,8 +102,8 @@ int main(int argc, char** argv) {
   for(size_t i = 0; i < n; i++) for(size_t j = 0; j < i; j++) apart[i * n + j] = apart[j * n + i] = apart[i * n + j] + apart[j * n + i];
   for(size_t i = 0; i < n; i++) for(size_t j = 0; j < n; j++) pieces[owner[i]].busy += apart[i * n + j];
 
-  vector<int> ran, order, best;
-  for(size_t p = 0; p < pieces.size(); p++) if(!pieces[p].lines.empty()) ran.push_back((int)p);
+  vector<int> ran, still, order, best;
+  for(size_t p = 0; p < pieces.size(); p++) if(!pieces[p].lines.empty()) (pieces[p].fixed ? still : ran).push_back((int)p);
   printf("%zu lines ran, of %zu pieces\n", n, ran.size());
   std::mt19937 chance(1);
   vector<vector<int>> there(LINES);
@@ -120,6 +120,7 @@ int main(int argc, char** argv) {
     vector<double> key(pieces.size());
     for(int p : ran) key[p] = pieces[p].busy * (turn ? exp(std::uniform_real_distribution<>(-1, 1)(chance)) : 1);
     for(auto& t : there) t.clear();
+    for(int p : still) put(p, pieces[p].at / 32 % LINES);
     order = ran;
     std::sort(order.begin(), order.end(), [&](int a, int b) { return key[a] > key[b]; });
     for(int p : order) put(p, weigh(p));
@@ -140,6 +141,7 @@ int main(int argc, char** argv) {
   /* Pieces for which one place is nearly as good as another get none: they fill what is left between the others. As many
    * as together, placed blindly, would add one miss in a hundred. */
   for(auto& t : there) t.clear();
+  for(int p : still) put(p, pieces[p].at / 32 % LINES);
   for(size_t i = 0; i < ran.size(); i++) put(ran[i], best[i]);
   vector<std::pair<double, size_t>> matters;
   for(size_t i = 0; i < ran.size(); i++) {

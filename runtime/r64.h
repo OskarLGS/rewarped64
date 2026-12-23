@@ -47,6 +47,8 @@ uint8_t *mem_ptr(uint32_t addr);  /* where the words at an address (a multiple o
 uint8_t *mem_byte(uint32_t addr); /* where one byte is kept; NULL for hardware. Never walk from it: use these */
 void mem_get(void *dst, uint32_t addr, uint32_t n);       /* bytes out of memory (zeros where there is none) */
 void mem_put(uint32_t addr, const void *src, uint32_t n); /* bytes into memory */
+#define PACK_NOTE 0x34365250u /* the first game on the N64: a packed page that is only a note of which it is (pack.c, n_open_page.c) */
+void pack_page_to(uint32_t recipe, uint32_t to);
 uint32_t mem_r8_slow(uint32_t addr), mem_r16_slow(uint32_t addr), mem_r32_slow(uint32_t addr);
 void mem_w8_slow(uint32_t addr, uint32_t v), mem_w16_slow(uint32_t addr, uint32_t v), mem_w32_slow(uint32_t addr, uint32_t v);
 
@@ -293,6 +295,12 @@ uint32_t disc_size(void);                       /* in sectors */
 void disc_sector(uint32_t lba, uint8_t *raw);   /* 2352 bytes, as the drive reads them */
 int pack_open(FILE *file);                      /* sectors on the disc, 0 if the file is not a packed disc */
 void pack_sector(uint32_t lba, uint8_t *out);
+#ifdef SOUND_CART /* the recordings, left as they are at the end of the pack (tools/pack.py, sounds) */
+extern uint32_t pack_sounds;                    /* where they start in the pack */
+int pack_find(uint64_t sum, uint32_t blocks, uint32_t *first); /* whether one has that sum and length, and its first block among them */
+int pack_sound(uint32_t i, uint64_t *sum, uint32_t *first, uint32_t *blocks); /* the i-th of the index; 0: there are no more */
+void pack_sound_bytes(uint32_t at, uint8_t *out, uint32_t n);
+#endif
 
 /* The CD library's calls done by hand (n_cd.c): data straight from the disc into the game's memory,
  * no drive. Off on the PC unless R64_CD=direct; on the N64 always, unless built with DRIVE=1. */
@@ -333,6 +341,11 @@ extern int (*gpu_shadow)(const uint32_t *words, int n, int off_x, int off_y, int
  * the list: gpu_prepare rewrites its words in place, as many as before, starting with GPU_PREPARED, in
  * whatever form suits the hardware; when the list is sent, gpu_prepared gets them back. */
 enum { GPU_PREPARED = 0x0B }; /* a command number the original chip ignores */
+/* Another of ours: the hero's shadow, drawn from below as some two hundred triangles of one colour, goes in the list as a few
+ * packets of up to IN_PACKET of them, three corners each, after this word, whole; as commands, each was a packet.
+ * gpu_silhouette takes a packet's triangles, as gpu_shadow would each; 0, or none: they are done one by one. */
+enum { GPU_SILHOUETTE = 0x0C5178A3, IN_PACKET = 84, SILHOUETTE_COMMAND = 0x20204088 };
+extern int (*gpu_silhouette)(const uint32_t *corners, int triangles, int off_x, int off_y, int clip_x0, int clip_y0, int clip_x1, int clip_y1);
 extern void (*gpu_prepare)(uint32_t *words, int corners);
 extern void (*gpu_prepared)(const uint32_t *words, int corners, int off_x, int off_y);
 
@@ -345,6 +358,17 @@ typedef struct {
     uint16_t quad, how;        /* how and what follows belong to the platform, which fills them in (make) */
     uint32_t tile, rgba[4], st[4];
 } SceneRecord;
+/* What an effect does to all the scenery of a picture (docs/09, "The effects too"): whoever draws the list works it out for
+ * each corner. A corner says in the two low bits of its z, which are 0 in the level's data, what it takes part in (1: it moves
+ * with the waves, or no lamp changes it; 2: it does not shine, or it has some light of its own). Third game only. */
+enum { SCENE_WAVES = 1, SCENE_SHINE = 2, SCENE_LAMPS = 4 };
+typedef struct {
+    int16_t kind, phase, unused[6];
+    int16_t far[8];            /* the colour that shining corners go towards: red, green, blue and the strongest of the three, times 128; twice */
+    int16_t lamp[2][4];        /* x, y, z */
+    int16_t wave[64][4];       /* for (x + z + phase) / 4, going round: how much x moves, and z, and how far towards that colour (32,768 would be all the way; below 0, away from it) */
+} SceneEffect;
+enum { SCENE_LIT_TWICE = 0x1000, SCENE_LIT_ALPHA = 0x80 }; /* in a record's how, from raw: its colours are to be doubled after the effect; the effect is for the fourth value only */
 enum { SCENE_MAX = 2048 };     /* items in a list: the game's has 11 bits for the number, and has been seen with 949 */
 typedef struct {
     uint32_t table;            /* the ordering table it belongs to, as a place in main memory */
@@ -354,6 +378,7 @@ typedef struct {
     int16_t place[8][4];       /* of each piece of scenery: x, y, z */
     int32_t view[8];           /* the coprocessor's rotation (5 words), distance to the screen, and the screen's centre */
     uint32_t screen;           /* its far corner: y, x */
+    const SceneEffect *effect; /* 0: none */
     int begun;
     int slot;                  /* drawn up to this place of the table, -1 at first */
     uint32_t ahead;            /* the command that was first in the farthest place when the last object was handed over: that one and those behind it are drawn after the objects there */
@@ -368,6 +393,8 @@ extern struct SceneHooks {     /* all zero: this platform takes commands */
     uint32_t records_at;
     /* words: the command as the original would have it, but for the places. Returns a number for still */
     uint32_t (*make)(SceneRecord *r, const uint32_t *words, int corners);
+    /* the same record again, right after make (which answered what), with colours as an effect wants them: before anything that cannot be undone */
+    void (*raw)(SceneRecord *r, uint32_t what, const uint32_t *words, int corners);
     int (*still)(uint32_t what); /* is what make prepared still good? It will be used in this picture */
     void (*draw)(Scene *s, int end, int slot, int off_x, int off_y);
 } scene_hooks;
@@ -393,11 +420,12 @@ typedef struct {               /* one object of one picture. Its matrix and the 
     int n_faces, n_corners;
     int32_t origin[3], base[2], average; /* the place in the table: base less a third of the sum of the depths, as average says */
     uint32_t side, fog, screen; /* side: the top bit turns all its triangles round; fog: how much, of 4,096; the screen's far corner */
+    int cut, level;            /* cut: only what is over (y greater than) that level is drawn, before turning; then n_corners is OBJECT_CUT_CORNERS at most */
 #ifdef R64_FIRST_GAMES
     int small;                 /* the second game's: a corner is the sum of both poses times 2; a triangle, by the depths' sum over 2 to the 4th; and it is not drawn if a corner is behind */
 #endif
 } ObjectCall;
-enum { OBJECT_CORNERS = 448, OBJECT_PARTS = 6, OBJECT_FACES = 2816, OBJECT_DRAWN = 2176,
+enum { OBJECT_CORNERS = 448, OBJECT_CUT_CORNERS = 296 /* rsp_object.S */, OBJECT_PARTS = 6, OBJECT_FACES = 2816, OBJECT_DRAWN = 2176,
 #if defined(PROFILE) && defined(R64_SNAPSHOTS) /* the profiler's 76 KB do not fit next to the snapshot reader otherwise (docs/06): objects remade a little more often */
     OBJECT_MEMORY = 0x18000 };
 #else
@@ -503,7 +531,29 @@ enum { LIST_STRETCHES = 1664, LIST_UNPACK = 255 };
 #endif
 enum { MIX_JUMP, MIX_START, MIX_ON };
 typedef struct { Stretch stretch[LIST_STRETCHES]; } SoundList;
+#ifndef SOUND_CART
 extern uint8_t spu_ram[0x80000];        /* the sound chip's memory, where the mixer reads the recordings */
+#else /* no such memory: they are read from the cartridge as they sound (spu_cart.c) */
+enum { SPU_LINE = 512, SPU_LINES = 96, SPU_COPIES = 2048 };
+extern uint8_t spu_room[(SPU_LINES + 1) * SPU_LINE + SPU_COPIES]; /* where the mixer reads those that are sounding */
+extern uint32_t spu_list_no, spu_mixed_no; /* the number of the list being written; the platform's: of the last one it has done with */
+extern uint32_t spu_needs;              /* the fetch (they are numbered from 1) that this list cannot be mixed before */
+extern unsigned long spu_unheard, spu_crowded; /* both should stay 0 */
+#ifdef N64
+void spu_fetch(uint32_t place, uint32_t at); /* the platform's: SPU_LINE bytes of the recordings to that place of spu_room, in its own time, in order */
+#endif
+typedef struct { uint32_t place, first, last; uint8_t flags, mark; } CartRun; /* blocks that follow one another in spu_room: from which place, the first and the last (addresses of the chip), the flags of the last, and whether the first is a loop point */
+void rec_init(void);
+void rec_upload(uint32_t to, uint32_t guest, const uint8_t *buf, uint32_t blocks);
+void rec_poke(uint32_t at, uint32_t v);
+void rec_block(uint32_t block, uint8_t *out);
+void rec_enter(uint32_t block, CartRun *r, int hear);
+void rec_ahead(uint32_t block);
+void rec_still(uint32_t place);
+int rec_flags(uint32_t block);
+void rec_snap(void);
+void rec_report(void);
+#endif
 extern uint32_t spu_ram_at FAR_AREA;           /* where the mixer finds it: 0, or its physical address on the N64 */
 extern uint32_t spu_dirty_lo FAR_AREA, spu_dirty_hi FAR_AREA; /* written since the platform last looked (lo >= hi: nothing); it sets them back */
 void spu_list_start(SoundList *list); /* a new, empty list from now on; NULL: mix here again */
@@ -624,6 +674,14 @@ extern const RecompFn recomp_fns[];
 typedef uint32_t (*LevelFn)(uint32_t pc, uint32_t base);
 struct level_unit { const uint32_t *words; uint32_t count; LevelFn fn; uint64_t sum; uint32_t sign_at, sign; }; /* words: not on the N64 (R64_SMALL); sum: checksum() in the tool; sign: its rarest word, and which one it is */
 struct level_key { uint32_t word; uint16_t unit, off; }; /* every entry point, sorted by its instruction word */
+#ifdef R64_CARTRIDGE_LEVELS /* the N64 with all of them in the cartridge: tools/levelcode.py, n64/levels.c, docs/06 "Code from level files" */
+struct level_place { uint32_t place, size, at; }; /* where in level_room, how much, and where in the file */
+extern const struct level_place level_places[];
+extern uint8_t level_room[];
+extern const uint32_t level_packed[];       /* the entry points in a word each: level_hash of its instruction, the piece (6 bits), the place in it (14) */
+#define level_hash(w) ((w) * 0x9E3779B1u >> 20)
+void level_bring(int n);                    /* reads piece n into its place */
+#endif
 void level_written(uint32_t at, uint32_t bytes); /* memory written in bulk: moves mem_epoch on if there was level code there */
 extern uint32_t mem_epoch;                /* moved on by DMA and kernel calls: level code may have changed (interp.c) */
 extern const struct level_unit level_units[];

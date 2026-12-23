@@ -4,3 +4,7 @@ void sound_frame(void); /* the frame's list goes to be mixed, and what is ready 
 void sound_mix(const SoundList *l, int n, int16_t *out); /* one list, sent: not yet done when this returns */
 extern unsigned sound_made, sound_taken; /* samples */
 extern int sound_peak;                   /* the loudest value */
+#ifdef SOUND_CART
+uint32_t sound_fetched(void); /* lines of recordings brought from the cartridge so far */
+extern unsigned sound_late, sound_stood; /* lists that waited a frame for their recordings; times this processor did */
+#endif

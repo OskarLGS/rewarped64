@@ -33,7 +33,7 @@ static const struct { uint8_t w, h, depth, pitch; uint16_t bytes, format; } kind
     { 32, 32, 0, 16, 512, FMT_CI4 }, { 32, 32, 1, 32, 1024, FMT_CI8 }, { 32, 32, 2, 64, 2048, FMT_IA16 },
 };
 /* The cache has small places, for kind 3 (the most common by far), and big ones for all others: texels, then palette. */
-enum { SMALL = 192, TILES = SMALL + 96, SMALL_TEXELS = 512, SMALL_BYTES = 512 + 32, BIG_TEXELS = 2048, BIG_BYTES = 2048 + 512 };
+enum { SMALL = 256, TILES = SMALL + 96, SMALL_TEXELS = 512, SMALL_BYTES = 512 + 32, BIG_TEXELS = 2048, BIG_BYTES = 2048 + 512 };
 
 typedef struct {
     uint32_t page, patch;           /* texture page and palette; corner of the patch, how much it is shrunk and its kind */
@@ -45,6 +45,7 @@ typedef struct {
     uint8_t turn;                   /* how many times its place has been given away, of 32 (see draw_prepare) */
     uint8_t solid;                  /* most of its colours carry no see-through mark: drawn solid even by a see-through primitive */
     uint8_t twice, hue[3], pale;    /* for a primitive that adds: its amounts are doubled; the colour of its light and how near to white that is (see light_of) */
+    uint8_t bright[3];              /* brightest channel (0..255) in this tile, to keep 2*TEX0*SHADE below the RDP CC wrap at 1.5 */
 #ifdef R64_FIRST_GAMES
     uint8_t many;                   /* a light of several hues (an insect of red and green): drawn in its own colours, see light_of */
     uint16_t ci8_t, ci8_p;          /* ci8_rtiles only: slots in the shared CI8 texel and palette caches, and their generations */
@@ -109,7 +110,6 @@ void draw_begin(surface_t *fb)
         shadow_surf = surface_make(shadow_px, FMT_I8, 64, 64, 64);
         for (i = 0; i < TILES; i++) {
             tiles[i].texels = pool + (i < SMALL ? i * SMALL_BYTES : SMALL * SMALL_BYTES + (i - SMALL) * BIG_BYTES);
-            tiles[i].palette = (uint64_t *)(tiles[i].texels + (i < SMALL ? SMALL_TEXELS : BIG_TEXELS));
             tiles[i].next = -1;
         }
         memset(first, -1, sizeof first);
@@ -123,9 +123,7 @@ void draw_begin(surface_t *fb)
     }
     rdpq_set_tile(LOAD_TEXELS, FMT_RGBA16, 0, 0, NULL); /* whatever they are, texels travel in 16-bit pieces */
     rdpq_set_tile(LOAD_PALETTE, FMT_I4, 0x800, 256, NULL);
-#ifdef R64_FIRST_GAMES
     rdpq_set_env_color(RGBA32(255, 255, 255, 255)); /* used to double TEX0*SHADE in 2-cycle overbright mode */
-#endif
     now++;
     mode = -1;
     loaded = 0;
@@ -264,21 +262,59 @@ static uint16_t pixel(uint32_t p, int dark, uint32_t pale)
 /* Fills a tile from video memory. Memory outside the cache is slow to write whatever the size
  * of the piece: always eight bytes at a time. */
 typedef uint64_t __attribute__((may_alias)) Eight;
+static int allow_mixed; /* command() can draw two passes (solid texels, then marked ones) */
+static __attribute__((noinline)) int is_mixed_tile(const uint16_t *colours, int depth, int w, int h, int tx, int ty, int cu, int cv, int s, int cx)
+{
+#ifdef ONE_PASS /* test_draw.c: its textures are noise, and all of them would be */
+    return 0;
+#endif
+    /* Sample 8x8 texels from cached guest VRAM to check if both kinds are common (>= ~10%). */
+    int du = w >> 3, dv = h >> 3, solid_px = 0, mark_px = 0, i, j;
+    for (j = 0; j < h; j += dv) {
+        const uint16_t *row = gpu_row(ty + ((cv + (j << s)) & 255));
+        for (i = 0; i < w; i += du) {
+            int u = (cu + (i << s)) & 255;
+            uint32_t idx = depth == 0 ? ((row[(tx + u / 4) & (VW - 1)] >> ((u & 3) * 4)) & 15)
+                                      : ((row[(tx + u / 2) & (VW - 1)] >> ((u & 1) * 8)) & 255);
+            uint32_t c = colours[(cx + idx) & (VW - 1)];
+            if (c & 0x8000) mark_px++; else if (c) solid_px++;
+        }
+    }
+    return solid_px >= 6 && mark_px >= 6;
+}
+
 static void convert(Tile *t, int tx, int ty, int cu, int cv, int s, int cx, int cy, int dark)
 {
     const uint16_t *colours = gpu_row(cy);
     int depth = kinds[t->kind].depth, w = kinds[t->kind].w, h = kinds[t->kind].h, i, j, n = depth ? 256 : 16, marked = 0, plain = 0;
+    int orig_dark = dark, solid_only = dark < 0;
+    uint8_t orig_twice = t->twice, orig_pale = t->pale;
+    uint32_t br = 0, bg = 0, bb = 0;
     uint64_t *out = (uint64_t *)t->texels, v = 0;
 
+    if (solid_only) dark = 0;
     if (depth < 2) {
         for (i = 0; i < n; i++) {
             uint32_t c = colours[(cx + i) & (VW - 1)];
             if (c & 0x8000) marked++; else if (c) plain++;
+            if ((c & 31) > br) br = c & 31;
+            if ((c >> 5 & 31) > bg) bg = c >> 5 & 31;
+            if ((c >> 10 & 31) > bb) bb = c >> 10 & 31;
         }
-        t->solid = plain > marked;
-        if (t->solid && dark) { dark = 1; t->twice = t->pale = 0; } /* it will be drawn in its own colours */
+        t->solid = solid_only ? 1 : plain > marked;
+        if (allow_mixed && dark > 0 && plain && marked && is_mixed_tile(colours, depth, w, h, tx, ty, cu, cv, s, cx)) {
+            t->solid = 2; /* two-pass: solid twin first, then marked texels blended here */
+            t->twice = orig_twice;
+            t->pale = orig_pale;
+        }
+        if (t->solid == 1 && dark) { dark = 1; t->twice = t->pale = 0; } /* it will be drawn in its own colours */
         for (i = 0; i < n; i++) {
-            v = v << 16 | pixel(colours[(cx + i) & (VW - 1)], dark, t->pale);
+            uint32_t c = colours[(cx + i) & (VW - 1)];
+            uint16_t px;
+            if (solid_only && (c & 0x8000)) px = 0;
+            else if (t->solid == 2 && !(c & 0x8000)) px = 0;
+            else px = pixel(c, t->solid == 2 ? orig_dark : dark, t->pale);
+            v = v << 16 | px;
             if ((i & 3) == 3) t->palette[i >> 2] = v;
         }
     } else t->solid = 0;
@@ -301,12 +337,18 @@ static void convert(Tile *t, int tx, int ty, int cu, int cv, int s, int cx, int 
             else {
                 uint32_t c = row[(tx + u) & (VW - 1)];
                 if (c & 0x8000) marked++; else if (c) plain++;
+                if ((c & 31) > br) br = c & 31;
+                if ((c >> 5 & 31) > bg) bg = c >> 5 & 31;
+                if ((c >> 10 & 31) > bb) bb = c >> 10 & 31;
                 v = v << 16 | pixel(c, dark, t->pale);
             }
             if (((i + 1) << (2 + depth) & 63) == 0) *out++ = v;
         }
     }
     if (t->kind == 2) t->solid = plain > marked; /* as with a palette (a picture of the game's taken as a texture has no marks) */
+    t->bright[0] = (uint8_t)(br << 3 | br >> 2);
+    t->bright[1] = (uint8_t)(bg << 3 | bg >> 2);
+    t->bright[2] = (uint8_t)(bb << 3 | bb >> 2);
 }
 
 /* What light a texture gives: a tile for a primitive that adds keeps only how much each texel
@@ -364,26 +406,40 @@ void draw_wait(void)
 
 /* A place for a new tile, small or big. The hardware runs behind the processor, so a tile of
  * this picture or the last may not have been read yet, and writing over it would put the new
- * texture where the old one belongs (a stretch of stone wall once came out as grass). Take the
- * next one, round and round, that has not been needed since; if there is none, wait until
- * everything sent has been drawn. */
-static Tile *place(int small)
+ * texture where the old one belongs (a stretch of stone wall once came out as grass). So: the next
+ * one, round and round, that has not been needed since. If there is none, a small tile goes in a big place (texels first
+ * and palette after them, as in its own), and if there is none there either: wait until everything sent has been drawn,
+ * and take those of the last picture that this one has not asked for. After a wait any would do, but the
+ * ones already asked for in this picture are needed in the next one too: with them given away as well, a level that uses
+ * 166 small tiles a picture made nearly all of them again in each, and waited in each, and never got out of it. */
+static __attribute__((noinline)) int next_free(int small, uint32_t before)
 {
     static int hand[2] = { SMALL, 0 };
-    int from = small ? 0 : SMALL, to = small ? SMALL : TILES, n = to - from;
-    for (;;) {
-        Tile *t = &tiles[hand[small]];
+    int from = small ? 0 : SMALL, to = small ? SMALL : TILES, n;
+    for (n = to - from; n; n--) {
+        int i = hand[small];
         if (++hand[small] == to) hand[small] = from;
-        if (t->used + 1 < now) {
-            int16_t *p = &first[t->hash];
-            while (*p >= 0 && *p != t - tiles) p = &tiles[*p].next;
-            if (*p >= 0) *p = t->next;
-            if (loaded == t) loaded = 0;
-            t->turn = (t->turn + 1) & 31;
-            return t;
-        }
-        if (--n == 0) { draw_wait(); now += 2; n = to - from; }
+        if (tiles[i].used < before) return i;
     }
+    return -1;
+}
+static Tile *place(int small)
+{
+    static uint32_t waited; /* the last picture in which everything sent before was waited for */
+    int i = next_free(small, waited == now ? now : now - 1);
+    int16_t *p;
+    Tile *t;
+    if (i < 0 && small) i = next_free(0, now - 1);
+    if (i < 0 && waited != now) { draw_wait(); waited = now; i = next_free(small, now); }
+    while (i < 0) { draw_wait(); now += 2; loaded = 0; i = next_free(small, now - 1); } /* one picture needs more than there are: any (loaded: tile_for hands that one out without marking it) */
+    t = &tiles[i];
+    p = &first[t->hash];
+    while (*p >= 0 && *p != i) p = &tiles[*p].next;
+    if (*p >= 0) *p = t->next;
+    if (loaded == t) loaded = 0;
+    t->turn = (t->turn + 1) & 31;
+    t->palette = (uint64_t *)(t->texels + (small ? SMALL_TEXELS : BIG_TEXELS));
+    return t;
 }
 
 static void live(Tile *t) /* its texels have just been made */
@@ -556,7 +612,7 @@ static const Tile *tile_for(uint32_t page, uint32_t clut, int u0, int v0, int u1
             if (u1 < cu + w && v1 < cv + h) break;
         }
     }
-    key = (page & 0x19F) | (depth < 2 ? clut << 9 : 0) | (uint32_t)dark << 30;
+    key = (page & 0x19F) | (depth < 2 ? clut << 9 : 0) | (uint32_t)dark << 30 | (allow_mixed && dark && depth < 2 ? 1u << 28 : 0);
     patch = (uint32_t)cu | (uint32_t)cv << 8 | (uint32_t)s << 16 | (uint32_t)kind << 20;
 #ifdef R64_FIRST_GAMES
     /* not a rectangle's: its palette is not after its texels, where rsp_scene.S looks for a triangle's */
@@ -601,27 +657,17 @@ static const Tile *tile_for(uint32_t page, uint32_t clut, int u0, int v0, int u1
  * textures (no palette); +8 mixed with what is already drawn; +16 the palette (or the texture) is
  * whiteness and alpha: the colour is the corners', taken that far towards white. The black of a primitive that takes stays black */
 #define WHITENED(colour) RDPQ_COMBINER1((1, colour, TEX0, colour), (TEX0, 0, colour, 0))
-#ifdef R64_FIRST_GAMES
 /* Bit 32: 2 * TEX0 * SHADE in 2-cycle mode (raw PSX vertex colour 0..255 = 0..2.0x), clamped cleanly to 1.0. */
 static int overbright, allow_overbright; /* allow: 1: if the colours need it; 2: whatever they are (the second game's objects, whose colours come later) */
 #define DOUBLED(m) ((m) & 32)
 #define DOUBLED_TEX_SHADE RDPQ_COMBINER2((TEX0, 0, SHADE, 0), (TEX0, 0, SHADE, 0), (COMBINED, 0, ENV, COMBINED), (0, 0, 0, COMBINED))
-#else
-#define DOUBLED(m) 0
-#endif
 static rdpq_combiner_t combiner(int m)
 {
-#ifdef R64_FIRST_GAMES
     if (m & 32) return DOUBLED_TEX_SHADE;
-#endif
     if (m & 16) return (m & 3) == 2 ? WHITENED(SHADE) : WHITENED(PRIM);
     return (m & 3) == 0 ? RDPQ_COMBINER_SHADE : (m & 3) == 2 ? RDPQ_COMBINER_TEX_SHADE : RDPQ_COMBINER_TEX_FLAT;
 }
-#ifdef R64_FIRST_GAMES
 static uint64_t ready_modes[64]; /* what rdpq made of each mode, the first time it was needed */
-#else
-static uint64_t ready_modes[32]; /* what rdpq made of each mode, the first time it was needed */
-#endif
 static void set_mode(int m)
 {
     rdpq_combiner_t colour;
@@ -722,11 +768,7 @@ static void run_turn(void)
 }
 static int run_room(void) { return run_next + 2 <= run_end; } /* a polygon is one or two */
 /* mode, as set_mode has it; tag: which palette, 0x7FFF: load it whatever was there */
-#ifdef R64_FIRST_GAMES
 static int mode_code(int m) { return m == 26 ? 2 : m == 30 ? 6 : m == 34 ? 8 : m == 38 ? 9 : m >> 1 & 7; }
-#else
-static int mode_code(int m) { return m == 26 ? 2 : m == 30 ? 6 : m >> 1 & 7; }
-#endif
 static void run_add(int m, const Tile *t, uint32_t tag, const uint32_t *xy, const uint32_t *rgba, const uint32_t *st, int k0)
 {
     Ready *r = &run[run_next++];
@@ -779,8 +821,14 @@ static uint32_t paint(uint32_t c, int tint, const Tile *t)
 #ifdef R64_FIRST_GAMES
         if (!overbright && (many || !(bl && t->twice)) && !(true_light && (how == 1 || how == 3))) { r = r > 127 ? 255 : r * 2; g = g > 127 ? 255 : g * 2; b = b > 127 ? 255 : b * 2; }
 #else
-        if (!(bl && t->twice)) { r = r > 127 ? 255 : r * 2; g = g > 127 ? 255 : g * 2; b = b > 127 ? 255 : b * 2; }
+        if (!overbright && !(bl && t->twice)) { r = r > 127 ? 255 : r * 2; g = g > 127 ? 255 : g * 2; b = b > 127 ? 255 : b * 2; }
 #endif
+        if (overbright && t) {
+            /* The RDP CC wraps 2*TEX0*SHADE to 0 once it hits 1.5 (384/255): cap each channel safely below that. */
+            if (t->bright[0] && r * t->bright[0] > 184u * 255u) r = 184u * 255u / t->bright[0];
+            if (t->bright[1] && g * t->bright[1] > 184u * 255u) g = 184u * 255u / t->bright[1];
+            if (t->bright[2] && b * t->bright[2] > 184u * 255u) b = 184u * 255u / t->bright[2];
+        }
         if (how == 1 || how == 3) { r = r * t->hue[0] / 255; g = g * t->hue[1] / 255; b = b * t->hue[2] / 255; }
     }
 #ifdef R64_FIRST_GAMES
@@ -856,6 +904,38 @@ void draw_counter(unsigned n)
 
 /* All of a polygon but its places: the corners, the mode it needs and its tile (0: no texture).
  * Inline by force: on its own it fell outside the part of the cache that code.ld keeps for commands, and they got 10% slower. */
+/* Solid-only twin of a mixed tile (t->solid == 2): same texels, marked entries left transparent. */
+static __attribute__((noinline)) const Tile *solid_twin(const Tile *mixed, uint32_t page, uint32_t clut)
+{
+    int kind = mixed->kind, cu = (int)(mixed->patch & 255), cv = (int)(mixed->patch >> 8 & 255), s = (int)(mixed->patch >> 16 & 15);
+    int tx = (int)(page & 15) * 64, ty = (int)((page >> 4) & 1) * 256, i;
+    uint32_t key = (page & 0x19F) | clut << 9 | 1u << 29, patch = mixed->patch;
+    uint32_t hash = ((key * 2654435761u) ^ (patch * 2246822519u)) >> 24;
+    Tile *t;
+    for (i = first[hash]; i >= 0; i = tiles[i].next) {
+        t = &tiles[i];
+        if (t->page == key && t->patch == patch && t->live) { t->used = now; return t; }
+    }
+    draw_stat[2]++;
+    {
+        uint32_t saved_used = mixed->used;
+        ((Tile *)mixed)->used = now + 1; /* protect mixed tile if place() falls back to pass 1 */
+        t = place(kind == 3);
+        ((Tile *)mixed)->used = saved_used;
+    }
+    t->page = key; t->patch = patch; t->kind = (uint8_t)kind; t->used = now;
+    t->hash = (uint8_t)hash; t->next = first[hash]; first[hash] = (int16_t)(t - tiles);
+    t->x0 = mixed->x0; t->y0 = mixed->y0; t->x1 = mixed->x1; t->y1 = mixed->y1;
+    t->px0 = mixed->px0; t->px1 = mixed->px1; t->py = mixed->py;
+    t->twice = t->pale = 0;
+#ifdef R64_FIRST_GAMES
+    t->many = 0;
+#endif
+    live(t);
+    convert(t, tx, ty, cu, cv, s, t->px0, t->py, -1);
+    return t;
+}
+
 static inline __attribute__((always_inline)) const Tile *make_up(const uint32_t *f, int corners, int step, Corner *p, int *m)
 {
     const uint32_t *q = f + 1; /* a corner: its place, its texture coordinate, the next one's colour */
@@ -874,9 +954,8 @@ static inline __attribute__((always_inline)) const Tile *make_up(const uint32_t 
         texpage = (q[step + 1] >> 16) & 0x1FF;
         t = tile_for(texpage, q[1] >> 16, u0, v0, u1, v1);
         cu = (int)(t->patch & 255); cv = (int)(t->patch >> 8 & 255); s = (int)(t->patch >> 16 & 15);
-        if (t->solid) bl = 0; /* the original mixes only the marked texels: with few of them (a character's skin) better not at all */
+        if (t->solid == 1) bl = 0; /* the original mixes only the marked texels: with few of them (a character's skin) better not at all */
         *m = tex_mode(t, 2);
-#ifdef R64_FIRST_GAMES
         overbright = 0;
         if (allow_overbright && !(op & 1) && !(*m & 24)) {
             int nchk = (op & 0x10) ? corners : 1;
@@ -886,12 +965,9 @@ static inline __attribute__((always_inline)) const Tile *make_up(const uint32_t 
                 if ((c & 0x808080u) && ((c & 255) > 128 || (c >> 8 & 255) > 128 || (c >> 16 & 255) > 128)) { overbright = 1; *m |= 32; break; }
             }
         }
-#endif
     } else {
         *m = bl ? 8 : 0;
-#ifdef R64_FIRST_GAMES
         overbright = 0;
-#endif
     }
     for (k = 0; k < corners; k++, q += step) {
         p[k].rgba = k && !(op & 0x10) ? p[0].rgba : paint(q[-1], op & 5, t);
@@ -948,9 +1024,10 @@ static __attribute__((noinline)) int from_picture(const uint32_t *f, int step, i
         }
     }
     draw_flush();
-    bl = 0;
+    bl = ((f[0] >> 24) & 2) && !(page & 0x60);
+    texpage = page;
     colour = paint(f[0], (int)(f[0] >> 24 & 5), 0);
-    set_mode(6); /* textured, colours of its own, solid */
+    set_mode(bl ? 14 : 6); /* textured, direct colours; 50% blend when asked (the whirl into a level) */
     for (t = 0; t < vmax - vmin; t += 32) for (s = 0; s < umax - umin; s += 32) {
         int w = umax - umin - s < 32 ? umax - umin - s : 32, h = vmax - vmin - t < 32 ? vmax - vmin - t : 32, i;
         Corner c[4];
@@ -1032,6 +1109,22 @@ __attribute__((optimize("Os"))) int draw_shadow(const uint32_t *f, int n, int of
         return 1;
     }
     return 0;
+}
+
+/* The same triangles, many at once (GPU_SILHOUETTE, r64.h). */
+__attribute__((optimize("Os"))) int draw_silhouette(const uint32_t *f, int n, int off_x, int off_y, int clip_x0, int clip_y0, int clip_x1, int clip_y1)
+{
+    static const uint32_t white[3] = { ~0u, ~0u, ~0u }, none[3];
+    if (!shadow_px || !run || !sh_valid || clip_x0 != sh_x || clip_y0 != sh_y || clip_x1 != sh_x + 63 || clip_y1 != sh_y + 63) return 0;
+    if (run_next + n > run_end) return 0; /* no room left for them in this picture */
+    if (!sh_active) shadow_begin();
+    for (off_x -= sh_x, off_y -= sh_y; n; n--, f += 3) {
+        uint32_t xy[3];
+        int k;
+        for (k = 0; k < 3; k++) xy[k] = pair((sx11(f[k]) + off_x) * 4, (sx11(f[k] >> 16) + off_y) * 4);
+        run_add(0, 0, 0, xy, white, none, 0);
+    }
+    return 1;
 }
 
 static __attribute__((noinline, optimize("Os"))) int from_shadow(const uint32_t *f, int off_x, int off_y)
@@ -1118,9 +1211,11 @@ static __attribute__((noinline)) void take_from_ground(const uint32_t *f, int co
     had = corners; when = now;
 }
 
+#endif
+
 /* Upright flat-shaded textured quads drawn as RDP texture rectangles: avoids RSP triangle setup
- * drift on 1:1 text quads (e.g. "PRESS START" shifting rows by 1 px) and splits tall CI8 quads
- * (e.g. the first game's 64x64 title logo) into 32-row strips so they stay at full resolution (s=0). */
+ * drift on 1:1 text quads (e.g. "PRESS START" and the names of the bosses, shifting rows by 1 px)
+ * and splits tall CI8 quads (e.g. the first game's 64x64 title logo) into 32-row strips so they stay at full resolution (s=0). */
 static int first_rect_quad(const uint32_t *f, int off_x, int off_y)
 {
     int op = (int)(f[0] >> 24), x0 = sx11(f[1]) + off_x, y0 = sx11(f[1] >> 16) + off_y;
@@ -1162,6 +1257,8 @@ static int first_rect_quad(const uint32_t *f, int off_x, int off_y)
     return 1;
 }
 
+#ifdef R64_FIRST_GAMES
+
 /* A polygon that adds light. The blender gives front * a + back * (1 - a); if the front's colour is the light's plus the
  * back's, that is light * a + back: a true sum, whatever each texel's a. So the back is needed here too, and is read
  * from an earlier picture at each corner (corners shared by two polygons get the same). Where the sum passes white the colour stops there
@@ -1198,6 +1295,40 @@ static __attribute__((noinline)) int add_to_ground(const uint32_t *f, int corner
 }
 #endif
 
+/* Pass 1 of a mixed-tile polygon: solid texels only (marked entries left out by alpha compare). */
+static __attribute__((noinline)) void draw_solid_pass(const uint32_t *f, int corners, int step, int off_x, int off_y, const Corner *p, const Tile *t)
+{
+    const Tile *st = solid_twin(t, texpage, f[2] >> 16);
+    int op = (int)(f[0] >> 24), saved_bl = bl, saved_ob = overbright, sm = 2, k;
+    uint32_t srgba[4], xy[4], sst[4];
+    bl = overbright = 0;
+    if (!(op & 1)) {
+        int nchk = (op & 0x10) ? corners : 1;
+        for (k = 0; k < nchk; k++) {
+            uint32_t c = f[k * step];
+            if ((c & 0x808080u) && ((c & 255) > 128 || (c >> 8 & 255) > 128 || (c >> 16 & 255) > 128)) { overbright = 1; sm |= 32; break; }
+        }
+    }
+    for (k = 0; k < corners; k++) srgba[k] = k && !(op & 0x10) ? srgba[0] : paint(f[k * step], op & 5, st);
+    for (k = 0; k < 3 || k < corners; k++) {
+        uint32_t at = f[1 + k * step];
+        xy[k] = pair((sx11(at) + off_x) * 4, (sx11(at >> 16) + off_y) * 4);
+        sst[k] = p[k].st;
+    }
+    if (run && run_next + 4 <= run_end) {
+        run_add(sm, st, 0x7FFF, xy, srgba, sst, 0);
+        if (corners == 4) run_add(sm, st, 0x7FFF, xy, srgba, sst, 3);
+    } else {
+        Corner sp[4];
+        draw_flush();
+        set_mode(sm);
+        use(st);
+        for (k = 0; k < corners; k++) sp[k] = (Corner){ xy[k], srgba[k], sst[k], 0x10000, 0x10000 };
+        polygon(TEXTURED | st->kind, sp, corners);
+    }
+    bl = saved_bl; overbright = saved_ob;
+}
+
 static void command(const uint32_t *f, int n, int off_x, int off_y, int clip_x, int clip_y)
 {
     int op = (int)(f[0] >> 24), textured = op & 4;
@@ -1213,24 +1344,25 @@ static void command(const uint32_t *f, int n, int off_x, int off_y, int clip_x, 
         const Tile *t;
         if (op == 0x2E && from_shadow(f, off_x, off_y)) return;
         if (textured && corners == 4 && !(op & 0x10) && (f[4] >> 23 & 3) == 2 && from_picture(f, step, off_x, off_y)) return; /* only plain textured quads of direct colours are looked at */
-#ifdef R64_FIRST_GAMES
         if (corners == 4 && first_rect_quad(f, off_x, off_y)) return;
+#ifdef R64_FIRST_GAMES
         uint32_t more[4];
         int again;
-        allow_overbright = true_light = 1;
+        allow_overbright = true_light = allow_mixed = 1;
         t = make_up(f, corners, step, p, &m);
-        allow_overbright = true_light = 0;
+        allow_overbright = true_light = allow_mixed = 0;
         again = bl && (texpage & 0x20) && !(t && t->many) && add_to_ground(f, corners, step, off_x, off_y, p, t, more);
         if (t && bl && (texpage >> 5 & 3) == 2) take_from_ground(f, corners, step, off_x, off_y, p);
 #else
+        allow_overbright = allow_mixed = 1;
         t = make_up(f, corners, step, p, &m);
+        allow_overbright = allow_mixed = 0;
 #endif
+        if (t && t->solid == 2) draw_solid_pass(f, corners, step, off_x, off_y, p, t);
 #ifdef R64_FIRST_GAMES
     layer:
-        if (run && run_room()) { /* modes 8 and 9 carry doubled brightness in rsp_scene.S */
-#else
-        if (run && run_room() && !DOUBLED(m)) { /* a run knows eight modes, all taken: the doubled one goes through the queue */
 #endif
+        if (run && run_room()) { /* modes 8 and 9 carry doubled brightness in rsp_scene.S */
             uint32_t xy[4], rgba[4], st[4], tag = op & 2 ? 0x7FFF : textured ? f[2] >> 16 & 0x7FFF : 0; /* the palette for a see-through one is made to its measure */
             for (k = 0; k < 3 || k < corners; k++) { uint32_t at = f[1 + k * step]; xy[k] = pair((sx11(at) + off_x) * 4, (sx11(at >> 16) + off_y) * 4); rgba[k] = p[k].rgba; st[k] = p[k].st; }
             run_add(m, t, tag, xy, rgba, st, 0);
@@ -1258,15 +1390,11 @@ static void command(const uint32_t *f, int n, int off_x, int off_y, int clip_x, 
     else if (draw_flush(), op == 0x02) { /* fill: its coordinates are places in video memory, not on the screen */
         int x = (int)(f[1] & 0x3F0) - clip_x, y = (int)((f[1] >> 16) & 0x1FF) - clip_y;
         int w = (int)(((f[2] & 0x3FF) + 15) & ~15u), h = (int)((f[2] >> 16) & 0x1FF);
-#ifdef R64_FIRST_GAMES
-        /* The first game fills its window in two stretches, the sky's colour and the rest: it is as high as the lowest one reaches. */
-        if (!x && y >= 0 && w >= screen_w && y + h >= 128) h += y, y = 0;
-        else if (h < 128) { box(x, y + top, w, h, f[0]); return; }
-#endif
-        /* the open sea's levels too: the sky's rows, 75 of them, and the rest */
-        if (!x && y + h >= 128) { /* a picture starts with one of its whole window: that is how we know its height. Centred, as the
-                         * original shows it, and nothing drawn outside: the game counts on its window to cut what sticks out */
-            window_h = y + h < screen_h ? y + h : screen_h;
+        /* A picture may be cleared in two stretches (ground and sky: e.g. levels 03, 0D, 19 and the first game):
+         * take its height from the one that reaches the bottom, and never shrink it for a short band. */
+        if (!x && y >= 0 && w >= screen_w && y + h >= 128) {
+            int full_h = y + h;
+            window_h = full_h < screen_h ? full_h : screen_h;
             top = (screen_h - window_h) / 2;
             rdpq_set_scissor(0, top, screen_w, top + window_h);
         }
@@ -1421,12 +1549,8 @@ void draw_command(const uint32_t *f, int n, int off_x, int off_y, int clip_x, in
 DEFINE_RSP_UCODE(rsp_scene);
 static uint32_t scene_overlay;
 
-/* The modes these two programs use, as they know them: a number from 0 to 7 (8-9 on R64_FIRST_GAMES), at 8 in a record's how. */
-#ifdef R64_FIRST_GAMES
+/* The modes these two programs use, as they know them: a number from 0 to 9, at 8 in a record's how. */
 static uint32_t modes[10][6]; /* the commands for each: wait, colours, the rest */
-#else
-static uint32_t modes[8][6]; /* the commands for each: wait, colours, the rest */
-#endif
 
 static uint32_t scene_make(SceneRecord *r, const uint32_t *f, int corners)
 {
@@ -1434,13 +1558,9 @@ static uint32_t scene_make(SceneRecord *r, const uint32_t *f, int corners)
     int k, mode_needed;
     Corner p[4];
     const Tile *t;
-#ifdef R64_FIRST_GAMES
     allow_overbright = 1;
-#endif
     t = make_up(f, corners, f[0] >> 24 & 4 ? 3 : 2, p, &mode_needed);
-#ifdef R64_FIRST_GAMES
     allow_overbright = 0;
-#endif
     texpage = page; /* that one is the drawing commands' */
     for (k = 0; k < corners; k++) { r->rgba[k] = p[k].rgba; r->st[k] = p[k].st; }
     r->how = (uint16_t)((t ? TEXTURED | t->kind : SHADED) | mode_code(mode_needed) << 3);
@@ -1451,6 +1571,29 @@ static uint32_t scene_make(SceneRecord *r, const uint32_t *f, int corners)
     tiles[t - tiles].used = now + 1;
     return (uint32_t)(t - tiles) | (uint32_t)t->turn << 9;
 }
+
+#ifndef R64_FIRST_GAMES
+/* A record's colours for an effect that the second processor works out (SceneEffect): the game's own, not doubled yet. Where
+ * light is added or taken (paint), how much is in the fourth value, and that is what the effect changes. */
+static void scene_raw(SceneRecord *r, uint32_t what, const uint32_t *f, int corners)
+{
+    int textured = f[0] >> 26 & 1, step = textured ? 3 : 2, k;
+    const Tile *t = textured ? &tiles[what & 511] : 0;
+    int mixed = textured && (f[0] >> 25 & 1) && !t->solid, adds = mixed && (f[5] >> 21 & 3); /* (no scenery without texture is see-through) */
+    if (r->how & 0x40) r->how ^= r->how & 8 ? 0x50 : 0x48; /* not modes 8 and 9, which double too (to 1 and 3): the effect stops at white and those may go past it */
+    if (adds) r->how |= SCENE_LIT_ALPHA;
+    if (adds && (f[5] >> 21 & 3) == 3) return; /* a quarter of it: no level has one with an effect. As painted, near enough */
+    if (textured && !(mixed && t->twice)) r->how |= SCENE_LIT_TWICE;
+    for (k = 0; k < corners; k++) {
+        uint32_t c = f[k * step], red = c & 255, green = c >> 8 & 255, blue = c >> 16 & 255;
+        if (adds) {
+            red = red * t->hue[0] / 255; green = green * t->hue[1] / 255; blue = blue * t->hue[2] / 255;
+            if (green > red) red = green;
+            r->rgba[k] = (r->rgba[k] & ~255u) | (red > blue ? red : blue);
+        } else r->rgba[k] = red << 24 | green << 16 | blue << 8 | (r->rgba[k] & 255);
+    }
+}
+#endif
 
 static int scene_still(uint32_t what)
 {
@@ -1465,11 +1608,8 @@ static int scene_still(uint32_t what)
 /* What the second processor reads of a picture besides the items: the start of the object's block is the same. */
 typedef struct {
     int16_t view[16], place[8][4];
-#ifdef R64_FIRST_GAMES
     uint32_t modes[10][6], heads, ready;
-#else
-    uint32_t modes[8][6], heads, ready;
-#endif
+    uint32_t effect, unused;
 } View;
 static void view_of(int16_t *v, const int32_t *view, uint32_t screen)
 {
@@ -1506,6 +1646,8 @@ static void scene_draw(Scene *s, int end, int slot, int off_x, int off_y)
         memcpy(v->modes, modes, sizeof v->modes);
         v->heads = s->objects ? PhysicalAddr(ready + (s->turn & 1) * (HEADS_BYTES + READY_BYTES)) : 0;
         v->ready = v->heads + HEADS_BYTES;
+        v->effect = s->effect ? PhysicalAddr(s->effect) : 0;
+        if (s->effect) data_cache_hit_writeback((void *)(uintptr_t)s->effect, sizeof *s->effect);
         data_cache_hit_writeback(v, sizeof *v);
         data_cache_hit_writeback(s->items + s->first, (unsigned long)(s->end - s->first) * 4);
     }
@@ -1587,13 +1729,14 @@ static int object_draw(Scene *s, const ObjectCall *o)
     block[22] = (int16_t)(o->average << 5);
     block[23] = (int16_t)(o->fog > 0xFFF ? 0xFFFF : o->fog << 4);
     w[0] = (uint32_t)o->base[0]; w[1] = (uint32_t)o->base[1];
+    block[14] = (int16_t)o->level;
     w[2] = o->side; w[3] = o->screen << 18 | (o->screen >> 14 & 0xFFFC);
     at = PhysicalAddr(object_hooks.memory);
     w[4] = at + o->pose[0]; w[5] = at + o->pose[1]; w[6] = at + o->faces; w[7] = at + o->textures;
     w[8] = PhysicalAddr(ready + (s->turn & 1) * (HEADS_BYTES + READY_BYTES)); w[9] = w[8] + HEADS_BYTES;
     w[10] = (uint32_t)(o->n_corners + 7) / 8; w[11] = (uint32_t)o->n_faces;
     w[12] = !s->objects;
-    w[13] = OBJECT_DRAWN - (s->turn - surface_turn < 3 ? surface_most : 0); /* the land or the sea has the rest */
+    w[13] = (uint32_t)(o->cut != 0) << 16 | (OBJECT_DRAWN - (s->turn - surface_turn < 3 ? surface_most : 0)); /* CUT and MOST: the land or the sea has the rest */
     place = object_memory(sizeof block);
     for (i = 0; i < (int)sizeof block / 8; i++) ((Eight *)(void *)(object_hooks.memory + place))[i] = ((const Eight *)(const void *)block)[i];
     rspq_write(object_overlay, 0, at + place);
@@ -1838,11 +1981,7 @@ static int surface_draw(Scene *s, const Surface *o)
 
 void draw_scenes(void)
 {
-#ifdef R64_FIRST_GAMES
     static const uint8_t used[] = { 0, 8, 2, 6, 10, 14, 26, 30, 34, 38 };
-#else
-    static const uint8_t used[] = { 0, 8, 2, 6, 10, 14, 26, 30 };
-#endif
     unsigned i;
     scene_overlay = rspq_overlay_register(&rsp_scene);
     scene_hooks.records = malloc_uncached_aligned(64, SCENE_RECORDS * sizeof(SceneRecord));
@@ -1850,6 +1989,9 @@ void draw_scenes(void)
     scene_hooks.records_at = PhysicalAddr(scene_hooks.records);
     scene_hooks.make = scene_make;
     scene_hooks.still = scene_still;
+#ifndef R64_FIRST_GAMES
+    scene_hooks.raw = scene_raw;
+#endif
     scene_hooks.draw = scene_draw;
     for (i = 0; i < sizeof used; i++) {
         uint32_t *c = modes[mode_code(used[i])];

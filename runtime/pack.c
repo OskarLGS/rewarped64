@@ -195,6 +195,56 @@ static void unpack(uint8_t *out, uint32_t size, uint32_t packed, uint32_t settin
     if (o != size) fatal("packed disc: bad data");
 }
 
+#ifdef SOUND_CART
+uint32_t pack_sounds;
+static uint32_t sound_index, n_sounds;
+static void sounds_open(void)
+{
+    char mark[4];
+    fseek(f, -16, SEEK_END);
+    if (fread(mark, 1, 4, f) != 4 || memcmp(mark, "R64O", 4)) fatal("this pack does not have its recordings apart: make it with tools/pack.py <image> <out> nodemo sounds");
+    pack_sounds = word(); sound_index = word(); n_sounds = word();
+}
+
+/* The index is in order of sum, and sums are spread evenly: so a guess at the place is a few lines off at most. */
+int pack_find(uint64_t sum, uint32_t blocks, uint32_t *first)
+{
+    enum { AT_ONCE = 16 };
+    uint8_t b[16 * AT_ONCE];
+    uint32_t hi = (uint32_t)(sum >> 32), i, k, n;
+    int back = 0;
+    i = (uint32_t)((uint64_t)hi * n_sounds >> 32);
+    for (i = i > AT_ONCE / 2 ? i - AT_ONCE / 2 : 0; i < n_sounds; ) {
+        n = n_sounds - i < AT_ONCE ? n_sounds - i : AT_ONCE;
+        at(sound_index + 16 * i);
+        if (fread(b, 16, n, f) != n) fatal("packed disc: short read");
+        for (k = 0; k < n; k++) {
+            uint64_t s = (uint64_t)le_r32(b + 16 * k) << 32 | le_r32(b + 16 * k + 4);
+            if (s == sum && le_r32(b + 16 * k + 12) == blocks) { *first = le_r32(b + 16 * k + 8); return 1; }
+            if (s > sum) break;
+        }
+        if (k == 0 && i) { i = i > AT_ONCE ? i - AT_ONCE : 0; back = 1; } /* it is before these */
+        else if (k < n || back) return 0;
+        else i += n;
+    }
+    return 0;
+}
+
+int pack_sound(uint32_t i, uint64_t *sum, uint32_t *first, uint32_t *blocks)
+{
+    if (i >= n_sounds) return 0;
+    at(sound_index + 16 * i);
+    *sum = (uint64_t)word() << 32; *sum |= word(); *first = word(); *blocks = word();
+    return 1;
+}
+
+void pack_sound_bytes(uint32_t from, uint8_t *out, uint32_t n)
+{
+    at(pack_sounds + from);
+    if (fread(out, 1, n, f) != n) fatal("packed disc: short read");
+}
+#endif
+
 int pack_open(FILE *file)
 {
     uint8_t magic[4];
@@ -206,6 +256,9 @@ int pack_open(FILE *file)
     extents = malloc(16 * (size_t)n_extents);
     if (!extents) fatal("packed disc: no memory");
     for (i = 0; i < n_extents * 4; i++) extents[i] = word();
+#ifdef SOUND_CART
+    sounds_open();
+#endif
     return (int)sectors;
 }
 
@@ -246,6 +299,8 @@ static void build(uint32_t p)
 /* A level file of the first game: pages one behind another, some of them compressed (pack_old.c) and so of any length.
  * table: how many, then for each where it starts in the file, how much of it is compressed (0: none) and its recipe;
  * and where the last one ends. */
+enum { NOTE_ROOM = 32 };
+void pack_page_to(uint32_t recipe, uint32_t to) { if (recipe != page_no) build(recipe); mem_put(to, page, PAGE); }
 static void old_sector(uint32_t table, uint32_t from, uint8_t *out)
 {
     static uint32_t held = ~0u, held_table, start, end, compressed, recipe;
@@ -261,15 +316,19 @@ static void old_sector(uint32_t table, uint32_t from, uint8_t *out)
                 if (from < end) break;
             }
             held = i; held_table = table;
+#ifdef N64 /* packing it again only for the game to open it took a third of a second: a note in its place (n_open_page.c) */
+            if (compressed) {
+                const uint32_t note[5] = { 0x1235, compressed, 0, PACK_NOTE, recipe };
+                if (!made && !(made = calloc(1, NOTE_ROOM))) fatal("packed disc: no memory");
+                for (i = 0; i < 20; i++) made[i] = (uint8_t)(note[i / 4] >> 8 * (i % 4));
+                continue;
+            }
+#endif
             if (recipe != page_no) build(recipe);
             if (compressed) {
                 uint32_t size = end - start, used, head[3] = { 0x1235, compressed, 0 };
                 if (!made && !(made = malloc(2 * PAGE))) fatal("packed disc: no memory");
-#ifdef N64
-                used = pack_old_fast(page, compressed, made + 12);
-#else
                 used = pack_old_squeeze(page, compressed, made + 12);
-#endif
                 head[2] = size - 12 - used - (PAGE - compressed);
                 if (head[2] > 63) fatal("packed disc: a compressed page came out of another size");
                 for (i = 0; i < 12; i++) made[i] = (uint8_t)(head[i / 4] >> 8 * (i % 4));
@@ -278,7 +337,11 @@ static void old_sector(uint32_t table, uint32_t from, uint8_t *out)
             }
         } else {
             n = end - from < 2048 - done ? end - from : 2048 - done;
+#ifdef N64
+            if (compressed) { if (from - start < NOTE_ROOM) memcpy(out + done, made + from - start, n < NOTE_ROOM - (from - start) ? n : NOTE_ROOM - (from - start)); }
+#else
             if (compressed) memcpy(out + done, made + from - start, n);
+#endif
             else memcpy(out + done, page + from - start, n);
             done += n; from += n;
         }

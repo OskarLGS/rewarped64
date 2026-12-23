@@ -13,6 +13,7 @@ void draw_begin(surface_t *fb);
 void draw_counter(unsigned n);
 void draw_command(const uint32_t *words, int n, int off_x, int off_y, int clip_x, int clip_y);
 int draw_shadow(const uint32_t *words, int n, int off_x, int off_y, int clip_x0, int clip_y0, int clip_x1, int clip_y1);
+int draw_silhouette(const uint32_t *corners, int n, int off_x, int off_y, int clip_x0, int clip_y0, int clip_x1, int clip_y1);
 void draw_written(int x, int y, int w, int h);
 void draw_prepare(uint32_t *words, int corners);
 void draw_prepared(const uint32_t *words, int corners, int off_x, int off_y);
@@ -198,6 +199,7 @@ static __attribute__((noinline, noreturn)) void run_all(void)
     native_on = NATIVE; /* our own drawing routines instead of the game's, where there are any */
     gpu_draw = draw_command;
     gpu_shadow = draw_shadow;
+    gpu_silhouette = draw_silhouette;
     gpu_written = draw_written;
 #ifndef NO_SCENES /* the scenery's geometry by the main processor, as before */
     draw_scenes();
@@ -349,6 +351,9 @@ static __attribute__((noinline, noreturn)) void run_all(void)
 #endif
             /* sound, for a script that cannot hear: samples made, how many the output took, the loudest (of 32767), stretches there was no room for */
             debugf("  sound: %u samples made, %u taken, loudest %d; list entries lost so far %lu\n", sound_made, sound_taken, sound_peak, spu_list_lost);
+#ifdef SOUND_CART /* all but the first should be 0 or nearly, and the last two always */
+            { static uint32_t before; debugf("  recordings: %lu lines from the cartridge, %u lists a frame late, %u waited for; bytes not known so far %lu, lines with no room %lu\n", (unsigned long)(sound_fetched() - before), sound_late, sound_stood, spu_unheard, spu_crowded); before = sound_fetched(); sound_late = sound_stood = 0; }
+#endif
             { extern uint32_t pack_built, pack_ticks; debugf("  pages unpacked: %lu in %lu ms\n", (unsigned long)pack_built, (unsigned long)(pack_ticks / 46875)); pack_built = pack_ticks = 0; }
             debugf("  memory accesses done the long way: %lu\n", guest_faults); /* (guest.c) many: some function talks to the hardware and the translator did not see it */
             { heap_stats_t h; sys_get_heap_stats(&h); debugf("  memory left: %d KB\n", (h.total - h.used) >> 10); }

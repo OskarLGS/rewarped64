@@ -470,7 +470,7 @@ The plan for the N64 (roadmap, phase 1b) is to stop imitating the PSX where the 
 
 So the chip's registers are not something to get rid of: they *are* the game's requests, written by its own sound library. What could go is the imitation behind them, and most of it now has.
 
-**The RSP reads the recordings itself.** Until now every block of 28 samples a voice reached travelled in the list: 16 bytes copied by the main processor, an entry of its own, and a cut in the voice's stretch. Now the list only says where a voice starts and where it jumps back (a recording that loops). The RSP keeps, with each voice's expanded block, the address of the next one, and fetches it from the chip's memory with its own DMA when the samples it is asked for run past the end (`Cross` in `n64/rsp_sound.S`). A stretch can therefore run over any number of blocks. The 512 KB stay: they are the table of recordings, uploaded once by the game, and the only copy; what went is the second, partial copy that travelled every frame. The main processor still walks through each block's flag byte (end of recording, loop point), because the game can tell when a voice ends.
+**The RSP reads the recordings itself.** Until now every block of 28 samples a voice reached travelled in the list: 16 bytes copied by the main processor, an entry of its own, and a cut in the voice's stretch. Now the list only says where a voice starts and where it jumps back (a recording that loops). The RSP keeps, with each voice's expanded block, the address of the next one, and fetches it from the chip's memory with its own DMA when the samples it is asked for run past the end (`Cross` in `n64/rsp_sound.S`). A stretch can therefore run over any number of blocks. The 512 KB stay (they did until 23-12-2026: "The recordings stay in the cartridge", below): they are the table of recordings, uploaded once by the game, and the only copy; what went is the second, partial copy that travelled every frame. The main processor still walks through each block's flag byte (end of recording, loop point), because the game can tell when a voice ends.
 
 **Only voices that play are visited.** A mask of the voices that may be playing; before, each call looked at all 24.
 
@@ -520,6 +520,63 @@ Level 1 from the snapshot (`level1s.rec`, frames 14,940 to 15,300), four placeme
 | **Mean of four** | **1,348.7 ms** | **1,316.9 ms** | **-31.8 ms (-2.36%)** |
 
 Memory left stays 384 KB in level 1 (356 KB later in the run), with 0 list entries lost, all picture sums matching across all four placements, and every `sound:` sample count and peak matching verbatim. In the `spu3` profile (`+0x0000`, 4,052 samples), `run_voice_list` fell from 4.44% to 2.64%, `load_block` from 0.12% to 0.02%, `quick_ok` from 0.53% to 0.15%, `envelope` from 0.50% to 0.17%, the hot SPU subtotal from 5.69% (`run` + `step` + `flush` + `ramp`) to 4.49% (`run_voice_list` + `finish_chunk` + `sync_voices` + `flush` + `step` + `ramp`), and total SPU/sound from 7.92% to 6.00% (excluding `take` and `begin`: 7.35% to 5.38%). Verified with `make test`, `make check` (normal and `FEW=1`), `R64_NATIVE=check` over `level1s.rec` (0 different), power-on WAV comparison (`LIST+HALF == QUICK+HALF`, 24.99 MB; `LIST+FULL == SLOW+FULL`, 49.98 MB), and `-DSOUND_CHECK` on the N64 (132,300 values identical, 0 not). Writing the sound ring through the cache instead of `UncachedAddr` was also tried in `n64/sound.c` and reverted: flushing it cost 0.80% (+2–3 ms per 60 frames in `sound_frame`).
+
+### The recordings stay in the cartridge
+
+The PSX's sound chip has 512 KB of memory of its own, and until 23-12-2026 the console kept all of it: the game fills it with recordings when a level starts, and the RSP read them from there. That is a seventh of what the game's machine had, spent on a copy of something that is also in the cartridge. N64 games do not do that: they read each recording from the cartridge as it sounds, a little ahead. The third game now does the same (`runtime/spu_cart.c`, `n64/sound.c`; `SOUND_CART`).
+
+**First, what the game really does with that memory.** Measured on the PC over the reference recording and the 42 level files:
+
+| | |
+|---|---|
+| Of the 512 KB, ever played between one load and the next | 241 KB in the middle case, 377 the most |
+| Read by the voices | about 150 blocks of 16 bytes a frame inside a level (2.4 KB), 350 the most |
+| Memory read back by the game | never |
+| Something written over a recording that sounds | never |
+| Reverb, noise, one voice bending another | never |
+| Written by hand, not by DMA | one block, when a level starts: a loop where idle voices rest |
+
+So at any moment only a couple of KB matter, and which ones is known in advance: a recording is read from its start to its end.
+
+**What the game uploads, and how it is recognised.** An upload is 64 KB at most, a piece of a page of the level file just as it was on the disc. The cartridge has all those pages, and the packer now leaves the recordings in them uncompressed ([chapter 8](08-fitting-the-cartridge.md#recordings-left-as-they-are)). So nothing has to be copied: the upload is cut into recordings, a sum of each is worked out, and the sum is looked up in an index in the cartridge. What is written down is only "at this place of the chip there is that recording". It takes 6 bytes a piece, and there are some 200 pieces.
+
+The cut has to come out the same in the packer and in the console, so it goes only by what is in the blocks: a piece ends at a block with the "end" flag; silent blocks (all zeros) are apart from the rest and need no copy anywhere; and the heads of the game's own files, which come along with an upload and which nobody plays, are taken as silence. (They could not be looked up: the game has already written its own addresses in some.) Over the 43 runs, 17,794 pieces were looked up, and the only ones not found were 402 single blocks, the last of an upload, half of it whatever lay behind in the game's memory. What is not found is copied: there are 2 KB for that.
+
+**The flags.** The main processor has to know, block by block, whether a recording ends there or goes back to a loop point, because the game asks. It used to look at the block itself. Now it knows by the piece: only the last block of a piece can be an end, and a piece is cut in two at a loop point, so only the first can be one. That also made a loop go away: how many blocks a voice can still go without anything happening is a subtraction.
+
+**Lines.** Recordings come from the cartridge in lines of 512 bytes, into 96 places (48 KB) that all the voices share. When a voice gets to a line, that line is asked for if it is not there, and so is the next one it will want: the one behind it, or the one with the loop point. A line stays until its place is wanted, and the place that goes is the one unused for longest. So a note played again and again, or a short loop, is brought once. Two voices on the same instrument read the same line.
+
+| Place for lines | Lines brought a frame, mean | Wanted at once (four frames), most |
+|---|---|---|
+| 128 of 256 bytes, 32 KB | 5.1 | 108: sometimes no room |
+| 64 of 512 bytes, 32 KB | 3.0 | 68: often no room |
+| **96 of 512 bytes, 48 KB** | **2.0** | **68** |
+
+**The RSP did not change.** It reads blocks one after another from an address, and there was already an entry in the lists to say "the next block is at this other place" (a recording that loops). The end of a line is one more of those.
+
+**Hardly anybody waits for the cartridge.** A line takes a tenth of a millisecond to arrive, by DMA, while the game goes on. Requests go into a queue, and the interrupt that says "the cartridge has finished" starts the next one. Lists carry the number of the last request they need. At the end of the frame a list goes to the RSP if its lines are here; if not, it goes with the next frame's: there are three lists precisely because the sound is made ahead. (Only if the oldest of the three were still not ready would the program stand and wait.) With the ends of the lines among them the lists are a little longer, and in one level the ring they share could not hold three of 550 entries: it is half as long again now (40 KB more). A place is not given to another line until the lists that use it are mixed. In all that was measured no list was ever late, thanks to the line asked for ahead; the late road was tried by lying to the program about when lines arrive, and played the same.
+
+**The sound is the same, and once better.** Compared bit by bit on the PC, where a build made with `make SOUND_CART=1` runs the same code with a file for a cartridge: the reference recording from power-on (17,000 frames) and the 42 level files (12,000 frames each, with the opening, the music's changes and the loads), all equal to the mixing done on the spot. The old way was *not* always equal to it: a list is mixed at the end of the frame, and if a new level's sounds are uploaded in that same frame, the last notes of the old one were played from the new data. It happened in a few frames, a few dozen values each, and nobody would have heard it; now the pieces a list uses are still the ones it was written with.
+
+On the console, `-DSOUND_CHECK` compares the RSP's output with the C version, as before, and now also prints a sum of everything played: the ROM with the chip's memory and the one without give the same sums. (Not the same as the PC's: there the game's notes start some samples earlier or later, because the two count its instructions in another way.) Compared like that: ten level files (02, 05, 0A, 0D, 10, 13, 17, 1C, 1F and 20), 11 to 12 seconds each from a snapshot, and two starts of a level inside the reference recording (from frames 12,180 and 14,400), 19 seconds each: no value different, no entry of the lists lost.
+
+**What it gives.** Level 1 from the snapshot at frame 14,820, seven lines (14,940 to 15,300):
+
+| | Memory left | ms per 60 frames |
+|---|---|---|
+| With the chip's 512 KB | 320 KB | 1,058 |
+| The same, functions placed again | 448 KB | 999 |
+| **Recordings in the cartridge, placed again** | **832 KB** | **1,003** |
+
+The first row is the ROM as it was, its functions in the order worked out for a slightly older program. That order has to be made again for each program to be fair, and doing it also frees memory (fewer gaps); so what the recordings are worth is the difference between the last two: 384 KB more, for 0.3% of the time. (The game's memory starts at a multiple of 64 KB, so memory comes and goes in such steps.) With the old order of functions the new ROM takes 1,070 to 1,084 ms.
+
+The start of level 1 is quicker, because a page of sound no longer has to be unpacked: the 60 frames of its first load go from 5.8 to 5.2 seconds, and the next stretch with loads from 2.2 to 1.3 (both ROMs with `-DSOUND_CHECK`, which slows them down).
+
+**What went wrong on the way.** The first ROM sounded wrong in two frames of every three. Each list's output had moved 12 bytes, because of three numbers put in front of it in the same structure, and the RSP can only write at multiples of 8. And the first measurement was 3% slower, for no reason in the code: with 512 KB less in the middle, four small variables of the sound had landed on the same places of the data cache as four others. Those that are looked at for each voice now sit next to the voices ("Where the data sits matters more"). The rest was the order of the functions, which has to be worked out again after a change like this one ("Placed from what really happens").
+
+**Snapshots** hold the chip's memory as it was: not one upload, but what is left of many, one on top of another. So when one is loaded, every block that is not silence is looked up as the possible start of a recording. Of the few KB that are left over (recordings that a later upload has half covered) a part is copied and the rest is not heard; in 84 snapshots of level files, all the sound that followed was the same.
+
+Not done: the first two games still keep the 512 KB. They share the page format, so the same way should serve, but their uploads have not been looked at.
 
 ## The controller
 
@@ -729,6 +786,36 @@ The mean gain (-0.55%) is well under 2% with large cache-placement swings (+2.42
 
 How often is now and then? Even eight times in 60 frames, that check was 1.7% of level 1. So the trace was made to work out the sums at every single entry into level code, with no check by time at all, and to say when the remembered answer was out of date: never, in the session to level 1 (102,000 entries) nor in the 42 level files played by the automatic player (6.3 million entries). It is now made once in 64 frames, a little more than once a second.
 
+### All of it, from the cartridge
+
+Six pieces of 57 were chosen looking at level 1, and when every level was timed ("All the levels, at last", below) the planes showed what that means: their code was not among the six. All of it, compiled, is 1.4 MB. But a cartridge is read twenty times faster than a CD, and no level uses more than twelve pieces. So since 22-12-2026 every piece is translated and in the ROM, and in memory only the ones running.
+
+- **One stretch of memory, 272 KB** (`level_room`, `n64/levels.c`), where the pieces take turns. It is less than the six pieces took when they were part of the program, always there.
+- **Each piece has its place in it**, always the same, so it can be compiled and linked like any program and copied as it is, with nothing to correct after reading it. Two pieces may have the same place, or part of it, if they never run in the same level. `tools/levelcode.py place` works the places out: a list (`n64/level_use.txt`, counted on the PC with `R64_UNITS`) says how much each runs in each level, and overlaps are paid for with the instructions of the one that runs less. With 272 KB nearly nothing is paid; with 240, three times as much.
+- **They are linked after the program**, each on its own (`levelcode.py bind`), because they call it: they need its addresses, and it needs from them only their places. All go in one file of the ROM, 1.5 MB.
+- **They are brought when the game first runs them.** Finding out that a stretch of the game's memory is a piece we have translated was done already (`level_find`). Now it asks one thing more: is the translation in memory? If not it is read, 1 to 28 milliseconds, once per level. The table of entry points of all the pieces went from two words each to one: 30 KB.
+
+What if two that share a place do run at the same time? Bringing one, then the other, picture after picture, would cost more than interpreting. So the one that is there stays while it has been used in the last four frames, and meanwhile the interpreter runs the other, as before. (With half a second instead of four frames, going back from a level to the hub took a second longer: the hub's code, 145 KB, waited for pieces that nobody used any more.) And one whose functions are still under way, waiting for something they called, is never written over.
+
+Milliseconds per 60 frames, the worse of the two moments of each level file:
+
+| | Up to 1,200 | 1,200 to 1,500 | 1,500 to 2,000 | Over 2,000 | Mean of the 42 |
+|---|---|---|---|---|---|
+| Before | 14 files | 11 | 4 | 13 | 1,622 |
+| After | 18 | 7 | 7 | 10 | 1,469 |
+
+| Plane levels | Before | After | |
+|---|---|---|---|
+| `13` | 3,370 | 2,023 | -40% |
+| `1F` | 2,788 | 1,719 | -38% |
+| `17` | 2,598 | 1,733 | -33% |
+
+(Before: the ROM of the evening, without the rarest word. The new placement of the functions is in it too, some 5% in most files.) Of the 84 moments one was slower, `03` at frame 9,120, by 2.6%. The interpreter did not run a thing there: the lists of misses said that the corners of the object at hand (`kept`, `model` and `pose` in `objects.c`) had fallen, with everything that moved, on the places of our own stack in the data cache. They are now beside the other busy data (`n64/data.ld`): 7% less in that file, 4.6% in the second game's river. In the planes the interpreter is now 3% of the time and the slowest thing is drawing. The slowest file is now `05` (2,366), and a seventh of its time is textures converted again and again, some 3,500 pieces a second: chapter 9, "A full shelf", has why and the cure.
+
+Level 1 takes 1,044 ms (1,061 before: its pieces are the same as always, but now `tools/cachetrace` knows where they are and keeps the rest of the program out of their way), with the same pictures and the same 384 KB left. The least that any level leaves is 352 KB, as before. The states of the machine every 60 frames were compared with those of the ROM as it was (`LINKED_LEVELS=1`): in a plane level the seven are equal; in one that goes back to the hub, six. In the other three words of memory differ, just past the last drawing command of a picture: whoever writes a command tells the data cache not to fetch the line it is about to fill (`about_to_fill`), and the end of the last line keeps what the cache had there, which depends on where our own code is. Nobody reads it. On the PC, with those pieces translated or interpreted, all of memory is the same.
+
+Only for the American disc of the third game: the others have no list of what runs where. The first game has no use for it; the second links five pieces.
+
 ### What is left
 
 Thirty pictures a second need seven times the speed first measured. No tuning gives that. The drawing routines, the coprocessor they drive and the commands they emit are 57% together, and they exist only to feed a graphics chip this console does not have: that block has to be understood and rewritten for the chip it does have. The plan is in [the roadmap](roadmap.md).
@@ -777,7 +864,7 @@ The same recording has to bring the console to the same place, and the console r
 ```sh
 python3 -I tools/level1s.py build/level1s.rec
 make snapshot IMAGE="<image>.bin" REC=build/level1s.rec FRAME=14820 N64=1
-make -C n64 SNAPSHOT=../build/usa/frame14820-n64.snap REC=../build/level1s.rec IMAGE=../build/usa/nodemo.pack
+make -C n64 SNAPSHOT=../build/usa/frame14820-n64.snap REC=../build/level1s.rec IMAGE=../build/usa/sounds.pack
 ```
 
 In ares (21-12-2026, the build of that day), level 1 from the snapshot, milliseconds per 60 frames: 1,962 for the first 60 (caches filling), then 2,643, 3,153, 2,474, 2,255, 3,016, 2,178 and 1,563 up to frame 15,300: 2,469 on average over those seven, from 14,940 to 15,300. Two runs gave the same numbers to the millisecond. It is another stretch of the level than the one of `level1b.rec` (about 2.0 s that day), and slower: the two series are not to be compared with each other, only each with itself. The ROM plays the whole recording, to frame 17,280, in 150 seconds of ares.
@@ -850,10 +937,22 @@ A list that comes from one stretch of one level could be good for that stretch o
 
 The three last lines of level 1 are now at 987 to 990 ms: full speed, the picture waiting for the screen. And the luck of the placement is over: with the translated code pushed by 0, 0xC00, 0x1800 and 0x2800 bytes the four means are 1,076 to 1,077. The same pictures, the same 384 KB left.
 
-It is for the third game's American disc, whose functions it names. The others, and the first two games, go on with `n64/code.ld`, which `LAYOUT=hand` brings back; `tools/n64layout.py` looks at that one, and at the data in both. The model of the cache is ares's: 48 cycles a line, which is about what a real console takes. Not tried on one.
+It is for the third game's American disc, whose functions it names. The European and the Japanese go on with `n64/code.ld`, which `LAYOUT=hand` brings back; `tools/n64layout.py` looks at that one, and at the data in both.
+
+**The first two games** have an order each (`n64/code_usa1.ld`, `code_usa2.ld`), since `code.ld` was drawn for the third and its turns did not fit them any more. `again.sh` makes them from the frames it is given (its first lines say how). Milliseconds per 60 frames, by hand and from the lists: the first game's beach 1,295 and 1,194 (-8%), its title menu 1,766 and 1,476 (-16%); the second's river 2,137 and 1,724 (-19%), its demo, not in the lists, 1,607 and 1,387 (-14%). And 64 KB more left in both.
+ The model of the cache is ares's: 48 cycles a line, which is about what a real console takes. Not tried on one.
 
 `python3 -I tools/cachetrace/misses.py` prints a report by function: running, waiting for code, waiting for data, writing back.
 
+**What else the lists pointed to, and did not pay** (22-12-2026, level 1, each tried on its own and taken out again):
+
+- **The tables that find translated code by its address** (which function, which block, where in memory). Now and then they fall on the stack's places in the data cache. Each pinned where it does least harm: 1,076 to 1,068, but with the stack 0x130 bytes from its best place, 1,088. Too fine to be worth 9 KB.
+- **One table fewer for each call through a register**: 1,220 to 1,219.
+- **Going on from a piece of level code without undoing the C calls under way.** A script's machine code jumps on to the script's next step instead of returning; that goes back down to `interp_run` and up again, some 2,000 times in 60 frames. Run from where it is called, both engines still agree, but 1,198 became 1,194 by hand and 1,057 became 1,060 as built.
+- **The scenery's table of known polygons** (`world.c`): a note of which of the two places a polygon was found in, to look there first, 1,239 to 1,252: the note itself was one more thing to bring from memory. Noting only every eighth picture that a polygon is in use, 1,239 to 1,234, and not worth the few entries of the lists that came out different (216 of 690,000, with both changes in).
+- **A better translation.** Of the instructions the translated code runs, a quarter are the program's registers going to and from memory. The compiler already keeps them in real ones between two calls; what is left has to be there for whoever is called. Dropping what nobody reads would need knowing what every function reads, and even with a tenth of the instructions gone it would be some 20 ms.
+
+And one that is not the game's: 19 of the 1,060 ms are the sum of a whole picture that a ROM with a recording works out every 30 pictures, to compare builds. A person's game does not have it.
 ### All the levels, at last
 
 For two days every figure was of level 1. On the evening of 22-12-2026 all 42 level files were timed on the console, entered as in chapter 5 and played by the automatic player, at two moments each (six seconds from frames 6,120 and 9,120). Taking the worse of the two, in milliseconds per 60 frames (1,000 is full speed):
@@ -872,7 +971,31 @@ The list of what the planes waited for (`tools/cachetrace/misses.py`) had two na
 | `1F` | 2,788 | 2,301 |
 | `02`, `0D` | 1,879, 1,990 | 1,866, 1,965 |
 
-The interpreter's part is code of those levels that is not in the ROM translated: six pieces of 57 are linked, and all of them do not fit in memory at once.
+The interpreter's part was code of those levels that was not in the ROM translated: six pieces of 57 were linked, and all of them do not fit in memory at once. That night they all went in, from the cartridge ("All of it, from the cartridge", above).
+
+**The next morning** (23-12-2026) the land and the sea, the scenery with effects and the reflections were made by the second processor (chapter 9), the recordings read from the cartridge (above), and the levels that run out of small textures no longer made them again and again. Timed again in the same way, all of it together and with the functions placed for it:
+
+| | Up to 1,200 | 1,200 to 1,500 | 1,500 to 2,000 | Over 2,000 | Mean of the 42 |
+|---|---|---|---|---|---|
+| Evening of the 22nd | 14 files | 11 | 4 | 13 | 1,622 |
+| Morning of the 23rd | 30 | 10 | 2 | 0 | 1,150 |
+
+| Level file, the worse moment | Evening | Morning |
+|---|---|---|
+| `13`, a plane | 3,370 | 1,264 |
+| `27`, a jet ski | 2,512 | 1,384 |
+| `05`, a boss | 2,501 | 1,254 |
+| `10`, now the slowest | 2,108 | 1,794 |
+
+No level leaves less than 702 KB of memory. (File `3C` was not timed at its second moment, and one or two files are a little slower than the night before: `2A`, 1,019 to 1,199.) As always, without the time the drawing chip takes, which the emulator does not count.
+
+**Every branch was right alone, and together they were not.** Five pieces of work done side by side were joined, and three things broke that no branch's own checks could show:
+
+- Two of them had each found the same free word in the block that tells the second processor about an object. The assembler stopped it by chance, for another name that was missing.
+- Two had each found the same free bit in how a polygon is drawn: "this colour is to be doubled" for one, half of a mode's number for the other. Nothing complained, every number was as good as ever, and the scenery of the levels under water was black.
+- And one that was in a branch from the start: false slopes at the sides of the levels one flies over. A block of 16 bytes began 8 bytes off a multiple of 16, the second processor's loads stop at the next one, and half of the corners took their height from whatever was in the register. The PC's reference draws from the same lists with its own sums, so it was right, and the author of that part had looked at pictures where it hardly shows.
+
+Only pictures beside the original's, level by level, found the last two. That is now part of joining branches: times say nothing of what is on the screen.
 
 ## How busy each processor is
 
