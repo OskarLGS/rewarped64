@@ -235,13 +235,13 @@ static void load_block(int i)
     static const int f0[8] = { 0, 60, 115, 98, 122, 0, 0, 0 }, f1[8] = { 0, 0, -52, -55, -60, 0, 0, 0 };
 #ifndef SOUND_CART
     const uint8_t *b = spu_ram + (voice[i].addr & (SPU_RAM - 16));
-#else
-    uint8_t b[16];
-#endif
-    int shift, filter, k;
+    int shift = b[0] & 15, filter = (b[0] >> 4) & 7, k;
 
-#ifndef SOUND_CART
+    if (shift > 12) shift = 9;
     if (b[1] & 4) voice[i].loop = voice[i].addr;
+#else /* (the loop point: whoever calls sees to it) */
+    uint8_t b[16];
+    int shift, filter, k;
 #endif
     /* whoever mixes a list unpacks too. ponytail: coming back from a list to the slow road, what came before
      * the block is not known here, and a voice may click once. This game never takes the slow road. */
@@ -249,9 +249,9 @@ static void load_block(int i)
 #ifdef SOUND_CART
     if (spu_mute) return;
     rec_block(voice[i].addr >> 4 & (SPU_RAM / 16 - 1), b);
-#endif
     shift = b[0] & 15; filter = (b[0] >> 4) & 7;
     if (shift > 12) shift = 9;
+#endif
     for (k = 0; k < 28; k++) {
         int nibble = (b[2 + k / 2] >> ((k & 1) * 4)) & 15;
         int s = (int16_t)(nibble << 12) >> shift;
