@@ -328,14 +328,28 @@ Plain waves (`0A`, `0C`, `0F`, `10`...) now go the same way. Before, each of the
 
 **How it was checked.** The PC draws the same lists with the same rules written in plain C (`runtime/scene_ref.h`), and its pictures were compared with those of the game's own code. In level `24`, whenever both had drawn the same moment, not one pixel was different. In `04` 0.23% were, nearly all by one step of 31. On the console the pictures are as far from the original's as the plain scenery's are: places fall in quarters of a pixel and not in whole ones, which shifts textures slightly (in `24` the mean distance goes from 0.26 to 0.43 steps of 31). To be sure that it was only that, a ROM was made that cuts places to whole pixels. In it whole polygons came out equal to the old road's, light and all, and the others were only shifted.
 
-**What it gained.** Milliseconds per 60 frames (1,000 is full speed), mean of seven lines from 120 frames after each moment, each program with its functions placed for it by the same tool (chapter 6, "Placed from what really happens"):
+**What it gained.** Milliseconds per 60 frames (1,000 is full speed), mean of seven lines from 120 frames after each moment. The first column is the program as it was, the other two are both programs with their functions placed for them by the same tool (chapter 6, "Placed from what really happens"):
 
-| Level file, frame | Before | After | |
-|---|---|---|---|
-| `02`, 6,000 | 1,747 | 1,425 | -18% |
-| `0E`, 6,000 | 1,730 | 1,406 | -19% |
-| `10`, 6,000 (waves) | 1,672 | 1,506 | -10% |
-| Level 1 (`level1s.rec`) | 998 | 996 | the same |
+| Level file, frame | As it was | Before, placed again | After, placed again | |
+|---|---|---|---|---|
+| `02`, 6,000 | 1,696 | 1,747 | 1,425 | -18% |
+| `02`, 9,000 | 2,145 | 2,205 | 1,737 | -21% |
+| `04`, 9,000 | 2,034 | 2,081 | 1,404 | -33% |
+| `1C`, 6,000 | 1,757 | 1,798 | 1,255 | -30% |
+| `24`, 6,000 | 1,896 | 2,116 | 1,307 | -38% |
+| `25`, 6,000 | 997 | 1,069 | 1,004 | at full speed |
+| `0A`, 9,000 (waves) | 1,249 | 1,174 | 1,086 | -7% |
+| `10`, 6,000 (waves) | 1,745 | 1,672 | 1,506 | -10% |
+| `0F`, 9,000 (waves) | 1,225 | 1,207 | 1,186 | -2% |
+| Level 1 (`level1s.rec`) | 999 | 998 | 996 | the same |
+
+In `24` six of the seven lines are at full speed, and the seventh, 3.2 seconds with or without this, is something else.
+
+How far to trust the last column: eight level files that never ask for this scenery at all (`05`, `0D`, `13`, `17`, `19`, `1F`, `21`, `27`) also came out 6 to 10% faster, so that much can be the luck of the placement alone. The levels with waves are within it; for them the profile would have to say how much is real. No level file measured was slower by more than 0.3%.
+
+`02` was hoped to lose a third and does not. What it has left is the surface of the sea, which the game draws with other routines of its own that still go corner by corner and command by command: about a third of a second of every one and a half.
+
+**It has to be placed again.** The routine that makes the lists outgrew the place it had in `n64/code_usa.ld`. Everything after it then moves on by 16 KB at a time, and until `tools/cachetrace/again.sh` is run there are 64 KB of memory less (384 KB left and not 448) and levels with waves lose up to 2%.
 
 **What is left.** The program for the second processor takes 3,888 of its 4,096 bytes, so there is room for some 50 instructions more; its working memory is just over half full. Darkness, which no level has been seen asking for, stays on the long road, and so do the second game's lamps and flashes: the program for the first two games is another, without any of this. One detail is not imitated in the lists. With lamps the original spoils a piece of its table of texture sizes (above), which would change the size of some textures; no polygon of those two levels has more than one size.
 
