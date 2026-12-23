@@ -973,6 +973,30 @@ The list of what the planes waited for (`tools/cachetrace/misses.py`) had two na
 
 The interpreter's part was code of those levels that was not in the ROM translated: six pieces of 57 were linked, and all of them do not fit in memory at once. That night they all went in, from the cartridge ("All of it, from the cartridge", above).
 
+**The next morning** (23-12-2026) the land and the sea, the scenery with effects and the reflections were made by the second processor (chapter 9), the recordings read from the cartridge (above), and the levels that run out of small textures no longer made them again and again. Timed again in the same way, all of it together and with the functions placed for it:
+
+| | Up to 1,200 | 1,200 to 1,500 | 1,500 to 2,000 | Over 2,000 | Mean of the 42 |
+|---|---|---|---|---|---|
+| Evening of the 22nd | 14 files | 11 | 4 | 13 | 1,622 |
+| Morning of the 23rd | 30 | 10 | 2 | 0 | 1,150 |
+
+| Level file, the worse moment | Evening | Morning |
+|---|---|---|
+| `13`, a plane | 3,370 | 1,264 |
+| `27`, a jet ski | 2,512 | 1,384 |
+| `05`, a boss | 2,501 | 1,254 |
+| `10`, now the slowest | 2,108 | 1,794 |
+
+No level leaves less than 702 KB of memory. (File `3C` was not timed at its second moment, and one or two files are a little slower than the night before: `2A`, 1,019 to 1,199.) As always, without the time the drawing chip takes, which the emulator does not count.
+
+**Every branch was right alone, and together they were not.** Five pieces of work done side by side were joined, and three things broke that no branch's own checks could show:
+
+- Two of them had each found the same free word in the block that tells the second processor about an object. The assembler stopped it by chance, for another name that was missing.
+- Two had each found the same free bit in how a polygon is drawn: "this colour is to be doubled" for one, half of a mode's number for the other. Nothing complained, every number was as good as ever, and the scenery of the levels under water was black.
+- And one that was in a branch from the start: false slopes at the sides of the levels one flies over. A block of 16 bytes began 8 bytes off a multiple of 16, the second processor's loads stop at the next one, and half of the corners took their height from whatever was in the register. The PC's reference draws from the same lists with its own sums, so it was right, and the author of that part had looked at pictures where it hardly shows.
+
+Only pictures beside the original's, level by level, found the last two. That is now part of joining branches: times say nothing of what is on the screen.
+
 ## How busy each processor is
 
 The N64 has three workers. The main processor (the CPU) runs the game, translated or by hand, and everything that stands in for the PSX's hardware. The second processor (the RSP) mixes the sound and turns, projects and cuts the scenery's and the objects' triangles, from lists the CPU hands it. The drawing chip (the RDP) fills the triangles with texture and colour. They work at the same time, so a picture takes as long as the busiest of them.
