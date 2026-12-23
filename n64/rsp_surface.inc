@@ -76,6 +76,7 @@ MAP_1:   .ds.b MAP
 #ifdef SEA
 MAP_2:   .ds.b MAP
 COASTS:  .ds.b COLUMNS * 2
+	.align 4
 RAW_A:   .ds.b 32
 RAW_B:   .ds.b 32
 HIGH:    .ds.b 64                 # how high the waves are at each corner, in the first of every four halves
@@ -84,6 +85,7 @@ LIGHT:   .ds.b 16
 PATTERNS: .ds.b PATTERN * 8
 RAW_A:   .ds.b 32
 #endif
+	.align 4                    # lqv stops at the next multiple of 16: 8 bytes off, and four corners of every eight kept the height of something else
 HEIGHT:  .ds.b 16
 ALPHA:   .ds.b 8
 	.align 4
@@ -219,7 +221,7 @@ Line:
 	sll t1, t0, 3 + CELL
 	mtc2 t1, v_1.e0
 	vadd v__, vzero, vzero          # no carry left over
-	vadd v_along, v_ramp, v_1.e0
+	vadd v_along, v_ramp, v_1.e0    # (a line begins at column 19 at most: the sum fits)
 	lh t1, %lo(FIXED)
 	mtc2 t1, v_z.e0
 	vadd v_z, vzero, v_z.e0
