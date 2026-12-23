@@ -33,9 +33,31 @@ static void ref_paint(uint32_t *rgba, const uint32_t *colors, uint32_t code, con
     (void)code; (void)uv; (void)t;
     rgba[0] = colors[0]; rgba[1] = colors[1]; rgba[2] = colors[2];
 }
+/* What is over the water of a triangle that crosses it, as rsp_object.S cuts it: on the screen. high: of its corners. Returns how many corners it has then. */
+static int ref_cut(uint32_t place[4], uint32_t colors[4], uint32_t st[4], const int32_t *high)
+{
+    uint32_t p[3], c[3], t[3];
+    int32_t over[3];
+    int k, j, n = 0;
+    for (k = 0; k < 3; k++) { p[k] = place[k]; c[k] = colors[k]; t[k] = st[k]; over[k] = high[k]; }
+    for (k = 0; k < 3; k++) {
+        int q = (k + 1) % 3;
+        if (over[k] > 0) { place[n] = p[k]; colors[n] = c[k]; st[n++] = t[k]; }
+        if ((over[k] > 0) != (over[q] > 0)) {
+            int64_t part = over[k], all = over[k] - over[q];
+#define BETWEEN(a, b) ((int32_t)(a) + (int32_t)(((int64_t)(b) - (a)) * part / all))
+            place[n] = (uint32_t)(BETWEEN((int16_t)p[k], (int16_t)p[q]) & 0xFFFF) | (uint32_t)BETWEEN((int32_t)p[k] >> 16, (int32_t)p[q] >> 16) << 16;
+            st[n] = (t[k] & 0xFFFF0000) | (uint32_t)BETWEEN((int32_t)(t[k] & 255), (int32_t)(t[q] & 255)) | (uint32_t)BETWEEN((int32_t)(t[k] >> 8 & 255), (int32_t)(t[q] >> 8 & 255)) << 8;
+            for (colors[n] = 0, j = 0; j < 24; j += 8) colors[n] |= (uint32_t)BETWEEN((int32_t)(c[k] >> j & 255), (int32_t)(c[q] >> j & 255)) << j;
+            n++;
+        }
+    }
+    return n;
+}
 static int ref_object(Scene *s, const ObjectCall *o)
 {
     static uint32_t xy[OBJECT_CORNERS], z[OBJECT_CORNERS];
+    static int32_t high[OBJECT_CORNERS];
     const ObjectFace *f = (const ObjectFace *)(void *)(object_hooks.memory + o->faces);
     int k, i, j, which = (int)(s->turn & 1);
     if (!s->objects) { for (i = 0; i < 0x800; i++) ref_heads[which][i] = -1; ref_n[which] = 0; }
@@ -47,11 +69,13 @@ static int ref_object(Scene *s, const ObjectCall *o)
         uint32_t x = (uint32_t)((a[0] + b[0]) * units + o->origin[0]), y = (uint32_t)((a[8] + b[8]) * units + o->origin[1]);
         gte_point((x & 0xFFFF) | y << 16, (uint32_t)((a[16] + b[16]) * units + o->origin[2]), &xy[k], &z[k]);
         z[k] = z[k] * (uint32_t)o->average >> 11;
+        high[k] = (int16_t)y - o->level;
     }
     for (i = 0; i < o->n_faces; i++, f++) {
         const ObjectTexture *t = (const ObjectTexture *)(void *)(object_hooks.memory + o->textures) + (f->how >> 5);
-        uint32_t c[3], place[3], colors[3], all, some;
+        uint32_t c[3], place[4], colors[4], st[4], all, some;
         int32_t area, side, slot;
+        int corners = 3, first;
         for (k = 0; k < 3; k++) { place[k] = xy[f->corner[k] / 4]; c[k] = z[f->corner[k] / 4]; colors[k] = f->rgba[k]; }
 #define X(k) ((int32_t)(int16_t)place[k])
 #define Y(k) ((int32_t)place[k] >> 16)
@@ -69,18 +93,28 @@ static int ref_object(Scene *s, const ObjectCall *o)
             v += (far - v) * (int32_t)o->fog >> 12;
             colors[k] = (colors[k] & ~(255u << j)) | (uint32_t)(v < 0 ? 0 : v > 255 ? 255 : v) << j;
         }
-        if (ref_n[which] == OBJECT_DRAWN) { ref_lost++; continue; }
-        j = ref_n[which]++;
-        if (j > ref_most) ref_most = j;
-        ref_faces[which][j].n = t->how & 4 ? 9 : 6;
-        for (k = 0; k < 3; k++) {
-            uint32_t *w = &ref_faces[which][j].words[k * ref_faces[which][j].n / 3];
-            w[0] = colors[k]; w[1] = place[k];
-            if (t->how & 4) w[2] = t->st[k];
+        for (k = 0; k < 3; k++) st[k] = t->st[k];
+        if (o->cut) {
+            int32_t h[3];
+            for (k = 0; k < 3; k++) h[k] = high[f->corner[k] / 4];
+            corners = ref_cut(place, colors, st, h);
         }
-        ref_faces[which][j].words[0] = (ref_faces[which][j].words[0] & 0xFFFFFF) | (uint32_t)t->how << 24;
-        ref_faces[which][j].next = ref_heads[which][slot];
-        ref_heads[which][slot] = j;
+        for (first = 0; first + 3 <= corners; first++) { /* one, or two that share the first corner, or none */
+            uint32_t *w;
+            if (ref_n[which] == OBJECT_DRAWN) { ref_lost++; continue; }
+            j = ref_n[which]++;
+            if (j > ref_most) ref_most = j;
+            ref_faces[which][j].n = t->how & 4 ? 9 : 6;
+            for (k = 0; k < 3; k++) {
+                int from = k ? first + k : 0;
+                w = &ref_faces[which][j].words[k * ref_faces[which][j].n / 3];
+                w[0] = colors[from]; w[1] = place[from];
+                if (t->how & 4) w[2] = (t->st[k] & 0xFFFF0000) | (st[from] & 0xFFFF);
+            }
+            ref_faces[which][j].words[0] = (ref_faces[which][j].words[0] & 0xFFFFFF) | (uint32_t)t->how << 24;
+            ref_faces[which][j].next = ref_heads[which][slot];
+            ref_heads[which][slot] = j;
+        }
     }
     return 1;
 }

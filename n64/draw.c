@@ -1587,6 +1587,7 @@ static int object_draw(Scene *s, const ObjectCall *o)
     block[22] = (int16_t)(o->average << 5);
     block[23] = (int16_t)(o->fog > 0xFFF ? 0xFFFF : o->fog << 4);
     w[0] = (uint32_t)o->base[0]; w[1] = (uint32_t)o->base[1];
+    block[14] = (int16_t)o->level; w[13] = (uint32_t)o->cut;
     w[2] = o->side; w[3] = o->screen << 18 | (o->screen >> 14 & 0xFFFC);
     at = PhysicalAddr(object_hooks.memory);
     w[4] = at + o->pose[0]; w[5] = at + o->pose[1]; w[6] = at + o->faces; w[7] = at + o->textures;
