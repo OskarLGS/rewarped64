@@ -100,5 +100,6 @@
 8002EC2C a4ae0736c1e5e60a06b4ec7bf8909024 walls_around pc parts 8002ED70 8002ED8C
 # The first game (SCUS-94900, docs/12).
 80035438 278ddf5122f9d1a5f43845a567027b71 first_scenery
+80013970 9f57c74eb3aeade78b38514f0ef8f24c open_page whole
 8003460C 1248e997d8bda521f00ebd01ebcb204e first_object
 80034B08 8ded134f33d15fdd8826e69924238314 first_object_fade

@@ -246,6 +246,8 @@ static void build(uint32_t p)
 /* A level file of the first game: pages one behind another, some of them compressed (pack_old.c) and so of any length.
  * table: how many, then for each where it starts in the file, how much of it is compressed (0: none) and its recipe;
  * and where the last one ends. */
+enum { NOTE_ROOM = 32 };
+void pack_page_to(uint32_t recipe, uint32_t to) { if (recipe != page_no) build(recipe); mem_put(to, page, PAGE); }
 static void old_sector(uint32_t table, uint32_t from, uint8_t *out)
 {
     static uint32_t held = ~0u, held_table, start, end, compressed, recipe;
@@ -261,15 +263,19 @@ static void old_sector(uint32_t table, uint32_t from, uint8_t *out)
                 if (from < end) break;
             }
             held = i; held_table = table;
+#ifdef N64 /* packing it again only for the game to open it took a third of a second: a note in its place (n_open_page.c) */
+            if (compressed) {
+                const uint32_t note[5] = { 0x1235, compressed, 0, PACK_NOTE, recipe };
+                if (!made && !(made = calloc(1, NOTE_ROOM))) fatal("packed disc: no memory");
+                for (i = 0; i < 20; i++) made[i] = (uint8_t)(note[i / 4] >> 8 * (i % 4));
+                continue;
+            }
+#endif
             if (recipe != page_no) build(recipe);
             if (compressed) {
                 uint32_t size = end - start, used, head[3] = { 0x1235, compressed, 0 };
                 if (!made && !(made = malloc(2 * PAGE))) fatal("packed disc: no memory");
-#ifdef N64
-                used = pack_old_fast(page, compressed, made + 12);
-#else
                 used = pack_old_squeeze(page, compressed, made + 12);
-#endif
                 head[2] = size - 12 - used - (PAGE - compressed);
                 if (head[2] > 63) fatal("packed disc: a compressed page came out of another size");
                 for (i = 0; i < 12; i++) made[i] = (uint8_t)(head[i / 4] >> 8 * (i % 4));
@@ -278,7 +284,11 @@ static void old_sector(uint32_t table, uint32_t from, uint8_t *out)
             }
         } else {
             n = end - from < 2048 - done ? end - from : 2048 - done;
+#ifdef N64
+            if (compressed) { if (from - start < NOTE_ROOM) memcpy(out + done, made + from - start, n < NOTE_ROOM - (from - start) ? n : NOTE_ROOM - (from - start)); }
+#else
             if (compressed) memcpy(out + done, made + from - start, n);
+#endif
             else memcpy(out + done, page + from - start, n);
             done += n; from += n;
         }

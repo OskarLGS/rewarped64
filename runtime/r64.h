@@ -47,6 +47,8 @@ uint8_t *mem_ptr(uint32_t addr);  /* where the words at an address (a multiple o
 uint8_t *mem_byte(uint32_t addr); /* where one byte is kept; NULL for hardware. Never walk from it: use these */
 void mem_get(void *dst, uint32_t addr, uint32_t n);       /* bytes out of memory (zeros where there is none) */
 void mem_put(uint32_t addr, const void *src, uint32_t n); /* bytes into memory */
+#define PACK_NOTE 0x34365250u /* the first game on the N64: a packed page that is only a note of which it is (pack.c, n_open_page.c) */
+void pack_page_to(uint32_t recipe, uint32_t to);
 uint32_t mem_r8_slow(uint32_t addr), mem_r16_slow(uint32_t addr), mem_r32_slow(uint32_t addr);
 void mem_w8_slow(uint32_t addr, uint32_t v), mem_w16_slow(uint32_t addr, uint32_t v), mem_w32_slow(uint32_t addr, uint32_t v);
 
