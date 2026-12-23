@@ -380,6 +380,12 @@ Per 60 frames, in milliseconds, the translated functions replaced and what repla
 
 It is not only level 1. Six other levels played by the automatic player, 60 frames, mean of six lines each: file `03` 1,525 to 1,351, `0A` 1,442 to 1,303, `11` 1,192 to 1,061, `1C` 2,225 to 2,043, `20` 1,205 to 1,061; `16` was at full speed already.
 
+### What the check could not see
+
+The first version of `drawn_list` drew garbage on the PC with `R64_NATIVE=1`, and every check was green. The routines that prepare a model copy its colours to the scratchpad, where the loop that draws its triangles takes some of them from. An object handed over to the second processor does not need the copy, so ours left it out, and made it when `native_objects` answered that it had not drawn the object. But that routine has two ways of drawing: when it cannot hand an object over it writes the commands itself, with whatever colours were in the scratchpad, and the top byte of the first colour is where the command's number goes. `R64_NATIVE=check` stops ours at the call and lets the original go on, copy included; the pictures of `R64_NATIVE=objects` hand nearly everything over. Now ours says how many colours are still to be copied (`object_colours`) and the loop copies them if it needs them.
+
+So there is a check of the whole road: `python -I tools/samepicture.py <trace> <exe> <image> <load function> way=1 against=0` enters every level file with the game's own routines, takes a snapshot, and from there draws the next pictures with the game's routines and with ours, which must come out the same. They have to start from the same moment because ours take no time, and after a few thousand frames the two games are a step apart. The graphics chip also counts the commands it does not know, and that tool fails if there is one.
+
 ### What was not worth it
 
 - **The plan of the walls round the hero** (`n_walls.c`): right, but the four placements gave 1,070 with it and 1,064 without. It stays `pc` (which now also works with `parts`: the N64 keeps the translated function).
