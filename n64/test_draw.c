@@ -27,6 +27,7 @@ enum { RDPQ_CMD_TRI = 8, RDPQ_CMD_TRIANGLE = 0x1E, RDPQ_CMD_TRIANGLE_DATA = 0x1F
 #define RDPQ_COMBINER_TEX_SHADE 2
 #define RDPQ_COMBINER_TEX_FLAT 3
 #define RDPQ_COMBINER1(rgb, alpha) 4
+#define RDPQ_COMBINER2(rgb0, alpha0, rgb1, alpha1) 5
 #define RDPQ_BLENDER_MULTIPLY 1
 static void fail(const char *what);
 static uint32_t words[64];
@@ -51,6 +52,7 @@ static int n_words, n_waits, piped; /* piped: the pipeline has drained since the
 #define rdpq_mode_alphacompare(n) ((void)0)
 #define rdpq_mode_tlut(t) ((void)0)
 #define rdpq_set_prim_color(c) ((void)(c))
+#define rdpq_set_env_color(c) ((void)(c))
 #define color_from_packed32(c) (c)
 #define rdpq_set_fill_color(c) ((void)(c))
 #define rdpq_texture_rectangle_scaled(t, x0, y0, x1, y1, s0, t0, s1, t1) ((void)((s0) + (t0)))
@@ -82,6 +84,8 @@ void log_once(uint32_t key, const char *f, ...) { (void)key; (void)f; }
 struct ObjectHooks object_hooks; /* the way to the second processor is not tested here */
 uint32_t object_memory(uint32_t bytes) { (void)bytes; return 0; }
 void fatal(const char *f, ...) { fail(f); exit(1); }
+#include "r64.h"
+#undef R64_FIRST_GAMES /* the third game's drawing: what the first two do otherwise has no reference here */
 #include "draw.c"
 
 static void change_target(void *to)
@@ -132,6 +136,7 @@ static void reads(uint32_t at, uint32_t n)
 
 /* The triangles left in main memory since the last look, as the words the queue would have had: what rsp_scene.S does with them. */
 static unsigned long n_runs;
+static int doubled; /* the last triangle was sent in a mode that doubles its texture's colours */
 static void read_run(void)
 {
     static int seen, from;
@@ -159,13 +164,14 @@ static void read_run(void)
             rspq_write(RDPQ_OVL_ID, RDPQ_CMD_LOAD_BLOCK, 0, (uint32_t)(kinds[k].bytes / 2 - 1) << 12);
         }
         for (i = 0; i < 3; i++) rspq_write(RDPQ_OVL_ID, RDPQ_CMD_TRIANGLE_DATA, (uint32_t)i * 32, w[3 * i], 0, w[3 * i + 1], w[3 * i + 2], tex ? 0x10000 : 0, tex ? 0x10000 : 0);
-        rspq_write(RDPQ_OVL_ID, RDPQ_CMD_TRIANGLE, r->tag_how & 0xFFC7);
+        rspq_write(RDPQ_OVL_ID, RDPQ_CMD_TRIANGLE, r->tag_how & 0xFF87);
+        doubled = (r->tag_how >> 3 & 15) >= 8;
         n_runs++;
     }
 }
 
 static uint32_t rnd(void) { static uint32_t x = 2463534242u; x ^= x << 13; x ^= x >> 17; return x ^= x << 5; }
-static unsigned long n_commands, n_triangles;
+static unsigned long n_commands, n_triangles, n_doubled;
 static void fail(const char *what) { printf("FAILED after %lu commands: %s\n", n_commands, what); exit(1); }
 
 /* ---- the reference: a triangle the way rdpq_triangle turns it into words ---- */
@@ -177,14 +183,15 @@ static void rdpq_words(uint32_t *w, const Float *v, int tex)
     w[0] = (uint32_t)x << 16 | (y & 0xFFFF); w[1] = 0; w[2] = r << 24 | g << 16 | b << 8 | a;
     w[3] = (uint32_t)s << 16 | (t & 0xFFFF); w[4] = w[5] = tex ? 0x10000 : 0;
 }
-/* The corner's colours and amount, in fractions. t: its tile, if the primitive is textured */
-static void colours(Float *p, uint32_t c, int op, int how, int mixed, const Tile *t)
+/* The corner's colours and amount, in fractions. t: its tile, if the primitive is textured. over: brighter than its texture somewhere */
+static void colours(Float *p, uint32_t c, int op, int how, int mixed, const Tile *t, int over)
 {
     float q[3], m;
     int i;
     for (i = 0; i < 3; i++) {
         int k = (int)(c >> (8 * i)) & 255;
         if ((op & 4) && mixed && t->twice) k = (op & 1) ? 128 : k;
+        else if (over) { if (k * t->bright[i] > 184 * 255) k = 184 * 255 / t->bright[i]; } /* the hardware doubles it: as it is, but for what would go round past its top */
         else if (op & 4) k = (op & 1) ? 255 : k > 127 ? 255 : k * 2;
         q[i] = (float)k / 255.0f;
         if ((op & 4) && mixed && (how & 1)) q[i] *= (float)t->hue[i] / 255.0f;
@@ -286,7 +293,7 @@ static void polygon_test(void)
     static int near;
     uint32_t f[12], slot[3][6], how, color = 0, clut = 0;
     int op = ops[rnd() & 7] | (rnd() & 3), corners = (op & 8) ? 4 : 3, n = 0, k, i, j, drawn = 0, off_x = (int)(rnd() & 1) * 512, off_y = 12, tex = op & 4;
-    int u0 = rnd() & 255, v0 = rnd() & 255, size = 1 << (rnd() % 9), u[4], v[4], mixed, adds, best = 0;
+    int u0 = rnd() & 255, v0 = rnd() & 255, size = 1 << (rnd() % 9), u[4], v[4], mixed, adds, best = 0, over = 0, prepared_one = 0;
     Float p[4];
     if (!(op & 4)) op &= ~1;
     if (rnd() % 8 == 0) page = rnd() & 0x1FF;
@@ -313,15 +320,20 @@ static void polygon_test(void)
         if (n_late < 4000) { memcpy(late[n_late].f, f, sizeof f); late[n_late].corners = corners; late[n_late].page = page; late[n_late++].clut = clut; }
         draw_prepared(f, corners, 0, off_y - 12);
         n_prepared++;
+        prepared_one = 1;
     } else
     draw_command(f, n, off_x, off_y, off_x, 12);
+    doubled = !!DOUBLED(mode); /* unless it is one of a run */
     read_run();
     n_commands++;
     mixed = op & 2;
     if (tex) { if (loaded == 0) fail("no tile"); check_tile(loaded, page, clut, mixed); if (loaded->solid) mixed = 0; }
+    if (tex && !(op & 1) && !mixed && !prepared_one) for (k = 0; k < corners; k++) for (i = 0; i < 24; i += 8) if (((uint32_t)p[k].s >> i & 255) > 128) over = 1;
+    if (n_words && over != doubled) fail("doubled or not");
+    n_doubled += (unsigned long)over;
     for (k = 0; k < corners; k++) {
         float c = p[k].s;
-        colours(&p[k], (uint32_t)c, op & 7, (int)(texpage >> 5 & 3), mixed, loaded);
+        colours(&p[k], (uint32_t)c, op & 7, (int)(texpage >> 5 & 3), mixed, loaded, over);
         if (tex) {
             int s = loaded->patch >> 16 & 15, cu = loaded->patch & 255, cv = loaded->patch >> 8 & 255;
             if (u[k] < cu || u[k] >= cu + (kinds[loaded->kind].w << s) || v[k] < cv || v[k] >= cv + (kinds[loaded->kind].h << s)) fail("the tile does not cover the patch");
@@ -420,6 +432,26 @@ static void lights(void)
     }
 }
 
+/* A picture that needs nearly every small tile there is, over and over, coming after others with tiles of their own: from the
+ * third time on nothing is to be made again. (With the places given out by turns it never settled.) */
+static void full_test(surface_t *fb)
+{
+    uint32_t made = 0;
+    int i, k;
+    for (i = 0; i < 6; i++) {
+        piped = 1;
+        draw_begin(fb);
+        if (i == 3) made = draw_stat[2];
+        for (k = 0; k < SMALL - 20; k++) {
+            uint32_t u = (uint32_t)(k & 7) * 32, v = (uint32_t)(k >> 3 & 7) * 32;
+            uint32_t f[7] = { 0x24808080, 0, 480u << 22 | v << 8 | u, 0x20, (16u + (uint32_t)(k >> 6)) << 16 | v << 8 | (u + 31), 0x200000, (v + 31) << 8 | u };
+            n_words = 0;
+            draw_command(f, 7, 0, 12, 0, 12);
+        }
+    }
+    if (draw_stat[2] != made) fail("tiles made again though there is room for all");
+}
+
 static Ready run_memory[2 * RUN];
 int main(void)
 {
@@ -447,9 +479,10 @@ int main(void)
     done(~0u);
     piped = 1; draw_begin(&fb);
     lights();
+    full_test(&fb);
     printf("%lu primitives, %lu triangles, same words as rdpq's; %u tiles made, %d waits: ok\n",
            n_commands, n_triangles, draw_stat[2], n_waits);
-    printf("%lu triangles by way of main memory, %lu shadows\n", n_runs, n_shadows);
+    printf("%lu triangles by way of main memory, %lu shadows, %lu primitives brighter than their texture\n", n_runs, n_shadows, n_doubled);
     printf("%lu by the short cut, %lu of them again in the next picture (%u lost their tile)\n", n_prepared, n_drawn_late, draw_stat[5]);
     return 0;
 }
