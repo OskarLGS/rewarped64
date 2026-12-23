@@ -640,16 +640,16 @@ On the console, milliseconds per 60 video frames, from snapshots of each level t
 
 | | Before | After |
 |---|---|---|
-| Flown over: `13` | 2,555 and 2,658 | 1,735 and 1,819 |
-| `17` | 2,012 and 2,003 | 1,196 and 1,232 |
-| `1F` | 2,172 and 1,901 | 1,381 and 1,183 |
-| On the sea: `0D` | 1,898 and 1,990 | 1,084 and 1,210 |
-| `19` | 1,814 and 2,074 | 999 and 1,169 |
-| `21` | 1,859 and 2,057 | 1,034 and 1,169 |
-| `27` | 2,107 and 2,364 | 1,258 and 1,444 |
-| Under water: `02` | 1,699 and 2,148 | 1,063 and 1,333 |
-| `0E` | 1,682 and 2,109 | 1,049 and 1,351 |
-| `1C` | 1,760 and 1,906 | 1,220 and 1,256 |
+| Flown over: `13` | 2,555 and 2,658 | 1,725 and 1,810 |
+| `17` | 2,012 and 2,003 | 1,189 and 1,226 |
+| `1F` | 2,172 and 1,901 | 1,366 and 1,171 |
+| On the sea: `0D` | 1,898 and 1,990 | 1,097 and 1,234 |
+| `19` | 1,814 and 2,074 | 1,011 and 1,185 |
+| `21` | 1,859 and 2,057 | 1,049 and 1,189 |
+| `27` | 2,107 and 2,364 | 1,277 and 1,463 |
+| Under water: `02` | 1,699 and 2,148 | 1,070 and 1,343 |
+| `0E` | 1,682 and 2,109 | 1,056 and 1,362 |
+| `1C` | 1,760 and 1,906 | 1,237 and 1,273 |
 
 Most of what is left of `13` is the interpreter running code from its level file (a third of its time before). Level 1, which has neither, takes what it took (997), and the memory left is the same, 384 KB.
 

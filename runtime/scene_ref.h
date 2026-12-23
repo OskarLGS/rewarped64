@@ -152,9 +152,12 @@ static void ref_triangle(int which, int slot, uint32_t code, const RefCorner *a,
 }
 static int ref_surface(Scene *s, const Surface *o)
 {
+    static uint32_t ref_last = ~0u;
     static const uint8_t halves[4][3] = { { 1, 2, 3 }, { 0, 1, 3 }, { 0, 1, 2 }, { 0, 2, 3 } };
     static RefCorner line[2][SURFACE_COLUMNS];
     int which = (int)(s->turn & 1), k, c, i, n = o->sea ? 32 : 64, cell = o->sea ? 0x100 : 0x400, cells = 0;
+    if (ref_last == s->turn) return 0; /* one in a picture, as in draw.c */
+    ref_last = s->turn;
     if (!s->objects) { for (i = 0; i < 0x800; i++) ref_heads[which][i] = -1; ref_n[which] = 0; s->objects++; }
     ref_n[which + 2] = 0;
     for (k = 0; k < SURFACE_LINES; k++) {
