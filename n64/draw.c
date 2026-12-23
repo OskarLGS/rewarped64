@@ -1263,9 +1263,10 @@ static void command(const uint32_t *f, int n, int off_x, int off_y, int clip_x, 
         if (!x && y >= 0 && w >= screen_w && y + h >= 128) h += y, y = 0;
         else if (h < 128) { box(x, y + top, w, h, f[0]); return; }
 #endif
-        if (!x && !y) { /* a picture starts with one of its whole window: that is how we know its height. Centred, as the
+        /* the open sea's levels too: the sky's rows, 75 of them, and the rest */
+        if (!x && y + h >= 128) { /* a picture starts with one of its whole window: that is how we know its height. Centred, as the
                          * original shows it, and nothing drawn outside: the game counts on its window to cut what sticks out */
-            window_h = h < screen_h ? h : screen_h;
+            window_h = y + h < screen_h ? y + h : screen_h;
             top = (screen_h - window_h) / 2;
             rdpq_set_scissor(0, top, screen_w, top + window_h);
         }
