@@ -113,6 +113,7 @@ far:
 # guest_fault, which is then like a call made by that instruction. Anything else is the SDK's affair.
     .section .text.guest_vector, "ax", @progbits
     .globl guest_vector
+    .weak level_room, level_room_bytes  /* 0 in a program without them */
     .type guest_vector, @function
 guest_vector:
     mfc0 k0, $13                /* why */
@@ -130,8 +131,17 @@ guest_vector:
     lui k0, %hi(guest_code_words)
     addiu k0, k0, %lo(guest_code_words)
     sltu k1, k1, k0
+    bnez k1, 2f
+    lui k0, %hi(level_room)     /* or in a piece of level code, where those go (levels.c) */
+    addiu k0, k0, %lo(level_room)
+    lw k1, %gprel(guest_pc)(gp)
+    subu k1, k1, k0
+    lui k0, %hi(level_room_bytes)
+    addiu k0, k0, %lo(level_room_bytes)
+    sltu k1, k1, k0
     beqz k1, 1f
-    mfc0 k0, $8                 /* what address */
+    nop
+2:  mfc0 k0, $8                 /* what address */
     sw k0, %gprel(guest_bad)(gp)
     lui k0, %hi(guest_fault)
     addiu k0, k0, %lo(guest_fault)

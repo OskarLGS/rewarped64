@@ -729,6 +729,36 @@ The mean gain (-0.55%) is well under 2% with large cache-placement swings (+2.42
 
 How often is now and then? Even eight times in 60 frames, that check was 1.7% of level 1. So the trace was made to work out the sums at every single entry into level code, with no check by time at all, and to say when the remembered answer was out of date: never, in the session to level 1 (102,000 entries) nor in the 42 level files played by the automatic player (6.3 million entries). It is now made once in 64 frames, a little more than once a second.
 
+### All of it, from the cartridge
+
+Six pieces of 57 were chosen looking at level 1, and when every level was timed ("All the levels, at last", below) the planes showed what that means: their code was not among the six. All of it, compiled, is 1.4 MB. But a cartridge is read twenty times faster than a CD, and no level uses more than twelve pieces. So since 22-12-2026 every piece is translated and in the ROM, and in memory only the ones running.
+
+- **One stretch of memory, 272 KB** (`level_room`, `n64/levels.c`), where the pieces take turns. It is less than the six pieces took when they were part of the program, always there.
+- **Each piece has its place in it**, always the same, so it can be compiled and linked like any program and copied as it is, with nothing to correct after reading it. Two pieces may have the same place, or part of it, if they never run in the same level. `tools/levelcode.py place` works the places out: a list (`n64/level_use.txt`, counted on the PC with `R64_UNITS`) says how much each runs in each level, and overlaps are paid for with the instructions of the one that runs less. With 272 KB nearly nothing is paid; with 240, three times as much.
+- **They are linked after the program**, each on its own (`levelcode.py bind`), because they call it: they need its addresses, and it needs from them only their places. All go in one file of the ROM, 1.5 MB.
+- **They are brought when the game first runs them.** Finding out that a stretch of the game's memory is a piece we have translated was done already (`level_find`). Now it asks one thing more: is the translation in memory? If not it is read, 1 to 28 milliseconds, once per level. The table of entry points of all the pieces went from two words each to one: 30 KB.
+
+What if two that share a place do run at the same time? Bringing one, then the other, picture after picture, would cost more than interpreting. So the one that is there stays while it has been used in the last four frames, and meanwhile the interpreter runs the other, as before. (With half a second instead of four frames, going back from a level to the hub took a second longer: the hub's code, 145 KB, waited for pieces that nobody used any more.) And one whose functions are still under way, waiting for something they called, is never written over.
+
+Milliseconds per 60 frames, the worse of the two moments of each level file:
+
+| | Up to 1,200 | 1,200 to 1,500 | 1,500 to 2,000 | Over 2,000 | Mean of the 42 |
+|---|---|---|---|---|---|
+| Before | 14 files | 11 | 4 | 13 | 1,622 |
+| After | 18 | 7 | 7 | 10 | 1,469 |
+
+| Plane levels | Before | After | |
+|---|---|---|---|
+| `13` | 3,370 | 2,023 | -40% |
+| `1F` | 2,788 | 1,719 | -38% |
+| `17` | 2,598 | 1,733 | -33% |
+
+(Before: the ROM of the evening, without the rarest word. The new placement of the functions is in it too, some 5% in most files.) Of the 84 moments one was slower, `03` at frame 9,120, by 2.6%. The interpreter did not run a thing there: the lists of misses said that the corners of the object at hand (`kept`, `model` and `pose` in `objects.c`) had fallen, with everything that moved, on the places of our own stack in the data cache. They are now beside the other busy data (`n64/data.ld`): 7% less in that file, 4.6% in the second game's river. In the planes the interpreter is now 3% of the time and the slowest thing is drawing. The slowest file is now `05` (2,366), and a seventh of its time is textures converted again and again, some 3,500 pieces a second: not looked into.
+
+Level 1 takes 1,044 ms (1,061 before: its pieces are the same as always, but now `tools/cachetrace` knows where they are and keeps the rest of the program out of their way), with the same pictures and the same 384 KB left. The least that any level leaves is 352 KB, as before. The states of the machine every 60 frames were compared with those of the ROM as it was (`LINKED_LEVELS=1`): in a plane level the seven are equal; in one that goes back to the hub, six. In the other three words of memory differ, just past the last drawing command of a picture: whoever writes a command tells the data cache not to fetch the line it is about to fill (`about_to_fill`), and the end of the last line keeps what the cache had there, which depends on where our own code is. Nobody reads it. On the PC, with those pieces translated or interpreted, all of memory is the same.
+
+Only for the American disc of the third game: the others have no list of what runs where. The first game has no use for it; the second links five pieces.
+
 ### What is left
 
 Thirty pictures a second need seven times the speed first measured. No tuning gives that. The drawing routines, the coprocessor they drive and the commands they emit are 57% together, and they exist only to feed a graphics chip this console does not have: that block has to be understood and rewritten for the chip it does have. The plan is in [the roadmap](roadmap.md).
@@ -850,10 +880,22 @@ A list that comes from one stretch of one level could be good for that stretch o
 
 The three last lines of level 1 are now at 987 to 990 ms: full speed, the picture waiting for the screen. And the luck of the placement is over: with the translated code pushed by 0, 0xC00, 0x1800 and 0x2800 bytes the four means are 1,076 to 1,077. The same pictures, the same 384 KB left.
 
-It is for the third game's American disc, whose functions it names. The others, and the first two games, go on with `n64/code.ld`, which `LAYOUT=hand` brings back; `tools/n64layout.py` looks at that one, and at the data in both. The model of the cache is ares's: 48 cycles a line, which is about what a real console takes. Not tried on one.
+It is for the third game's American disc, whose functions it names. The European and the Japanese go on with `n64/code.ld`, which `LAYOUT=hand` brings back; `tools/n64layout.py` looks at that one, and at the data in both.
+
+**The first two games** have an order each (`n64/code_usa1.ld`, `code_usa2.ld`), since `code.ld` was drawn for the third and its turns did not fit them any more. `again.sh` makes them from the frames it is given (its first lines say how). Milliseconds per 60 frames, by hand and from the lists: the first game's beach 1,295 and 1,194 (-8%), its title menu 1,766 and 1,476 (-16%); the second's river 2,137 and 1,724 (-19%), its demo, not in the lists, 1,607 and 1,387 (-14%). And 64 KB more left in both.
+ The model of the cache is ares's: 48 cycles a line, which is about what a real console takes. Not tried on one.
 
 `python3 -I tools/cachetrace/misses.py` prints a report by function: running, waiting for code, waiting for data, writing back.
 
+**What else the lists pointed to, and did not pay** (22-12-2026, level 1, each tried on its own and taken out again):
+
+- **The tables that find translated code by its address** (which function, which block, where in memory). Now and then they fall on the stack's places in the data cache. Each pinned where it does least harm: 1,076 to 1,068, but with the stack 0x130 bytes from its best place, 1,088. Too fine to be worth 9 KB.
+- **One table fewer for each call through a register**: 1,220 to 1,219.
+- **Going on from a piece of level code without undoing the C calls under way.** A script's machine code jumps on to the script's next step instead of returning; that goes back down to `interp_run` and up again, some 2,000 times in 60 frames. Run from where it is called, both engines still agree, but 1,198 became 1,194 by hand and 1,057 became 1,060 as built.
+- **The scenery's table of known polygons** (`world.c`): a note of which of the two places a polygon was found in, to look there first, 1,239 to 1,252: the note itself was one more thing to bring from memory. Noting only every eighth picture that a polygon is in use, 1,239 to 1,234, and not worth the few entries of the lists that came out different (216 of 690,000, with both changes in).
+- **A better translation.** Of the instructions the translated code runs, a quarter are the program's registers going to and from memory. The compiler already keeps them in real ones between two calls; what is left has to be there for whoever is called. Dropping what nobody reads would need knowing what every function reads, and even with a tenth of the instructions gone it would be some 20 ms.
+
+And one that is not the game's: 19 of the 1,060 ms are the sum of a whole picture that a ROM with a recording works out every 30 pictures, to compare builds. A person's game does not have it.
 ### All the levels, at last
 
 For two days every figure was of level 1. On the evening of 22-12-2026 all 42 level files were timed on the console, entered as in chapter 5 and played by the automatic player, at two moments each (six seconds from frames 6,120 and 9,120). Taking the worse of the two, in milliseconds per 60 frames (1,000 is full speed):
@@ -872,7 +914,7 @@ The list of what the planes waited for (`tools/cachetrace/misses.py`) had two na
 | `1F` | 2,788 | 2,301 |
 | `02`, `0D` | 1,879, 1,990 | 1,866, 1,965 |
 
-The interpreter's part is code of those levels that is not in the ROM translated: six pieces of 57 are linked, and all of them do not fit in memory at once.
+The interpreter's part was code of those levels that was not in the ROM translated: six pieces of 57 were linked, and all of them do not fit in memory at once. That night they all went in, from the cartridge ("All of it, from the cartridge", above).
 
 ## How busy each processor is
 

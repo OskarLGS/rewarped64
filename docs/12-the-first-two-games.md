@@ -215,3 +215,5 @@ The packer leaves out what is not the game's even when it lies among its files, 
 3,000 frames of each with the same made-up button presses, up to the first level of the first game and the title menu of the second: translated code and interpreter end in the same state (`D9627E25989E948C` and `810A872510FA068C`), from the disc and from the pack. The third game's reference (`level1s.rec`) ends where it always did.
 
 The free test program with a real console's answers (chapter 5) agrees on the first of the new commands and stops before the rest, at a combination of the matrix command that makes no sense and that we do not imitate. Nobody has played either game yet.
+
+**The order of the program** (23-12-2026). Both games have their functions placed from a list of what really ran, like the third (chapter 6, "Placed from what really happens"): 8 to 19% less time and 64 KB more left. `sh tools/cachetrace/again.sh <tool> <pack> usa2 <snapshot> <recording> <frame>...` makes the order again after changing the program; without that, 16 KB are lost for each function that has grown, three times at most, and then the gain.

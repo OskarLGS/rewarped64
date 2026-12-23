@@ -335,6 +335,11 @@ extern int (*gpu_shadow)(const uint32_t *words, int n, int off_x, int off_y, int
  * the list: gpu_prepare rewrites its words in place, as many as before, starting with GPU_PREPARED, in
  * whatever form suits the hardware; when the list is sent, gpu_prepared gets them back. */
 enum { GPU_PREPARED = 0x0B }; /* a command number the original chip ignores */
+/* Another of ours: the hero's shadow, drawn from below as some two hundred triangles of one colour, goes in the list as a few
+ * packets of up to IN_PACKET of them, three corners each, after this word, whole; as commands, each was a packet.
+ * gpu_silhouette takes a packet's triangles, as gpu_shadow would each; 0, or none: they are done one by one. */
+enum { GPU_SILHOUETTE = 0x0C5178A3, IN_PACKET = 84, SILHOUETTE_COMMAND = 0x20204088 };
+extern int (*gpu_silhouette)(const uint32_t *corners, int triangles, int off_x, int off_y, int clip_x0, int clip_y0, int clip_x1, int clip_y1);
 extern void (*gpu_prepare)(uint32_t *words, int corners);
 extern void (*gpu_prepared)(const uint32_t *words, int corners, int off_x, int off_y);
 
@@ -613,6 +618,14 @@ extern const RecompFn recomp_fns[];
 typedef uint32_t (*LevelFn)(uint32_t pc, uint32_t base);
 struct level_unit { const uint32_t *words; uint32_t count; LevelFn fn; uint64_t sum; uint32_t sign_at, sign; }; /* words: not on the N64 (R64_SMALL); sum: checksum() in the tool; sign: its rarest word, and which one it is */
 struct level_key { uint32_t word; uint16_t unit, off; }; /* every entry point, sorted by its instruction word */
+#ifdef R64_CARTRIDGE_LEVELS /* the N64 with all of them in the cartridge: tools/levelcode.py, n64/levels.c, docs/06 "Code from level files" */
+struct level_place { uint32_t place, size, at; }; /* where in level_room, how much, and where in the file */
+extern const struct level_place level_places[];
+extern uint8_t level_room[];
+extern const uint32_t level_packed[];       /* the entry points in a word each: level_hash of its instruction, the piece (6 bits), the place in it (14) */
+#define level_hash(w) ((w) * 0x9E3779B1u >> 20)
+void level_bring(int n);                    /* reads piece n into its place */
+#endif
 void level_written(uint32_t at, uint32_t bytes); /* memory written in bulk: moves mem_epoch on if there was level code there */
 extern uint32_t mem_epoch;                /* moved on by DMA and kernel calls: level code may have changed (interp.c) */
 extern const struct level_unit level_units[];
