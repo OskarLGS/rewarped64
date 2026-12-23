@@ -567,6 +567,56 @@ On 22-12-2026 every level file of the USA disc was compared visually against the
 
 **Left open in the third game:** additive lights dimmer/paler without `add_to_ground` (underwater `02`/`0E`/`1C`, warp rooms `04`/`0A`/`18`/`1B`/`1E`/`23`/`3B`/`3C`, bosses `05`/`07`, sun/glow in `10`/`13`/`1F`/`21`/`27`, dust puffs), the whirl transition in `1B` (`from_picture()` draws `0x2E` half-blend quads solid with `set_mode(6)` instead of `set_mode(14)` with `a = 127`), corrupted mech textures on a single frame of `05` (`f=6161`), multi-hue additive lights in `21`/`27` (`many`), mixed solid/blended texels in `03`/`0D`/`19`/`21`/`26`/`27` (`Tile.solid`), the PC trace corruption on `2A` (unimplemented GPU commands `FF/06/0A/E0` in `gpu.c`; the N64 side renders the cutscene), and `3A` (zero primitives at frame 6,000).
 
+## The land and the sea
+
+Three kinds of level have no ground made of polygons in the level file: those flown over by plane, those driven over the sea, and, seen from below, the surface of the water in those swum through. Their ground is a grid worked out again in every picture around the camera, by two long routines written in assembly by hand (USA `800435DC`, the land, and `80043FFC`, the sea) which, with what their commands cost afterwards, took from 600 to 900 ms of every 60 frames on the console.
+
+Both walk the same grid: 48 cells by 48 with the camera in the middle, of which only the half in front of it is looked at, 25 rows from the farthest to the camera's own. A turn of the camera is taken in quarters: rows run along x or along z, and count up or down; a table in the program says which columns each of the 25 rows has, narrow far away and wide near (the half is really a wedge). The corners are made as they are needed and kept, one for each column, until the next row has used them too.
+
+- **The land.** A cell is 1,024 units wide. A map of 64 by 64 corners, repeated for ever, gives a height and a colour for each. The picture on a cell depends only on its place in a pattern of 8 by 8, also repeated: 64 pieces of texture of 32 by 32 texels. Between two distances from the camera the land fades away. The PSX cannot fade a textured polygon to nothing over whatever is behind it, so a cell there takes three commands: a flat grey polygon that takes light away from what is behind, more the nearer the cell, and over it the textured one, its colours going to black, that adds its light.
+- **The sea.** A cell is 256 units wide and its corners move. There are 28 tables of 32 by 32 corners, one for each eight ticks of the clock, and in between two of them are mixed. A corner's word is a height, a place in the sea's one texture (64 by 64 texels) and how much light there is; the polygons only add light to what is behind. Another map, of 256 by 256 cells, says how high the waves are in each, whether there is sea in it at all, and along the coast in which half of it.
+
+**First, the same words.** `runtime/n_surface.c` has both routines rewritten in C (one walk, with two ways of making a corner and two of drawing a cell), and `R64_NATIVE=check` compares every command, the ordering table and what is left in the scratchpad. One mistake was caught by it (two bits of the height that the original drops).
+
+**Then, without words.** That version does as much work as the original: a thousand corners projected one by one, several hundred polygons written as commands, read again by the drawing code and turned into triangles. But nothing in the grid depends on anything the main processor has to decide. So on the console it only says where the camera is and which way it looks, where the maps are in the game's memory, and which columns each row has: about 2 KB. The second processor does the rest (`n64/rsp_surface.inc`, which makes two programs, `rsp_land.S` and `rsp_sea.S`):
+
+1. For each line of corners it brings in the piece of the maps it needs. When rows run along x that is a stretch of memory; when they run along z it is one word out of every row of the map, which the console's memory hardware can fetch in one order too (so many bytes, so many times, so far apart).
+2. Eight corners at a time: height, colour or light, how much the distance leaves of it, and the projection of `rsp_object.S`.
+3. With two lines made, the cells between them: those outside the screen or faded to nothing are dropped, and each of the others becomes two triangles in the same form as an object's, chained to its place of the picture's table. `rsp_scene.S` draws them among the objects and the scenery without knowing the difference.
+
+It takes 3.0 ms a picture there, while the main processor goes on with the game.
+
+Two things are done as the N64 can and the PSX could not. A cell of land that fades is one polygon really mixed with what is behind, instead of three commands. And the whole sea is drawn from one tile, without loading another. Its texture has 256 colours, and with a palette of that size only 64 by 32 texels fit in the console's texture memory, so the tile has every other row of it. (A tile of 16 colours holds all the rows, and was tried first: the foam's soft edges became hard steps.)
+
+It is also the first thing here that adds light and keeps its colours. The console mixes with one amount for red, green and blue, so everywhere else a texture of light becomes amounts of one single colour, the average of its texels. For one spark it does; the whole sea came out grey, and at sunset, where it is red here and blue there, brown. But what the sea adds its light to is almost nowhere anything but black. So its texture is drawn as it is, and the light that a corner has is how much of the sea covers what is behind: over black that is the same sum. The console's sea now looks like the PSX's.
+
+The triangles share the memory of the objects': 2,176 places, of which the last 800 (land) or 1,000 (sea) are for the surface in a picture that has one. In stretches of 25 seconds of the ten levels, taken at two moments of each, at most 350 cells of land and 463 of sea were on the screen, and 950 triangles of objects.
+
+The corners of the land's 64 patterns and the map of the coast are gone through by the main processor in every picture; that, the list of lines and the sending are all that is left of it there.
+
+On the console, milliseconds per 60 video frames, from snapshots of each level taken at two moments of a game played by the automatic player (mean of the seven lines from 120 to 480 frames after each):
+
+| | Before | After |
+|---|---|---|
+| Flown over: `13` | 2,555 and 2,658 | 1,735 and 1,819 |
+| `17` | 2,012 and 2,003 | 1,196 and 1,232 |
+| `1F` | 2,172 and 1,901 | 1,381 and 1,183 |
+| On the sea: `0D` | 1,898 and 1,990 | 1,084 and 1,210 |
+| `19` | 1,814 and 2,074 | 999 and 1,169 |
+| `21` | 1,859 and 2,057 | 1,034 and 1,169 |
+| `27` | 2,107 and 2,364 | 1,258 and 1,444 |
+| Under water: `02` | 1,699 and 2,148 | 1,063 and 1,333 |
+| `0E` | 1,682 and 2,109 | 1,049 and 1,351 |
+| `1C` | 1,760 and 1,906 | 1,220 and 1,256 |
+
+Most of what is left of `13` is the interpreter running code from its level file (a third of its time before). Level 1, which has neither, takes what it took (997), and the memory left is the same, 384 KB.
+
+Two more routines that belong to the sea were written by hand after that (`runtime/n_floats.c`): how high the sea is at a place (`800450D4`), and the little flat pictures that float on it (`800452A0`). 0 differences, but the levels on the sea came out 0 to 2% slower with them, so they are marked `pc` and stay out of the N64's program.
+
+**How it was checked.** The two programs cannot be compared word for word with anything, so there are three nets. The plain version is compared with the original at every call (`R64_NATIVE=check`). `runtime/scene_ref.h` has the grid, the cells and their places in the table done again in plain C from the same few numbers the second processor gets, and draws them with the original's commands: `tools/samepicture.py` compares that with the original. And the console's own pictures were compared by eye with those of the same moment drawn the old way. The second net caught a wrong half of the cells along the coast; the third, texture coordinates taken from the wrong place, a register used twice, and something older than all this:
+
+**The picture was 70 rows too low.** The game clears a picture with one fill of its whole window, and the N64's drawing code took the height of the picture from it (chapter 6). On the sea there are two: the sky's 75 rows, and the rest. The first one was taken for the whole: everything was drawn 70 rows farther down, in a band 75 rows high. Now it is how far down a fill reaches that counts, and only if it is past row 128.
+
 ## What comes next
 
 The depth of every corner, which the original throws away and which correct perspective needs, can now travel with our own polygons. And the three kinds of object left out still go the old way; the shadow and the polished kinds are also what still asks the coprocessor for most single corners in level 1 (above). Water reflections and cut models (unlike the unclipped flat mirror above) are still made on the main processor: on the RSP, like the other objects, that work would leave the processor (not tried).

@@ -30,7 +30,7 @@ EXE := $(firstword $(wildcard ../extracted/$(REGION)/S[CL][UEP][SM]_*.* ../extra
 # No CD drive: the CD library's calls are done by hand (runtime/n_cd.c, docs/08). DRIVE=1 puts the drive back, to compare.
 RUNTIME = interp bios hw $(if $(DRIVE),cdrom) pack $(if $(filter usa1,$(REGION)),pack_old) gte gpu pad cardfs spu $(if $(SOUND_CART),spu_cart) world objects log natives snapshot $(patsubst ../runtime/%.c,%,$(wildcard ../runtime/n_*.c))
 PARTS = 0 1 2 3 4 5 6 7 # the translated functions, in parts compiled side by side (tools/recomp.py)
-OBJS = $(BUILD_DIR)/main.o $(BUILD_DIR)/splash.o $(BUILD_DIR)/draw.o $(BUILD_DIR)/sound.o $(BUILD_DIR)/rsp_sound.o $(BUILD_DIR)/rsp_scene.o $(BUILD_DIR)/rsp_object.o $(if $(filter usa1,$(REGION)),$(BUILD_DIR)/first_obj.o $(BUILD_DIR)/rsp_first_obj.o) $(BUILD_DIR)/mem.o $(BUILD_DIR)/guest.o $(RUNTIME:%=$(BUILD_DIR)/rt_%.o) $(BUILD_DIR)/recomp.o $(PARTS:%=$(BUILD_DIR)/recomp_p%.o) $(BUILD_DIR)/recomp_module.o $(if $(CARTRIDGE_LEVELS),$(BUILD_DIR)/levels.o)
+OBJS = $(BUILD_DIR)/main.o $(BUILD_DIR)/splash.o $(BUILD_DIR)/draw.o $(BUILD_DIR)/sound.o $(BUILD_DIR)/rsp_sound.o $(BUILD_DIR)/rsp_scene.o $(BUILD_DIR)/rsp_object.o $(if $(filter usa1 usa2,$(REGION)),,$(BUILD_DIR)/rsp_land.o $(BUILD_DIR)/rsp_sea.o) $(if $(filter usa1,$(REGION)),$(BUILD_DIR)/first_obj.o $(BUILD_DIR)/rsp_first_obj.o) $(BUILD_DIR)/mem.o $(BUILD_DIR)/guest.o $(RUNTIME:%=$(BUILD_DIR)/rt_%.o) $(BUILD_DIR)/recomp.o $(PARTS:%=$(BUILD_DIR)/recomp_p%.o) $(BUILD_DIR)/recomp_module.o $(if $(CARTRIDGE_LEVELS),$(BUILD_DIR)/levels.o)
 PYTHON ?= $(firstword $(wildcard /c/Python3*/python.exe) python3)
 # All the level files' code translated and in the cartridge, a level's at a time in memory (below; docs/06, "Code from level
 # files"). LINKED_LEVELS=1: only the pieces of LEVEL_CODE, always in memory, as the other discs still do.
@@ -48,6 +48,7 @@ $(BUILD_DIR)/options: FORCE
 	@[ "$$(cat $@ 2>/dev/null)" = "$(EXTRA) $(OPT) $(if $(SNAPSHOT),snapshots) $(if $(DRIVE),drive) $(if $(HW),hw) $(if $(CHECKS),checks) $(LEVEL_CODE) $(CARTRIDGE_LEVELS) $(if $(SOUND_CART),cart)" ] || echo "$(EXTRA) $(OPT) $(if $(SNAPSHOT),snapshots) $(if $(DRIVE),drive) $(if $(HW),hw) $(if $(CHECKS),checks) $(LEVEL_CODE) $(CARTRIDGE_LEVELS) $(if $(SOUND_CART),cart)" > $@
 FORCE:
 $(OBJS): $(BUILD_DIR)/options Makefile
+$(BUILD_DIR)/rsp_land.o $(BUILD_DIR)/rsp_sea.o: rsp_surface.inc
 
 # What the start-up screen says about this build (splash.c). Written again only when it changes.
 # (MSYS2's shell does not see Git for Windows)
@@ -66,7 +67,7 @@ $(BUILD_DIR)/first_obj.o: CFLAGS += -DHAND
 $(BUILD_DIR)/main.o $(BUILD_DIR)/draw.o $(BUILD_DIR)/first_obj.o $(BUILD_DIR)/guest.o: CFLAGS += -I../runtime
 $(BUILD_DIR)/rt_n_%.o: R64_CFLAGS += -DHAND # functions rewritten by hand: straight to the game's memory (r64.h)
 # once a picture for each object, and by then gone from the instruction cache: what they cost is being brought in, so small is fast (docs/11)
-$(patsubst %,$(BUILD_DIR)/rt_n_%.o,object_frame queue_for_drawing pose_for_drawing push_frame animation_frames find_entry draw_list script_steps sound_voices tree_search list_changes walls object_turn movement object_box turn_matrix touch_box follow_path matrix math): R64_CFLAGS += -Os
+$(patsubst %,$(BUILD_DIR)/rt_n_%.o,object_frame queue_for_drawing pose_for_drawing push_frame animation_frames find_entry draw_list floats script_steps sound_voices tree_search list_changes walls object_turn movement object_box turn_matrix touch_box follow_path matrix math surface): R64_CFLAGS += -Os
 $(BUILD_DIR)/rt_%.o: ../runtime/%.c $(wildcard ../runtime/*.h)
 	@mkdir -p $(BUILD_DIR)
 	$(CC) -c $(R64_CFLAGS) -o $@ $<

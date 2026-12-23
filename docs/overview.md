@@ -62,6 +62,7 @@ flowchart TD
     subgraph RSP["RSP (vector coprocessor via rspq)"]
         Scene["rsp_scene.S (scenery geometry and ordering)"]
         Obj["rsp_object.S (object poses, culling and chains)"]
+        Surface["rsp_land.S, rsp_sea.S (the land flown over and the sea)"]
         Sound["rsp_sound.S (unpacking recordings, mixing voices)"]
         Tri["rdpq triangle setup"]
     end

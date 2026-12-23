@@ -22,8 +22,7 @@
 	.set noreorder
 	.set at
 
-#define CORNERS     448           /* OBJECT_CORNERS and OBJECT_DRAWN in r64.h */
-#define DRAWN       2176
+#define CORNERS     448           /* OBJECT_CORNERS in r64.h */
 #define RECORD      48            /* a triangle ready to be drawn */
 #define FACE        20            /* ObjectFace */
 #define FACES_HELD  16            /* brought in at a time */
@@ -63,6 +62,7 @@ OBJECT:  .ds.b 112                # as object_draw in draw.c writes it
 #define N_EIGHTS    OBJECT + 0x58
 #define N_FACES     OBJECT + 0x5C
 #define FIRST       OBJECT + 0x60
+#define MOST        OBJECT + 0x66 /* triangles there is room for */
 #define FOG         OBJECT + 0x2E
 PLACE:   .ds.b CORNERS * 4        # on the screen: x, y
 DEPTH:   .ds.b CORNERS * 2        # times 32 thirds of what the table's places take: see average
@@ -420,7 +420,7 @@ Next:
 	or t0, t1
 	beqz t0, Drop
 Seen:
-	li t0, DRAWN
+	lhu t0, %lo(MOST)
 	beq number, t0, Drop
 	lw t0, %lo(CUT)
 	beqz t0, Whole

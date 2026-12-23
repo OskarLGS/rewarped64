@@ -431,11 +431,24 @@ enum { OBJECT_CORNERS = 448, OBJECT_CUT_CORNERS = 296 /* rsp_object.S */, OBJECT
 #else
     OBJECT_MEMORY = 0x30000 };
 #endif /* at most: corners in a part of an object, parts, triangles of all the objects in a picture, and those of them that are drawn (the rest look away or are outside: measured, one in four at least) */
+/* The land under the levels flown over, or the sea (n_surface.c, which explains it): a grid of 48 by 48 cells of which the platform
+ * works out every corner. A line is the corners of one row; a row of cells is between two lines, the farthest first. */
+enum { SURFACE_LINES = 26, SURFACE_COLUMNS = 56 /* 49, in eights */, LAND_DRAWN = 800, SEA_DRAWN = 1000 /* triangles at most, out of OBJECT_DRAWN: seen, 700 and 926 */ };
+typedef struct {
+    int sea, along_x, back;    /* the lines run along x; they go from the last row to the first */
+    int32_t from_x, from_z, up; /* the grid's corner and its height, seen from the camera */
+    uint32_t cell_x, cell_z;   /* that corner in the maps, which repeat for ever */
+    uint32_t map, patterns, screen; /* in the game's memory: the land's map, 64 by 64, and patterns, or the sea's first waves, 32 by 32, and its texture */
+    uint32_t waves, mix;       /* the sea's second waves; how much of them, of 4,096 */
+    uint8_t row[SURFACE_LINES - 1][2]; /* the first cell of each row and the one after its last */
+    uint8_t coast[SURFACE_LINES][SURFACE_COLUMNS] __attribute__((aligned(8))); /* the sea's: for each corner how high the waves are (five bits) and, above, what the cell before it in x and after it in z has: 0 nothing, 1 sea, 4 to 7 sea in half of it (sea_cell) */
+} Surface;
 extern struct ObjectHooks {    /* all zero: this platform takes commands */
     uint8_t *memory;           /* OBJECT_MEMORY bytes */
     void (*texture)(ObjectTexture *t, uint32_t code, const uint32_t *uv, uint32_t far, uint32_t *tint); /* fills it in; tint: whatever it is about the texture that its triangles' colours depend on */
     void (*paint)(uint32_t *rgba, const uint32_t *colors, uint32_t code, const uint32_t *uv, const ObjectTexture *t);
     int (*draw)(Scene *s, const ObjectCall *o); /* 0: not one it can do */
+    int (*surface)(Scene *s, const Surface *o); /* the same; may be zero */
 } object_hooks;
 uint32_t object_memory(uint32_t bytes); /* a place in that memory, for now: it goes round and round */
 extern uint32_t object_given;  /* how much of it has been given out, all in all */

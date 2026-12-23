@@ -1597,6 +1597,7 @@ static void object_paint(uint32_t *rgba, const uint32_t *colors, uint32_t code, 
     texpage = page;
 }
 
+static uint32_t surface_turn = 0u - 3, surface_most; /* the last picture with one (below), and the triangles kept for it */
 static int object_draw(Scene *s, const ObjectCall *o)
 {
     static int16_t block[56] __attribute__((aligned(16)));
@@ -1619,11 +1620,176 @@ static int object_draw(Scene *s, const ObjectCall *o)
     w[8] = PhysicalAddr(ready + (s->turn & 1) * (HEADS_BYTES + READY_BYTES)); w[9] = w[8] + HEADS_BYTES;
     w[10] = (uint32_t)(o->n_corners + 7) / 8; w[11] = (uint32_t)o->n_faces;
     w[12] = !s->objects;
+    w[13] = OBJECT_DRAWN - (s->turn - surface_turn < 3 ? surface_most : 0); /* the land or the sea has the rest */
     place = object_memory(sizeof block);
     for (i = 0; i < (int)sizeof block / 8; i++) ((Eight *)(void *)(object_hooks.memory + place))[i] = ((const Eight *)(const void *)block)[i];
     rspq_write(object_overlay, 0, at + place);
     return 1;
 }
+
+#ifndef R64_FIRST_GAMES
+/* The land and the sea of the third game's open levels (rsp_surface.inc). Their triangles share the objects' memory: from
+ * its end, LAND_DRAWN or SEA_DRAWN of them, and the objects of such a picture have less. (The first picture of a level does not know
+ * yet: if its objects came that far, some of them would show pieces of the other.) */
+DEFINE_RSP_UCODE(rsp_land);
+DEFINE_RSP_UCODE(rsp_sea);
+static uint32_t surface_overlay[2];
+typedef struct {
+    int16_t view[16], ramp[8], fade[8], up, mix;
+    uint16_t first, last, behind, ahead, each, round;
+    uint32_t heads, ready, screen, lines, size, pitch, second, along_x, how, tile, colour;
+    uint16_t whose, unused;
+} SurfaceBlock;
+typedef struct { uint32_t at; int16_t fixed; uint8_t begin, end, from, to; uint16_t index; union { struct { uint16_t row, column; } land; uint32_t coast; } u; } SurfaceLine;
+typedef struct { uint32_t solid, mixed, tile, st[4], unused; } SurfacePattern;
+_Static_assert(sizeof(SurfaceBlock) == 128 && sizeof(SurfaceLine) == 16 && sizeof(SurfacePattern) == 32, "rsp_surface.inc knows them by heart");
+static const uint32_t *in_game(uint32_t a) { return (const uint32_t *)(const void *)(ram + (a & (RAM_SIZE - 1))); }
+
+/* The land's 64 patterns, for each of the four ways the game walks it: a tile each, solid or, far away, mixed with what is behind. */
+static const SurfacePattern *land_patterns(const Surface *o)
+{
+    static SurfacePattern known[64] __attribute__((aligned(8)));
+    static struct { uint32_t uv; uint16_t what; } from[64];
+    const uint32_t *w = in_game(o->patterns) + (o->back + !o->along_x * 2) * 256;
+    int i, k;
+    bl = 0;
+    for (i = 0; i < 64; i++, w += 4) {
+        uint32_t uv = w[1] ^ w[2] << 3 ^ w[3] << 7 ^ w[3] >> 9;
+        Tile *t = &tiles[from[i].what & 511];
+        if (from[i].uv != uv || !t->live || t->turn != from[i].what >> 9) {
+            uint32_t c[4] = { w[1] & 0xFFFF, w[2] & 0xFFFF, w[3] & 0xFFFF, w[3] >> 16 };
+            int u0 = 255, v0 = 255, u1 = 0, v1 = 0, s;
+            for (k = 0; k < 4; k++) {
+                int u = (int)(c[k] & 255), v = (int)(c[k] >> 8);
+                if (u < u0) u0 = u;
+                if (u > u1) u1 = u;
+                if (v < v0) v0 = v;
+                if (v > v1) v1 = v;
+            }
+            t = &tiles[tile_for(w[2] >> 16 & 0x1FF, w[1] >> 16, u0, v0, u1, v1) - tiles];
+            s = (int)(t->patch >> 16 & 15);
+            for (k = 0; k < 4; k++) known[i].st[k] = pair(((int)(c[k] & 255) - (int)(t->patch & 255)) * 32 >> s, ((int)(c[k] >> 8) - (int)(t->patch >> 8 & 255)) * 32 >> s);
+            known[i].tile = PhysicalAddr(t->texels);
+            known[i].solid = (w[1] >> 16 & 0x7FFF) << 17 | TEXTURED | t->kind | (uint32_t)mode_code(tex_mode(t, 2)) << 3;
+            known[i].mixed = (w[1] >> 16 & 0x7FFF) << 17 | TEXTURED | t->kind | (uint32_t)mode_code(tex_mode(t, 2) | 8) << 3;
+            from[i].uv = uv; from[i].what = (uint16_t)((t - tiles) | t->turn << 9);
+        }
+        t->used = now + 1;
+    }
+    return known;
+}
+
+/* The sea's texture, 64 by 64 in 256 colours, only ever adds light. Elsewhere such a texture becomes amounts of one colour of
+ * light (see paint), but a sea at sunset is red here and blue there. So this one keeps its colours, and the amount of light, all of
+ * it in the corners, is how much of the sea covers what is behind: over black, and there is little else under the sea, the same sum.
+ * With its palette only 64 by 32 fit in the hardware: every other row. */
+static const Tile *sea_tile(const Surface *o)
+{
+    static Tile *t;
+    static uint8_t turn;
+    const uint32_t *w = in_game(o->patterns);
+    uint32_t page = w[2] >> 16 & 0x1FF, clut = w[1] >> 16, key = (page & 0x19F) | clut << 9;
+    int u0 = (int)(w[1] & 255), v0 = (int)(w[1] >> 8 & 255), i, j, tx = (int)(page & 15) * 64, ty = (int)(page >> 4 & 1) * 256, cx = (int)(clut & 0x3F) * 16, cy = (int)(clut >> 6 & 0x1FF);
+    if (!t || !t->live || t->turn != turn || t->page != key) {
+        uint64_t v = 0;
+        if ((page >> 7 & 3) != 1) return 0;
+        t = place(0);
+        turn = t->turn;
+        draw_stat[2]++;
+        t->page = key; t->patch = 1u << 24; /* nobody else finds it */
+        t->kind = 1; t->hash = (uint8_t)(key >> 3); t->next = first[t->hash]; first[t->hash] = (int16_t)(t - tiles);
+        t->x0 = (uint16_t)(tx + u0 / 2); t->x1 = (uint16_t)(t->x0 + 33); t->y0 = (uint16_t)(ty + v0); t->y1 = (uint16_t)(t->y0 + 64);
+        t->px0 = (uint16_t)cx; t->px1 = (uint16_t)(cx + 256); t->py = (uint16_t)cy;
+        t->solid = t->twice = t->pale = 0;
+        live(t);
+        for (j = 0; j < 32; j++) for (i = 0; i < 64; i++) {
+            v = v << 8 | (gpu_row(ty + v0 + j * 2)[(tx + (u0 + i) / 2) & (VW - 1)] >> (((u0 + i) & 1) * 8) & 255);
+            if ((i & 7) == 7) ((uint64_t *)t->texels)[j * 8 + i / 8] = v;
+        }
+        for (i = 0; i < 256; i++) {
+            v = v << 16 | pixel(gpu_row(cy)[(cx + i) & (VW - 1)], 0, 0);
+            if ((i & 3) == 3) t->palette[i >> 2] = v;
+        }
+    }
+    t->used = now + 1;
+    return t;
+}
+
+static int surface_draw(Scene *s, const Surface *o)
+{
+    static struct { SurfaceBlock block; SurfaceLine line[SURFACE_LINES]; } b __attribute__((aligned(16)));
+    SurfaceBlock *q = &b.block;
+    const Eight *from;
+    const SurfacePattern *patterns = 0;
+    const Tile *t = 0;
+    int32_t view[8], i, k, n = o->sea ? 32 : 64, cell = o->sea ? 0x100 : 0x400, along = o->along_x ? o->from_x : o->from_z, across = o->along_x ? o->from_z : o->from_x;
+    uint32_t c_along = o->along_x ? o->cell_x : o->cell_z, c_across = o->along_x ? o->cell_z : o->cell_x, at, map = PhysicalAddr(in_game(o->map)), size;
+    if (surface_turn == s->turn) return 0; /* one in a picture */
+    for (i = 0; i < 3; i++) if (gte_read(32 + 5 + i)) return 0;
+    if (o->sea) { if (!(t = sea_tile(o))) return 0; } else patterns = land_patterns(o);
+    surface_turn = s->turn; surface_most = o->sea ? SEA_DRAWN : LAND_DRAWN;
+    if (!s->objects) { ObjectCall none; memset(&none, 0, sizeof none); if (!object_draw(s, &none)) return 0; s->objects++; } /* it empties the table */
+    data_cache_hit_writeback(in_game(o->map), (unsigned long)(n * n * 4));
+    if (o->sea) data_cache_hit_writeback(in_game(o->waves), (unsigned long)(n * n * 4));
+
+    size = sizeof b + (o->sea ? sizeof o->coast : 64 * sizeof *patterns);
+    k = (int32_t)object_memory(size);
+    at = PhysicalAddr(object_hooks.memory) + (uint32_t)k;
+    for (i = 0; i < 5; i++) view[i] = (int32_t)gte_read(32 + i);
+    view[5] = (int32_t)gte_read(32 + 26); view[6] = (int32_t)gte_read(32 + 24); view[7] = (int32_t)gte_read(32 + 25);
+    view_of(q->view, view, o->screen);
+    if (!o->along_x) for (i = 0; i < 9; i += 3) { int16_t x = q->view[i]; q->view[i] = q->view[i + 2]; q->view[i + 2] = x; }
+    for (i = 0; i < 8; i++) { q->ramp[i] = (int16_t)(along + i * cell); q->fade[i] = o->sea ? 0x1800 : 0x5000; }
+    q->up = (int16_t)(o->up * 2); q->mix = (int16_t)(o->mix * 8);
+    q->first = (uint16_t)(OBJECT_DRAWN - surface_most); q->last = OBJECT_DRAWN;
+    q->behind = o->back ? 16 : 0; q->ahead = o->back ? 0 : 16;
+    q->each = o->along_x ? 4 : 8; q->round = (uint16_t)(n * q->each - 1);
+    q->heads = PhysicalAddr(ready + (s->turn & 1) * (HEADS_BYTES + READY_BYTES)); q->ready = q->heads + HEADS_BYTES;
+    q->screen = o->screen << 18 | (o->screen >> 14 & 0xFFFC);
+    q->lines = at + sizeof b.block;
+    q->size = o->along_x ? (uint32_t)n * 4 + 8 - 1 : (uint32_t)(n - 1) << 12 | (8 - 1);
+    q->pitch = (uint32_t)n * 4;
+    q->second = o->sea ? PhysicalAddr(in_game(o->waves)) - map : at + sizeof b;
+    if (o->sea) {
+        q->how = (t->page >> 9 & 0x7FFF) << 17 | TEXTURED | t->kind | (uint32_t)mode_code(10) << 3;
+        q->tile = PhysicalAddr(t->texels); q->colour = 0xFFFFFF00;
+        q->along_x = (uint32_t)o->along_x;
+        q->whose = (uint16_t)(o->along_x ? o->back : !o->back);
+    }
+    for (k = 0; k < SURFACE_LINES; k++) {
+        SurfaceLine *l = &b.line[k];
+        int32_t r = o->back ? 48 - k : k, lo = 48, hi = -1;
+        uint32_t m = (c_across + (uint32_t)r) & (uint32_t)(n - 1);
+        for (i = k ? k - 1 : 0; i <= k && i < SURFACE_LINES - 1; i++) if (o->row[i][0] < o->row[i][1]) {
+            if (o->row[i][0] < lo) lo = o->row[i][0];
+            if (o->row[i][1] > hi) hi = o->row[i][1];
+        }
+        l->at = map + m * (o->along_x ? (uint32_t)n * 4 : 4);
+        l->fixed = (int16_t)(across + r * cell);
+        l->begin = l->end = l->from = l->to = 0;
+        if (hi >= 0) { l->begin = (uint8_t)(lo >> 3); l->end = (uint8_t)((hi >> 3) + 1); }
+        if (k) { l->from = o->row[k - 1][0]; l->to = o->row[k - 1][1]; }
+        l->index = (uint16_t)((c_along & (uint32_t)(n - 1)) * q->each);
+        if (o->sea) l->u.coast = at + sizeof b + (uint32_t)k * SURFACE_COLUMNS;
+        else { /* the pattern of a cell goes by its first corner in the maps, one more along x: so the game's four tables come out the same */
+            l->u.land.row = (uint16_t)(((c_across + (uint32_t)(o->back ? r + !o->along_x : r - o->along_x)) & 7) * 256);
+            l->u.land.column = (uint16_t)(((c_along + l->from + (uint32_t)o->along_x) & 7) * 32);
+        }
+    }
+    from = (const Eight *)(const void *)&b;
+    for (i = 0; i < (int)size / 8; i++) {
+        if (i == (int)sizeof b / 8) from = (o->sea ? (const Eight *)(const void *)o->coast : (const Eight *)(const void *)patterns) - i;
+        ((Eight *)(void *)(object_hooks.memory + (at - PhysicalAddr(object_hooks.memory))))[i] = from[i];
+    }
+#ifdef TIME_SURFACE
+    { static int once; if (once++ < 6) { uint32_t t0; rspq_syncpoint_t sp = rspq_syncpoint_new(); do rspq_flush(); while (!rspq_syncpoint_check(sp)); t0 = C0_COUNT();
+      rspq_write(surface_overlay[o->sea], 0, at); sp = rspq_syncpoint_new(); do rspq_flush(); while (!rspq_syncpoint_check(sp));
+      debugf("surface took %lu\n", C0_COUNT() - t0); return 1; } }
+#endif
+    rspq_write(surface_overlay[o->sea], 0, at);
+    return 1;
+}
+#endif
 
 void draw_scenes(void)
 {
@@ -1670,6 +1836,13 @@ void draw_scenes(void)
     object_hooks.texture = object_texture;
     object_hooks.paint = object_paint;
     object_hooks.draw = object_draw;
+#ifndef R64_FIRST_GAMES
+    surface_overlay[0] = rspq_overlay_register(&rsp_land);
+    surface_overlay[1] = rspq_overlay_register(&rsp_sea);
+#ifndef NO_SURFACE /* the land and the sea as commands, as before */
+    object_hooks.surface = surface_draw;
+#endif
+#endif
 #ifdef R64_FIRST_GAMES
     extern void first_obj_init(uint8_t *, uint32_t, void (*)(int16_t *, const int32_t *, uint32_t),
                                void (*)(ObjectTexture *, uint32_t, const uint32_t *, uint32_t, uint32_t *)) __attribute__((weak));
