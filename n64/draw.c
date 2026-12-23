@@ -33,7 +33,7 @@ static const struct { uint8_t w, h, depth, pitch; uint16_t bytes, format; } kind
     { 32, 32, 0, 16, 512, FMT_CI4 }, { 32, 32, 1, 32, 1024, FMT_CI8 }, { 32, 32, 2, 64, 2048, FMT_IA16 },
 };
 /* The cache has small places, for kind 3 (the most common by far), and big ones for all others: texels, then palette. */
-enum { SMALL = 192, TILES = SMALL + 96, SMALL_TEXELS = 512, SMALL_BYTES = 512 + 32, BIG_TEXELS = 2048, BIG_BYTES = 2048 + 512 };
+enum { SMALL = 256, TILES = SMALL + 96, SMALL_TEXELS = 512, SMALL_BYTES = 512 + 32, BIG_TEXELS = 2048, BIG_BYTES = 2048 + 512 };
 
 typedef struct {
     uint32_t page, patch;           /* texture page and palette; corner of the patch, how much it is shrunk and its kind */
@@ -410,11 +410,11 @@ void draw_wait(void)
 static Tile *place(int small)
 {
     static int hand[2] = { SMALL, 0 };
-    int from = small ? 0 : SMALL, to = small ? SMALL : TILES, n = to - from;
+    int from = small ? 0 : SMALL, to = small ? SMALL : TILES, n = to - from, pass = 0;
     for (;;) {
         Tile *t = &tiles[hand[small]];
         if (++hand[small] == to) hand[small] = from;
-        if (t->used + 1 < now) {
+        if (pass == 0 ? (t->used + 1 < now) : (t->used <= now)) {
             int16_t *p = &first[t->hash];
             while (*p >= 0 && *p != t - tiles) p = &tiles[*p].next;
             if (*p >= 0) *p = t->next;
@@ -422,7 +422,12 @@ static Tile *place(int small)
             t->turn = (t->turn + 1) & 31;
             return t;
         }
-        if (--n == 0) { draw_wait(); now += 2; n = to - from; }
+        if (--n == 0) {
+            draw_wait();
+            if (pass == 0) pass = 1; /* reuse finished command tiles, but keep unsent scene/object tiles (used > now) */
+            else { now += 2; pass = 0; }
+            n = to - from;
+        }
     }
 }
 
@@ -901,7 +906,12 @@ static __attribute__((noinline)) const Tile *solid_twin(const Tile *mixed, uint3
         if (t->page == key && t->patch == patch && t->live) { t->used = now; return t; }
     }
     draw_stat[2]++;
-    t = place(kind == 3);
+    {
+        uint32_t saved_used = mixed->used;
+        ((Tile *)mixed)->used = now + 1; /* protect mixed tile if place() falls back to pass 1 */
+        t = place(kind == 3);
+        ((Tile *)mixed)->used = saved_used;
+    }
     t->page = key; t->patch = patch; t->kind = (uint8_t)kind; t->used = now;
     t->hash = (uint8_t)hash; t->next = first[hash]; first[hash] = (int16_t)(t - tiles);
     t->x0 = mixed->x0; t->y0 = mixed->y0; t->x1 = mixed->x1; t->y1 = mixed->y1;
