@@ -45,6 +45,7 @@ typedef struct {
     uint8_t turn;                   /* how many times its place has been given away, of 32 (see draw_prepare) */
     uint8_t solid;                  /* most of its colours carry no see-through mark: drawn solid even by a see-through primitive */
     uint8_t twice, hue[3], pale;    /* for a primitive that adds: its amounts are doubled; the colour of its light and how near to white that is (see light_of) */
+    uint8_t bright[3];              /* brightest channel (0..255) in this tile, to keep 2*TEX0*SHADE below the RDP CC wrap at 1.5 */
 #ifdef R64_FIRST_GAMES
     uint8_t many;                   /* a light of several hues (an insect of red and green): drawn in its own colours, see light_of */
     uint16_t ci8_t, ci8_p;          /* ci8_rtiles only: slots in the shared CI8 texel and palette caches, and their generations */
@@ -123,9 +124,7 @@ void draw_begin(surface_t *fb)
     }
     rdpq_set_tile(LOAD_TEXELS, FMT_RGBA16, 0, 0, NULL); /* whatever they are, texels travel in 16-bit pieces */
     rdpq_set_tile(LOAD_PALETTE, FMT_I4, 0x800, 256, NULL);
-#ifdef R64_FIRST_GAMES
     rdpq_set_env_color(RGBA32(255, 255, 255, 255)); /* used to double TEX0*SHADE in 2-cycle overbright mode */
-#endif
     now++;
     mode = -1;
     loaded = 0;
@@ -268,12 +267,16 @@ static void convert(Tile *t, int tx, int ty, int cu, int cv, int s, int cx, int 
 {
     const uint16_t *colours = gpu_row(cy);
     int depth = kinds[t->kind].depth, w = kinds[t->kind].w, h = kinds[t->kind].h, i, j, n = depth ? 256 : 16, marked = 0, plain = 0;
+    uint32_t br = 0, bg = 0, bb = 0;
     uint64_t *out = (uint64_t *)t->texels, v = 0;
 
     if (depth < 2) {
         for (i = 0; i < n; i++) {
             uint32_t c = colours[(cx + i) & (VW - 1)];
             if (c & 0x8000) marked++; else if (c) plain++;
+            if ((c & 31) > br) br = c & 31;
+            if ((c >> 5 & 31) > bg) bg = c >> 5 & 31;
+            if ((c >> 10 & 31) > bb) bb = c >> 10 & 31;
         }
         t->solid = plain > marked;
         if (t->solid && dark) { dark = 1; t->twice = t->pale = 0; } /* it will be drawn in its own colours */
@@ -301,12 +304,18 @@ static void convert(Tile *t, int tx, int ty, int cu, int cv, int s, int cx, int 
             else {
                 uint32_t c = row[(tx + u) & (VW - 1)];
                 if (c & 0x8000) marked++; else if (c) plain++;
+                if ((c & 31) > br) br = c & 31;
+                if ((c >> 5 & 31) > bg) bg = c >> 5 & 31;
+                if ((c >> 10 & 31) > bb) bb = c >> 10 & 31;
                 v = v << 16 | pixel(c, dark, t->pale);
             }
             if (((i + 1) << (2 + depth) & 63) == 0) *out++ = v;
         }
     }
     if (t->kind == 2) t->solid = plain > marked; /* as with a palette (a picture of the game's taken as a texture has no marks) */
+    t->bright[0] = (uint8_t)(br << 3 | br >> 2);
+    t->bright[1] = (uint8_t)(bg << 3 | bg >> 2);
+    t->bright[2] = (uint8_t)(bb << 3 | bb >> 2);
 }
 
 /* What light a texture gives: a tile for a primitive that adds keeps only how much each texel
@@ -601,27 +610,17 @@ static const Tile *tile_for(uint32_t page, uint32_t clut, int u0, int v0, int u1
  * textures (no palette); +8 mixed with what is already drawn; +16 the palette (or the texture) is
  * whiteness and alpha: the colour is the corners', taken that far towards white. The black of a primitive that takes stays black */
 #define WHITENED(colour) RDPQ_COMBINER1((1, colour, TEX0, colour), (TEX0, 0, colour, 0))
-#ifdef R64_FIRST_GAMES
 /* Bit 32: 2 * TEX0 * SHADE in 2-cycle mode (raw PSX vertex colour 0..255 = 0..2.0x), clamped cleanly to 1.0. */
 static int overbright, allow_overbright; /* allow: 1: if the colours need it; 2: whatever they are (the second game's objects, whose colours come later) */
 #define DOUBLED(m) ((m) & 32)
 #define DOUBLED_TEX_SHADE RDPQ_COMBINER2((TEX0, 0, SHADE, 0), (TEX0, 0, SHADE, 0), (COMBINED, 0, ENV, COMBINED), (0, 0, 0, COMBINED))
-#else
-#define DOUBLED(m) 0
-#endif
 static rdpq_combiner_t combiner(int m)
 {
-#ifdef R64_FIRST_GAMES
     if (m & 32) return DOUBLED_TEX_SHADE;
-#endif
     if (m & 16) return (m & 3) == 2 ? WHITENED(SHADE) : WHITENED(PRIM);
     return (m & 3) == 0 ? RDPQ_COMBINER_SHADE : (m & 3) == 2 ? RDPQ_COMBINER_TEX_SHADE : RDPQ_COMBINER_TEX_FLAT;
 }
-#ifdef R64_FIRST_GAMES
 static uint64_t ready_modes[64]; /* what rdpq made of each mode, the first time it was needed */
-#else
-static uint64_t ready_modes[32]; /* what rdpq made of each mode, the first time it was needed */
-#endif
 static void set_mode(int m)
 {
     rdpq_combiner_t colour;
@@ -722,11 +721,7 @@ static void run_turn(void)
 }
 static int run_room(void) { return run_next + 2 <= run_end; } /* a polygon is one or two */
 /* mode, as set_mode has it; tag: which palette, 0x7FFF: load it whatever was there */
-#ifdef R64_FIRST_GAMES
 static int mode_code(int m) { return m == 26 ? 2 : m == 30 ? 6 : m == 34 ? 8 : m == 38 ? 9 : m >> 1 & 7; }
-#else
-static int mode_code(int m) { return m == 26 ? 2 : m == 30 ? 6 : m >> 1 & 7; }
-#endif
 static void run_add(int m, const Tile *t, uint32_t tag, const uint32_t *xy, const uint32_t *rgba, const uint32_t *st, int k0)
 {
     Ready *r = &run[run_next++];
@@ -779,8 +774,14 @@ static uint32_t paint(uint32_t c, int tint, const Tile *t)
 #ifdef R64_FIRST_GAMES
         if (!overbright && (many || !(bl && t->twice)) && !(true_light && (how == 1 || how == 3))) { r = r > 127 ? 255 : r * 2; g = g > 127 ? 255 : g * 2; b = b > 127 ? 255 : b * 2; }
 #else
-        if (!(bl && t->twice)) { r = r > 127 ? 255 : r * 2; g = g > 127 ? 255 : g * 2; b = b > 127 ? 255 : b * 2; }
+        if (!overbright && !(bl && t->twice)) { r = r > 127 ? 255 : r * 2; g = g > 127 ? 255 : g * 2; b = b > 127 ? 255 : b * 2; }
 #endif
+        if (overbright && t) {
+            /* The RDP CC wraps 2*TEX0*SHADE to 0 once it hits 1.5 (384/255): cap each channel safely below that. */
+            if (t->bright[0] && r * t->bright[0] > 184u * 255u) r = 184u * 255u / t->bright[0];
+            if (t->bright[1] && g * t->bright[1] > 184u * 255u) g = 184u * 255u / t->bright[1];
+            if (t->bright[2] && b * t->bright[2] > 184u * 255u) b = 184u * 255u / t->bright[2];
+        }
         if (how == 1 || how == 3) { r = r * t->hue[0] / 255; g = g * t->hue[1] / 255; b = b * t->hue[2] / 255; }
     }
 #ifdef R64_FIRST_GAMES
@@ -876,7 +877,6 @@ static inline __attribute__((always_inline)) const Tile *make_up(const uint32_t 
         cu = (int)(t->patch & 255); cv = (int)(t->patch >> 8 & 255); s = (int)(t->patch >> 16 & 15);
         if (t->solid) bl = 0; /* the original mixes only the marked texels: with few of them (a character's skin) better not at all */
         *m = tex_mode(t, 2);
-#ifdef R64_FIRST_GAMES
         overbright = 0;
         if (allow_overbright && !(op & 1) && !(*m & 24)) {
             int nchk = (op & 0x10) ? corners : 1;
@@ -886,12 +886,9 @@ static inline __attribute__((always_inline)) const Tile *make_up(const uint32_t 
                 if ((c & 0x808080u) && ((c & 255) > 128 || (c >> 8 & 255) > 128 || (c >> 16 & 255) > 128)) { overbright = 1; *m |= 32; break; }
             }
         }
-#endif
     } else {
         *m = bl ? 8 : 0;
-#ifdef R64_FIRST_GAMES
         overbright = 0;
-#endif
     }
     for (k = 0; k < corners; k++, q += step) {
         p[k].rgba = k && !(op & 0x10) ? p[0].rgba : paint(q[-1], op & 5, t);
@@ -1223,14 +1220,14 @@ static void command(const uint32_t *f, int n, int off_x, int off_y, int clip_x, 
         again = bl && (texpage & 0x20) && !(t && t->many) && add_to_ground(f, corners, step, off_x, off_y, p, t, more);
         if (t && bl && (texpage >> 5 & 3) == 2) take_from_ground(f, corners, step, off_x, off_y, p);
 #else
+        allow_overbright = 1;
         t = make_up(f, corners, step, p, &m);
+        allow_overbright = 0;
 #endif
 #ifdef R64_FIRST_GAMES
     layer:
-        if (run && run_room()) { /* modes 8 and 9 carry doubled brightness in rsp_scene.S */
-#else
-        if (run && run_room() && !DOUBLED(m)) { /* a run knows eight modes, all taken: the doubled one goes through the queue */
 #endif
+        if (run && run_room()) { /* modes 8 and 9 carry doubled brightness in rsp_scene.S */
             uint32_t xy[4], rgba[4], st[4], tag = op & 2 ? 0x7FFF : textured ? f[2] >> 16 & 0x7FFF : 0; /* the palette for a see-through one is made to its measure */
             for (k = 0; k < 3 || k < corners; k++) { uint32_t at = f[1 + k * step]; xy[k] = pair((sx11(at) + off_x) * 4, (sx11(at >> 16) + off_y) * 4); rgba[k] = p[k].rgba; st[k] = p[k].st; }
             run_add(m, t, tag, xy, rgba, st, 0);
@@ -1417,12 +1414,8 @@ void draw_command(const uint32_t *f, int n, int off_x, int off_y, int clip_x, in
 DEFINE_RSP_UCODE(rsp_scene);
 static uint32_t scene_overlay;
 
-/* The modes these two programs use, as they know them: a number from 0 to 7 (8-9 on R64_FIRST_GAMES), at 8 in a record's how. */
-#ifdef R64_FIRST_GAMES
+/* The modes these two programs use, as they know them: a number from 0 to 9, at 8 in a record's how. */
 static uint32_t modes[10][6]; /* the commands for each: wait, colours, the rest */
-#else
-static uint32_t modes[8][6]; /* the commands for each: wait, colours, the rest */
-#endif
 
 static uint32_t scene_make(SceneRecord *r, const uint32_t *f, int corners)
 {
@@ -1430,13 +1423,9 @@ static uint32_t scene_make(SceneRecord *r, const uint32_t *f, int corners)
     int k, mode_needed;
     Corner p[4];
     const Tile *t;
-#ifdef R64_FIRST_GAMES
     allow_overbright = 1;
-#endif
     t = make_up(f, corners, f[0] >> 24 & 4 ? 3 : 2, p, &mode_needed);
-#ifdef R64_FIRST_GAMES
     allow_overbright = 0;
-#endif
     texpage = page; /* that one is the drawing commands' */
     for (k = 0; k < corners; k++) { r->rgba[k] = p[k].rgba; r->st[k] = p[k].st; }
     r->how = (uint16_t)((t ? TEXTURED | t->kind : SHADED) | mode_code(mode_needed) << 3);
@@ -1461,11 +1450,7 @@ static int scene_still(uint32_t what)
 /* What the second processor reads of a picture besides the items: the start of the object's block is the same. */
 typedef struct {
     int16_t view[16], place[8][4];
-#ifdef R64_FIRST_GAMES
     uint32_t modes[10][6], heads, ready;
-#else
-    uint32_t modes[8][6], heads, ready;
-#endif
 } View;
 static void view_of(int16_t *v, const int32_t *view, uint32_t screen)
 {
@@ -1596,11 +1581,7 @@ static int object_draw(Scene *s, const ObjectCall *o)
 
 void draw_scenes(void)
 {
-#ifdef R64_FIRST_GAMES
     static const uint8_t used[] = { 0, 8, 2, 6, 10, 14, 26, 30, 34, 38 };
-#else
-    static const uint8_t used[] = { 0, 8, 2, 6, 10, 14, 26, 30 };
-#endif
     unsigned i;
     scene_overlay = rspq_overlay_register(&rsp_scene);
     scene_hooks.records = malloc_uncached_aligned(64, SCENE_RECORDS * sizeof(SceneRecord));
