@@ -58,6 +58,11 @@ $(OUT)/icon.o: runtime/rewarped.rc assets/rewarped.ico
 	mkdir -p $(OUT)
 	windres $< -o $@
 
+# A player that finds its way through a level by itself (docs/05).
+explore: $(OUT)/explore$(EXE_EXT)
+$(OUT)/explore$(EXE_EXT): $(RT_OBJS) $(GENERATED) runtime/main_explore.c runtime/r64.h runtime/spu_list.h
+	$(CC) $(CFLAGS) -o $@ $(RT_OBJS) $(GENERATED) runtime/main_explore.c -lm
+
 # The boot trace: no window, runs a fixed number of instructions and reports.
 $(OUT)/trace$(EXE_EXT): $(RT_OBJS) $(GENERATED) runtime/main_trace.c runtime/r64.h runtime/spu_list.h
 	mkdir -p $(OUT)
@@ -125,4 +130,4 @@ snapshot: $(OUT)/trace$(EXE_EXT)
 clean:
 	rm -rf build/pc build/pc-eur
 
-.PHONY: all check clean test packcheck snapshot
+.PHONY: explore all check clean test packcheck snapshot
