@@ -147,6 +147,8 @@ Milliseconds per 60 frames, mean of six lines, the same ROM without and with it,
 | from frame 6,000 | 2,583 | 1,908 | 45 to 4,450 | 7 to 53 |
 | from frame 9,000 | 2,703 | 1,939 | 1,922 to 4,855 | 30 to 48 |
 
+With the functions placed again after that day's merge (chapter 6) they are 1,595 and 1,613.
+
 Tried first: taking always the one that had gone longest unused. It is what one would do by the book, and it is wrong here: when the tiles go round in the same order in every picture, the one longest unused is the next to be asked for (2,300 pieces a line instead of 3,700), and looking for it reads all 192 places each time.
 
 Of eight other level files counted, the one that needs the most is `13`, 159 small tiles in a picture; none of them was in this trap at the moments looked at.
