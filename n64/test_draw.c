@@ -85,6 +85,7 @@ struct SceneHooks scene_hooks;
 void log_once(uint32_t key, const char *f, ...) { (void)key; (void)f; }
 struct ObjectHooks object_hooks; /* the way to the second processor is not tested here */
 uint32_t object_memory(uint32_t bytes) { (void)bytes; return 0; }
+uint32_t object_passing(uint32_t turn, uint32_t bytes) { (void)turn; (void)bytes; return 0; }
 void fatal(const char *f, ...) { fail(f); exit(1); }
 #include "r64.h"
 #undef R64_FIRST_GAMES /* the third game's drawing: what the first two do otherwise has no reference here */

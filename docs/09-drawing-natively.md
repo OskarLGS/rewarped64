@@ -839,6 +839,26 @@ Everything of the day joined and the code placed again: `10` 1,005 (worst 1,028)
 
 What gained nothing: `polished` and other loops that ask for a hook through a global variable at every triangle got 30 ms *worse* when an unrelated change moved that variable on top of what they write; asking once, before the loop, gives those back and is safe from the next change. And functions that grow out of their place in `code_usa.ld` push everything behind them: +100 to +250 ms at first, in a build that did less work. The grown ones are now at the end of that file, each at the same place of the cache, until `tools/cachetrace/again.sh` is run.
 
+## Beside a portal
+
+In the warp room, next to a portal, one object call in four went back to commands (24-12-2026). All were the portal's glass: polished models whose triangles are seen from both sides, each side with its own look. From the front the glass adds its light; from behind it takes light away (glass) or is solid (other polished things), shines less, and stands a little nearer in the table.
+
+- **Two triangles of one side.** The model's list is walked as before, but such a triangle is written twice: the second is turned round, has its own entry in the texture table and the other base of the table, which a polished model did not use (`BOTH_SIDES` in `runtime/objects.c`). Of the two, the second processor drops the one that looks away, as it always did, so its program did not change. At most 1,032 triangles are drawn in a picture there; there is room for 2,176.
+- **What lasts and what passes, apart.** The colours of polished things are written anew for every picture, and in the same memory as the models they made everything in it grow old sooner: models that had not changed were made again. The end of that memory, 128 KB, is now only for what a single picture needs (`object_passing`).
+- **The fog's colour.** One model is drawn twice in a picture with two fogs, and its 42 textures were made ready again each time. A polished thing has the fog in its light already, so it no longer asks.
+- **The shadow comes before the hero.** In every picture with a new pose, about half, the hero's shadow found the pose not unpacked yet and went the slowest way there is, corner by corner. Now it unpacks the pose itself, and the hero finds it done. This one is for all levels.
+
+| Level file, from frame 6,000 | Mean, before | Mean, now | Worst second, before | Now |
+|---|---|---|---|---|
+| `04` (beside a portal) | 1,312 | 1,143 | 1,556 | 1,437 |
+| `0A` (beside a portal) | 1,224 | 1,115 | 1,446 | 1,391 |
+| `02` | 1,014 | 1,010 | 1,112 | 1,091 |
+| `10` | 1,063 | 1,096 | 1,131 | 1,171 |
+
+Milliseconds per 60 frames, in ares' timing, before the code is placed again. In `10` a second runs 20 ms fewer of instructions and waits 63 ms more for code that now falls elsewhere in the cache. On the PC the lists agree with the commands: 0.00% of the pixels differ beside the portal of `04` and in `02`, 0.04% in `0A`, 0.11% in `10`.
+
+What gained nothing: remembering the painted colour of each direction, not only the light. Three triangles in four have a direction of their own, so 4 ms went and the mean did not move. It was taken out.
+
 ## What comes next
 
 The depth of every corner, which the original throws away and which correct perspective needs, can now travel with our own polygons. Of the kinds of object left out, the flat shadow and the rare polished things seen from both sides still go the old way. Water reflections and cut models (unlike the unclipped flat mirror above) are still made on the main processor: on the RSP, like the other objects, that work would leave the processor (not tried).

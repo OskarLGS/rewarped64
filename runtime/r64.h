@@ -434,12 +434,12 @@ typedef struct {               /* one object of one picture. Its matrix and the 
 } ObjectCall;
 enum { OBJECT_CORNERS = 448, OBJECT_CUT_CORNERS = 296 /* rsp_object.S */, OBJECT_PARTS = 8, OBJECT_FACES = 2816, OBJECT_DRAWN = 2176,
 #if defined(PROFILE) && defined(R64_SNAPSHOTS) /* the profiler's 76 KB do not fit next to the snapshot reader otherwise (docs/06): objects remade a little more often */
-    OBJECT_MEMORY = 0x40000 };
+    OBJECT_MEMORY = 0x40000, OBJECT_PASSING = 0 };
 #else
-#ifdef R64_FIRST_GAMES /* their textures are still in memory: no room for more */
-    OBJECT_MEMORY = 0x30000 };
+#if defined R64_FIRST_GAMES && defined R64_SMALL /* their textures are still in memory: no room for more */
+    OBJECT_MEMORY = 0x30000, OBJECT_PASSING = 0 };
 #else
-    OBJECT_MEMORY = 0x80000 };
+    OBJECT_MEMORY = 0x80000, OBJECT_PASSING = 0x20000 /* of it, the end: for what is written anew for every picture (object_passing) */ };
 #endif
 #endif /* at most: corners in a part of an object, parts, triangles of all the objects in a picture, and those of them that are drawn (the rest look away or are outside: measured, one in four at least) */
 /* The land under the levels flown over, or the sea (n_surface.c, which explains it): a grid of 48 by 48 cells of which the platform
@@ -462,6 +462,7 @@ extern struct ObjectHooks {    /* all zero: this platform takes commands */
     int (*surface)(Scene *s, const Surface *o); /* the same; may be zero */
 } object_hooks;
 uint32_t object_memory(uint32_t bytes); /* a place in that memory, for now: it goes round and round */
+uint32_t object_passing(uint32_t turn, uint32_t bytes); /* the same, for what only that picture needs (its Scene's turn) */
 extern uint32_t object_given;  /* how much of it has been given out, all in all */
 uint32_t scene_since(void);    /* the same when the oldest picture not drawn yet began */
 extern uint8_t cd_loaded[32];  /* for each 64 KB of main memory, how many times the CD drive has written there (it wraps) */
