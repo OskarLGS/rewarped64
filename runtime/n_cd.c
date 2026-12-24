@@ -84,8 +84,14 @@ int cd_lib_read(void)
 #ifndef R64_SMALL
     if (getenv("R64_CDLOG")) printf("cdlog %lu %u %u\n", hw_frames, (unsigned)where, (unsigned)n); /* as the drive's: which sector, when; and how many */
 #endif
+#ifdef NO_SAMPLES
+    pack_covered(to, n * size);
+#endif
     for (i = 0; i < n; i++, to += size) {
         const uint8_t *data = raw + 12;
+#ifdef NO_SAMPLES
+        if (size == 2048 && n - i >= 32 && pack_put_sounds(where + i, to)) { cd_landed(to, 0x10000); i += 31; to += 31 * 2048; continue; }
+#endif
         if (size == 2048) data = disc_data(where + i, raw); else disc_sector(where + i, raw);
         cd_landed(to, size);
         if (!data) continue; /* the texels of a page of textures, which nobody reads there (r64.h, NO_TEXELS) */

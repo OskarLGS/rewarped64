@@ -330,6 +330,9 @@ static __attribute__((noinline, noreturn)) void run_all(void)
 #endif
                 display_show(fb);
             } else rdpq_detach_show();
+#ifdef PACK_AHEAD
+            { static uint32_t run_then; pack_ahead(t_run - run_then < 14 * 46875); run_then = t_run; }
+#endif
             while (!(fb = display_try_get())) rspq_flush(); /* not display_get: it wakes the second processor once, and that can be missed (see draw_wait) */
             draw_begin(fb);
         }

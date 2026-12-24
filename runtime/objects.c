@@ -231,6 +231,7 @@ static unsigned long n_handed, n_walked, n_unpacked, n_painted, n_refused, n_sil
 #define KEPT(type, at) ((type *)(void *)(object_hooks.memory + (at)))
 enum { KEPT_MEMORY = OBJECT_MEMORY - OBJECT_PASSING };
 #define FRESH(given) (object_given - (given) < KEPT_MEMORY / 2)
+#define AGEING(given) (object_given - (given) > KEPT_MEMORY / 8 * 3) /* what is still in use then is copied to the front (copied): a tenth of the work of making it again */
 
 uint32_t object_memory(uint32_t bytes)
 {
@@ -293,15 +294,16 @@ static RARE SMALL uint32_t nearer(uint16_t *place, uint32_t *corners, uint32_t *
     return *place;
 }
 
-/* Walks a model's list as draw does. Writes its triangles if there is somewhere to; counts them, its corners and its textures. */
-static RARE SMALL int walk(Model *m, uint32_t word, int two_bases, uint32_t shift, uint32_t mask, uint32_t faces_at)
+/* Walks a model's list as draw does. Writes its triangles if there is somewhere to; counts them, its corners and its textures.
+ * only, or 0: of the triangles, those whose texture says 1 there; the others are written already and stay as they are. */
+static RARE SMALL int walk(Model *m, uint32_t word, int two_bases, uint32_t shift, uint32_t mask, uint32_t faces_at, const uint8_t *only)
 {
     static uint16_t number[TEXTURE_KEYS], place[128]; /* of each texture a word may ask for (from 1), and of each corner kept */
     uint32_t list = m->list, color_1 = 0, color_2 = 0, color_3 = 0, a = 0, b = 0, c = 0, corners = 0, faces = 0, textures = 0, most = 0, parts = 0, room = m->small == 1 ? OBJECT_CUT_CORNERS : OBJECT_CORNERS, again = 0;
     ObjectFace *out = faces_at != ~0u ? KEPT(ObjectFace, faces_at) : 0;
     memset(number, 0, sizeof number);
 #define CORNER(w) ((w) & 0x04000000 ? m->apart ? nearer(&place[(w) >> 16 & 0x7F], &corners, &again, room) : place[(w) >> 16 & 0x7F] : (place[(w) >> 16 & 0x7F] = (uint16_t)corners++))
-#define COLOR(w, shift) (most = ((w) >> (shift) & 0x7F) > most ? (w) >> (shift) & 0x7F : most, m->shiny & 1 ? (w) >> (shift) & 0x7F : mem_r32(m->colors + 4 * ((w) >> (shift) & 0x7F)))
+#define COLOR(w, shift) (most = ((w) >> (shift) & 0x7F) > most ? (w) >> (shift) & 0x7F : most, (w) >> (shift) & 0x7F) /* its number: looked up when a triangle is painted with it */
     for (;;) {
         uint32_t k, tex = word & 0x1FF;
         if (word & 0x80000000) {
@@ -351,19 +353,22 @@ static RARE SMALL int walk(Model *m, uint32_t word, int two_bases, uint32_t shif
             ObjectFace f;
             uint32_t first;
             if (!parts || faces == (uint32_t)m->part[parts - 1].face + m->part[parts - 1].n) faces = m->part[parts++].face;
+            if (only && !only[number[tex] - 1]) goto written;
             first = m->part[parts - 1].corner;
-            colors[0] = (color_1 >> (shift & 31)) & mask;
-            colors[1] = (color_2 >> (shift & 31)) & mask;
-            colors[2] = (color_3 >> (shift & 31)) & mask;
             f.corner[0] = (uint16_t)((a - first) * 4); f.corner[1] = (uint16_t)((b - first) * 4); f.corner[2] = (uint16_t)((c - first) * 4);
             f.how = (uint16_t)((number[tex] - 1) << 5 | (word >> 28 & 1) | (word >> 28 & 2) | (word >> 22 & 4) | (two_bases && (int32_t)(word << 6) <= 0 ? FACE_BASE_2 : 0));
             if (m->shiny & 1) { /* its light has the fog in it */
                 texture_words(m, id, uv, tex & FAR_SIDE);
                 f.how = (uint16_t)((f.how | FACE_ONE_SIDED | FACE_NO_FOG) ^ (tex & FAR_SIDE ? FACE_TURNED | FACE_BASE_2 : 0)); /* that base is a little nearer (hand_object) */
                 f.rgba[0] = color_1 | (tex & FAR_SIDE ? FAR_COLOR : 0); f.rgba[1] = id ? uv[1] : 0; f.rgba[2] = 0; }
-            else { k = texture_words(m, id, uv, 0); object_hooks.paint(f.rgba, colors, k, uv, t); }
+            else {
+                colors[0] = (mem_r32(m->colors + 4 * color_1) >> (shift & 31)) & mask;
+                colors[1] = color_2 == color_1 ? colors[0] : (mem_r32(m->colors + 4 * color_2) >> (shift & 31)) & mask;
+                colors[2] = color_3 == color_2 ? colors[1] : (mem_r32(m->colors + 4 * color_3) >> (shift & 31)) & mask;
+                k = texture_words(m, id, uv, 0); object_hooks.paint(f.rgba, colors, k, uv, t); }
             for (k = 0; k < sizeof f / 4; k++) ((Word *)&out[faces])[k] = ((const Word *)&f)[k];
         }
+    written:
         faces++;
 #ifdef BOTH_SIDES
         if (m->shiny & 1 && !(word & 0x10000000) && !(tex & FAR_SIDE)) { tex |= FAR_SIDE; goto side; }
@@ -417,6 +422,13 @@ static RARE void unpack(Pose *p, uint32_t packing, uint32_t n, uint64_t *out, co
     p->last = (p->last & 0xFF000000) | (x & 255) | (z & 255) << 8 | (y & 255) << 16;
 }
 
+static RARE uint32_t copied(uint32_t from, uint32_t bytes)
+{
+    uint32_t to = object_memory(bytes);
+    memcpy(KEPT(Word, to), KEPT(Word, from), bytes);
+    return to;
+}
+
 /* The corners of a pose, kept or unpacked now. last: what the packing needs to know of the corner before, and then of its last one. */
 static RARE SMALL uint32_t unpacked(int i, uint32_t packing, uint32_t n, const Model *m)
 {
@@ -424,8 +436,10 @@ static RARE SMALL uint32_t unpacked(int i, uint32_t packing, uint32_t n, const M
     uint32_t at = pose[i].at, loads = loads_at(at, packing, at + 3 * n), k, j;
     KeptPose *e = &poses[(at * 2654435761u >> 24) * 2];
     if (e->at != at || e->n != n || e->packing != packing) if (e[1].at == at || e[1].given < e->given) e++;
-    if (e->at == at && e->packing == packing && e->n == n && e->loads == loads && e->given && FRESH(e->given) && (!packing || e->first == pose[i].last)) {
-        pose[i].last = e->last;
+    if (e->at == at && e->packing == packing && e->n == n && e->loads == loads && e->given && FRESH(e->given)
+        && (!packing || e->first == pose[i].last || (mem_r32(packing) & 0x1FF) == 0x1FF)) { /* 8 bits for each number of the first corner: it does not go by the one before, which is whatever the last object left there */
+        pose[i].last = packing ? (pose[i].last & 0xFF000000) | (e->last & 0xFFFFFF) : e->last;
+        if (AGEING(e->given)) { e->place = copied(e->place, (n + 7) / 8 * 24); e->given = object_given; }
         return e->place;
     }
     n_unpacked++;
@@ -453,13 +467,6 @@ static RARE SMALL uint32_t unpacked(int i, uint32_t packing, uint32_t n, const M
     }
     e->last = pose[i].last;
     return e->place;
-}
-
-static RARE uint32_t copied(uint32_t from, uint32_t bytes)
-{
-    uint32_t to = object_memory(bytes), k;
-    for (k = 0; k < bytes / 4; k++) KEPT(Word, to)[k] = KEPT(Word, from)[k];
-    return to;
 }
 
 /* The triangles of a polished model, coloured for how it is turned now: what shine does, in whole numbers and once for each
@@ -563,7 +570,8 @@ static RARE int hand_object(int two_bases, uint32_t average, uint32_t screen, in
     Model *m = &models[(r[S2] * 2654435761u >> 25) * 2];
     Pose as_they_were[2];
     ObjectCall o;
-    int again = 0, taken, look = glints == GLOWS ? 2 : glints & GLASS ? 3 : glints != 0;
+    static uint8_t paint_these[sizeof order / sizeof *order];
+    int again = 0, some = 0, taken, look = glints == GLOWS ? 2 : glints & GLASS ? 3 : glints != 0;
     uint32_t faces, need, g0 = 0, g2 = 0, g3 = 0, pose0[2];
     int32_t origin_y = (int16_t)(model.origin_xy >> 16) & ~1, origin_y_m = origin_y, r12 = 0, r22 = 0, r32 = 0;
     uint32_t turns[2][8], as_it_was[8];
@@ -589,9 +597,9 @@ static RARE int hand_object(int two_bases, uint32_t average, uint32_t screen, in
         m->shiny = (uint8_t)look;
         m->list = r[S2]; m->colors = r[S6]; m->table = r[S1]; m->series = r[S0]; m->loads = loads;
         m->faces = ~0u; m->faces_m = ~0u;
-        again = walk(m, r[T0], two_bases, 0, ~0u, ~0u);
-        if (!again && !m->apart) { m->apart = 1; again = walk(m, r[T0], two_bases, 0, ~0u, ~0u); }
-        if (!again && m->small == 1) { m->small = 2; again = walk(m, r[T0], two_bases, 0, ~0u, ~0u); }
+        again = walk(m, r[T0], two_bases, 0, ~0u, ~0u, 0);
+        if (!again && !m->apart) { m->apart = 1; again = walk(m, r[T0], two_bases, 0, ~0u, ~0u, 0); }
+        if (!again && m->small == 1) { m->small = 2; again = walk(m, r[T0], two_bases, 0, ~0u, ~0u, 0); }
         if (!again) m->n_faces = 0; /* too big, or empty */
     }
     taken = m->used == s->turn && !again; /* already in this picture, perhaps with other textures (two kinds of crate): what was handed over then may still have to be read */
@@ -603,6 +611,14 @@ static RARE int hand_object(int two_bases, uint32_t average, uint32_t screen, in
 
     if (!(look & 1)) for (k = 0; k < 3; k++) { uint32_t c = gte_read(32 + 21 + (int)k); far |= ((int32_t)c < 0 ? 0 : c > 0xFF0 ? 255 : c >> 4) << (8 * k); }
     if (!(flags & 0xFFFF)) far = m->far; /* no fog, no colour of its */
+    if (!again && AGEING(m->at)) {
+        m->textures = copied(m->textures, m->n_textures * (uint32_t)sizeof(ObjectTexture));
+        m->states = copied(m->states, m->n_textures * (uint32_t)sizeof(State));
+        m->faces = copied(m->faces, m->n_faces * (uint32_t)sizeof(ObjectFace));
+        m->again_at = copied(m->again_at, m->n_again * (uint32_t)sizeof *repeats);
+        m->at = object_given;
+    }
+    if (mirror && m->faces_m != ~0u && FRESH(m->at_m) && AGEING(m->at_m)) { m->faces_m = copied(m->faces_m, m->n_faces * (uint32_t)sizeof(ObjectFace)); m->at_m = object_given; }
     if (again) {
         m->textures = object_memory(m->n_textures * (uint32_t)sizeof(ObjectTexture));
         m->states = object_memory(m->n_textures * (uint32_t)sizeof(State));
@@ -624,7 +640,11 @@ static RARE int hand_object(int two_bases, uint32_t average, uint32_t screen, in
             taken = 2;
         }
         object_hooks.texture(t, texture_words(m, tex, uv, id >> 16 & FAR_SIDE), uv, far, &tint);
-        if ((id & 0xFFFF) == 0xFFFF || tint != st->tint) again = 1;
+        if ((id & 0xFFFF) == 0xFFFF) again = 1;
+        else if (tint != st->tint) { /* an animated light, for one: its triangles, and no others, are painted again */
+            if (!some) memset(paint_these, 0, m->n_textures);
+            paint_these[k] = some = 1;
+        }
         st->id = (id & 0xFFFF0000) | tex;
         st->tint = tint;
     }
@@ -632,16 +652,16 @@ static RARE int hand_object(int two_bases, uint32_t average, uint32_t screen, in
     if (!(look & 1)) for (k = 0; k < m->n_colors; k++) sum = (sum << 5 | sum >> 27) ^ mem_r32(m->colors + 4 * k);
     if (sum != m->sum) again = 1;
     m->sum = sum;
-    if (again) {
-        if (taken) m->faces = object_memory(m->n_faces * (uint32_t)sizeof(ObjectFace));
+    if (again || some) {
+        if (taken) m->faces = again ? object_memory(m->n_faces * (uint32_t)sizeof(ObjectFace)) : copied(m->faces, m->n_faces * (uint32_t)sizeof(ObjectFace));
         m->faces_m = ~0u;
-        walk(m, r[T0], two_bases, 0, ~0u, m->faces);
+        walk(m, r[T0], two_bases, 0, ~0u, m->faces, again ? 0 : paint_these);
         n_painted++;
     }
     if (mirror && (m->faces_m == ~0u || !FRESH(m->at_m) || m->shift != shift || m->mask != mask)) {
         m->faces_m = object_memory(m->n_faces * (uint32_t)sizeof(ObjectFace));
         m->at_m = object_given; m->shift = shift; m->mask = mask;
-        walk(m, r[T0], two_bases, shift, mask, m->faces_m);
+        walk(m, r[T0], two_bases, shift, mask, m->faces_m, 0);
         n_painted++;
     }
 

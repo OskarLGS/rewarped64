@@ -302,6 +302,20 @@ const uint8_t *disc_data(uint32_t lba, uint8_t *raw); /* only its 2,048 bytes of
 #if defined N64 && defined TEXTURE_CART
 #define NO_TEXELS
 #endif
+/* The same for the pages of sound with SOUND_CART: the recordings are not brought (pack.c). A PC can be built so too, to try it. */
+#if defined N64 && defined SOUND_CART
+#define NO_SAMPLES
+#endif
+#ifdef NO_SAMPLES
+typedef struct { int32_t at; uint32_t blocks, first, flags; int32_t loop; } PackSound; /* in blocks of 16 bytes: where in the upload (before it: negative), how long, which in the cartridge; its last block's flags (1 end, 2 goes back), its loop point (-1: none) */
+int pack_put_sounds(uint32_t lba, uint32_t to);
+void pack_covered(uint32_t from, uint32_t bytes);
+int pack_uploaded(uint32_t guest, uint32_t n, const PackSound **list);
+#endif
+#if defined N64 && defined SOUND_CART /* the third game's USA disc: its pages are known by number */
+#define PACK_AHEAD
+void pack_ahead(int idle);
+#endif
 int pack_open(FILE *file);                      /* sectors on the disc, 0 if the file is not a packed disc */
 void pack_sector(uint32_t lba, uint8_t *out);
 #ifdef TEXTURE_CART /* the pages of textures, left in blocks before them (textures) */

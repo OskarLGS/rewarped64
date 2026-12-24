@@ -4,6 +4,7 @@
  * ponytail: one page remembered; the game reads a page's 32 sectors in a row. */
 #ifdef N64
 #include <libdragon.h>
+#include <malloc.h>
 #endif
 #include "r64.h"
 #include <stdio.h>
@@ -18,7 +19,7 @@ static uint8_t page[PAGE + 64] __attribute__((aligned(16))); /* zeros behind: se
 uint32_t pack_old_squeeze(const uint8_t *in, uint32_t n, uint8_t *out);
 uint32_t pack_old_fast(const uint8_t *in, uint32_t n, uint8_t *out);
 #else
-static uint8_t page[PAGE] __attribute__((aligned(16)));
+static uint8_t page_room[PAGE] __attribute__((aligned(16))), *page = page_room;
 #endif
 static uint32_t page_no = ~0u;
 
@@ -92,6 +93,37 @@ static uint32_t word(void)
     uint8_t b[4];
     get(b, 4);
     return b[0] | (uint32_t)b[1] << 8 | (uint32_t)b[2] << 16 | (uint32_t)b[3] << 24;
+}
+
+static void words(uint32_t *to, uint32_t n) /* the next n, in one go: on the N64 each go to the cartridge costs as much as a hundred bytes */
+{
+    get(to, 4 * n);
+    while (n--) to[n] = le_r32((const uint8_t *)(to + n));
+}
+/* What a page is made of: a recipe says where its entries are. */
+typedef struct { uint32_t at, left, n, ids[32]; } Recipe;
+typedef struct { uint32_t where, size, next; } Entry; /* size: with the compressor's settings above */
+static uint32_t recipe_open(Recipe *r, uint32_t p) /* the length of its table, which comes next in the pack */
+{
+    uint32_t i;
+    at(20 + 16 * n_extents + 4 * p);
+    r->at = word();
+    at(r->at);
+    i = word(); r->left = r->n = i >> 16;
+    r->at += 4 + (i & 0xFFFF);
+    return i & 0xFFFF;
+}
+static uint32_t recipe_next(Recipe *r, Entry *e) /* its number */
+{
+    enum { AT_ONCE = sizeof r->ids / 4 };
+    uint32_t k = (r->n - r->left) % AT_ONCE, id;
+    if (!k) { uint32_t n = r->left < AT_ONCE ? r->left : (uint32_t)AT_ONCE; at(r->at); words(r->ids, n); r->at += 4 * n; }
+    r->left--;
+    id = r->ids[k];
+    if (id >= n_entries) fatal("packed disc: bad data");
+    at(20 + 16 * n_extents + 4 * n_pages + 8 * id);
+    words(&e->where, 3);
+    return id;
 }
 
 /* ---- LZMA, the decoder alone: bits come out of an arithmetic coder,
@@ -380,30 +412,25 @@ static int head_only; /* the page is one of textures, and only its head was brou
 #endif
 static void build(uint32_t p, int whole)
 {
-    uint32_t recipe, table, n, i, o, run = 0, run_at = 0; /* the run: bytes before o that lie one behind another in the pack, still to be brought */
+    Recipe recipe;
+    Entry e;
+    uint32_t table, o, run = 0, run_at = 0; /* the run: bytes before o that lie one behind another in the pack, still to be brought */
 #ifdef N64
     uint32_t t0 = C0_COUNT();
 #endif
     arrived(PAGE);
     page_no = p;
-    at(20 + 16 * n_extents + 4 * p);
-    recipe = word();
-    at(recipe);
-    i = word(); table = i & 0xFFFF; n = i >> 16;
+    table = recipe_open(&recipe, p);
 #ifdef NO_TEXELS
     head_only = 0;
 #else
     (void)whole;
 #endif
     if (table) get(page, table);
-    for (i = 0, o = table; i < n; i++) {
-        uint32_t e, where, size, next, settings;
-        at(recipe + 4 + table + 4 * i);
-        e = word();
-        if (e >= n_entries) fatal("packed disc: bad data");
-        at(20 + 16 * n_extents + 4 * n_pages + 8 * e);
-        where = word(); size = word(); next = word();
-        settings = size >> 24; size &= 0xFFFFFF;
+    for (o = table; recipe.left; ) {
+        uint32_t where, size, next, settings;
+        recipe_next(&recipe, &e);
+        where = e.where; next = e.next; settings = e.size >> 24; size = e.size & 0xFFFFFF;
         if (o + size > PAGE) fatal("packed disc: bad data");
         if (settings != 254 && next - where == size) { /* stored as it is: with those before it, if they are neighbours there too */
             if (run && run_at + run != where) { at(run_at); stored(o - run, run); run = 0; }
@@ -433,6 +460,92 @@ static void build(uint32_t p, int whole)
     pack_ticks += C0_COUNT() - t0;
 #endif
 }
+
+#ifdef NO_SAMPLES
+/* A page of sound passes through the game's memory only to be uploaded to the sound chip, and what the game thinks is there
+ * stays in the cartridge (spu_cart.c). So only what lies between the recordings is brought, some 400 bytes of 64 KB, and
+ * which page it is is written down; when the game uploads it, its recipe says which recordings went up. (docs/08) */
+static struct { uint32_t at, page, name, sum; } landed[RAM_SIZE >> 16]; /* by place: two pages in memory cannot start in the same 64 KB. page: plus one, 0 none */
+#define IN_RAM(a) ((a) & (RAM_SIZE - 1))
+int pack_put_sounds(uint32_t lba, uint32_t to) /* the page that starts at that sector, there; 0: it is not one of sound */
+{
+    Recipe recipe;
+    Entry e;
+    uint32_t i, k, n, o = 0, page_is = ~0u;
+    for (i = 0; i < n_extents; i++) if (lba - extents[i * 4] < extents[i * 4 + 1]) {
+        k = lba - extents[i * 4];
+        if (extents[i * 4 + 2] == 1 && k % 32 == 0) page_is = extents[i * 4 + 3] + k / 32;
+        break;
+    }
+    if (page_is == ~0u) return 0;
+    arrived(PAGE);
+    if (recipe_open(&recipe, page_is) || recipe.n < 2) return 0; /* (pack.py, sounds_apart: no table, and in pieces) */
+    page_no = ~0u;
+    while (recipe.left) {
+        recipe_next(&recipe, &e);
+        n = e.size & 0xFFFFFF;
+        if (o + n > PAGE) fatal("packed disc: bad data");
+        if (e.where < pack_sounds) {
+            at(e.where);
+            if (e.next - e.where == n) get(page, n); else unpack(page, n, e.next - e.where, e.size >> 24);
+            mem_put(to + o, page, n);
+        }
+        o += n;
+    }
+    i = IN_RAM(to) >> 16;
+    landed[i].at = IN_RAM(to); landed[i].page = page_is + 1; landed[i].name = mem_r32(to + 4); landed[i].sum = mem_r32(to + 12);
+    pack_built++;
+    return 1;
+}
+
+void pack_covered(uint32_t from, uint32_t bytes) /* something else is there now */
+{
+    uint32_t i;
+    from = IN_RAM(from);
+    for (i = 0; i < sizeof landed / sizeof landed[0]; i++) if (landed[i].page && landed[i].at < from + bytes && from < landed[i].at + PAGE) landed[i].page = 0;
+}
+
+/* The recordings in n blocks of the game's memory, which go to the sound chip; -1: it is not one of those pages. */
+int pack_uploaded(uint32_t guest, uint32_t n, const PackSound **list)
+{
+    static PackSound found[96];
+    Recipe recipe;
+    Entry e;
+    uint32_t i = IN_RAM(guest) >> 16, o = 0, size, k, tries;
+    int many = 0;
+    guest = IN_RAM(guest);
+    for (tries = 0; ; tries++, i = (i - 1) % (RAM_SIZE >> 16)) {
+        if (tries == 2) return -1;
+        if (landed[i].page && guest - landed[i].at < PAGE && mem_r32(0x80000004u + landed[i].at) == landed[i].name && mem_r32(0x8000000Cu + landed[i].at) == landed[i].sum) break;
+    }
+    guest -= landed[i].at;
+    arrived(PAGE);
+    recipe_open(&recipe, landed[i].page - 1);
+    for (; recipe.left; o += size) {
+        PackSound *f = found + many;
+        uint8_t last[2], first[2];
+        recipe_next(&recipe, &e);
+        size = e.size & 0xFFFFFF;
+        if (e.where < pack_sounds || o + size <= guest || o >= guest + n * 16) continue;
+        if ((o - guest) & 15) fatal("sound: an upload that does not start where the packer thought");
+        if (many++ == sizeof found / sizeof found[0]) fatal("sound: too many recordings in a page");
+        f->at = (int32_t)(o - guest) / 16; f->blocks = size / 16; f->first = (e.where - pack_sounds) / 16; f->loop = -1;
+        at(e.where + size - 16); get(last, 2);
+        f->flags = last[1] & 1 ? last[1] & 3 : 0;
+        at(e.where); get(first, 2);
+        if (first[1] & 4) f->loop = 0;
+        else if (last[1] & 2) for (k = 0; k < size && f->loop < 0; ) { /* it goes back to somewhere further on */
+            uint32_t bytes = size - k < PIECE ? size - k : (uint32_t)PIECE, j;
+            const uint8_t *b;
+            at(e.where + k); b = piece(bytes);
+            for (j = 0; j < bytes; j += 16) if (b[j + 1] & 4) { f->loop = (int32_t)(k + j) / 16; break; }
+            k += bytes;
+        }
+    }
+    *list = found;
+    return many;
+}
+#endif
 
 #ifdef R64_OLD_PAGES
 /* A level file of the first game: pages one behind another, some of them compressed (pack_old.c) and so of any length.
@@ -514,6 +627,45 @@ void pack_sector(uint32_t lba, uint8_t *out)
     }
 }
 
+#ifdef PACK_AHEAD
+/* Every way out of a level goes through the same short scene and from there to the room between levels, for which the game
+ * wants a megabyte at once: half a second in which nothing moved. The scene asks for its own pages in its first pictures
+ * and then the console has little to do; so meanwhile, one in each picture, the pages that the room always wants are brought
+ * to memory that is free just then (docs/08). A wrong guess costs nothing but idle time. */
+enum { SCENE = 6927, SCENE_END = 7311, HELD = 14, LEAVE_FREE = 128 << 10 };
+static const uint16_t room_pages[HELD] = { 1515, 1579, 1611, 1643, 1675, 1899, 1931, 1963, 1995, 2027, 2059, 2187, 1707, 2475 }; /* first sector of each: the first twelve always, whatever the corner of the room */
+static struct { uint32_t is; uint8_t *at; } held[HELD];
+static int n_held, quiet = -1; /* pictures since the last page was asked for; -1: not in the scene */
+static const uint8_t *asked_for(uint32_t lba, uint32_t p) /* the game wants page p, which has that sector: is it here? */
+{
+    int i;
+    if (lba >= SCENE && lba < SCENE_END) quiet = 0;
+    else if (quiet >= 0) quiet = -1;
+    for (i = 0; i < n_held; i++) if (held[i].is == p) return held[i].at;
+    return 0;
+}
+void pack_ahead(int idle) /* called at every picture; idle: there is time left in this one */
+{
+    heap_stats_t h;
+    uint32_t i, lba;
+    if (quiet < 0) { /* the room has what it wanted, or it was not the room */
+        if (n_held && quiet-- == -60) while (n_held) free(held[--n_held].at);
+        return;
+    }
+    if (++quiet < 4 || !idle || n_held == HELD) return;
+    sys_get_heap_stats(&h);
+    if (h.total - h.used < PAGE + LEAVE_FREE || !(page = memalign(16, PAGE))) { page = page_room; quiet = 4; return; }
+    lba = room_pages[n_held];
+    for (i = 0; i < n_extents; i++) if (lba - extents[i * 4] < extents[i * 4 + 1]) break;
+    held[n_held].at = page;
+    arrived(PAGE);
+    build(held[n_held].is = extents[i * 4 + 3] + (lba - extents[i * 4]) / 32, 1);
+    arrived(PAGE);
+    n_held++;
+    page = page_room; page_no = ~0u;
+}
+#endif
+
 /* ---- The disc, whichever file holds it: a raw image (2352 bytes a sector) or a pack. Read by the drive
  * (cdrom.c) and by the CD library rewritten by hand (n_cd.c), which the N64 uses with no drive at all. ---- */
 static FILE *disc;
@@ -540,6 +692,9 @@ const uint8_t *disc_data(uint32_t lba, uint8_t *raw)
         uint32_t k = lba - x[0];
         if (k >= x[1]) continue;
         if (x[2] != 1) break;
+#ifdef PACK_AHEAD
+        { const uint8_t *here_already = asked_for(lba, x[3] + k / 32); if (here_already) return here_already + (k % 32) * 2048; }
+#endif
         if (x[3] + k / 32 != page_no) build(x[3] + k / 32, 0);
 #ifdef NO_TEXELS
         if (head_only && k % 32) return 0;

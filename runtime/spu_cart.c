@@ -114,6 +114,26 @@ static uint32_t copy(uint32_t guest, const uint8_t *buf, uint32_t i, uint32_t n)
 }
 
 /* An upload: from the game's memory, or from a buffer as the chip would have it (buf). Cut as tools/pack.py cut it. */
+#ifdef NO_SAMPLES
+static __attribute__((noinline)) int by_page(int p, uint32_t to, uint32_t guest, uint32_t n) /* an upload from a page whose recordings were never brought: the cartridge says which they are */
+{
+    const PackSound *s;
+    int many = pack_uploaded(guest, n, &s);
+    uint32_t i, j;
+    if (many < 0) return 0;
+    for (i = 0; ; s++) {
+        uint32_t cut = many && s->at < 0 ? (uint32_t)-s->at : 0;
+        j = many ? (uint32_t)(s->at + (int32_t)cut) : n;
+        if (i < j && (p == 0 || i == 0 || what[p - 1] != NOTHING)) insert(p++, to + i, NOTHING);
+        if (!many--) return 1;
+        i = j + s->blocks - cut;
+        insert(p++, to + j, CART | (s->first + cut) | (i > n ? 0 : (s->flags & 1 ? END : 0) | (s->flags & 2 ? REPEAT : 0)));
+        if (i > n) i = n;
+        if (s->loop >= (int32_t)cut && j + (uint32_t)s->loop - cut < i) { p = cut_at(to + j + (uint32_t)s->loop - cut); what[p++] |= MARK; }
+    }
+}
+#endif
+
 void rec_upload(uint32_t to, uint32_t guest, const uint8_t *buf, uint32_t n)
 {
     uint32_t i, j, k, w = n ? WORD(0) : 0;
@@ -122,6 +142,9 @@ void rec_upload(uint32_t to, uint32_t guest, const uint8_t *buf, uint32_t n)
     memmove(from + p, from + q, (size_t)(pieces + 1 - q) * sizeof from[0]);
     memmove(what + p, what + q, (size_t)(pieces - q) * sizeof what[0]);
     pieces -= q - p;
+#ifdef NO_SAMPLES
+    if (!buf && by_page(p, to, guest, n)) return;
+#endif
     for (i = 0; i < n; i = j) {
         uint64_t h = 0xCBF29CE484222325ull;
         uint32_t flags = 0, marks = 0, mark = 0, w1, w2, w3, first;
