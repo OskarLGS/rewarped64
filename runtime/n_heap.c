@@ -1,6 +1,6 @@
 /* The game's memory pool and the calls around it (USA 800112B8, 8001152C, 80011540, 800115D0 with 800115D4,
- * 80011F68, 80011FB8, 80011FC0). The pool's own functions (the one that hands out a block, the one that tries to grow
- * one in place) are the game's and are called as they are. Names are guesses from what the functions do. */
+ * 80011F68, 80011FB8, 80011FC0), and the pool's own functions: making the chain longer (8001101C), growing a block in
+ * place (80011110) and handing a block out (800112F8). Names are guesses from what the functions do. */
 #include "parts.h"
 #include "n_object.h"
 
@@ -133,6 +133,170 @@ int do_nothing_a(void)
 
 int do_nothing_b(void)
 {
+    SPARE(COMPILED);
+    return 1;
+}
+
+/* The pool is a chain of blocks. Each has a header word in front of its address: the size in bytes (a multiple of 4)
+ * with the low bit set when the block is free, and the chain ends with a header of -2. The pool's record (ARENA) keeps
+ * the address after the end mark (+0x00, "top"), how much was left when it was set up (+0x08), where the memory ends
+ * (+0x10), whether the chain has been started (+0x18), where the search for a free block goes on (+0x128) and where the
+ * chain starts (+0x130). */
+enum {
+    POOL_TOP = ARENA, POOL_LEFT = ARENA + 8u, POOL_END = ARENA + 0x10u, POOL_STARTED = ARENA + 0x18u,
+    POOL_CURSOR = ARENA + 0x128u, POOL_FIRST = ARENA + 0x130u,
+    END_MARK = 0xFFFFFFFEu,
+};
+
+/* Rounds a number towards zero to a multiple of 4, the way the original does for numbers that may be negative. */
+static inline uint32_t round_to_4(uint32_t n)
+{
+    return (uint32_t)(((int32_t)n + ((int32_t)n < 0 ? 3 : 0)) >> 2) << 2;
+}
+
+/* Makes a free block at the end of the chain, as long as asked (0: an empty one) or, when that does not fit, as long as
+ * the smaller of the size asked and what was left at set-up, whichever fits; a new end mark follows it. 0 for done,
+ * -1 when there is no room (USA 8001101C). */
+static int32_t extend_chain(uint32_t want)
+{
+    uint32_t left = r32(POOL_LEFT), size, top, step;
+    int32_t room;
+
+    if (want != 0) {
+        uint32_t lo = want < left ? want : left, hi = want < left ? left : want;
+        room = ((int32_t)(r32(POOL_END) - r32(POOL_TOP)) >> 2 << 2) - 8;
+        if (room >= (int32_t)hi) size = hi;
+        else if (room >= (int32_t)lo) size = lo;
+        else return -1;
+    } else {
+        if (!(r32(POOL_TOP) < r32(POOL_END))) return -1;
+        size = 0;
+    }
+    top = r32(POOL_TOP);
+    w32(top + round_to_4(size), END_MARK);
+    w32(top - 4u, size | 1u);
+    step = round_to_4(size + 4u);
+    w32(POOL_TOP, top + step);
+    return 0;
+}
+
+int pool_extend(void)
+{
+    R[V0] = (uint32_t)extend_chain(R[A0]);
+    SPARE(COMPILED);
+    return 1;
+}
+
+/* Tries to make the block at a0 at least a1 bytes long without moving it: swallows the free blocks that follow it (and
+ * the end of the chain, which is then pushed on by the missing bytes when the memory allows it), then gives back what
+ * is left over as a free block of its own. Answers the block, or 0 when it cannot (USA 80011110). The sums are the
+ * original's: a swallowed block adds its size without the word of its header. */
+static uint32_t grow_block(uint32_t block, uint32_t want)
+{
+    uint32_t head = block - 4u, w = r32(head), run, at, next, size, rest;
+
+    want = (want + 3u) & ~3u;
+    if (w == END_MARK) return 0;
+    run = w & ~1u;
+    if (run < want) {
+        at = head;
+        do {
+            next = at + (r32(at) & ~3u) + 4u;
+            w = r32(next);
+            at = next;
+            if (w == END_MARK) {
+                uint32_t need = want - run, top;
+                if ((uint32_t)(((int32_t)(r32(POOL_END) - at) >> 2) - 4) < need) break;
+                w32(next, need | 1u);
+                top = at + (need >> 2 << 2);
+                w32(POOL_TOP, top);
+                w32(top, END_MARK);
+                w32(POOL_TOP, r32(POOL_TOP) + 4u);
+            } else if (!(w & 1u)) {
+                break;
+            }
+            w32(head, (r32(at) & ~1u) + r32(head));
+            run += r32(at) & ~1u;
+        } while (run < want);
+    }
+    w = r32(head);
+    size = w & ~3u;
+    if (want < size) {
+        rest = head + round_to_4(want);
+        w32(rest + 4u, (w & ~1u) - want - 4u);
+        w32(rest + 4u, r32(rest + 4u) | 1u);
+        w32(head, want | (r32(head) & 1u));
+        return block;
+    }
+    return (w & ~1u) < want ? 0u : block;
+}
+
+int block_grow(void)
+{
+    R[V0] = grow_block(R[A0], R[A1]);
+    SPARE(COMPILED);
+    return 1;
+}
+
+/* malloc: a block of at least a0 bytes (rounded up to 4), or 0. The search goes round the chain from where it left off
+ * last time: a free block of exactly the size is taken; a bigger one is cut in two; a smaller one swallows the free
+ * block after it, and is left when the next is in use (an end mark in its place turns it into the end). Reaching the end
+ * mark twice, the chain is made longer (USA 800112F8). The first call starts the chain. */
+static uint32_t new_block(uint32_t size)
+{
+    uint32_t want = (size + 3u) & ~3u, cur, w, next;
+    int32_t passes = 2;
+
+    if (r32(POOL_STARTED) == 0) {
+        uint32_t top = r32(POOL_TOP);
+        if (!(top < r32(POOL_END))) return 0;
+        w32(top, END_MARK);
+        w32(POOL_CURSOR, r32(POOL_TOP));
+        w32(POOL_TOP, r32(POOL_TOP) + 4u);
+        if (extend_chain(want) != 0) return 0;
+        w32(POOL_STARTED, 1);
+        w32(POOL_FIRST, r32(POOL_CURSOR));
+    }
+    w32(POOL_CURSOR, r32(POOL_FIRST));
+    for (;;) {
+        cur = r32(POOL_CURSOR);
+        w = r32(cur);
+        if (!(w & 1u)) { /* in use, or the end mark */
+            if (w != END_MARK) {
+                w32(POOL_CURSOR, cur + (w & ~3u) + 4u);
+            } else if (--passes > 0) {
+                w32(POOL_CURSOR, r32(POOL_FIRST));
+            } else if (extend_chain(want) != 0) {
+                return 0;
+            }
+            continue;
+        }
+        if (w == (want | 1u)) {
+            w32(cur, w & ~1u);
+            return r32(POOL_CURSOR) + 4u;
+        }
+        if ((want | 1u) < w) {
+            w32(cur + round_to_4(want) + 4u, w - want - 4u);
+            w32(cur, want);
+            return r32(POOL_CURSOR) + 4u;
+        }
+        if (w < want) {
+            next = r32(cur + (w >> 2 << 2) + 4u);
+            if (next == END_MARK) {
+                w32(cur, next);
+                w32(POOL_TOP, r32(POOL_CURSOR) + 4u);
+            } else if (next & 1u) {
+                w32(cur, w + 4u + (next & ~1u));
+            } else {
+                w32(POOL_CURSOR, cur + (w >> 2 << 2) + 4u);
+            }
+        }
+    }
+}
+
+int block_new(void)
+{
+    R[V0] = new_block(R[A0]);
     SPARE(COMPILED);
     return 1;
 }

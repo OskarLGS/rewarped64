@@ -1,5 +1,6 @@
 /* Waiting for the level's pages to arrive and a few calls into the disc and sound libraries around it (USA 80012EAC,
- * 80012F7C with 80012F80, 80013000, 80013158). They call the game's own code, so they are written in parts (parts.h).
+ * 80012F7C with 80012F80, 80013000, 80013158), reading a file or a run of sectors off the disc (8001242C, 80013050)
+ * and settling the page records of a run after its read (800131CC). They call the game's own code, so they are written in parts (parts.h).
  * Names are guesses from what the functions read and do. */
 #include "parts.h"
 #include "n_object.h"
@@ -121,4 +122,193 @@ int position_in_window(void)
     }
     SPARE(COMPILED);
     return 1;
+}
+
+/* Reads a file off the disc into memory (USA 8001242C). a0 is the file's record: its disc position in the low 23 bits
+ * of the word at +0 and its size in the low 17 bits of the word at +4. a1 is a buffer, or 0 to take one from the pool
+ * (the size rounded up to whole 2 KB sectors). Needs the disc flag (gp+0x2C) and a2 == 1: otherwise nothing is done and
+ * the answer is what v0 holds (0, then 1). The position is turned into a disc location and the drive is told to seek
+ * to it; the read is started and retried, with a message each time, until the library takes it and has no error; then
+ * the buffer is made as long as the file when a pool one was bigger. Answers the buffer, or -15 when there was no room.
+ * The two messages are the game's own text, printed by its library. */
+uint32_t disc_file_read(uint32_t pc)
+{
+    uint32_t v;
+    switch (pc) {
+    case 0:
+        frame_in(0x38, 0x20, 4);
+        v = r32(R[GP] + 0x2Cu);
+        R[S1] = R[A1];
+        R[V0] = v;
+        if (v == 0) goto out;
+        R[V0] = 1;
+        R[S2] = 0;
+        if (R[A2] != 1) goto out;
+        R[S3] = R[A0];
+        if (R[S1] == 0) {
+            R[S2] = ((r32(R[S3] + 4u) & 0x1FFFFu) + 0x7FFu) >> 11 << 11;
+            R[A0] = R[S2];
+            DEAD(NO_V0);
+            CALL(800112F8, 1, 80012494);
+            R[S1] = R[V0];
+            R[V0] = 0xFFFFFFF1u;
+            if (R[S1] == 0) goto out;
+        }
+        for (;;) {
+            R[S0] = R[SP] + 0x18u;
+            R[A0] = r32(R[S3]) & 0x7FFFFFu;
+            R[A1] = R[S0];
+            DEAD(NO_V0);
+            CALL(80045E68, 2, 800124BC);
+            R[A0] = 2;
+            R[A1] = R[S0];
+            R[A2] = R[SP] + 0x10u;
+            DEAD(NO_V0);
+            CALL(80045A1C, 3, 800124CC);
+            if (R[V0] == 0) {
+                R[S0] = 0x10000u; /* the original has this half of the mask loaded by now */
+                R[A0] = 0x800608A8u;
+                DEAD(NO_V0);
+                CALL(80048110, 1, 800124E0);
+                continue;
+            }
+            R[S0] = 0x1FFFFu;
+            R[A0] = ((r32(R[S3] + 4u) & R[S0]) + 0x7FFu) >> 11;
+            R[A1] = R[S1];
+            R[A2] = 0x80;
+            DEAD(NO_V0);
+            CALL(80047E40, 3, 80012514);
+            if (R[V0] != 0) {
+                R[A0] = 1;
+                DEAD(NO_V0);
+                CALL(80013000, 1, 80012524);
+                if (R[V0] != 0xFFFFFFF0u) break;
+            }
+            R[A0] = 0x800608B0u;
+            DEAD(NO_V0);
+            CALL(80048110, 1, 80012538);
+        }
+        R[V0] = R[S1];
+        if (R[S2] == 0) goto out;
+        R[A1] = r32(R[S3] + 4u) & R[S0];
+        if (R[S2] == R[A1]) goto out;
+        R[A0] = R[S1];
+        DEAD(NO_V0);
+        CALL(80011540, 2, 80012564);
+        R[S1] = R[V0];
+        R[V0] = R[S1];
+    out:
+        SPARE(COMPILED);
+        return frame_out(0x38, 0x20, 4);
+    default:
+        return leave_it(pc);
+    }
+}
+
+/* Starts reading a run of a file's sectors (USA 80013050): a0 is a record of the page manager (its buffer at +0, the
+ * page at +0x14, and when the halfword at +0xA is not 0, a halfword at +8 that moves the start), a1 the number of 2 KB
+ * pages. Works out the disc position of the run from the level's index (the manager's table at +0x18, a word per page
+ * at +0x420 whose upper bits say where the page is, and the base at +0x20), then sets the drive's location, starts the
+ * read and retries until the library has no error and takes the read. Answers -255 (nothing yet). */
+uint32_t sectors_request(uint32_t pc)
+{
+    uint32_t a2, a3, v0, v1, mgr = PAGE_MGR;
+    switch (pc) {
+    case 0:
+        frame_in(0x30, 0x20, 3);
+        a2 = R[A0];
+        a3 = r32(a2 + 0x14u);
+        if ((int16_t)mem_r16(a2 + 0xAu) != 0) {
+            int32_t first = (int16_t)mem_r16(a2 + 8u);
+            R[S2] = (R[A1] << 5) - (uint32_t)first;
+            R[S1] = r32(a2) + ((uint32_t)first << 11);
+            v0 = r32(r32(mgr + 0x18u) + (((int32_t)a3 >> 1) << 2) + 0x420u) >> 6;
+            v1 = r32(mgr + 0x20u);
+        } else {
+            R[S2] = R[A1] << 5;
+            v1 = r32(mgr + 0x20u) + r32(r32(mgr + 0x18u) + 0x418u);
+            R[S1] = r32(a2);
+            v0 = (uint32_t)((int32_t)a3 >> 1) << 5;
+        }
+        R[S0] = v1 + v0;
+        for (;;) {
+            R[A0] = R[S0];
+            R[A1] = R[SP] + 0x10u;
+            DEAD(NO_V0);
+            CALL(80045E68, 2, 800130EC);
+            R[A0] = 2;
+            R[A1] = R[SP] + 0x10u;
+            DEAD(NO_V0);
+            CALL(80045B54, 2, 800130F8);
+            if (R[V0] == 0) continue;
+            R[A0] = 1; R[A1] = 0;
+            DEAD(NO_V0);
+            CALL(800459AC, 2, 80013108);
+            R[V1] = R[V0];
+            if (R[V1] == 0) {
+                R[A0] = 0; R[A1] = 0;
+                DEAD(NO_V0);
+                CALL(800459AC, 2, 80013120);
+                R[V1] = 5;
+            } else {
+                R[V0] = 5;
+            }
+            if (R[V0] == R[V1]) continue;
+            R[A0] = R[S2]; R[A1] = R[S1]; R[A2] = 0x80;
+            DEAD(NO_V0);
+            CALL(80047E40, 3, 80013138);
+            if (R[V0] != 0) break;
+        }
+        R[V0] = 0xFFFFFF01u;
+        SPARE(COMPILED);
+        return frame_out(0x30, 0x20, 3);
+    default:
+        return leave_it(pc);
+    }
+}
+
+/* Settles the page records of one run after its read (USA 800131CC). a0 is the run's last record (0x2C bytes each,
+ * the run counted back from it by the word at +0x1C). A record in state 3 or 13 (0xD) is only let go to the relocation
+ * of its entry (80012588) and set to state 4. Otherwise, when the last record is in state 2, every record of the run
+ * gets 0 in the halfword at +0xA and becomes state 3 if it is in state 2 itself and 13 otherwise; one that became 13 has
+ * +0x10 set to what +0x2C holds, and a mark (0x8765) is written where that points. (The original has a branch for the
+ * records after the first, which would take their place in the buffer from the level's index, but it tests a register
+ * that stays 0 all along, so it is never taken.) Answers the last record dealt with. */
+uint32_t page_run_settle(uint32_t pc)
+{
+    uint32_t rec, i, count, state;
+    switch (pc) {
+    case 0:
+        frame_in(0x18, 0x10, 0);
+        rec = R[A0];
+        state = (uint32_t)(int32_t)(int16_t)mem_r16(rec + 4u);
+        count = r32(rec + 0x1Cu);
+        if (state == 3 || state == 0xD) {
+            R[A0] = r32(rec);
+            mem_w16(rec + 4u, 4);
+            DEAD(NO_V0);
+            CALL(80012588, 1, 80013208);
+            R[V0] = 0;
+            goto out;
+        }
+        if ((int32_t)count <= 0) { R[V0] = R[V1]; goto out; }
+        for (i = 0; i < count; i++, rec -= 0x2Cu) {
+            R[V1] = rec;
+            if (state != 2) continue;
+            mem_w16(rec + 0xAu, 0);
+            if ((int16_t)mem_r16(rec + 4u) == (int32_t)state) {
+                mem_w16(rec + 4u, 3);
+                continue;
+            }
+            mem_w16(rec + 4u, 0xD);
+            w32(rec + 0x10u, r32(rec + 0x2Cu));
+            mem_w16(r32(rec + 0x10u), 0x8765);
+        }
+        R[V0] = R[V1];
+    out:
+        SPARE(COMPILED);
+        return frame_out(0x18, 0x10, 0);
+    default:
+        return leave_it(pc);
+    }
 }

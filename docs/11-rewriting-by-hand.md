@@ -476,3 +476,16 @@ The analysis makes each case of a jump table a function of its own, and a functi
 - A line whose sum is right and which is still not hooked (a place that is not the start of a block, or the function left to the interpreter) now stops the translation with a message. Lines for other discs, where the sum is another or there is no function at that address, say what they said before.
 
 Six functions were written this way: the sound command with its fifteen properties (`80033C54`, `n_sound_commands.c`), the music tracks' command (`800352FC`) and the one that puts the two tracks into a mix (`80034C1C`, which begins in the instruction before it), a setting the level's script asks for (`800281F8`, `n_setting_applied.c`), what a point stands on (`80029C1C`, with its hoisted load, in `n_object_helpers.c`) and the freeing of a module's two buffers (`8002A9DC`, in `n_game_setup.c`). Each was checked call by call against the original on the recorded session of level 1 (every one is called there, none left to the original, 0 different) and on the two snapshots. In the sound command a division by the number of pictures a change takes is done as the processor does it except for a divisor of 0, where the original stops the program and ours does not; the game never has one.
+
+## The pool, the pager's settling, and screen commands (24-12-2026)
+
+A further batch, compared call by call with the original (`R64_NATIVE=check`, 0 different) over `level1s.rec` and, for a few, over saved snapshots. Names are guesses.
+
+- `n_heap.c`: growing the pool's chain, growing a block in place and taking a new block (first fit, splitting the free block). Whole natives.
+- `n_page_wait.c`: reading a file from the disc by sector, requesting sectors, and the settling of a finished run of pages (the original's branches on a loop counter that stays zero are dead and are not copied). In parts.
+- `n_page_slots.c`: letting go of every pin, a bitmap of held pages, letting go of the unmarked ones, a count of pages not held, unloading a page, finding a run of free slots, moving slots into a run, making room, and laying out the buffers. The ones that call the pager's callback or the game are in parts.
+- `n_start_and_stop.c`: stopping the page manager, starting systems and the video lists, loading the first files and setting up the pool, opening kernel events, and the per-frame counter tick.
+- `n_small_helpers.c`: two lookups that pass the first or second record of a table to the same finder.
+- `n_screen_commands.c` (new): the rectangle command, the cover of the screen with a diamond or full pattern, clearing and covering, and a fading band, all writing words into the draw list.
+
+Left out: the functions whose switch is a jump table that calls the game (`800126D0` with its pieces `80012848` and `8001295C`, `800132F8`, `800163F8`, `80017CA8`), because `parts` cannot handle them yet. `80017CF0`, `80017D10`, `80017D30`, `80017D50`, `80017D98`, `80017DA8`, `80017DB8`, `80017DC8`, `80017EBC` are cases of that last switch, `800164C4` is a case of `800163F8`, `80015098` is the middle of a function and `80012F7C` is one instruction that falls into a function already done.
