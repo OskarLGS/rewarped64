@@ -54,6 +54,13 @@ python -I tools/analyze.py extracted/usa/SCUS_942.44 build/usa/functions.txt   #
 python -I tools/dis.py extracted/usa/SCUS_942.44 800489F8 40                   # disassemble 40 instructions
 ```
 
+## Checking a change (asked by the author, 24-12-2026: fewer repeated measurements, fewer tokens)
+- `sh tools/verify.sh` before a push, once, on everything joined: it runs only what the changed files need, remembers what passed (`build/verified`) and prints a line per check. Read a log of `build/verify/` only for a line that says BAD. Not the same tests by hand, nor in each branch and again after joining.
+- While working, only the one test that can show the mistake at hand.
+- `tools/cachetrace/again.sh` (20 minutes) and the table of the 42 levels only after a change that adds or moves busy code, once, at the end; not for colours, texts or fixes.
+- Pictures: two or three levels that the change touches, one sheet beside the original; numbers in one line. All 42 only when how pictures are made changes for all.
+- Agents: one or two at a time, each with its own part, told not to run the complete checks: whoever joins runs them once.
+
 ## Layout
 - `tools/` — analysis and extraction scripts for the disc images, `recomp.py`, the MIPS-to-C translator for the executable (uses `analyze.py`; writes `build/usa/recomp.c`), and `recomp_levels.py`, the same for the machine code inside level files and `S0/WARP*.BIN` (writes `build/usa/recomp_levels.c`).
 - `runtime/` — C code that runs the game: `interp.c` (MIPS I interpreter and guest memory), `bios.c` (BIOS replacement: calls, interrupt delivery on a kernel stack, events, handler chains), `hw.c` (interrupt controller, DMA, timers, sound placeholder, register access profile), `cdrom.c` (CD drive fed from the disc; not in the N64 build), `n_cd.c` (the CD library's calls done without a drive), `pack.c` (the disc file: image or pack), `pad.c` (controller port: one digital pad and one memory card), `cardfs.c` (the kernel's file calls on the card), `spu.c` (sound chip: sample decoding, envelopes, mixing, reverb) with `test_spu.c`, `world.c` (our own scenery drawing, replacing the game's routine when `native_on`), `gte.c` (3D coprocessor) with `test_gte.c` (`make test`), `gpu.c` (software graphics chip), `log.c` (messages and the EXE loader), `main_pc.c` (the game in an SDL2 window, keyboard as controller), `main_trace.c` (boot trace program).

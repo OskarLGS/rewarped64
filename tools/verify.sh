@@ -1,0 +1,63 @@
+#!/bin/sh
+# One command for the checks a change needs, and no more: it looks at which files are not as they were when a check last passed.
+#   sh tools/verify.sh            what is needed
+#   sh tools/verify.sh pc|n64|all one part, or all again
+# One line per check; everything else goes to build/verify/*.log, to be read only when a line says BAD.
+# A check that passed is remembered by the contents of the files it depends on (build/verified, shared by all the worktrees) and
+# not run again until they change: documents alone need nothing, n64/ alone does not need the PC's.
+# N64: wants N64_INST and, for the times, CT = the cachetrace program (tools/cachetrace/build.sh).
+cd "$(dirname "$0")/.." || exit 1
+data=$(cd "$(git rev-parse --git-common-dir)/.." && pwd)/build; done=$data/verified; log=build/verify; mkdir -p "$done" $log
+[ -e extracted ] || ln -s "$data/../extracted" extracted
+case "$1" in ""|pc|n64|all) ;; *) echo "verify.sh [pc|n64|all]"; exit 2;; esac
+mkdir $log/running 2>/dev/null || { echo "already running here (or cut short: rmdir $log/running)"; exit 2; }; trap 'rmdir $log/running' EXIT; trap 'exit 3' INT TERM
+want=${1:-needed}; bad=0; jobs=$(nproc 2>/dev/null || echo 4)
+sum() { cat "$@" 2>/dev/null | cksum | cut -d' ' -f1; }
+pc=pc-$(sum Makefile runtime/*.[ch] runtime/natives.txt tools/recomp*.py tools/analyze.py tools/sweep.py tools/autoplay.py)
+rom=n64-$(sum n64/Makefile n64/*.[chS] n64/*.inc n64/*.ld n64/level_use.txt runtime/*.[ch] runtime/natives.txt tools/recomp*.py tools/levelcode.py)
+line() { [ "$1" = ok ] || bad=1; printf '%-4s %s\n' "$1" "$2"; }
+skip() { [ "$want" = needed ] && [ -f "$done/$1" ] && echo "ok   $2: nothing has changed since $(cat "$done/$1")"; }
+states() { # <name> <program> <executable> <disc> <recording>: both engines end the same
+  a=$("$2" "$3" "$4" 999999 "$5" 2>&1 | sed -n 's/^state.*: //p'); b=$(R64_INTERPRET=1 "$2" "$3" "$4" 999999 "$5" 2>&1 | sed -n 's/^state.*: //p')
+  [ -n "$a" ] && [ "$a" = "$b" ] && echo "ok $1 $a" || echo "BAD $1 $a $b"; }
+
+if [ "$want" != n64 ] && ! skip "$pc" PC; then
+  was=$bad; bad=0; : > $log/states
+  for r in usa usa1 usa2; do for few in "" 1; do
+    make -j"$jobs" REGION=$r FEW=$few > $log/make-$r$few.log 2>&1 || line BAD "PC build $r FEW=$few"; done; done
+  make test > $log/test.log 2>&1 && line ok "make test" || line BAD "make test"
+  U=extracted/usa/SCUS_942.44; O=extracted/usa1/SCUS_949.00; T=extracted/usa2/SCUS_941.54
+  for f in "" -few; do
+    states "usa$f" build/pc$f/trace $U "$data/usa/nodemo.pack" "$data/level1s.rec" >> $log/states &
+    states "usa1$f" build/pc-usa1$f/trace $O "$data/usa1/disc.pack" "$data/first1.rec" >> $log/states &
+    states "usa2$f" build/pc-usa2$f/trace $T "$data/usa2/disc.pack" "$data/second1.rec" >> $log/states &
+  done
+  R64_NATIVE=check build/pc/trace $U "$data/usa/nodemo.pack" 999999 "$data/level1s.rec" > $log/natives-usa.log 2>&1 &
+  R64_NATIVE=check build/pc-usa1/trace $O "$data/usa1/disc.pack" 999999 "$data/first1.rec" > $log/natives-usa1.log 2>&1 &
+  R64_NATIVE=check build/pc-usa2/trace $T "$data/usa2/disc.pack" 999999 "$data/second1.rec" > $log/natives-usa2.log 2>&1 &
+  wait
+  n=$(grep -c '^ok' $log/states); [ "$n" = 6 ] && line ok "both engines the same, three games, FEW and not" || { line BAD "engines: $n of 6 the same"; grep BAD $log/states; }
+  n=$(cat $log/natives-*.log | grep -a different | grep -a -v -c ' 0 different'); k=$(cat $log/natives-*.log | grep -a -c ' 0 different')
+  [ "$n" = 0 ] && [ "$k" -gt 90 ] && line ok "routines by hand: $k, 0 different" || line BAD "routines by hand: $n different, $k equal"
+  python3 -I tools/sweep.py build/pc/trace $U "$data/usa/nodemo.pack" 80014BC8 fast=1 > $log/sweep.log 2>&1
+  tail -1 $log/sweep.log | grep -q '^42 levels, 0 with' && line ok "42 level files, both engines the same" || { line BAD "level files"; grep DIFFERENT $log/sweep.log | cut -c1-80 | head -5; }
+  [ $bad = 0 ] && date '+%d-%m-%Y %H:%M' > "$done/$pc"; [ $was = 0 ] || bad=1
+fi
+
+if [ "$want" != pc ] && [ -n "$N64_INST" ] && ! skip "$rom" N64; then
+  was=$bad; bad=0; mkdir -p build/test; : > build/test/libdragon.h
+  gcc -O1 -o build/test/draw.exe -Ibuild/test -Iruntime n64/test_draw.c runtime/gte.c -lm > $log/draw.log 2>&1 && build/test/draw.exe >> $log/draw.log 2>&1 && line ok "drawing commands (test_draw)" || line BAD "drawing commands (test_draw)"
+  time_of() { # <name> <region> <pack> <snapshot> <recording> <from> <to> <most ms>
+    d=../build/n64$2; [ $2 = usa ] && d=../build/n64
+    make -C n64 -j"$jobs" REGION=$2 BUILD_DIR=$d IMAGE="$data/$3" SNAPSHOT="$data/$4" REC="$data/$5" EXTRA= > $log/rom-$1.log 2>&1 || { line BAD "ROM $1 does not build"; return; }
+    [ -n "$CT" ] || { line ok "ROM $1 builds"; return; }
+    cp n64/rewarped64.z64 $log/$1.z64; ( "$CT" $log/$1.z64 - $6 $7 > $log/time-$1.log 2>&1; rm $log/$1.z64 ) & }
+  tell() { [ -n "$CT" ] || return; m=$(awk -v b=$2 '/ms for 60/&&$2+0>b{s+=$3;c++}END{if(c)printf "%.0f",s/c}' $log/time-$1.log); l=$(sed -n 's/.*memory left: //p' $log/time-$1.log | sort -n | head -1)
+    [ -n "$m" ] && [ "$m" -le $3 ] && line ok "$1: $m ms, $l left" || line BAD "$1: ${m:-nothing} ms (at most $3), $l left"; }
+  time_of level1 usa usa/cart.pack usa/frame14820-n64.snap level1s.rec 14880 15300
+  time_of beach usa1 usa1/disc.pack usa1/frame3000.snap first1.rec 3060 3660
+  time_of river usa2 usa2/disc.pack usa2/frame8400.snap second1.rec 8460 8880
+  wait; tell level1 14880 1040; tell beach 3060 1230; tell river 8460 1830
+  [ $bad = 0 ] && date '+%d-%m-%Y %H:%M' > "$done/$rom"; [ $was = 0 ] || bad=1
+fi
+exit $bad
