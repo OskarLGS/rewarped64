@@ -15,7 +15,7 @@
 	.set at
 
 #define COLUMNS     56            /* 49, in groups of eight */
-#define CORNER      16            /* place on the screen (x, y), colour, texture coordinate, depth and nothing */
+#define CORNER      16            /* place on the screen (x, y), texture coordinate, colour, depth, and whether the colour is over "as it is" */
 #define RECORD      48            /* a triangle ready to be drawn: Ready in draw.c */
 #define PATTERN     32
 #ifdef SEA
@@ -34,6 +34,9 @@
 
 	.align 4
 LIMITS:  .half -4096, 4092, 0, 0, 0, 0, 0, 0 # as in rsp_object.S
+#ifndef SEA
+DOUBLE:  .half -1, -1, -1, 0, 0, 0, 0, 0     # red, green and blue, not how much is left
+#endif
 
 	.bss
 	.align 4
@@ -84,6 +87,7 @@ LIGHT:   .ds.b 16
 #else
 PATTERNS: .ds.b PATTERN * 8
 RAW_A:   .ds.b 32
+COLOURS: .ds.b 24
 #endif
 	.align 4                    # lqv stops at the next multiple of 16: 8 bytes off, and four corners of every eight kept the height of something else
 HEIGHT:  .ds.b 16
@@ -143,6 +147,8 @@ OUTPUT_END:
 #define v_misc      $v27          /* up, mix */
 #define v_light     $v28
 #define v_depth     $v29
+#define v_cap       $v11          /* land, among the cells: the most each colour can be over that texture; and whether the cell is in that mode */
+#define v_bright    $v12
 
 	.func Surface_Draw
 Surface_Draw:
@@ -295,10 +301,10 @@ Eight:
 	vmudm v_2, v_1, K32768          # its tile has every other row
 	ssv v_3.e0, 0x00,t2
 	ssv v_3.e4, 0x02,t2
-	ssv v_1.e3, 8,t3
-	ssv v_2.e2, 10,t3
-	ssv v_1.e7, CORNER + 8,t3
-	ssv v_2.e6, CORNER + 10,t3
+	ssv v_1.e3, 4,t3
+	ssv v_2.e2, 6,t3
+	ssv v_1.e7, CORNER + 4,t3
+	ssv v_2.e6, CORNER + 6,t3
 	addiu t0, 8
 	addiu t1, 16
 	addiu t2, 4
@@ -427,30 +433,27 @@ Eight:
 #ifdef SEA
 	lw t5, %lo(COLOUR)              # one for all: what changes is how much
 3:	lbu t1, %lo(ALPHA)(t3)
-	sw t5, 4(corner)
-	sb t1, 7(corner)
+	sw t5, 8(corner)
+	sb t1, 11(corner)
 #else
-	li t4, %lo(RAW_A)               # the game's go to 128: twice, and no more than 255
-4:	luv v_1, 0x00,t4
-	luv v_2, 0x08,t4
-	vadd v_1, v_1, v_1
-	vadd v_2, v_2, v_2
-	suv v_1, 0x00,t4
-	suv v_2, 0x08,t4
-	addiu t4, 16
-	li t0, %lo(RAW_A) + 32
-	bne t4, t0, 4b
-	nop
 	li t4, %lo(RAW_A)
+	li t5, 0x7F7F7F
+	li t6, 0x808080
 3:	lw t0, 0(t4)                    # blue, green, red from the top
 	lbu t1, %lo(ALPHA)(t3)
 	addiu t4, 4
-	sb t0, 4(corner)
+	and t2, t0, t5                  # is any of the three over 0x80?
+	addu t2, t5
+	and t2, t0
+	and t2, t6
+	sltu t2, zero, t2
+	sh t2, 14(corner)
+	sb t0, 8(corner)
 	srl t0, 8
-	sb t0, 5(corner)
+	sb t0, 9(corner)
 	srl t0, 8
-	sb t0, 6(corner)
-	sb t1, 7(corner)
+	sb t0, 10(corner)
+	sb t1, 11(corner)
 #endif
 	addiu t3, 1
 	addiu t0, t3, -8
@@ -516,10 +519,10 @@ Cell:
 	and t4, signs
 	bnez t4, Next
 	# nothing left of it?
-	lbu t0, 7(c0)
-	lbu t1, 7(c1)
-	lbu t2, 7(c2)
-	lbu t3, 7(c3)
+	lbu t0, 11(c0)
+	lbu t1, 11(c1)
+	lbu t2, 11(c2)
+	lbu t3, 11(c3)
 	or t4, t0, t1
 	or t4, t2
 	or t4, t3
@@ -594,20 +597,33 @@ One:	jal Triangle
 	move t6, c3
 #else
 	addiu t7, what, %lo(PATTERNS)
-	lw t0, 12(t7)
-	lw t1, 16(t7)
-	lw t2, 20(t7)
-	lw t3, 24(t7)
-	sw t0, 8(c0)
-	sw t1, 8(c1)
-	sw t2, 8(c2)
-	sw t3, 8(c3)
+	luv v_cap, 0x00,t7
+	lw t0, 16(t7)
+	lw t1, 20(t7)
+	lw t2, 24(t7)
+	lw t3, 28(t7)
+	sw t0, 4(c0)
+	sw t1, 4(c1)
+	sw t2, 4(c2)
+	sw t3, 4(c3)
 	xori t5, 255
-	beqz t5, 4f                     # near: solid; far: mixed with what is behind
-	lw t0, 0(t7)
-	lw t0, 4(t7)
-4:	sw t0, %lo(HOW)
-	lw t0, 8(t7)
+	bnez t5, 5f                     # far: mixed with what is behind
+	lw t4, 8(t7)
+	lhu t0, 14(c0)                  # near: solid
+	lhu t1, 14(c1)
+	lhu t2, 14(c2)
+	lhu t3, 14(c3)
+	or t0, t1
+	or t0, t2
+	or t0, t3
+	lw t4, 4(t7)
+	beqz t0, 5f
+	move t5, zero
+	addiu t4, (8 - 1) << 3          # and brighter than its texture: from mode 1 to mode 8 (mode_code in draw.c), which doubles by itself
+	li t5, -1
+5:	sw t4, %lo(HOW)
+	mtc2 t5, v_bright.e0
+	lw t0, 12(t7)
 	sw t0, %lo(TILE)
 	move t3, c0
 	move t4, c1
@@ -671,15 +687,44 @@ Triangle:
 	lw t1, %lo(TILE)
 	sw t0, 8(output)
 	sw t1, 12(output)
-	lw t0, 4(t3)
-	lw t1, 4(t4)
-	lw t2, 4(t6)
-	sw t0, 16(output)
-	sw t1, 20(output)
-	sw t2, 24(output)
+#ifdef SEA
 	lw t0, 8(t3)
 	lw t1, 8(t4)
 	lw t2, 8(t6)
+#else
+	# the game's colours, 0x80 being "as it is": twice, and no more than 255; or, in the mode that doubles them, no more than
+	# their texture bears, for past one and a half the hardware goes round to black
+	luv v_x, 0x08,t3
+	luv v_y, 0x08,t4
+	luv v_z, 0x08,t6
+	li t0, %lo(DOUBLE)
+	lqv v_1, 0x00,t0
+	mfc2 t1, v_bright.e0
+	bltz t1, 2f
+	li t0, %lo(COLOURS)
+	vand v_2, v_x, v_1
+	vand v_3, v_y, v_1
+	vand v_1, v_z, v_1
+	vadd v_x, v_x, v_2
+	vadd v_y, v_y, v_3
+	b 3f
+	vadd v_z, v_z, v_1
+2:	vlt v_x, v_x, v_cap
+	vlt v_y, v_y, v_cap
+	vlt v_z, v_z, v_cap
+3:	suv v_x, 0x00,t0
+	suv v_y, 0x08,t0
+	suv v_z, 0x10,t0
+	lw t0, %lo(COLOURS) + 0
+	lw t1, %lo(COLOURS) + 8
+	lw t2, %lo(COLOURS) + 16
+#endif
+	sw t0, 16(output)
+	sw t1, 20(output)
+	sw t2, 24(output)
+	lw t0, 4(t3)
+	lw t1, 4(t4)
+	lw t2, 4(t6)
 	sw t0, 32(output)
 	sw t1, 36(output)
 	sw t2, 40(output)

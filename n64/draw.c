@@ -1757,7 +1757,7 @@ typedef struct {
     uint16_t whose, unused;
 } SurfaceBlock;
 typedef struct { uint32_t at; int16_t fixed; uint8_t begin, end, from, to; uint16_t index; union { struct { uint16_t row, column; } land; uint32_t coast; } u; } SurfaceLine;
-typedef struct { uint32_t solid, mixed, tile, st[4], unused; } SurfacePattern;
+typedef struct { uint32_t cap, solid, mixed, tile, st[4]; } SurfacePattern; /* cap: the brightest a corner can be (red, green, blue, and 255) in the mode that doubles, see paint */
 _Static_assert(sizeof(SurfaceBlock) == 128 && sizeof(SurfaceLine) == 16 && sizeof(SurfacePattern) == 32, "rsp_surface.inc knows them by heart");
 static const uint32_t *in_game(uint32_t a) { return (const uint32_t *)(const void *)(ram + (a & (RAM_SIZE - 1))); }
 
@@ -1783,7 +1783,9 @@ static const SurfacePattern *land_patterns(const Surface *o)
                 if (v > v1) v1 = v;
             }
             t = &tiles[tile_for(w[2] >> 16 & 0x1FF, w[1] >> 16, u0, v0, u1, v1) - tiles];
+            if (kinds[t->kind].depth == 2) return 0; /* no palette: never seen, and the program does not know that mode */
             s = (int)(t->patch >> 16 & 15);
+            for (k = 0, known[i].cap = 255; k < 3; k++) known[i].cap |= (t->bright[k] > 184 ? 184u * 255u / t->bright[k] : 255u) << (24 - 8 * k);
             for (k = 0; k < 4; k++) known[i].st[k] = pair(((int)(c[k] & 255) - (int)(t->patch & 255)) * 32 >> s, ((int)(c[k] >> 8) - (int)(t->patch >> 8 & 255)) * 32 >> s);
             known[i].tile = PhysicalAddr(t->texels);
             known[i].solid = (w[1] >> 16 & 0x7FFF) << 17 | TEXTURED | t->kind | (uint32_t)mode_code(tex_mode(t, 2)) << 3;
@@ -1836,7 +1838,7 @@ static const Tile *sea_tile(const Surface *o)
  * triangle: places on the screen (a pixel and a half, the original's being whole, and what two units more or less are at that
  * distance: the waves here are not cut to whole heights), how much is left of each corner, and how many. */
 #include "surface_ref.h"
-static struct { const Ready *at, *end; unsigned made, found, edge, missing, wide, worst, pictures; } check;
+static struct { const Ready *at, *end; unsigned made, found, edge, missing, wide, bright, wraps, worst, pictures; } check;
 static int apart(uint32_t a, uint32_t b) { int d = (int16_t)a - (int16_t)b; return d < 0 ? -d : d; }
 static void check_triangle(const Surface *o, const RefCorner *a, const RefCorner *b, const RefCorner *c)
 {
@@ -1866,6 +1868,12 @@ static void check_triangle(const Surface *o, const RefCorner *a, const RefCorner
         if (most > 6 || fade > 6) continue;
         if ((unsigned)most > check.worst) check.worst = (unsigned)most;
         check.found++;
+        if ((r->tag_how >> 3 & 15) >= 8) { /* the mode that doubles: past one and a half it goes round */
+            const Tile *t = tiles;
+            while (t < tiles + TILES && PhysicalAddr(t->texels) != r->tile) t++;
+            check.bright++;
+            for (k = 0; k < 9 && t < tiles + TILES; k++) if ((r->rgba[k / 3] >> (24 - 8 * (k % 3)) & 255) * t->bright[k % 3] >= 190u * 255u) { check.wraps++; break; }
+        }
         check.at = r + 1;
         return;
     }
@@ -1888,8 +1896,8 @@ static void surface_check(const Surface *o, const Ready *from)
     for (r = from; r < from + surface_most && r->next != 0xDEADBEEF; r++) {}
     check.at = from; check.end = r; written += (unsigned)(r - from);
     ref_cells_of(o, check_cell);
-    if (++check.pictures % 30 == 0) debugf("surface check: %u pictures, %u triangles in memory, %u worked out in C (and %u too big for the original), %u found, %u not, besides %u right at the edge; places at most %u quarters of a pixel away\n",
-        check.pictures, written, check.made, check.wide, check.found, check.missing, check.edge, check.worst);
+    if (++check.pictures % 30 == 0) debugf("surface check: %u pictures, %u triangles in memory, %u worked out in C (and %u too big for the original), %u found, %u not, besides %u right at the edge; %u brighter than their texture, %u of them too much; places at most %u quarters of a pixel away\n",
+        check.pictures, written, check.made, check.wide, check.found, check.missing, check.edge, check.bright, check.wraps, check.worst);
 }
 #endif
 
@@ -1904,7 +1912,7 @@ static int surface_draw(Scene *s, const Surface *o)
     uint32_t c_along = o->along_x ? o->cell_x : o->cell_z, c_across = o->along_x ? o->cell_z : o->cell_x, at, map = PhysicalAddr(in_game(o->map)), size;
     if (surface_turn == s->turn) return 0; /* one in a picture */
     for (i = 0; i < 3; i++) if (gte_read(32 + 5 + i)) return 0;
-    if (o->sea) { if (!(t = sea_tile(o))) return 0; } else patterns = land_patterns(o);
+    if (o->sea) { if (!(t = sea_tile(o))) return 0; } else if (!(patterns = land_patterns(o))) return 0;
     surface_turn = s->turn; surface_most = o->sea ? SEA_DRAWN : LAND_DRAWN;
     if (!s->objects) { ObjectCall none; memset(&none, 0, sizeof none); if (!object_draw(s, &none)) return 0; s->objects++; } /* it empties the table */
     data_cache_hit_writeback(in_game(o->map), (unsigned long)(n * n * 4));
