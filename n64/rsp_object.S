@@ -63,6 +63,7 @@ OBJECT:  .ds.b 112                # as object_draw in draw.c writes it
 #define N_FACES     OBJECT + 0x5C
 #define FIRST       OBJECT + 0x60
 #define MOST        OBJECT + 0x66 /* triangles there is room for */
+#define UP          OBJECT + 0x68 /* three numbers, of 4,096 */
 #define FOG         OBJECT + 0x2E
 PLACE:   .ds.b CORNERS * 4        # on the screen: x, y
 DEPTH:   .ds.b CORNERS * 2        # times 32 thirds of what the table's places take: see average
@@ -116,6 +117,7 @@ OUTPUT_END:
 #define v_ti        $v21
 #define v_tf        $v22
 #define v__         $v23
+#define v_up        $v24          /* UP */
 
 	.func Object_Draw
 Object_Draw:
@@ -150,6 +152,8 @@ Corners:
 	lqv v_t, 0x20,t0
 	li t0, %lo(LIMITS)
 	lqv v_limits, 0x00,t0
+	li t0, %lo(OBJECT)
+	lqv v_up, 0x60,t0
 	vor v_ones, vzero, K1
 	vadd v__, vzero, vzero          # no carry left over
 	lw from_1, %lo(POSES) + 0
@@ -194,7 +198,14 @@ Eight:
 	vmudm v__, v_1, UNITS
 	vmadm v__, v_2, UNITS
 	vmadh v_z, v_ones, v_t.e5
-	vsub v_1, v_y, v_n.e6           # over the water
+	vmudh v__, v_x, v_up.e4         # over the water, whose up may not be the object's
+	vmadh v__, v_y, v_up.e5
+	vmadh v__, v_z, v_up.e6
+	vsar v_xf, COP2_ACC_MD
+	vsar v_xi, COP2_ACC_HI
+	vmudn v_xf, v_xf, K16
+	vmadh v_1, v_xi, K16
+	vsub v_1, v_1, v_n.e6
 	sqv v_1, 0x00,to_height
 	addu to_height, height_step
 

@@ -314,7 +314,6 @@ static void build(uint32_t p)
     recipe = word();
     at(recipe);
     i = word(); table = i & 0xFFFF; n = i >> 16;
-    memset(page, 0, PAGE);
     if (fread(page, 1, table, f) != table) fatal("packed disc: short read");
     for (i = 0, o = table; i < n; i++) {
         uint32_t e, where, size, next, settings;
@@ -329,6 +328,7 @@ static void build(uint32_t p)
         unpack(page + o, size, next - where, settings);
         o += size;
     }
+    memset(page + o, 0, PAGE - o);
     page_no = p;
     pack_built++;
 #ifdef N64
@@ -427,6 +427,22 @@ void cd_open(const char *path)
 }
 
 uint32_t disc_size(void) { return disc_sectors; }
+
+const uint8_t *disc_data(uint32_t lba, uint8_t *raw)
+{
+    uint32_t i;
+    if (!packed) { disc_sector(lba, raw); return raw + 24; }
+    for (i = 0; i < n_extents; i++) { /* of a level's page, without copying it */
+        const uint32_t *x = extents + i * 4;
+        uint32_t k = lba - x[0];
+        if (k >= x[1]) continue;
+        if (x[2] != 1) break;
+        if (x[3] + k / 32 != page_no) build(x[3] + k / 32);
+        return page + (k % 32) * 2048;
+    }
+    pack_sector(lba, raw);
+    return raw;
+}
 
 /* A whole sector as the drive reads it. From a pack, data only: the sector's address is made up, its
  * sub-header and error codes are left zero. Past the end of an image, zeros. */

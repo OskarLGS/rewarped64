@@ -426,7 +426,7 @@ enum { FIXED, SIZES, MOVING }; /* kinds: one record for ever; one per size of th
 typedef struct {        /* two lines of the N64's data cache: finding a polygon again and placing it reads nothing else */
     uint32_t key;       /* which piece of scenery, texture size, shape and number */
     uint32_t info;      /* SIZES: the texture's entry; FIXED: what make answered */
-    uint32_t used;      /* the last picture it was in; of the record of one size, see last_seen */
+    uint32_t used;      /* the last picture it was in, or a few more (AHEAD): then it need not be written in each; of the record of one size, see last_seen */
     uint8_t kind, size; /* size: the one it had the last time, from 1; 0: none yet */
     uint16_t sub;       /* the record to draw: its own, or that size's. Of a record of one size: the polygon it belongs to */
     uint16_t x, y, z;   /* the sums of its corners' places, divided by 4 (STEP): each is a multiple of 4, from 0 to 0x3FFC */
@@ -440,6 +440,7 @@ typedef struct {        /* two lines of the N64's data cache: finding a polygon 
 } __attribute__((aligned(16))) Known;
 static Known known[SCENE_KEPT];
 static struct { uint32_t tables[6], loads, name, used; } pieces[16];
+enum { AHEAD = 8 };
 static uint32_t picture = 2, names; /* pictures: the last two may still be waiting to be drawn */
 static Scene *scenes;
 static int scenes_in, scenes_out;
@@ -714,6 +715,7 @@ static RARE int hand_over(const Section *sec, uint32_t list, int32_t n, uint32_t
     uint32_t held = 0;  /* the last texture found in its place: often the next polygon's too */
     int32_t steep;
     Scene *sc;
+    uint32_t *items, pic, records_at; uint16_t *slots; int (*still)(uint32_t); /* here, not where they are: other data keeps taking their place in the cache */
 #ifdef R64_FIRST_GAMES
     uint32_t slot_before;
     int32_t room[8];
@@ -727,6 +729,7 @@ static RARE int hand_over(const Section *sec, uint32_t list, int32_t n, uint32_t
     if (n > (backdrop ? SCENE_MAX / 2 : SCENE_MAX)) return 0;
     sc = begin(table, screen);
     if (THIRD && effect_now) sc->effect = effect_of();
+    items = sc->items; slots = sc->slots; pic = picture; records_at = scene_hooks.records_at; still = scene_hooks.still;
     for (i = 0; i < 5; i++) sc->view[i] = (int32_t)gte_read(32 + (int)i);
     sc->view[5] = (int32_t)gte_read(32 + 26); sc->view[6] = (int32_t)gte_read(32 + 24); sc->view[7] = (int32_t)gte_read(32 + 25);
     for (i = 0; i < 8; i++) {
@@ -796,8 +799,8 @@ static RARE int hand_over(const Section *sec, uint32_t list, int32_t n, uint32_t
             }
         }
         was = e->used;
-        if (e->size && was + 2 < picture) { e->size = 0; e->sub = (uint16_t)(e - known); } /* so long ago that its size's record may have been given away */
-        e->used = picture;
+        if (e->size && was + 2 < pic) { e->size = 0; e->sub = (uint16_t)(e - known); } /* so long ago that its size's record may have been given away */
+        if (was < pic) e->used = pic + AHEAD;
 
         /* Its place in the table, as the game works it out: from the depths of its corners, so that
          * what the game puts in the table itself (the reflections in water) goes in front or behind
@@ -873,7 +876,7 @@ static RARE int hand_over(const Section *sec, uint32_t list, int32_t n, uint32_t
                     r->kind = FIXED;
                     r->info = record(&scene_hooks.records[r - known], s, item >> 11 & 3, v, s->coords + 12 * ((info & 0x7FF) + size - 1) - 12, 0);
                 }
-                r->used = picture;
+                r->used = pic;
                 r->sub = (uint16_t)((e->key ? e : r) - known);
                 e->size = (uint8_t)size; e->sub = (uint16_t)(r - known); e->what = r->info;
             }
@@ -890,19 +893,19 @@ static RARE int hand_over(const Section *sec, uint32_t list, int32_t n, uint32_t
 #endif
         } else {
             where = e->sub;
-            if (e->what != held && !scene_hooks.still(e->what)) { /* its texture has lost its place: again */
+            if (e->what != held && !still(e->what)) { /* its texture has lost its place: again */
                 uint32_t size = e->size, tex = take_apart(s, item >> 11 & 3, item & 0x7FF, v), t = tex ? s->coords + 12 * tex - 12 : 0;
                 if (size) t = s->coords + 12 * ((mem_r32(s->info + 4 * (tex & 0x7FF)) & 0x7FF) + size - 1) - 12;
                 e->what = known[where].info = record(&scene_hooks.records[where], s, item >> 11 & 3, v, t, 0);
             }
             held = e->what;
         }
-        if (THIRD && backdrop && (back || !slot)) { sc->items[behind++] = (scene_hooks.records_at + where * (uint32_t)sizeof(SceneRecord)) | number; continue; } /* in the farthest place, which is first in the list: kept at its other end for now */
+        if (THIRD && backdrop && (back || !slot)) { items[behind++] = (records_at + where * (uint32_t)sizeof(SceneRecord)) | number; continue; } /* in the farthest place, which is first in the list: kept at its other end for now */
         pos--;
-        sc->items[pos] = (scene_hooks.records_at + where * (uint32_t)sizeof(SceneRecord)) | number | (slot & 7) << 3 | slot >> 3 << 24;
-        sc->slots[pos] = (uint16_t)slot;
+        items[pos] = (records_at + where * (uint32_t)sizeof(SceneRecord)) | number | (slot & 7) << 3 | slot >> 3 << 24;
+        slots[pos] = (uint16_t)slot;
     }
-    for (k = 0; k < (uint32_t)behind; k++) { sc->items[--pos] = sc->items[k]; sc->slots[pos] = 0; } /* the last one is drawn first */
+    for (k = 0; k < (uint32_t)behind; k++) { items[--pos] = items[k]; slots[pos] = 0; } /* the last one is drawn first */
     sc->first = pos;
     /* the game's own table, empty, for the objects (the game does it itself where there is a backdrop) */
     if (!backdrop) {

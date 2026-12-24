@@ -41,6 +41,13 @@ void mem_put(uint32_t addr, const void *src, uint32_t n)
 {
     const uint8_t *s = src;
     uint8_t *p;
+#ifdef N64
+    if (!(addr & 3) && MEM_FAST(addr) && MEM_WRITABLE && (addr & (RAM_SIZE - 1)) + n <= RAM_SIZE) { /* all of it in main memory: one question is enough */
+        p = MEM_AT(addr);
+        about_to_fill(p, n & ~3u);
+        for (addr += n & ~3u; n >= 4; p += 4, s += 4, n -= 4) ram_w32(p, le_r32(s));
+    }
+#endif
     if (!(addr & 3)) /* whole words while they last: this is how the disc's data comes in */
         for (; n >= 4 && (p = mem_ptr(addr)) != 0; addr += 4, s += 4, n -= 4) ram_w32(p, le_r32(s));
     for (; n; n--, addr++) if ((p = mem_byte(addr)) != 0) *p = *s++; else s++;

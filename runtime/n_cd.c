@@ -85,8 +85,8 @@ int cd_lib_read(void)
     if (getenv("R64_CDLOG")) printf("cdlog %lu %u\n", hw_frames, (unsigned)where); /* as the drive's: which sector, when */
 #endif
     for (i = 0; i < n; i++, to += size) {
-        const uint8_t *data = raw + (size == 2048 ? 24 : 12);
-        disc_sector(where + i, raw);
+        const uint8_t *data = raw + 12;
+        if (size == 2048) data = disc_data(where + i, raw); else disc_sector(where + i, raw);
         cd_landed(to, size);
 #ifndef R64_SMALL
         cd_data_log(to, data, size);

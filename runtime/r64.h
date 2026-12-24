@@ -293,6 +293,7 @@ int hw_take_irq(int bit);  /* if that interrupt is waiting and enabled, acknowle
 void cd_open(const char *path);
 uint32_t disc_size(void);                       /* in sectors */
 void disc_sector(uint32_t lba, uint8_t *raw);   /* 2352 bytes, as the drive reads them */
+const uint8_t *disc_data(uint32_t lba, uint8_t *raw); /* only its 2,048 bytes of data: in raw, or where they are already */
 int pack_open(FILE *file);                      /* sectors on the disc, 0 if the file is not a packed disc */
 void pack_sector(uint32_t lba, uint8_t *out);
 #ifdef TEXTURE_CART /* the pages of textures, left in blocks before them (textures) */
@@ -426,6 +427,7 @@ typedef struct {               /* one object of one picture. Its matrix and the 
     int32_t origin[3], base[2], average; /* the place in the table: base less a third of the sum of the depths, as average says */
     uint32_t side, fog, screen; /* side: the top bit turns all its triangles round; fog: how much, of 4,096; the screen's far corner */
     int cut, level;            /* cut: only what is over (y greater than) that level is drawn, before turning; then n_corners is OBJECT_CUT_CORNERS at most */
+    int16_t up[3];             /* which way is up, for that: 0, 4096, 0 (y), or a row of the matrix the water has of its own */
 #ifdef R64_FIRST_GAMES
     int small;                 /* the second game's: a corner is the sum of both poses times 2; a triangle, by the depths' sum over 2 to the 4th; and it is not drawn if a corner is behind */
 #endif

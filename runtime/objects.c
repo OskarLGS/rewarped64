@@ -32,7 +32,8 @@ typedef uint32_t __attribute__((may_alias)) Word;
 #define SMALL __attribute__((optimize("Os")))
 
 /* The routines the registers may point to, from the start of the loop. The same in every disc. */
-enum { ONE_POSE = 0x474, TWO_POSES = 0x1474, NORMAL = 0x3E30, TWO_BASES = 0x3E14, SILHOUETTE = 0x2F90, SHINY = 0xE14, SHINY_2 = 0x1C40 };
+enum { ONE_POSE = 0x474, TWO_POSES = 0x1474, NORMAL = 0x3E30, TWO_BASES = 0x3E14, SILHOUETTE = 0x2F90, SHINY = 0xE14, SHINY_2 = 0x1C40, GLOWING = 0x1E14 };
+enum { GLOWS = 1 }; /* to hand_object, where the table of glints would be: all of it adds its light to what is behind */
 enum { SLOTS = 0x800 };
 #ifdef R64_FIRST_GAMES
 /* The second game has the loop twice, one for each way to fetch a corner, and one routine for the commands that does
@@ -211,7 +212,7 @@ typedef struct {
     uint32_t faces_m, at_m, shift, mask; /* mirrored pass (8003EC88): shifted and masked colours */
     uint32_t sum;              /* of its colours: some change by themselves (the sky, as the day goes by) */
     uint16_t n_faces, n_corners, n_textures, n_colors;
-    uint8_t shiny;             /* polished: its colours are directions, and its triangles, kept with the number of theirs, are coloured at every call (hand_object) */
+    uint8_t shiny;             /* 2: it glows. 1, polished: its colours are directions, and its triangles, kept with the number of theirs, are coloured at every call (hand_object) */
     uint8_t apart;             /* it goes back to corners too far behind for one part to hold: those are written again where they are asked for (again_at) */
     uint16_t n_again; uint32_t again_at;
     uint8_t small;             /* in parts that can be cut along the water (OBJECT_CUT_CORNERS); 2: tried, and they were too many */
@@ -252,6 +253,7 @@ static SMALL uint32_t texture_words(const Model *m, uint32_t id, uint32_t *uv)
     int k;
     if (!id) { uv[0] = uv[1] = uv[2] = 0; return 0x30; }
     for (k = 0; k < 3; k++) uv[k] = mem_r32(m->table + 12 * id - 12 + 4 * (uint32_t)k);
+    if (m->shiny == 2) { uv[1] = (uv[1] & ~0x600000u) | 0x200000; return 0x36; }
     if ((uv[1] & 0x600000) == 0x600000) return m->shiny ? 0x134 : 0x34; /* 0x100: its colours pass 128, twice as bright as the texture at most */
     if (m->shiny) uv[1] |= 0x200000;
     return 0x36;
@@ -275,7 +277,7 @@ static RARE SMALL int walk(Model *m, uint32_t word, int two_bases, uint32_t shif
     ObjectFace *out = faces_at != ~0u ? KEPT(ObjectFace, faces_at) : 0;
     memset(number, 0, sizeof number);
 #define CORNER(w) ((w) & 0x04000000 ? m->apart ? nearer(&place[(w) >> 16 & 0x7F], &corners, &again, room) : place[(w) >> 16 & 0x7F] : (place[(w) >> 16 & 0x7F] = (uint16_t)corners++))
-#define COLOR(w, shift) (most = ((w) >> (shift) & 0x7F) > most ? (w) >> (shift) & 0x7F : most, m->shiny ? (w) >> (shift) & 0x7F : mem_r32(m->colors + 4 * ((w) >> (shift) & 0x7F)))
+#define COLOR(w, shift) (most = ((w) >> (shift) & 0x7F) > most ? (w) >> (shift) & 0x7F : most, m->shiny == 1 ? (w) >> (shift) & 0x7F : mem_r32(m->colors + 4 * ((w) >> (shift) & 0x7F)))
     for (;;) {
         uint32_t k, tex = word & 0x1FF;
         if (word & 0x80000000) {
@@ -293,7 +295,8 @@ static RARE SMALL int walk(Model *m, uint32_t word, int two_bases, uint32_t shif
             color_3 = COLOR(word, 2);
             goto next;
         }
-        if (m->shiny && !(word & 0x10000000)) return 0; /* seen from both sides, each with its own look: one in 700 */
+        if (m->shiny == 1 && !(word & 0x10000000)) return 0; /* seen from both sides, each with its own look: one in 700 */
+        if (m->shiny == 2 && !tex) return 0; /* light with no texture: not seen */
         if (!number[tex]) {
             order[textures] = (uint16_t)tex;
             number[tex] = (uint16_t)++textures;
@@ -324,7 +327,7 @@ static RARE SMALL int walk(Model *m, uint32_t word, int two_bases, uint32_t shif
             colors[2] = (color_3 >> (shift & 31)) & mask;
             f.corner[0] = (uint16_t)((a - first) * 4); f.corner[1] = (uint16_t)((b - first) * 4); f.corner[2] = (uint16_t)((c - first) * 4);
             f.how = (uint16_t)((number[tex] - 1) << 5 | (word >> 28 & 1) | (word >> 28 & 2) | (word >> 22 & 4) | (two_bases && (int32_t)(word << 6) <= 0 ? FACE_BASE_2 : 0));
-            if (m->shiny) { texture_words(m, id, uv); f.how |= FACE_NO_FOG; f.rgba[0] = color_1; f.rgba[1] = id ? uv[1] : 0; f.rgba[2] = 0; } /* its light has the fog in it */
+            if (m->shiny == 1) { texture_words(m, id, uv); f.how |= FACE_NO_FOG; f.rgba[0] = color_1; f.rgba[1] = id ? uv[1] : 0; f.rgba[2] = 0; } /* its light has the fog in it */
             else { k = texture_words(m, id, uv); object_hooks.paint(f.rgba, colors, k, uv, t); }
             for (k = 0; k < sizeof f / 4; k++) ((Word *)&out[faces])[k] = ((const Word *)&f)[k];
         }
@@ -470,9 +473,30 @@ static RARE uint32_t polished(const Model *m, uint32_t fog, uint32_t glints)
 /* Returns 0, having changed nothing that matters, if this object has to go as commands.
  * mirror: the third loop (8003EC88), which draws the object mirrored vertically (column 1 of the rotation negated,
  * origin moved by level_2, colours shifted and masked, base P_BASE_3) and then as it is (base P_BASE_2).
- * glints, or 0: polished, and where its table is.
+ * glints, or 0: polished, and where its table is; or GLOWS.
+ * turn_it: with water, its corners are turned by the light matrix first (turned): the two matrices go as one.
  * water, or 0: with mirror, the height the object is cut at both times: only what is over it (its y greater) is seen. */
-static RARE int hand_object(int two_bases, uint32_t average, uint32_t screen, int mirror, uint32_t shift, uint32_t mask, uint32_t level_2, const int32_t *water, uint32_t glints)
+/* The coprocessor's matrix, with the one the reflections keep in the light matrix before it, and between them, if mirror, y turned
+ * round and moved up by level (its upper half). 0: some number does not fit. */
+static RARE SMALL int two_turns(uint32_t *out, int mirror, int32_t level)
+{
+    int32_t m[2][9], v[9];
+    int i, j, k;
+    for (k = 0; k < 2; k++) for (i = 0; i < 9; i++) m[k][i] = (int16_t)(gte_read(32 + 8 * k + i / 2) >> (i & 1) * 16);
+    for (i = 0; i < 3; i++) out[5 + i] = gte_read(32 + 5 + i) + (mirror ? (uint32_t)(m[0][3 * i + 1] * level >> 12) : 0);
+    if (mirror) for (i = 1; i < 9; i += 3) m[0][i] = -m[0][i];
+    for (i = 0; i < 3; i++) for (j = 0; j < 3; j++) {
+        int64_t sum = 2048;
+        for (k = 0; k < 3; k++) sum += (int64_t)m[0][3 * i + k] * m[1][3 * k + j];
+        v[3 * i + j] = (int32_t)(sum >> 12);
+        if (v[3 * i + j] != (int16_t)v[3 * i + j]) return 0;
+    }
+    for (i = 0; i < 4; i++) out[i] = (uint32_t)(uint16_t)v[2 * i] | (uint32_t)v[2 * i + 1] << 16;
+    out[4] = (uint32_t)v[8];
+    return 1;
+}
+
+static RARE int hand_object(int two_bases, uint32_t average, uint32_t screen, int mirror, uint32_t shift, uint32_t mask, uint32_t level_2, const int32_t *water, int turn_it, uint32_t glints)
 {
     const uint32_t *r = cpu.r;
     Scene *s = scene_now(r[FP] + TABLE, screen);
@@ -480,12 +504,16 @@ static RARE int hand_object(int two_bases, uint32_t average, uint32_t screen, in
     Model *m = &models[(r[S2] * 2654435761u >> 25) * 2];
     Pose as_they_were[2];
     ObjectCall o;
-    int again = 0, taken;
+    int again = 0, taken, look = glints == GLOWS ? 2 : glints != 0;
     uint32_t faces, need, g0 = 0, g2 = 0, g3 = 0, pose0[2];
     int32_t origin_y = (int16_t)(model.origin_xy >> 16) & ~1, origin_y_m = origin_y, r12 = 0, r22 = 0, r32 = 0;
+    uint32_t turns[2][8], as_it_was[8];
 
     if (!s || model.mask != (model.poses == 1 ? SECOND ? 0x03FC03FCu : 0x1FE01FE0u : 0x00FF00FFu)) { n_refused++; return 0; }
-    if (mirror) {
+    if (turn_it) {
+        if ((level_2 & 0xFFFF) || !two_turns(turns[0], 1, (int32_t)level_2 >> 16) || !two_turns(turns[1], 0, 0)) { n_refused++; return 0; }
+        for (k = 0; k < 8; k++) as_it_was[k] = gte_read(32 + (int)k);
+    } else if (mirror) {
         int32_t level = (int16_t)(level_2 >> 16);
         origin_y_m = origin_y - level;
         g0 = gte_read(32 + 0); g2 = gte_read(32 + 2); g3 = gte_read(32 + 3);
@@ -493,12 +521,13 @@ static RARE int hand_object(int two_bases, uint32_t average, uint32_t screen, in
         if ((level_2 & 0xFFFF) || origin_y_m != (int16_t)origin_y_m
             || r12 == -32768 || r22 == -32768 || r32 == -32768) { n_refused++; return 0; }
     }
-#define THAT_ONE(m) ((m)->list == r[S2] && (m)->colors == r[S6] && (m)->table == r[S1] && (m)->series == r[S0] && (m)->shiny == (glints != 0))
+#define WHERE(w) do { for (k = 0; k < 8; k++) gte_write(32 + (int)k, (w)[k]); } while (0)
+#define THAT_ONE(m) ((m)->list == r[S2] && (m)->colors == r[S6] && (m)->table == r[S1] && (m)->series == r[S0] && (m)->shiny == look)
     if (!THAT_ONE(m) && (THAT_ONE(&m[1]) || m[1].used < m->used)) m++;
     if (THAT_ONE(m) && water && !m->small) for (k = 0; k < m->n_parts && k < OBJECT_PARTS; k++) if (m->part[k].n_corners > OBJECT_CUT_CORNERS) { m->small = 1; m->loads = ~loads; break; }
     if (!THAT_ONE(m) || m->loads != loads || (m->n_faces && (m->faces == ~0u || !FRESH(m->at)))) { /* ~0: seen, but there was no room left in that picture to prepare it */
         if (!THAT_ONE(m)) { m->small = water != 0; m->apart = 0; }
-        m->shiny = glints != 0;
+        m->shiny = (uint8_t)look;
         m->list = r[S2]; m->colors = r[S6]; m->table = r[S1]; m->series = r[S0]; m->loads = loads;
         m->faces = ~0u; m->faces_m = ~0u;
         again = walk(m, r[T0], two_bases, 0, ~0u, ~0u);
@@ -541,7 +570,7 @@ static RARE int hand_object(int two_bases, uint32_t average, uint32_t screen, in
         st->tint = tint;
     }
     m->far = far;
-    if (!glints) for (k = 0; k < m->n_colors; k++) sum = (sum << 5 | sum >> 27) ^ mem_r32(m->colors + 4 * k);
+    if (look != 1) for (k = 0; k < m->n_colors; k++) sum = (sum << 5 | sum >> 27) ^ mem_r32(m->colors + 4 * k);
     if (sum != m->sum) again = 1;
     m->sum = sum;
     if (again) {
@@ -557,7 +586,7 @@ static RARE int hand_object(int two_bases, uint32_t average, uint32_t screen, in
         n_painted++;
     }
 
-    faces = glints ? polished(m, flags & 0xFFFF, glints) : m->faces;
+    faces = look == 1 ? polished(m, flags & 0xFFFF, glints) : m->faces;
     memcpy(as_they_were, pose, sizeof pose);
     for (k = 0; k < (uint32_t)model.poses; k++) o.pose[k] = unpacked((int)k, r[GP], m->n_corners, m);
     if (model.poses == 1) o.pose[1] = o.pose[0];
@@ -568,6 +597,8 @@ static RARE int hand_object(int two_bases, uint32_t average, uint32_t screen, in
     o.average = (int32_t)average;
     o.cut = water != 0;
     o.level = water ? *water : 0;
+    o.up[0] = 0; o.up[1] = 4096; o.up[2] = 0;
+    if (turn_it) { o.up[0] = (int16_t)(gte_read(32 + 9) >> 16); o.up[1] = (int16_t)gte_read(32 + 10); o.up[2] = (int16_t)(gte_read(32 + 10) >> 16); }
 #ifdef R64_FIRST_GAMES
     o.small = second;
 #endif
@@ -577,9 +608,12 @@ static RARE int hand_object(int two_bases, uint32_t average, uint32_t screen, in
         o.level -= origin_y - origin_y_m;
         if (!two_bases) o.base[0] = o.base[1]; /* P_BASE_3 for the mirrored pass */
         o.side ^= 0x80000000u;
+        if (turn_it) WHERE(turns[0]);
+        else {
         gte_write(32 + 0, (g0 & 0xFFFFu) | ((uint32_t)(uint16_t)(-r12) << 16));
         gte_write(32 + 2, (g2 & 0xFFFF0000u) | (uint16_t)(-r22));
         gte_write(32 + 3, (g3 & 0xFFFFu) | ((uint32_t)(uint16_t)(-r32) << 16));
+        }
         for (k = 0; k < m->n_parts; k++) {
             uint32_t i, ahead = m->part[k].corner / 8 * 24u - (k ? m->part[k - 1].corner / 8 * 24u : 0);
             for (i = 0; i < 2; i++) o.pose[i] += ahead;
@@ -587,7 +621,8 @@ static RARE int hand_object(int two_bases, uint32_t average, uint32_t screen, in
             o.n_faces = m->part[k].n;
             o.n_corners = m->part[k].n_corners;
             if (!object_hooks.draw(s, &o)) {
-                gte_write(32 + 0, g0); gte_write(32 + 2, g2); gte_write(32 + 3, g3);
+                if (turn_it) WHERE(as_it_was);
+                else { gte_write(32 + 0, g0); gte_write(32 + 2, g2); gte_write(32 + 3, g3); }
                 memcpy(pose, as_they_were, sizeof pose);
                 model.packing = r[GP];
                 n_refused++;
@@ -595,7 +630,8 @@ static RARE int hand_object(int two_bases, uint32_t average, uint32_t screen, in
             }
             s->objects++;
         }
-        gte_write(32 + 0, g0); gte_write(32 + 2, g2); gte_write(32 + 3, g3);
+        if (turn_it) WHERE(turns[1]);
+        else { gte_write(32 + 0, g0); gte_write(32 + 2, g2); gte_write(32 + 3, g3); }
         o.pose[0] = pose0[0]; o.pose[1] = pose0[1];
         o.origin[1] = origin_y;
         o.level = water ? *water : 0;
@@ -609,6 +645,7 @@ static RARE int hand_object(int two_bases, uint32_t average, uint32_t screen, in
         o.n_faces = m->part[k].n;
         o.n_corners = m->part[k].n_corners;
         if (!object_hooks.draw(s, &o)) { /* what stops it is the same for all its parts: it can only be the first */
+            if (turn_it) WHERE(as_it_was);
             memcpy(pose, as_they_were, sizeof pose);
             model.packing = r[GP];
             n_refused++;
@@ -616,6 +653,7 @@ static RARE int hand_object(int two_bases, uint32_t average, uint32_t screen, in
         }
         s->objects++;
     }
+    if (turn_it) WHERE(as_it_was);
     s->ahead = ram_r32(ram + s->table) & 0x1FFFFC;
     n_handed++;
     if (r[GP]) for (k = 0; k < (uint32_t)model.poses; k++) ram_w32(PAD(P_LAST + 4 * k), pose[k].last);
@@ -777,7 +815,7 @@ static int draw(uint32_t start)
     }
 #endif
     if (fetch != ONE_POSE && fetch != TWO_POSES) { n_left[LEFT_FETCH]++; return 0; }
-    if (emit != NORMAL && emit != TWO_BASES && emit != SILHOUETTE && emit != SHINY && emit != SHINY_2) {
+    if (emit != NORMAL && emit != TWO_BASES && emit != SILHOUETTE && emit != SHINY && emit != SHINY_2 && emit != GLOWING) {
         for (i = 0; i < 7 && unknown[i].n && unknown[i].at != emit; i++) ;
         unknown[i].at = emit; unknown[i].n++; n_left[LEFT_EMIT]++;
         return 0;
@@ -790,7 +828,8 @@ static int draw(uint32_t start)
         uint32_t at = start + (emit == SHINY ? 0xEE8 : 0x1D14);
         glints = (mem_r32(at) << 16) + (uint32_t)(int16_t)mem_r32(at + 4);
     }
-    if (object_hooks.draw && emit != SILHOUETTE && hand_object(emit == TWO_BASES, SECOND ? 0x400 : (uint32_t)average, edge, 0, 0, ~0u, 0, 0, glints)) return 1;
+    if (emit == GLOWING) glints = GLOWS;
+    if (object_hooks.draw && emit != SILHOUETTE && hand_object(emit == TWO_BASES, SECOND ? 0x400 : (uint32_t)average, edge, 0, 0, ~0u, 0, 0, 0, glints)) return 1;
     if (object_hooks.draw && emit == SILHOUETTE && sil_draw(edge)) return 1;
     for (; object_colours; object_colours--) ram_w32(PAD(P_KEPT + 4 * (object_colours - 1)), mem_r32(model.colors + 4 * (object_colours - 1)));
     if (!++now) { memset(kept_in, 0, sizeof kept_in); now = 1; }
@@ -838,7 +877,7 @@ static int draw(uint32_t start)
             if (emit == TWO_BASES) base = ram_r32(PAD((int32_t)(word << 6) > 0 ? P_BASE_2 : P_BASE_3));
             depth = base - ((uint32_t)average * (a.z + b.z + c.z) >> 17);
             slot = table + 4 * ((int32_t)depth < 0 ? 0 : depth >= SLOTS ? SLOTS - 1 : depth);
-            if (glints) {
+            if (glints > GLOWS) {
                 uint32_t t, uv, code = 0x24000000, blend = 0x600000; /* opaque */
                 tex = texture(word, r[S0], time);
                 t = r[S1] + 12 * tex - 12; uv = mem_r32(t + 4);
@@ -864,9 +903,17 @@ static int draw(uint32_t start)
             tex = texture(word, r[S0], time);
             w = words;
             if (!tex) {
+                if (glints) { /* the way to mix goes in a command of its own, before it */
+                    words[0] = c1 | 0x32000000; words[1] = a.xy; words[2] = c2; words[3] = b.xy; words[4] = c3; words[5] = c.xy;
+                    out = put_command(out, slot, words, 6);
+                    words[0] = 0xE1000A20; words[1] = 0;
+                    len = 2;
+                    goto link;
+                }
                 *w++ = c1 | 0x30000000; *w++ = a.xy; *w++ = c2; *w++ = b.xy; *w++ = c3; *w++ = c.xy;
             } else {
                 uint32_t t = r[S1] + 12 * tex - 12, uv = mem_r32(t + 4);
+                if (glints) uv = (uv & ~0x600000u) | 0x200000;
                 *w++ = c1 | ((uv & 0x600000) == 0x600000 ? 0x34000000 : 0x36000000); *w++ = a.xy; *w++ = mem_r32(t);
                 *w++ = c2; *w++ = b.xy; *w++ = uv;
                 *w++ = c3; *w++ = c.xy; *w++ = mem_r32(t + 8);
@@ -1091,8 +1138,8 @@ static SMALL int reflect_or_cut(uint32_t start, int mirror)
 
     /* The only kind seen in level 1 and nearly the only one anywhere: the reflection darker, and both times only what is over the
      * water. That is the whole object drawn twice and cut at a height, which the platform can do by itself. */
-    if (object_hooks.draw && mirror && !turn_it && rf.piece == R_UNDER && rf.cut == R_BLEND && rf.emit == R_NORMAL && r[T9]
-        && (int32_t)rf.level == (int16_t)rf.level && hand_object(0, (uint32_t)(int16_t)gte_read(32 + 29), rf.edge, 1, rf.shift, rf.mask, ram_r32(PAD(P_LEVEL_2)), (const int32_t *)&rf.level, 0)) return 1;
+    if (object_hooks.draw && mirror && rf.piece == R_UNDER && rf.cut == R_BLEND && rf.emit == R_NORMAL && r[T9]
+        && (int32_t)rf.level == (int16_t)rf.level && hand_object(0, (uint32_t)(int16_t)gte_read(32 + 29), rf.edge, 1, rf.shift, rf.mask, ram_r32(PAD(P_LEVEL_2)), (const int32_t *)&rf.level, turn_it, 0)) return 1;
 
     if (r[T9]) for (;;) {
         uint32_t tex, *f = rf.fs, *fz = rf.fz;
@@ -1182,7 +1229,7 @@ static SMALL int mirror_floor(uint32_t start)
     take_model(poses);
     shift = ram_r32(PAD(P_SHIFT)); mask = ram_r32(PAD(P_MASK)); level_2 = ram_r32(PAD(P_LEVEL_2));
     edge = mem_r32(start + 0x130) << 16 | (mem_r32(start + 0x134) & 0xFFFF);
-    if (object_hooks.draw && hand_object(rf.emit == R_TWO_BASES, (uint32_t)(int16_t)gte_read(32 + 29), edge, 1, shift, mask, level_2, 0, 0)) return 1;
+    if (object_hooks.draw && hand_object(rf.emit == R_TWO_BASES, (uint32_t)(int16_t)gte_read(32 + 29), edge, 1, shift, mask, level_2, 0, 0, 0)) return 1;
 
     rf.out = ram_r32(PAD(P_OUT)); rf.fp = r[FP]; rf.flags = ram_r32(PAD(P_FLAGS));
     rf.edge = edge; rf.f0 = ram_r32(PAD(P_BASE));

@@ -72,10 +72,10 @@ static int ref_object(Scene *s, const ObjectCall *o)
     for (k = 0; k < o->n_corners; k++) {
         const uint8_t *a = object_hooks.memory + o->pose[0] + k / 8 * 24 + k % 8, *b = object_hooks.memory + o->pose[1] + k / 8 * 24 + k % 8;
         int units = o->small ? 2 : 16;
-        uint32_t x = (uint32_t)((a[0] + b[0]) * units + o->origin[0]), y = (uint32_t)((a[8] + b[8]) * units + o->origin[1]);
-        gte_point((x & 0xFFFF) | y << 16, (uint32_t)((a[16] + b[16]) * units + o->origin[2]), &xy[k], &z[k]);
+        uint32_t x = (uint32_t)((a[0] + b[0]) * units + o->origin[0]), y = (uint32_t)((a[8] + b[8]) * units + o->origin[1]), deep = (uint32_t)((a[16] + b[16]) * units + o->origin[2]);
+        gte_point((x & 0xFFFF) | y << 16, deep, &xy[k], &z[k]);
         z[k] = z[k] * (uint32_t)o->average >> 11;
-        high[k] = (int16_t)y - o->level;
+        high[k] = (((int16_t)x * o->up[0] + (int16_t)y * o->up[1] + (int16_t)deep * o->up[2]) >> 12) - o->level;
     }
     for (i = 0; i < o->n_faces; i++, f++) {
         const ObjectTexture *t = (const ObjectTexture *)(void *)(object_hooks.memory + o->textures) + (f->how >> 5);
