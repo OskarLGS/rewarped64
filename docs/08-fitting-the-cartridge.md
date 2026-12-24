@@ -90,6 +90,12 @@ Everything above was about making the cartridge smaller. This goes the other way
 
 It also makes the start of a level quicker. A page of sound used to be unpacked, handed to the game, and copied by it to the sound chip; now the unpacking is only a read. A stretch with four pages of instruments went from 982 to 183 ms.
 
+### Textures left as they are
+
+The same for the pages of textures (`textures`, on the same command line; [chapter 6](06-n64-first-steps.md#the-textures-stay-in-the-cartridge)): 122 of them, 8.0 million bytes that compressed took 3.2. They go just before the recordings, and in another order: not row by row but by blocks of 16 bytes by 32 rows, because what the console wants of a page is a small square, and that way it is all together. `pack.c` puts the rows back in order when the game reads the page. An index at the end has the name and the checksum of each, which the pages themselves carry in their first words.
+
+The USA pack is then 59,036,752 bytes and the ROM, 62,144,512. That is under the 66,977,792 bytes of a flashcart, with little to spare.
+
 ## Is it the same disc?
 
 Three checks, in growing order of trust:

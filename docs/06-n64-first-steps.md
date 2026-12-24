@@ -578,6 +578,51 @@ The start of level 1 is quicker, because a page of sound no longer has to be unp
 
 Not done: the first two games still keep the 512 KB. They share the page format, so the same way should serve, but their uploads have not been looked at.
 
+### The textures stay in the cartridge
+
+After the recordings, the other 512 KB: the bottom half of the PSX's video memory, where its textures are ([chapter 9](09-drawing-natively.md#only-the-half-of-video-memory-that-holds-textures)). The console never draws with it. It is where `n64/draw.c` reads from when a primitive needs a piece of texture that is not ready, and makes a *tile* of it: a small square, with its palette, in the form the console's drawing chip wants. Tiles are kept, so the same half megabyte is read a lot when a level starts and hardly at all afterwards. The third game can now do without it (`runtime/gpu_cart.c`, `TEXTURE_CART`).
+
+**What the game does with it.** Measured on the PC, with everything drawn, over the reference recording and 42 level files:
+
+| | |
+|---|---|
+| Uploads of a whole page of 256 by 128 pixels (64 KB) | 995, of 109 different pages, every one bit by bit a page of a level file |
+| Small uploads | 740: a row of colours, or a picture of 32 by 64 that moves |
+| Drawing into it | the hero's shadow, which on the console is made elsewhere |
+| Read back by the game | never here (a few times in a game played by hand) |
+| Squares of 32 by 32 texels wanted in a picture | 60 to 200, 275 the most |
+| Of those, not made yet | 0.1 to 1.4 a frame; 100 to 250 in the first picture of a level |
+| Rows of palettes in use | 60 the most |
+
+There are eight places for pages, and what fills them is always a page of the disc. Only 122 pages of the whole game are textures: 8 million bytes.
+
+**An upload is one number.** The packer leaves those 122 pages uncompressed ([chapter 8](08-fitting-the-cartridge.md#textures-left-as-they-are)). Every page of the game starts with a head of four words, and two of them are its name and a checksum of the whole page; that is enough to know which one it is, with nothing to add up. So when the first four words of an upload of that size arrive, the page is looked for in a table, its number is written down, and the other 16,380 words are not even read.
+
+**Blocks.** To make a tile, some rows of a small part of the page are needed, now: the primitive is waiting. In a picture 512 bytes wide, a square of 32 by 32 texels is 32 pieces of 16 bytes, each 512 after the last: 32 trips to the cartridge. So the pack keeps the page cut in blocks of 16 bytes by 32 rows, and the usual small tile is one block, one trip, about a tenth of a millisecond; a big one takes four to eight. Blocks of half the height were tried, in case half of what came was not wanted: exactly twice as many came, so all of it was.
+
+`gpu_part(which, row, x, n)` gives those pixels as if the whole row were there, putting the pieces side by side. Without `TEXTURE_CART` it is the row itself, and the code that makes tiles is the same for both. The last 32 blocks are kept (16 KB), and 8 KB of palettes: they are asked for again more often than texels, and come from the cartridge in pieces of 16 bytes, not in blocks.
+
+**What is not a page** is written where the original would have it: the block that is touched gets 512 bytes of memory of its own, with what was there, and gives them back when another page comes. That takes care of the small uploads and of anything not foreseen. The most seen is 120 blocks (60 KB), while the talking heads are on the screen.
+
+**Checked.** On the PC, `make SOUND_CART=1 TEXTURE_CART=1` draws everything through this. A sum of the whole machine, the two pictures and all the textures included, every seven frames (`R64_SUMS=7` in the trace): the reference recording from power-on, 17,000 frames, and some 660 frames of each of the 42 level files from snapshots, all the same as the usual build. On the console, the pictures dumped by the ROM with the textures in memory and by the one without, from the same snapshots: 41 of the 42 level files, three pictures each a second apart, not one pixel different (`3A` draws nothing at that moment).
+
+**What it gives.** 512 KB of memory, and no time. Both ROMs with their functions placed by the same tool, mean of seven lines:
+
+| | Memory left, textures in memory | From the cartridge | ms per 60 frames | |
+|---|---|---|---|---|
+| Level 1 (`level1s.rec`) | 733 KB | 1,245 KB | 1,012 | 1,013 |
+| `05` | 733 | 1,245 | 1,234 | 1,238 |
+| `0A` | 702 | 1,211 | 1,237 | 1,222 |
+| `0D` | 733 | 1,245 | 1,098 | 1,046 |
+| `10` | 733 | 1,245 | 1,598 | 1,478 |
+| `1C` | 733 | 1,245 | 998 | 1,003 |
+
+Of eleven stretches the worst is `1C`, 0.6% slower; the mean is 1.2% faster, most of it luck of the placement. Inside a level, bringing textures takes 0 to 9 ms of each 60 frames.
+
+**The start of a level is faster**, although that is when most tiles are made: the pages of textures are no longer unpacked. The 60 frames of the longest load go from 5.2 to 4.1 seconds before level 1 and from 6.1 to 5.0 in the hub; the second in which the first pictures are drawn takes some 100 ms more.
+
+The start-up screen, on a console with no Expansion Pak, used to borrow the memory of the textures for its own. It now borrows the start of the game's. Tried in the emulator with 4 MB: it comes up and says that the pack is missing.
+
 ## The controller
 
 The game reads its pad through the controller port we imitate (`pad.c`), which wants 16 bits from the platform, one per button, clear when pressed, and the position of the sticks. On the PC the keyboard fills them in; on the console, `read_pad` in `n64/main.c` does, once per frame, from the first controller.
@@ -864,7 +909,7 @@ The same recording has to bring the console to the same place, and the console r
 ```sh
 python3 -I tools/level1s.py build/level1s.rec
 make snapshot IMAGE="<image>.bin" REC=build/level1s.rec FRAME=14820 N64=1
-make -C n64 SNAPSHOT=../build/usa/frame14820-n64.snap REC=../build/level1s.rec IMAGE=../build/usa/sounds.pack
+make -C n64 SNAPSHOT=../build/usa/frame14820-n64.snap REC=../build/level1s.rec IMAGE=../build/usa/cart.pack
 ```
 
 In ares (21-12-2026, the build of that day), level 1 from the snapshot, milliseconds per 60 frames: 1,962 for the first 60 (caches filling), then 2,643, 3,153, 2,474, 2,255, 3,016, 2,178 and 1,563 up to frame 15,300: 2,469 on average over those seven, from 14,940 to 15,300. Two runs gave the same numbers to the millisecond. It is another stretch of the level than the one of `level1b.rec` (about 2.0 s that day), and slower: the two series are not to be compared with each other, only each with itself. The ROM plays the whole recording, to frame 17,280, in 150 seconds of ares.
@@ -979,15 +1024,18 @@ The interpreter's part was code of those levels that was not in the ROM translat
 |---|---|---|---|---|---|
 | Evening of the 22nd | 14 files | 11 | 4 | 13 | 1,622 |
 | Morning of the 23rd | 30 | 10 | 2 | 0 | 1,150 |
+| The 24th, textures from the cartridge | 31 | 9 | 2 | 0 | 1,138 |
 
 | Level file, the worse moment | Evening | Morning |
 |---|---|---|
-| `13`, a plane | 3,370 | 1,264 |
+| `13`, a plane | 3,370 | 1,264 (1,248 on the 24th) |
 | `27`, a jet ski | 2,512 | 1,384 |
 | `05`, a boss | 2,501 | 1,254 |
-| `10`, now the slowest | 2,108 | 1,794 |
+| `10`, now the slowest | 2,108 | 1,794 (1,663 on the 24th) |
 
-No level leaves less than 702 KB of memory. (File `3C` was not timed at its second moment, and one or two files are a little slower than the night before: `2A`, 1,019 to 1,199.) As always, without the time the drawing chip takes, which the emulator does not count.
+No level left less than 702 KB of memory, 1,180 on the 24th. (File `3C` was not timed at its second moment, and one or two files are a little slower than the night before: `2A`, 1,019 to 1,199.) As always, without the time the drawing chip takes, which the emulator does not count.
+
+**The whole of level 1**, not only its first minute, is timed with the game of the robot that plays it to the end (`runtime/main_explore.c`): 8,700 frames at 1,112 ms on average on 24-12-2026. The worst second while playing, by the water, went from 2,084 to 1,576; the last one, 4.3 seconds, is the hub being loaded.
 
 **Every branch was right alone, and together they were not.** Five pieces of work done side by side were joined, and three things broke that no branch's own checks could show:
 
