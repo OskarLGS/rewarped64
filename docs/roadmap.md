@@ -138,8 +138,8 @@ Rules for each function:
 
 | Of the executable (USA), 24-12-2026 | Functions | Instructions |
 |---|---|---|
-| Rewritten, by `runtime/natives.txt` (some of its lines are ways into the middle of one) | 180 (14%) | 14,522 (19%) |
-| Left | 1,116 | 62,685 |
+| Rewritten, by `runtime/natives.txt` (some of its lines are ways into the middle of one) | 186 (14%) | 14,719 (19%) |
+| Left | 1,110 | 62,488 |
 | All | 1,296 | 77,207 |
 
 (Not counted: the loops of the scenery, the objects and the reflections, and the calls to the CD's and the controller's libraries, which are ours by another way in. Of what is left, 843 functions are of 50 instructions or fewer.) The code in level files, about 35,000 instructions, is all still translated.
