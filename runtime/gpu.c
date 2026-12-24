@@ -25,16 +25,38 @@ typedef struct { int x, y, u, v, r, g, b; } Vertex;
 /* On the N64 the pictures are the console's own (n64/draw.c): of video memory only the rows under them are
  * kept, where the game puts its textures and palettes and draws the hero's shadow. Above them, a write goes
  * nowhere (spare) and a read is black. On the PC all of it, as the original. */
+#if defined(TEXTURE_CART) && GPU_KEPT
+uint16_t gpu_kept[1]; /* nor those: the cartridge has them (gpu_cart.c) */
+#else
 uint16_t gpu_kept[VW * (VH - GPU_KEPT)] __attribute__((aligned(8))); /* (draw.c reads eight bytes at a time) */
+#endif
 const uint16_t gpu_black[VW] __attribute__((aligned(8)));
+#if !defined(TEXTURE_CART) || GPU_KEPT
 static uint16_t spare[VW];
+#endif
 #define vram gpu_kept
-#if GPU_KEPT
+#if defined(TEXTURE_CART) && GPU_KEPT
+static uint16_t *row_w(int y) { (void)y; return spare; }
+#elif GPU_KEPT
 static uint16_t *row_w(int y) { y &= VH - 1; if (y >= GPU_KEPT) return vram + (y - GPU_KEPT) * VW; log_once(0x69200000, "video memory written above row %d: dropped\n", GPU_KEPT); return spare; }
 #else
 static uint16_t *row_w(int y) { return vram + (y & (VH - 1)) * VW; }
 #endif
-#define PX(x, y) row_w(y)[(x) & (VW - 1)]
+#ifndef TEXTURE_CART
+#define GET(x, y) gpu_row(y)[(x) & (VW - 1)]
+#define SET(x, y, c) (row_w(y)[(x) & (VW - 1)] = (c))
+#else
+#define GET(x, y) tex_get(x, y)
+static void set(int x, int y, uint16_t c)
+{
+    x &= VW - 1; y &= VH - 1;
+    if (y >= 256) tex_set(x, y, c); else row_w(y)[x] = c;
+}
+#define SET(x, y, c) set(x, y, c)
+static uint32_t page_head[4]; /* of the pixels arriving, if they may be a page of textures the cartridge has... */
+static int page_words = 4;    /* ...as many as are here; 4: they have been looked at */
+static int dropping;          /* it has it */
+#endif
 static uint32_t fifo[64];         /* words waiting for the rest of their command */
 static int fifo_len;
 static const uint32_t *cmd;       /* the command being carried out: in the fifo, or still where the program wrote it */
@@ -79,12 +101,12 @@ static SOFT uint16_t blend(uint16_t back, uint16_t front)
 
 static void put(int x, int y, uint16_t c, int semi)
 {
-    uint16_t *p;
+    uint16_t was;
     if (x < clip_x0 || x > clip_x1 || y < clip_y0 || y > clip_y1) return;
-    p = &PX(x, y);
-    if (check_mask && (*p & 0x8000)) return;
-    if (semi) c = blend(*p, c) | (c & 0x8000);
-    *p = c | set_mask;
+    was = GET(x, y);
+    if (check_mask && (was & 0x8000)) return;
+    if (semi) c = blend(was, c) | (c & 0x8000);
+    SET(x, y, c | set_mask);
 }
 
 /* A texel is found through the texture page, the colour depth and, for 4 and 8 bit textures, a palette. */
@@ -96,14 +118,14 @@ static SOFT uint16_t texel(int u, int v, int clut)
     u = (u & ~win_mask_x) | win_off_x;
     v = (v & ~win_mask_y) | win_off_y;
     if (tex_depth == 0) {
-        w = gpu_row(tex_y + v)[(tex_x + u / 4) & (VW - 1)];
-        return gpu_row(cy)[(cx + ((w >> ((u & 3) * 4)) & 15)) & (VW - 1)];
+        w = GET(tex_x + u / 4, tex_y + v);
+        return GET(cx + ((w >> ((u & 3) * 4)) & 15), cy);
     }
     if (tex_depth == 1) {
-        w = gpu_row(tex_y + v)[(tex_x + u / 2) & (VW - 1)];
-        return gpu_row(cy)[(cx + ((w >> ((u & 1) * 8)) & 255)) & (VW - 1)];
+        w = GET(tex_x + u / 2, tex_y + v);
+        return GET(cx + ((w >> ((u & 1) * 8)) & 255), cy);
     }
-    return gpu_row(tex_y + v)[(tex_x + u) & (VW - 1)];
+    return GET(tex_x + u, tex_y + v);
 }
 
 /* One pixel of a primitive: texture lookup, tint, transparency. Colour is 8 bits per channel. */
@@ -148,7 +170,11 @@ static SOFT void flat_triangle(int x0, int y0, int x1, int y1, int *w, const int
     int dx0 = dx[0], dx1 = dx[1], dx2 = dx[2];
     int dy0 = dy[0], dy1 = dy[1], dy2 = dy[2];
     int lw0 = w[0], lw1 = w[1], lw2 = w[2];
+#ifdef TEXTURE_CART
+    if (!semi && !check_mask && y1 < 256) { /* a row of memory: only the pictures are */
+#else
     if (!semi && !check_mask) {
+#endif
         uint16_t col = c | set_mask;
         for (y = y0; y <= y1; y++, lw0 += dy0, lw1 += dy1, lw2 += dy2) {
             uint16_t *row = row_w(y);
@@ -274,6 +300,11 @@ static APART SOFT void fill(void)
     int x0 = (int)(cmd[1] & 0x3F0), y0 = (int)((cmd[1] >> 16) & 0x1FF);
     int w = (int)(((cmd[2] & 0x3FF) + 15) & ~15u), h = (int)((cmd[2] >> 16) & 0x1FF), x, y;
     uint16_t c = to15(cmd[0]);
+#ifdef TEXTURE_CART
+    if (((y0 + h - 1) & (VH - 1)) >= 256) {
+        for (y = 0; y < h; y++) for (x = 0; x < w; x++) SET(x0 + x, y0 + y, c);
+    } else
+#endif
     if (x0 + w <= VW) {
         if (!c) {
             for (y = 0; y < h; y++) memset(row_w(y0 + y) + x0, 0, (size_t)w * 2);
@@ -287,7 +318,7 @@ static APART SOFT void fill(void)
     } else {
         for (y = 0; y < h; y++)
             for (x = 0; x < w; x++)
-                PX(x0 + x, y0 + y) = c;
+                SET(x0 + x, y0 + y, c);
     }
     n_fills++;
 }
@@ -297,9 +328,8 @@ static APART SOFT void copy(void)
     int sx = (int)(cmd[1] & 0x3FF), sy = (int)((cmd[1] >> 16) & 0x1FF), dx = (int)(cmd[2] & 0x3FF), dy = (int)((cmd[2] >> 16) & 0x1FF);
     int w = (int)(((cmd[3] - 1) & 0x3FF) + 1), h = (int)((((cmd[3] >> 16) - 1) & 0x1FF) + 1), x, y;
     for (y = 0; y < h; y++) {
-        const uint16_t *from = gpu_row(sy + y);
         if (GPU_KEPT && ((dy + y) & (VH - 1)) < GPU_KEPT) continue; /* a picture copied into a picture: the platform's business */
-        for (x = 0; x < w; x++) PX(dx + x, dy + y) = from[(sx + x) & (VW - 1)];
+        for (x = 0; x < w; x++) SET(dx + x, dy + y, GET(sx + x, sy + y));
     }
 }
 
@@ -379,7 +409,11 @@ static void execute(void)
     else if (op >= 0x80 && op < 0xA0) copy();
     else if (op >= 0xA0 && op < 0xE0) { /* pixel transfer to (A0) or from (C0) video memory */
         int tw = (int)(((cmd[2] - 1) & 0x3FF) + 1), th = (int)((((cmd[2] >> 16) - 1) & 0x1FF) + 1);
-        if (op < 0xC0) { load.x = (int)(cmd[1] & 0x3FF); load.y = (int)((cmd[1] >> 16) & 0x1FF); load.w = tw; load.i = 0; load.col = load.row = 0; load.n = tw * th; n_loads++; }
+        if (op < 0xC0) { load.x = (int)(cmd[1] & 0x3FF); load.y = (int)((cmd[1] >> 16) & 0x1FF); load.w = tw; load.i = 0; load.col = load.row = 0; load.n = tw * th; n_loads++;
+#ifdef TEXTURE_CART
+            page_words = 0; dropping = 0;
+#endif
+        }
         else { readback.x = (int)(cmd[1] & 0x3FF); readback.y = (int)((cmd[1] >> 16) & 0x1FF); readback.w = tw; readback.i = 0; readback.n = tw * th; }
     }
     else switch (op) {
@@ -402,14 +436,30 @@ static void execute(void)
     }
 }
 
+#ifdef TEXTURE_CART
+uint32_t gpu_drop(uint32_t words)
+{
+    uint32_t left = (uint32_t)(load.n - load.i + 1) / 2;
+    if (!dropping || load.i >= load.n) return 0;
+    if (words >= left) { words = left; load.i = load.n; dropping = 0; }
+    else load.i += (int)words * 2;
+    return words;
+}
+#endif
+
 void gpu_gp0(uint32_t w)
 {
     int need;
 
     if (load.i < load.n) { /* two pixels per word */
         int k;
+#ifdef TEXTURE_CART
+        if (dropping) { gpu_drop(1); return; }
+        if (page_words < 4) page_head[page_words++] = w; /* written all the same: the page's first pixels are these, whether it is known or not... */
+        if (page_words == 4 && load.i == 6 && tex_page(load.x, load.y, load.w, load.n / load.w, page_head)) { dropping = 1; gpu_drop(1); return; } /* ...and what was written goes with it */
+#endif
         for (k = 0; k < 2 && load.i < load.n; k++, load.i++) {
-            PX(load.x + load.col, load.y + load.row) = (uint16_t)(w >> (k * 16));
+            SET(load.x + load.col, load.y + load.row, (uint16_t)(w >> (k * 16)));
             if (++load.col == load.w) { load.col = 0; load.row++; }
         }
         return;
@@ -514,7 +564,7 @@ uint32_t gpu_read(void)
     int k;
     if (readback.i >= readback.n) return read_latch;
     for (k = 0; k < 2 && readback.i < readback.n; k++, readback.i++)
-        v |= (uint32_t)gpu_row(readback.y + readback.i / readback.w)[(readback.x + readback.i % readback.w) & (VW - 1)] << (k * 16);
+        v |= (uint32_t)GET(readback.x + readback.i % readback.w, readback.y + readback.i / readback.w) << (k * 16);
     return v;
 }
 
@@ -523,7 +573,12 @@ static uint32_t polls; /* the interlace bit has to move or the libraries wait fo
 void gpu_snap(void)
 {
     snap_tag("GPU ");
+#ifdef TEXTURE_CART
+    { int y; for (y = 0; y < 256; y++) snap_u16s(row_w(y), VW); } /* on the N64, spare */
+    tex_snap();
+#else
     { int y; for (y = 0; y < VH; y++) snap_u16s(y < GPU_KEPT ? spare : vram + (y - GPU_KEPT) * VW, VW); } /* the whole of it in the file, whatever this platform keeps */
+#endif
     SNAP_ALL(fifo); SNAP(fifo_len);
     SNAP(load.x); SNAP(load.y); SNAP(load.w); SNAP(load.i); SNAP(load.n); SNAP(load.col); SNAP(load.row);
     SNAP(readback.x); SNAP(readback.y); SNAP(readback.w); SNAP(readback.i); SNAP(readback.n);
@@ -543,6 +598,9 @@ void gpu_report(void)
 {
     printf("GPU: %lu polygons, %lu rectangles, %lu lines, %lu fills, %lu texture loads; display %dx%d at (%d,%d)%s\n",
            n_polygons, n_rects, n_lines, n_fills, n_loads, disp_w, disp_h, disp_x, disp_y, display_off ? ", switched off" : "");
+#ifdef TEXTURE_CART
+    printf("textures from the cartridge: %u blocks and %u pieces of palettes brought, %u pages not known, %u blocks in memory now\n", tex_blocks, tex_pieces, tex_unknown, tex_own);
+#endif
     if (n_unknown) printf("GPU: %lu commands it does not know: something wrote them wrong\n", n_unknown);
 }
 
@@ -552,6 +610,6 @@ void gpu_dump(const char *path)
     FILE *f = fopen(path, "wb");
     int y;
     if (!f) return;
-    for (y = 0; y < VH; y++) fwrite(gpu_row(y), 2, VW, f);
+    for (y = 0; y < VH; y++) fwrite(gpu_part(0, y, 0, VW), 2, VW, f);
     fclose(f);
 }

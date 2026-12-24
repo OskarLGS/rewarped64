@@ -1,6 +1,6 @@
 """Packs a disc image into a small file the programs can read in place of the image.
 
-Usage: python -I tools/pack.py <image>.bin <out>.pack [nodemo | only=en|es|fr|de|it] [fast] [sounds]
+Usage: python -I tools/pack.py <image>.bin <out>.pack [nodemo | only=en|es|fr|de|it] [fast] [sounds] [textures]
 
 nodemo also closes the hidden way into the other game's demo, whose files are left out anyway.
 only= does that too and keeps one language of the European disc (see one_language below).
@@ -9,6 +9,7 @@ unpacked many times faster, which the N64 needs (a page of LZMA took it 155 ms).
 libdragon's mkasset (found through N64_INST, or in C:/n64/toolchain).
 sounds leaves the recordings as they are, one behind another at the end of the pack, with an index: the
 N64 plays them from there while the game runs (runtime/spu_cart.c) and keeps none in memory. USA disc only.
+textures does the same with the pages of textures, for runtime/gpu_cart.c.
 
 What goes in: the game's own files only (the demo of another game and the padding are left
 out: reading them gives zeros). Level files are not stored as files. The game reads them as
@@ -31,6 +32,10 @@ Layout (little-endian words): "R64P", sectors on the disc, extents, pages, entri
 With sounds, the last entries are the recordings, starting at a multiple of 16 bytes, and after them the index, a
   line for each in order of sum: the sum (two words, high half first), its place among them and its length (both in
   blocks of 16 bytes); and at the very end "R64O", where the recordings start, where the index does, how many
+With textures, the pages of textures come before the recordings, not compressed but in another order (in_blocks, below;
+  settings 254): one behind another at a multiple of 16 bytes. Before the last line ("R64O" or nothing) there is another:
+  "R64T", where they start, where their index does, how many. The index: the second and the fourth word of each page, its
+  name and its checksum
 """
 import os
 import sys
@@ -183,8 +188,25 @@ def unaplib(z, size):
     return bytes(out[:size])
 
 
+BLOCKS = 254  # top byte of the length word
+
+
+def in_blocks(page, back=False):
+    """A page of textures is 512 bytes by 128 rows of video memory. The console needs small squares of it: so it is kept by
+    blocks of 16 bytes by 32 rows, each together, from left to right and then down. (back: undoes it.)"""
+    out = bytearray(PAGE)
+    for i in range(PAGE // 16):
+        band, row, column = i // 1024, i // 32 % 32, i % 32
+        there = (band * 1024 + column * 32 + row) * 16
+        a, b = (there, i * 16) if back else (i * 16, there)
+        out[b:b + 16] = page[a:a + 16]
+    return bytes(out)
+
+
 def unpack(blob, word):
     size, p = word & 0xFFFFFF, word >> 24
+    if p == BLOCKS:
+        return in_blocks(blob, back=True)
     if len(blob) == size:
         return blob
     if p == APLIB:
@@ -192,6 +214,7 @@ def unpack(blob, word):
     return lzma.decompress(blob, lzma.FORMAT_RAW, filters=filters(*((p % 9, p // 9 % 5, p // 45) if p else SETTINGS[0])))[:size]
 
 
+TEXTURES = 1  # a kind of page
 SOUND = (3, 4, 5)  # kinds of page: effects, instruments, speech
 
 
@@ -347,8 +370,8 @@ def one_language(pages, lang):
 
 def main():
     f = open(sys.argv[1], "rb")
-    fast, open_sounds = "fast" in sys.argv[3:], "sounds" in sys.argv[3:]
-    args = sys.argv[:3] + [a for a in sys.argv[3:] if a not in ("fast", "sounds")]
+    fast, open_sounds, open_textures = ("fast" in sys.argv[3:]), ("sounds" in sys.argv[3:]), ("textures" in sys.argv[3:])
+    args = sys.argv[:3] + [a for a in sys.argv[3:] if a not in ("fast", "sounds", "textures")]
     option = args[3] if len(args) > 3 else ""
     lang = option[5:] if option.startswith("only=") else ""
     if len(args) > 4 or option not in ("", "nodemo") and lang not in LANGUAGES:
@@ -399,7 +422,7 @@ def main():
             change(lba, kept)
         for lba, n in levels:
             change(lba, one_language(read_pages(lba, n), lang))
-    extents, plain, recipes, known, bare = [], bytearray(), [], {}, {}  # bare: the recordings to be left as they are
+    extents, plain, recipes, known, bare, sheets = [], bytearray(), [], {}, {}, {}  # bare: the recordings to be left as they are; sheets: the pages of textures
     at = 0
     for lba, n in levels + [(end, 0)]:
         run = []  # plain sectors before this level file, runs of zeros left out
@@ -425,19 +448,23 @@ def main():
                 if page[2] in SOUND and open_sounds and page[:2] == b"\x34\x12":
                     table, es = b"", [e for e, _ in sounds_apart(page)]
                     bare.update((e, True) for e, sound in sounds_apart(page) if sound)
+                elif page[2] == TEXTURES and open_textures and page[:2] == b"\x34\x12":
+                    table, es = b"", [page]
+                    sheets[page] = True
                 elif page[2] in SOUND:
                     es = [r for e in es for r in recordings(e)]
                 ids = [known.setdefault(e, len(known)) for e in es]
                 recipes.append((table, ids))
         at = lba + n
 
-    entries = [e for e in known if e not in bare]
+    entries = [e for e in known if e not in bare and e not in sheets]
     blobs, sizes = (), ()
     with concurrent.futures.ThreadPoolExecutor(max(1, (os.cpu_count() or 2) // 2)) as pool:
         if entries:
             blobs, sizes = zip(*(squeeze_fast(entries) if fast else pool.map(squeeze, entries)))
-    entries += bare  # last, as they are
-    blobs, sizes = blobs + tuple(bare), sizes + tuple(map(len, bare))
+    entries += list(sheets) + list(bare)  # last, as they are
+    blobs = blobs + tuple(map(in_blocks, sheets)) + tuple(bare)
+    sizes = sizes + (PAGE | BLOCKS << 24,) * len(sheets) + tuple(map(len, bare))
     number = {e: i for i, e in enumerate(entries)}
     renumber = [number[e] for e in known]
     recipes = [struct.pack("<HH", len(table), len(ids)) + table + struct.pack(f"<{len(ids)}I", *(renumber[i] for i in ids)) for table, ids in recipes]
@@ -446,8 +473,8 @@ def main():
     pos = head
     for first, n, kind, where in extents:
         out += struct.pack("<4I", first, n, kind, where if kind == 1 else head + where)
-    if bare:  # the recordings start at a multiple of 16
-        plain += bytes(-(head + len(plain) + sum(map(len, recipes)) + sum(map(len, blobs[:len(blobs) - len(bare)]))) % 16)
+    if bare or sheets:  # they start at a multiple of 16
+        plain += bytes(-(head + len(plain) + sum(map(len, recipes)) + sum(map(len, blobs[:len(blobs) - len(bare) - len(sheets)]))) % 16)
     pos += len(plain)
     for r in recipes:
         out += struct.pack("<I", pos)
@@ -457,6 +484,7 @@ def main():
         pos += len(z)
     out += plain + b"".join(recipes) + b"".join(blobs)
     assert len(out) == pos
+    end_line = bytes(16) if sheets else b""
     if bare:
         index, at = [], 0
         for e in bare:
@@ -466,7 +494,14 @@ def main():
         assert (pos - at) % 16 == 0 and all(a[0] != b[0] for a, b in zip(index, index[1:])), "two recordings with the same sum"
         for sum_, first, n in index:
             out += struct.pack("<4I", sum_ >> 32, sum_ & 0xFFFFFFFF, first, n)
-        out += struct.pack("<4s3I", b"R64O", pos - at, pos, len(index))
+        end_line = struct.pack("<4s3I", b"R64O", pos - at, pos, len(index))
+    if sheets:
+        names = [e[4:8] + e[12:16] for e in sheets]
+        assert len(set(names)) == len(names), "two pages of textures with the same name and checksum"
+        where = len(out)
+        out += b"".join(names)
+        out += struct.pack("<4s3I", b"R64T", pos - sum(map(len, bare)) - PAGE * len(sheets), where, len(sheets))
+    out += end_line
 
     # Proof: every entry unpacked once (all cores) against the entry it came from; then every sector
     # below the game's end, rebuilt from the recipes and those entries, against the image.
@@ -502,6 +537,8 @@ def main():
     assert all(not sector(s).strip(b"\0") for s in range(end) if s not in covered and not any(a <= s < b for a, b in filler))
     with open(sys.argv[2], "wb") as o:
         o.write(out)
+    if sheets:
+        print(f"{len(sheets)} pages of textures left as they are, {PAGE * len(sheets) / 1e6:.2f} MB")
     if bare:
         print(f"{len(bare)} recordings left as they are, {sum(map(len, bare)) / 1e6:.2f} MB")
     print(f"{len(out) / 1e6:.1f} MB: {len(plain) / 1e6:.1f} plain, {len(recipes)} pages as {sum(map(len, recipes)) / 1e6:.1f} of recipes "

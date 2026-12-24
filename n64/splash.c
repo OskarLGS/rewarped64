@@ -19,8 +19,14 @@ void *__wrap_sbrk(int n)
 {
     extern char *__heap_end, *__heap_top; /* libdragon's, system.c; empty until the first request */
     if (!__heap_end && !is_memory_expanded()) {
+#ifdef TEXTURE_CART /* video memory is not kept: the game's own memory, as much of it as lies in the first 4 MB (and not our stack, at their end) */
+        __heap_end = (char *)ram;
+        __heap_top = (char *)0x803F0000;
+        if (__heap_top - __heap_end > 0x80000) __heap_top = __heap_end + 0x80000;
+#else
         __heap_end = (char *)(((uintptr_t)gpu_vram() + 63) & ~(uintptr_t)63);
         __heap_top = (char *)gpu_vram() + GPU_VRAM_W * (GPU_VRAM_H - GPU_KEPT) * 2;
+#endif
     }
     return __real_sbrk(n);
 }

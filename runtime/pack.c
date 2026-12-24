@@ -111,6 +111,14 @@ static void unpack(uint8_t *out, uint32_t size, uint32_t packed, uint32_t settin
     uint32_t o = 0, state = 0, rep0 = 0, rep1 = 0, rep2 = 0, rep3 = 0, len, i, b, range, code;
     const uint8_t *ip = in_buf, *iend = in_buf;
     in_left = packed;
+    if (settings == 254) { /* a page of textures, in blocks of 16 bytes by 32 rows (pack.py, in_blocks) */
+        for (i = 0; i < size; i += 512) {
+            uint8_t block[512];
+            if (fread(block, 1, 512, f) != 512) fatal("packed disc: short read");
+            for (b = 0; b < 32; b++) memcpy(out + i / 0x4000 * 0x4000 + b * 512 + i % 0x4000 / 32, block + b * 16, 16);
+        }
+        return;
+    }
     if (packed == size) { if (fread(out, 1, size, f) != size) fatal("packed disc: short read"); return; }
     if (settings == 255) { unaplib(out, size); return; }
     if (lc + lp > 4 || pb > 4) fatal("packed disc: bad data");
@@ -195,6 +203,36 @@ static void unpack(uint8_t *out, uint32_t size, uint32_t packed, uint32_t settin
     if (o != size) fatal("packed disc: bad data");
 }
 
+#ifdef TEXTURE_CART
+uint32_t pack_textures;
+static struct { uint32_t name, sum; } *sheets; /* 1 KB: kept, because a level's start asks for eight */
+static uint32_t n_sheets;
+static void textures_open(void)
+{
+    char mark[4];
+    uint32_t index, i;
+    fseek(f, -32, SEEK_END);
+    if (fread(mark, 1, 4, f) != 4 || memcmp(mark, "R64T", 4)) fatal("this pack does not have its textures apart: make it with tools/pack.py <image> <out> nodemo sounds textures");
+    pack_textures = word(); index = word(); n_sheets = word();
+    if (!(sheets = malloc(n_sheets * sizeof *sheets))) fatal("packed disc: no memory");
+    at(index);
+    for (i = 0; i < n_sheets; i++) sheets[i].name = word(), sheets[i].sum = word();
+}
+
+int pack_texture(uint32_t name, uint32_t sum)
+{
+    uint32_t i;
+    for (i = 0; i < n_sheets; i++) if (sheets[i].sum == sum && sheets[i].name == name) return (int)i;
+    return -1;
+}
+
+void pack_texture_bytes(uint32_t from, uint8_t *out, uint32_t n)
+{
+    at(pack_textures + from);
+    if (fread(out, 1, n, f) != n) fatal("packed disc: short read");
+}
+#endif
+
 #ifdef SOUND_CART
 uint32_t pack_sounds;
 static uint32_t sound_index, n_sounds;
@@ -256,6 +294,9 @@ int pack_open(FILE *file)
     extents = malloc(16 * (size_t)n_extents);
     if (!extents) fatal("packed disc: no memory");
     for (i = 0; i < n_extents * 4; i++) extents[i] = word();
+#ifdef TEXTURE_CART
+    textures_open();
+#endif
 #ifdef SOUND_CART
     sounds_open();
 #endif

@@ -10,7 +10,7 @@ REGION = usa
 EXE = $(firstword $(wildcard extracted/$(REGION)/S[CL][A-Z][A-Z]_[0-9][0-9][0-9].[0-9][0-9] extracted/$(REGION)/PAPX_[0-9][0-9][0-9].[0-9][0-9]))
 RECOMP = build/$(REGION)/recomp.c
 LEVELS = build/$(REGION)/recomp_levels.c
-OUT = build/pc$(if $(filter usa,$(REGION)),,-$(REGION))$(if $(FLIP),-flip)$(if $(FEW),-few)$(if $(SOUND_CART),-cart)
+OUT = build/pc$(if $(filter usa,$(REGION)),,-$(REGION))$(if $(FLIP),-flip)$(if $(FEW),-few)$(if $(SOUND_CART),-cart)$(if $(TEXTURE_CART),-tex)
 # make FLIP=1: keep the game's memory the way the N64 build does (see r64.h), in its own folder.
 # Slower; it exists so that the tests here check the layout the console runs.
 ifdef FLIP
@@ -25,10 +25,14 @@ endif
 ifdef SOUND_CART
 CFLAGS += -DSOUND_CART
 endif
+# make TEXTURE_CART=1: the same for the textures (runtime/gpu_cart.c; the pack with textures as well).
+ifdef TEXTURE_CART
+CFLAGS += -DTEXTURE_CART
+endif
 # MSYS2 has no Python of its own unless you install one: point this at yours.
 PYTHON = $(firstword $(wildcard /c/Python3*/python.exe) python3)
 
-RUNTIME = runtime/interp.c runtime/bios.c runtime/hw.c runtime/cdrom.c runtime/pack.c runtime/pack_old.c runtime/gte.c runtime/gpu.c runtime/pad.c runtime/cardfs.c runtime/spu.c runtime/world.c runtime/objects.c runtime/log.c runtime/natives.c runtime/snapshot.c $(if $(SOUND_CART),runtime/spu_cart.c) $(wildcard runtime/n_*.c)
+RUNTIME = runtime/interp.c runtime/bios.c runtime/hw.c runtime/cdrom.c runtime/pack.c runtime/pack_old.c runtime/gte.c runtime/gpu.c runtime/pad.c runtime/cardfs.c runtime/spu.c runtime/world.c runtime/objects.c runtime/log.c runtime/natives.c runtime/snapshot.c $(if $(SOUND_CART),runtime/spu_cart.c) $(if $(TEXTURE_CART),runtime/gpu_cart.c) $(wildcard runtime/n_*.c)
 # The translated functions come in eight parts (tools/recomp.py, PARTS), compiled side by side with make -j.
 PARTS = 0 1 2 3 4 5 6 7
 RECOMP_PARTS = $(PARTS:%=build/$(REGION)/recomp_p%.c)

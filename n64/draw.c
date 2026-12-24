@@ -262,6 +262,12 @@ static uint16_t pixel(uint32_t p, int dark, uint32_t pale)
 /* Fills a tile from video memory. Memory outside the cache is slow to write whatever the size
  * of the piece: always eight bytes at a time. */
 typedef uint64_t __attribute__((may_alias)) Eight;
+/* A row of a page, to read w texels of it from cu on (they go round the page: see gpu_part, r64.h). */
+static inline const uint16_t *texel_row(int tx, int y, int depth, int cu, int w)
+{
+    if (cu + w > 256) cu = 0, w = 256;
+    return gpu_part(0, y, tx + (cu >> (2 - depth)), w >> (2 - depth));
+}
 static int allow_mixed; /* command() can draw two passes (solid texels, then marked ones) */
 static __attribute__((noinline)) int is_mixed_tile(const uint16_t *colours, int depth, int w, int h, int tx, int ty, int cu, int cv, int s, int cx)
 {
@@ -271,7 +277,7 @@ static __attribute__((noinline)) int is_mixed_tile(const uint16_t *colours, int 
     /* Sample 8x8 texels from cached guest VRAM to check if both kinds are common (>= ~10%). */
     int du = w >> 3, dv = h >> 3, solid_px = 0, mark_px = 0, i, j;
     for (j = 0; j < h; j += dv) {
-        const uint16_t *row = gpu_row(ty + ((cv + (j << s)) & 255));
+        const uint16_t *row = texel_row(tx, ty + ((cv + (j << s)) & 255), depth, cu, w << s);
         for (i = 0; i < w; i += du) {
             int u = (cu + (i << s)) & 255;
             uint32_t idx = depth == 0 ? ((row[(tx + u / 4) & (VW - 1)] >> ((u & 3) * 4)) & 15)
@@ -285,8 +291,8 @@ static __attribute__((noinline)) int is_mixed_tile(const uint16_t *colours, int 
 
 static void convert(Tile *t, int tx, int ty, int cu, int cv, int s, int cx, int cy, int dark)
 {
-    const uint16_t *colours = gpu_row(cy);
     int depth = kinds[t->kind].depth, w = kinds[t->kind].w, h = kinds[t->kind].h, i, j, n = depth ? 256 : 16, marked = 0, plain = 0;
+    const uint16_t *colours = depth < 2 ? gpu_part(1, cy, cx, n) : 0;
     int orig_dark = dark, solid_only = dark < 0;
     uint8_t orig_twice = t->twice, orig_pale = t->pale;
     uint32_t br = 0, bg = 0, bb = 0;
@@ -320,7 +326,7 @@ static void convert(Tile *t, int tx, int ty, int cu, int cv, int s, int cx, int 
     } else t->solid = 0;
 
     for (j = 0; j < h; j++) {
-        const uint16_t *row = gpu_row(ty + ((cv + (j << s)) & 255));
+        const uint16_t *row = texel_row(tx, ty + ((cv + (j << s)) & 255), depth, cu, w << s);
         if (s == 0 && depth < 2 && cu + w <= 256 && tx + ((cu + w) >> (2 - depth)) <= VW) { /* the usual case: 16 or 8 texels at a time */
             const Eight *src = (const Eight *)(row + tx + (cu >> (2 - depth)));
             for (i = w >> (4 - depth); i; i--) {
@@ -364,10 +370,11 @@ static __attribute__((noinline)) void light_of(Tile *t, int depth, int tx, int t
     uint32_t each = 0, strongest; /* the strongest channel of every texel: with a single hue it is always the same one */
 #endif
     int u, v, i, du = ((u1 - u0) >> 3) + 1, dv = ((v1 - v0) >> 3) + 1;
+    const uint16_t *colours = depth < 2 ? gpu_part(1, cy, cx, depth ? 256 : 16) : 0;
     for (v = v0; v <= v1; v += dv) for (u = u0; u <= u1; u += du) {
-        uint32_t c = gpu_row(ty + v)[(tx + (u >> (2 - depth))) & (VW - 1)];
-        if (depth == 0) c = gpu_row(cy)[(cx + ((c >> ((u & 3) * 4)) & 15)) & (VW - 1)];
-        else if (depth == 1) c = gpu_row(cy)[(cx + ((c >> ((u & 1) * 8)) & 255)) & (VW - 1)];
+        uint32_t c = gpu_part(0, ty + v, tx + (u0 >> (2 - depth)), ((u1 - u0) >> (2 - depth)) + 2)[(tx + (u >> (2 - depth))) & (VW - 1)];
+        if (depth == 0) c = colours[(cx + ((c >> ((u & 3) * 4)) & 15)) & (VW - 1)];
+        else if (depth == 1) c = colours[(cx + ((c >> ((u & 1) * 8)) & 255)) & (VW - 1)];
         if (!(c & 0x8000)) continue; /* this one does not add */
 #ifdef R64_FIRST_GAMES
         strongest = c & 31;
@@ -1142,7 +1149,7 @@ static __attribute__((noinline, optimize("Os"))) int from_shadow(const uint32_t 
     }
     if (u0 != 0 || u1 != 255 || v0 != vy || v1 != vy + 63) return 0;
     cx = (int)(clut & 0x3F) * 16; cy = (int)((clut >> 6) & 0x1FF);
-    c1 = gpu_row(cy)[(cx + 1) & (VW - 1)];
+    c1 = gpu_part(1, cy, cx, 16)[(cx + 1) & (VW - 1)];
     if (!c1 || !(c1 & 0x8000)) return 0;
     {
         uint32_t r = c1 & 31, g = (c1 >> 5) & 31, b = (c1 >> 10) & 31;
@@ -1820,12 +1827,13 @@ static const Tile *sea_tile(const Surface *o)
         t->px0 = (uint16_t)cx; t->px1 = (uint16_t)(cx + 256); t->py = (uint16_t)cy;
         t->solid = t->twice = t->pale = 0;
         live(t);
+        const uint16_t *colours = gpu_part(1, cy, cx, 256);
         for (j = 0; j < 32; j++) for (i = 0; i < 64; i++) {
-            v = v << 8 | (gpu_row(ty + v0 + j * 2)[(tx + (u0 + i) / 2) & (VW - 1)] >> (((u0 + i) & 1) * 8) & 255);
+            v = v << 8 | (gpu_part(0, ty + v0 + j * 2, tx + u0 / 2, 33)[(tx + (u0 + i) / 2) & (VW - 1)] >> (((u0 + i) & 1) * 8) & 255);
             if ((i & 7) == 7) ((uint64_t *)t->texels)[j * 8 + i / 8] = v;
         }
         for (i = 0; i < 256; i++) {
-            v = v << 16 | pixel(gpu_row(cy)[(cx + i) & (VW - 1)], 0, 0);
+            v = v << 16 | pixel(colours[(cx + i) & (VW - 1)], 0, 0);
             if ((i & 3) == 3) t->palette[i >> 2] = v;
         }
     }

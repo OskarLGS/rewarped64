@@ -295,6 +295,11 @@ uint32_t disc_size(void);                       /* in sectors */
 void disc_sector(uint32_t lba, uint8_t *raw);   /* 2352 bytes, as the drive reads them */
 int pack_open(FILE *file);                      /* sectors on the disc, 0 if the file is not a packed disc */
 void pack_sector(uint32_t lba, uint8_t *out);
+#ifdef TEXTURE_CART /* the pages of textures, left in blocks before them (textures) */
+extern uint32_t pack_textures;                  /* where they start in the pack */
+int pack_texture(uint32_t name, uint32_t sum);  /* the page with that name and checksum; -1: none */
+void pack_texture_bytes(uint32_t at, uint8_t *out, uint32_t n);
+#endif
 #ifdef SOUND_CART /* the recordings, left as they are at the end of the pack (tools/pack.py, sounds) */
 extern uint32_t pack_sounds;                    /* where they start in the pack */
 int pack_find(uint64_t sum, uint32_t blocks, uint32_t *first); /* whether one has that sum and length, and its first block among them */
@@ -478,6 +483,21 @@ static inline const uint16_t *gpu_row(int y)        /* a row of video memory, an
     y &= GPU_VRAM_H - 1;
     return y >= GPU_KEPT ? gpu_kept + (y - GPU_KEPT) * GPU_VRAM_W : gpu_black;
 }
+/* Pixels x to x + n - 1 of a row, to be read as if the answer were the whole row, which it is where video memory is kept. With
+ * TEXTURE_CART only those are there, brought from the cartridge (gpu_cart.c); until the next call with the same `colours` (0:
+ * texels, 1: a palette). */
+#ifndef TEXTURE_CART
+static inline const uint16_t *gpu_part(int colours, int y, int x, int n) { (void)colours; (void)x; (void)n; return gpu_row(y); }
+#else
+const uint16_t *gpu_part(int colours, int y, int x, int n);
+uint16_t tex_get(int x, int y);             /* one pixel, anywhere */
+void tex_set(int x, int y, uint16_t c);     /* one from row 256 down */
+int tex_page(int x, int y, int w, int h, const uint32_t *head);
+void tex_snap(void);
+extern uint32_t tex_ticks; /* on the N64, the processor ticks bringing them took */
+extern unsigned tex_blocks, tex_pieces, tex_unknown, tex_own; /* for the reports */
+uint32_t gpu_drop(uint32_t words);          /* how many of the words about to be sent need not be: the pixels of a page that is in the cartridge */
+#endif
 void gpu_display(int *x, int *y, int *w, int *h);   /* the part of video memory on screen */
 extern unsigned long gpu_flips;                     /* times the program changed that part */
 

@@ -166,6 +166,7 @@ int main(int argc, char **argv)
         }
         if (wav) fwrite(spu_out, 2, (size_t)spu_out_n, wav);
         spu_out_n = 0;
+        if (getenv("R64_SUMS") && hw_frames % strtoul(getenv("R64_SUMS"), 0, 10) == 0) printf("sum %lu %016llX\n", hw_frames, (unsigned long long)state_hash()); /* R64_SUMS=<n>: the state every n frames, pictures in video memory included */
         if (hw_frames % 600 == 0) printf("frame %lu: the game has swapped buffers %lu times\n", hw_frames, gpu_flips);
     }
     interp_flush_load(); /* a value still on its way into a register belongs to the state */

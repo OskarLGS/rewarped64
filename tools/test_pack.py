@@ -73,3 +73,8 @@ for p, all_ in ((effects, [a, b, c, a]), (music, [b, c, a[:16]])):
     assert b"".join(e for e, _ in got) == p.rstrip(b"\0") or b"".join(e for e, _ in got).ljust(pack.PAGE, b"\0") == p
     assert [e for e, sound in got if sound] == all_, [(len(e), s) for e, s in got]
 print("pack.py: recordings apart, the same page")
+
+sheet = bytes(i * 7 + (i >> 8) & 255 for i in range(pack.PAGE))
+assert pack.in_blocks(pack.in_blocks(sheet), back=True) == sheet != pack.in_blocks(sheet)
+assert pack.in_blocks(sheet)[16:32] == sheet[512:528]  # the row below comes next
+print("pack.py: a page of textures in blocks and back")

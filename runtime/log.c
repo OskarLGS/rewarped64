@@ -73,7 +73,7 @@ uint64_t state_hash(void)
     for (i = 0; i < RAM_SIZE; i++) BYTE(ram[i ^ BX]);
     for (i = 0; i < sizeof scratch; i++) BYTE(scratch[i ^ BX]);
     for (i = 0; i < sizeof cpu / 4; i++) for (k = 0; k < 32; k += 8) BYTE(c[i] >> k);
-    for (i = 0; i < GPU_VRAM_H; i++) { const uint16_t *v = gpu_row((int)i); for (k = 0; k < GPU_VRAM_W; k++) { BYTE(v[k]); BYTE(v[k] >> 8); } }
+    for (i = 0; i < GPU_VRAM_H; i++) { const uint16_t *v = gpu_part(0, (int)i, 0, GPU_VRAM_W); for (k = 0; k < GPU_VRAM_W; k++) { BYTE(v[k]); BYTE(v[k] >> 8); } }
 #undef BYTE
     return h;
 }

@@ -239,6 +239,10 @@ static void dma_run(int ch)
     else if (ch == 2) { /* a plain block, to the chip (textures) or from it */
         if (((chcr >> 9) & 3) == 1) words *= bcr >> 16;
         for (; words--; addr += 4) {
+#ifdef TEXTURE_CART
+            uint32_t n = chcr & 1 ? gpu_drop(words + 1) : 0;
+            if (n) { addr += 4 * (n - 1); words -= n - 1; continue; }
+#endif
             if (chcr & 1) gpu_gp0(mem_r32(addr));
             else mem_w32(addr, gpu_read());
         }
