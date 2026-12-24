@@ -119,6 +119,36 @@ LZMA's saving is spread evenly over the entries: keeping it for the thousand tha
 
 What is left of those 34 to 54 ms is about half reading the cartridge (some 20 ms a page, close to what its bus gives) and half unpacking. libdragon's own aPLib decoder, written in assembly, was tried in its place (unpacking each entry over its own packed bytes, which needs 4 KB more after the page): the page went from 43 to 41 ms, and those 4 KB pushed the game's memory past a 64 KB step, leaving 40 KB free instead of 104. Not kept. Getting rid of the stutter altogether would take spreading the work over the frames, not making it faster.
 
+## Standing still while it loads
+
+Two halts were left, long after the drawing had become fast: 4 to 5 seconds on the way out of a level, and 1.7 for a second of play in which the hero loses a life. Where the time of the first went (ares' timing, the worst second of three levels):
+
+| | Leaving 1B | Leaving 23 | Leaving 18 | A life lost (03, to frame 9,420) |
+|---|---|---|---|---|
+| The whole second | 4,343 ms | 5,138 | 5,173 | 1,713 |
+| LZMA | 2,122 | 2,759 | 2,733 | 626 |
+| Waiting for the cartridge | 542 | 583 | 615 | 72 |
+| Into the game's memory, its bytes turned round | 219 | 242 | 281 | 63 |
+| Copies on the way (C's files, blocks of texture) | 118 | 133 | 141 | 24 |
+| Sums that recognise the sound | 49 | 49 | 58 | - |
+
+(1B, 23 and 18 are level files.) The sums and the game's own set-up are small. And the list of what is read (`R64_CDLOG=1`) says something better: all those halts read **the same two level files**, the room between levels and a short scene shown on the way there and after losing a life. Together they are 2.1 MB of the 70 that the pack keeps with LZMA. Not compressing them costs 0.8 MB.
+
+- **`pack.py ... quick`** leaves the entries of those two files as they are. With the rest of its budget (`quick=<bytes>`, the length of the whole pack) it takes, one after another, the entries that save the most time for each byte they add, and stores them with aPLib or as they are; the others keep LZMA, whose time goes with the packed bytes: 4.4 ms a KB. This is what the chapter said before not to be worth it, because much stays slow; but there was room for a third of it, and a third is better than nothing. The pack goes from 59.0 to 61.4 MB, a ROM of 64.5 million bytes. The format is the same: any program that reads packs reads it. More would fit, but a ROM with a snapshot inside (`tools/bench.sh`) has to stay under the same limit.
+- **Read straight from the cartridge.** `pack.c` went through C's files, which copied everything once more. On the N64 it now asks the cartridge itself. The entries stored as they are lie in the pack in the order of the pages, so what is one behind another there is brought in one go; and the last stretch of a page is asked for by sectors, the next one on its way while the one before is put into the game's memory.
+- **Texels are not read at all.** A page of textures only passes through the game's memory on its way to video memory, and there only its head is looked at since the textures stay in the cartridge (chapter 6). So only the head is brought (`NO_TEXELS`). Is it true that nobody reads the rest? A PC build filled those pages with a number that means nothing, in nine levels and the recorded session of level 1: at the end the game's memory differed from the usual run's in those pages and nowhere else.
+
+| Worst second | Before | After |
+|---|---|---|
+| Leaving 1B | 4,343 ms | 1,591 |
+| Leaving 23 | 5,138 | 1,695 |
+| Leaving 18 | 5,173 | 1,729 |
+| A life lost (03, second to frame 9,420) | 1,713 | 1,056 |
+
+The eight pages of the lost life: 728 ms before, 35 now. Of what is left in the first three, some 250 ms are the cartridge and 130 the bytes turned round.
+
+Other levels' pages, at their start and in play, gain only what the budget gave them: two thirds of the time LZMA took them is still there. Not done: unpacking a little of the neighbours in each picture before they are asked for, which would hide that too.
+
 ## No drive
 
 Everything above still pretended to be a CD drive. The game's code includes the CD library its makers linked in, and that library talks to the drive through four hardware registers: it sends a command ("go to this place", "read"), the drive answers with an interrupt, each sector arrives a while after the last one and is copied into memory by DMA, and the game asks now and then how many sectors are still to come. `cdrom.c` played the drive's part, register by register, with made-up delays. On the N64 that is work for nothing: the data is in the cartridge, and the cartridge does not need to be waited for.

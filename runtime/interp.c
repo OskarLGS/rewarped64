@@ -45,6 +45,14 @@ void mem_put(uint32_t addr, const void *src, uint32_t n)
     if (!(addr & 3) && MEM_FAST(addr) && MEM_WRITABLE && (addr & (RAM_SIZE - 1)) + n <= RAM_SIZE) { /* all of it in main memory: one question is enough */
         p = MEM_AT(addr);
         about_to_fill(p, n & ~3u);
+        if (!(((uintptr_t)p | (uintptr_t)s) & 7)) { /* two words at a time */
+            typedef uint64_t __attribute__((may_alias)) Eight;
+            for (; n >= 8; addr += 8, p += 8, s += 8, n -= 8) {
+                uint64_t v = *(const Eight *)s;
+                v = (v & 0x00FF00FF00FF00FF) << 8 | (v >> 8 & 0x00FF00FF00FF00FF);
+                *(Eight *)p = (v & 0x0000FFFF0000FFFF) << 16 | (v >> 16 & 0x0000FFFF0000FFFF);
+            }
+        }
         for (addr += n & ~3u; n >= 4; p += 4, s += 4, n -= 4) ram_w32(p, le_r32(s));
     }
 #endif

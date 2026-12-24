@@ -3,7 +3,7 @@
  * the file and are looked up there: a cartridge has no seek time, and memory is short.
  * ponytail: one page remembered; the game reads a page's 32 sectors in a row. */
 #ifdef N64
-#include <n64sys.h>
+#include <libdragon.h>
 #endif
 #include "r64.h"
 #include <stdio.h>
@@ -14,19 +14,83 @@ enum { PAGE = 0x10000 };
 static FILE *f;
 static uint32_t n_extents, n_pages, n_entries, *extents;
 #ifdef R64_OLD_PAGES
-static uint8_t page[PAGE + 64]; /* zeros behind: see pack_old.c */
+static uint8_t page[PAGE + 64] __attribute__((aligned(16))); /* zeros behind: see pack_old.c */
 uint32_t pack_old_squeeze(const uint8_t *in, uint32_t n, uint8_t *out);
 uint32_t pack_old_fast(const uint8_t *in, uint32_t n, uint8_t *out);
 #else
-static uint8_t page[PAGE];
+static uint8_t page[PAGE] __attribute__((aligned(16)));
 #endif
 static uint32_t page_no = ~0u;
 
+static uint8_t in_buf[2048 + 16] __attribute__((aligned(16)));
+enum { PIECE = 2048 };
+
+/* ---- Bytes of the pack: at() says from where, get() brings the next ones. On the N64 straight from the cartridge:
+ * its library of files, and C's on top of that, copied everything twice more. ---- */
+#ifdef N64
+static uint32_t rom, pos;
+static void at(uint32_t p) { pos = p; }
+/* Into a buffer that shares no line of the cache with anything else (in_buf, page). RAM and cartridge both even or both odd. */
+static void bring(uint8_t *to, uint32_t n)
+{
+    data_cache_hit_writeback_invalidate(to, n);
+    dma_read(to, rom + pos, n);
+    pos += n;
+}
+static const uint8_t *piece(uint32_t n) /* up to PIECE bytes, in in_buf */
+{
+    uint32_t odd = pos & 1;
+    pos -= odd;
+    bring(in_buf, n + odd);
+    return in_buf + odd;
+}
+static void get(void *to, uint32_t n)
+{
+    uint8_t *o = to;
+    uint32_t k;
+    for (; n; n -= k, o += k) { k = n < PIECE ? n : PIECE; memcpy(o, piece(k), k); }
+}
+/* The end of a page that lies in the cartridge as it is comes while the game's memory is being filled with its start: asked
+ * for by pieces of a sector, the next one as soon as the one before is here (arrived). */
+static uint32_t here = PAGE, asked, run_end, run_pos;
+static void ask(void)
+{
+    uint32_t end = (asked | (PIECE - 1)) + 1;
+    if (end > run_end) end = run_end;
+    dma_read_async(page + asked, rom + run_pos, end - asked);
+    run_pos += end - asked;
+    asked = end;
+}
+static void arrived(uint32_t end) /* waits until the page is there up to that byte */
+{
+    if (end > run_end) end = run_end;
+    while (here < end) {
+        dma_wait();
+        here = asked;
+        if (asked < run_end) ask();
+    }
+}
+static void come(uint32_t from, uint32_t end) /* the bytes at pos, to that part of the page */
+{
+    data_cache_hit_writeback_invalidate(page + from, end - from);
+    here = asked = from; run_end = end; run_pos = pos;
+    ask();
+}
+static void stored(uint32_t o, uint32_t n) /* n bytes as they are, into the page */
+{
+    if ((o ^ pos) & 1) get(page + o, n); else bring(page + o, n);
+}
+#else
 static void at(uint32_t pos) { fseek(f, (long)pos, SEEK_SET); }
+static void get(void *to, uint32_t n) { if (fread(to, 1, n, f) != n) fatal("packed disc: short read"); }
+static const uint8_t *piece(uint32_t n) { get(in_buf, n); return in_buf; }
+static void stored(uint32_t o, uint32_t n) { get(page + o, n); }
+#define arrived(end) ((void)0)
+#endif
 static uint32_t word(void)
 {
     uint8_t b[4];
-    if (fread(b, 1, 4, f) != 4) fatal("packed disc: short read");
+    get(b, 4);
     return b[0] | (uint32_t)b[1] << 8 | (uint32_t)b[2] << 16 | (uint32_t)b[3] << 24;
 }
 
@@ -35,7 +99,6 @@ static uint32_t word(void)
  * from d bytes back". The output so far is the only history a stream may point into.
  * The coder's state lives in locals and the steps are macros: kept in globals and passed to
  * functions, every bit cost a load and a store, and on the N64 a 64 KB page took a quarter of a second. ---- */
-static uint8_t in_buf[2048];
 static uint32_t in_left;
 enum { N_PROBS = 1846 + (0x300 << 4) }; /* settings with lc + lp up to 4 */
 static uint16_t *probs; /* 28 KB, asked for when the first LZMA entry is unpacked: a pack made with fast never needs them,
@@ -47,12 +110,13 @@ enum { IS_MATCH = 0, IS_REP = 192, IS_REP_G0 = 204, IS_REP_G1 = 216, IS_REP_G2 =
 /* The next piece of the stream; zeros past its end (a stream may read a few bytes beyond it). */
 static const uint8_t *fill(const uint8_t **end)
 {
-    uint32_t n = in_left < sizeof in_buf ? in_left : (uint32_t)sizeof in_buf;
+    uint32_t n = in_left < PIECE ? in_left : (uint32_t)PIECE;
+    const uint8_t *p;
     if (!n) { memset(in_buf, 0, 8); *end = in_buf + 8; return in_buf; }
-    if (fread(in_buf, 1, n, f) != n) fatal("packed disc: short read");
+    p = piece(n);
     in_left -= n;
-    *end = in_buf + n;
-    return in_buf;
+    *end = p + n;
+    return p;
 }
 #define IN() (ip == iend ? (ip = fill(&iend), *ip++) : *ip++)
 #define NORM() do { if (range < (1u << 24)) { range <<= 8; code = code << 8 | IN(); } } while (0)
@@ -104,6 +168,16 @@ static void unaplib(uint8_t *out, uint32_t size)
     if (o != size) fatal("packed disc: bad data");
 }
 
+/* A page of textures, in blocks of 16 bytes by 32 rows (pack.py, in_blocks). */
+static void unblock(uint8_t *out)
+{
+    uint32_t i, b;
+    for (i = 0; i < PAGE; i += 512) {
+        const uint8_t *block = piece(512);
+        for (b = 0; b < 32; b++) memcpy(out + i / 0x4000 * 0x4000 + b * 512 + i % 0x4000 / 32, block + b * 16, 16);
+    }
+}
+
 static void unpack(uint8_t *out, uint32_t size, uint32_t packed, uint32_t settings)
 {
     /* what a byte is guessed from: lc bits of the one before, and its place in groups of 2^lp and 2^pb bytes */
@@ -111,15 +185,6 @@ static void unpack(uint8_t *out, uint32_t size, uint32_t packed, uint32_t settin
     uint32_t o = 0, state = 0, rep0 = 0, rep1 = 0, rep2 = 0, rep3 = 0, len, i, b, range, code;
     const uint8_t *ip = in_buf, *iend = in_buf;
     in_left = packed;
-    if (settings == 254) { /* a page of textures, in blocks of 16 bytes by 32 rows (pack.py, in_blocks) */
-        for (i = 0; i < size; i += 512) {
-            uint8_t block[512];
-            if (fread(block, 1, 512, f) != 512) fatal("packed disc: short read");
-            for (b = 0; b < 32; b++) memcpy(out + i / 0x4000 * 0x4000 + b * 512 + i % 0x4000 / 32, block + b * 16, 16);
-        }
-        return;
-    }
-    if (packed == size) { if (fread(out, 1, size, f) != size) fatal("packed disc: short read"); return; }
     if (settings == 255) { unaplib(out, size); return; }
     if (lc + lp > 4 || pb > 4) fatal("packed disc: bad data");
     if (!probs && !(probs = malloc(sizeof *probs * N_PROBS))) fatal("packed disc: no memory");
@@ -211,8 +276,9 @@ static void textures_open(void)
 {
     char mark[4];
     uint32_t index, i;
-    fseek(f, -32, SEEK_END);
-    if (fread(mark, 1, 4, f) != 4 || memcmp(mark, "R64T", 4)) fatal("this pack does not have its textures apart: make it with tools/pack.py <image> <out> nodemo sounds textures");
+    fseek(f, -32, SEEK_END); at((uint32_t)ftell(f));
+    get(mark, 4);
+    if (memcmp(mark, "R64T", 4)) fatal("this pack does not have its textures apart: make it with tools/pack.py <image> <out> nodemo sounds textures");
     pack_textures = word(); index = word(); n_sheets = word();
     if (!(sheets = malloc(n_sheets * sizeof *sheets))) fatal("packed disc: no memory");
     at(index);
@@ -229,7 +295,7 @@ int pack_texture(uint32_t name, uint32_t sum)
 void pack_texture_bytes(uint32_t from, uint8_t *out, uint32_t n)
 {
     at(pack_textures + from);
-    if (fread(out, 1, n, f) != n) fatal("packed disc: short read");
+    get(out, n);
 }
 #endif
 
@@ -239,8 +305,9 @@ static uint32_t sound_index, n_sounds;
 static void sounds_open(void)
 {
     char mark[4];
-    fseek(f, -16, SEEK_END);
-    if (fread(mark, 1, 4, f) != 4 || memcmp(mark, "R64O", 4)) fatal("this pack does not have its recordings apart: make it with tools/pack.py <image> <out> nodemo sounds");
+    fseek(f, -16, SEEK_END); at((uint32_t)ftell(f));
+    get(mark, 4);
+    if (memcmp(mark, "R64O", 4)) fatal("this pack does not have its recordings apart: make it with tools/pack.py <image> <out> nodemo sounds");
     pack_sounds = word(); sound_index = word(); n_sounds = word();
 }
 
@@ -255,7 +322,7 @@ int pack_find(uint64_t sum, uint32_t blocks, uint32_t *first)
     for (i = i > AT_ONCE / 2 ? i - AT_ONCE / 2 : 0; i < n_sounds; ) {
         n = n_sounds - i < AT_ONCE ? n_sounds - i : AT_ONCE;
         at(sound_index + 16 * i);
-        if (fread(b, 16, n, f) != n) fatal("packed disc: short read");
+        get(b, 16 * n);
         for (k = 0; k < n; k++) {
             uint64_t s = (uint64_t)le_r32(b + 16 * k) << 32 | le_r32(b + 16 * k + 4);
             if (s == sum && le_r32(b + 16 * k + 12) == blocks) { *first = le_r32(b + 16 * k + 8); return 1; }
@@ -279,7 +346,7 @@ int pack_sound(uint32_t i, uint64_t *sum, uint32_t *first, uint32_t *blocks)
 void pack_sound_bytes(uint32_t from, uint8_t *out, uint32_t n)
 {
     at(pack_sounds + from);
-    if (fread(out, 1, n, f) != n) fatal("packed disc: short read");
+    get(out, n);
 }
 #endif
 
@@ -288,8 +355,12 @@ int pack_open(FILE *file)
     uint8_t magic[4];
     uint32_t i, sectors;
     f = file;
-    at(0);
+    fseek(f, 0, SEEK_SET);
     if (fread(magic, 1, 4, f) != 4 || memcmp(magic, "R64P", 4) != 0) return 0; /* not a packed disc */
+#ifdef N64
+    rom = dfs_rom_addr("disc.bin") & 0x1FFFFFFF;
+#endif
+    at(4);
     sectors = word(); n_extents = word(); n_pages = word(); n_entries = word();
     extents = malloc(16 * (size_t)n_extents);
     if (!extents) fatal("packed disc: no memory");
@@ -304,17 +375,27 @@ int pack_open(FILE *file)
 }
 
 uint32_t pack_built, pack_ticks; /* pages unpacked, and on the N64 the processor ticks it took: for the speed report */
-static void build(uint32_t p)
+#ifdef NO_TEXELS
+static int head_only; /* the page is one of textures, and only its head was brought */
+#endif
+static void build(uint32_t p, int whole)
 {
-    uint32_t recipe, table, n, i, o;
+    uint32_t recipe, table, n, i, o, run = 0, run_at = 0; /* the run: bytes before o that lie one behind another in the pack, still to be brought */
 #ifdef N64
     uint32_t t0 = C0_COUNT();
 #endif
+    arrived(PAGE);
+    page_no = p;
     at(20 + 16 * n_extents + 4 * p);
     recipe = word();
     at(recipe);
     i = word(); table = i & 0xFFFF; n = i >> 16;
-    if (fread(page, 1, table, f) != table) fatal("packed disc: short read");
+#ifdef NO_TEXELS
+    head_only = 0;
+#else
+    (void)whole;
+#endif
+    if (table) get(page, table);
     for (i = 0, o = table; i < n; i++) {
         uint32_t e, where, size, next, settings;
         at(recipe + 4 + table + 4 * i);
@@ -324,12 +405,29 @@ static void build(uint32_t p)
         where = word(); size = word(); next = word();
         settings = size >> 24; size &= 0xFFFFFF;
         if (o + size > PAGE) fatal("packed disc: bad data");
-        at(where);
-        unpack(page + o, size, next - where, settings);
+        if (settings != 254 && next - where == size) { /* stored as it is: with those before it, if they are neighbours there too */
+            if (run && run_at + run != where) { at(run_at); stored(o - run, run); run = 0; }
+            if (!run) run_at = where;
+            run += size;
+        } else {
+            if (run) { at(run_at); stored(o - run, run); run = 0; }
+            at(where);
+            if (settings != 254) unpack(page + o, size, next - where, settings);
+#ifdef NO_TEXELS
+            else if (!whole) { memset(page, 0, 2048); get(page, 16); head_only = 1; pack_built++; return; }
+#endif
+            else unblock(page);
+        }
         o += size;
     }
     memset(page + o, 0, PAGE - o);
-    page_no = p;
+    if (run) {
+        at(run_at);
+#ifdef N64
+        if (!(((o - run) ^ run_at) & 1)) come(o - run, o); else
+#endif
+        stored(o - run, run);
+    }
     pack_built++;
 #ifdef N64
     pack_ticks += C0_COUNT() - t0;
@@ -341,7 +439,7 @@ static void build(uint32_t p)
  * table: how many, then for each where it starts in the file, how much of it is compressed (0: none) and its recipe;
  * and where the last one ends. */
 enum { NOTE_ROOM = 32 };
-void pack_page_to(uint32_t recipe, uint32_t to) { if (recipe != page_no) build(recipe); mem_put(to, page, PAGE); }
+void pack_page_to(uint32_t recipe, uint32_t to) { if (recipe != page_no) build(recipe, 1); arrived(PAGE); mem_put(to, page, PAGE); }
 static void old_sector(uint32_t table, uint32_t from, uint8_t *out)
 {
     static uint32_t held = ~0u, held_table, start, end, compressed, recipe;
@@ -365,7 +463,8 @@ static void old_sector(uint32_t table, uint32_t from, uint8_t *out)
                 continue;
             }
 #endif
-            if (recipe != page_no) build(recipe);
+            if (recipe != page_no) build(recipe, 1);
+            arrived(PAGE);
             if (compressed) {
                 uint32_t size = end - start, used, head[3] = { 0x1235, compressed, 0 };
                 if (!made && !(made = malloc(2 * PAGE))) fatal("packed disc: no memory");
@@ -399,12 +498,16 @@ void pack_sector(uint32_t lba, uint8_t *out)
         const uint32_t *x = extents + i * 4;
         uint32_t k = lba - x[0];
         if (k >= x[1]) continue;
-        if (x[2] == 0) { at(x[3] + k * 2048); if (fread(out, 1, 2048, f) != 2048) fatal("packed disc: short read"); }
+        if (x[2] == 0) { at(x[3] + k * 2048); get(out, 2048); }
 #ifdef R64_OLD_PAGES
         else if (x[2] == 2) old_sector(x[3], k * 2048, out);
 #endif
         else {
-            if (x[3] + k / 32 != page_no) build(x[3] + k / 32);
+#ifdef NO_TEXELS
+            if (head_only) page_no = ~0u;
+#endif
+            if (x[3] + k / 32 != page_no) build(x[3] + k / 32, 1);
+            arrived((k % 32 + 1) * 2048);
             memcpy(out, page + (k % 32) * 2048, 2048);
         }
         return;
@@ -437,7 +540,11 @@ const uint8_t *disc_data(uint32_t lba, uint8_t *raw)
         uint32_t k = lba - x[0];
         if (k >= x[1]) continue;
         if (x[2] != 1) break;
-        if (x[3] + k / 32 != page_no) build(x[3] + k / 32);
+        if (x[3] + k / 32 != page_no) build(x[3] + k / 32, 0);
+#ifdef NO_TEXELS
+        if (head_only && k % 32) return 0;
+#endif
+        arrived((k % 32 + 1) * 2048);
         return page + (k % 32) * 2048;
     }
     pack_sector(lba, raw);

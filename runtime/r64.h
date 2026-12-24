@@ -294,6 +294,11 @@ void cd_open(const char *path);
 uint32_t disc_size(void);                       /* in sectors */
 void disc_sector(uint32_t lba, uint8_t *raw);   /* 2352 bytes, as the drive reads them */
 const uint8_t *disc_data(uint32_t lba, uint8_t *raw); /* only its 2,048 bytes of data: in raw, or where they are already */
+/* A page of textures passes through the game's memory only to be put in video memory, and with TEXTURE_CART all that is looked
+ * at there is its head (gpu_cart.c). So on the N64 the rest is not even read, and disc_data gives 0 for it. */
+#if defined N64 && defined TEXTURE_CART
+#define NO_TEXELS
+#endif
 int pack_open(FILE *file);                      /* sectors on the disc, 0 if the file is not a packed disc */
 void pack_sector(uint32_t lba, uint8_t *out);
 #ifdef TEXTURE_CART /* the pages of textures, left in blocks before them (textures) */

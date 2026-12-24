@@ -1,12 +1,15 @@
 """Packs a disc image into a small file the programs can read in place of the image.
 
-Usage: python -I tools/pack.py <image>.bin <out>.pack [nodemo | only=en|es|fr|de|it] [fast] [sounds] [textures]
+Usage: python -I tools/pack.py <image>.bin <out>.pack [nodemo | only=en|es|fr|de|it] [fast | quick[=<bytes>]] [sounds] [textures]
 
 nodemo also closes the hidden way into the other game's demo, whose files are left out anyway.
 only= does that too and keeps one language of the European disc (see one_language below).
 fast stores entries with aPLib instead of LZMA: about a fifth bigger (USA 62 MB instead of 52), and
 unpacked many times faster, which the N64 needs (a page of LZMA took it 155 ms). It compresses with
 libdragon's mkasset (found through N64_INST, or in C:/n64/toolchain).
+quick chooses for each entry: the pages that every way out of a level goes through (OFTEN, below; USA disc) as they
+are, not compressed, and of the rest those that save the console most time for each byte they add, with aPLib
+or as they are too, until the pack is that long (without a number, QUICK_SIZE). Any program that reads packs reads it.
 sounds leaves the recordings as they are, one behind another at the end of the pack, with an index: the
 N64 plays them from there while the game runs (runtime/spu_cart.c) and keeps none in memory. USA disc only.
 textures does the same with the pages of textures, for runtime/gpu_cart.c.
@@ -188,6 +191,60 @@ def unaplib(z, size):
     return bytes(out[:size])
 
 
+# The two level files read again and again: the room between levels, and the scene shown on the way there and when a life is
+# lost. With LZMA the console stood still 2 to 3 seconds for the first and 0.6 for the second (docs/08).
+OFTEN = ("S0000002.NSF", "S000003B.NSF")
+QUICK_SIZE = 61_400_000  # the ROM is some 3 MB more and must not pass 66,977,792; with a snapshot in it (tools/bench.sh) another 2.2
+
+
+def cost(kind, size, packed):
+    """Milliseconds an entry takes the console, measured in ares."""
+    return {"lzma": 4.4 * packed, "aplib": 0.2 * packed + 0.35 * size, "bare": 0.2 * size}[kind] / 1024
+
+
+def choose(entries, blobs, sizes, often, room):
+    """The entries again, compressed in the way that suits quick, with at most `room` bytes more. Those left as they are come
+    first, in the order of the pages: the console reads neighbours in one go. Every length even: it cannot read odd places."""
+    quick = squeeze_fast(entries)
+    now, steps = [], []
+    for i, (e, z, s, (a, t)) in enumerate(zip(entries, blobs, sizes, quick)):
+        bare = e, len(e)
+        now.append((z, s))
+        if len(z) == len(e):
+            continue
+        if e in often:
+            now[i] = bare
+            room -= len(e) - len(z)
+            continue
+        first = cost("lzma", len(e), len(z))
+        ways = [(first - cost("bare", len(e), len(e)), len(e) - len(z), bare)]
+        if len(a) < len(e):
+            ways.append((first - cost("aplib", len(e), len(a)), len(a) - len(z), (a, t)))
+        # one step to the way that gains most for each byte, and another from there to the quickest, if that is another
+        best = max(ways, key=lambda w: w[0] / max(w[1], 1))
+        steps.append((best[0] / max(best[1], 1), best[1], i, best[2]))
+        top = max(ways, key=lambda w: w[0])
+        if top is not best and top[1] > best[1]:
+            steps.append((min((top[0] - best[0]) / (top[1] - best[1]), steps[-1][0]), top[1] - best[1], i, top[2]))
+    for _, more, i, way in sorted(steps, key=lambda s: -s[0]):
+        if more <= room:
+            room -= more
+            now[i] = way
+    how = {"bare": [0, 0], "aplib": [0, 0], "lzma": [0, 0]}
+    order = sorted(range(len(entries)), key=lambda i: len(now[i][0]) != len(entries[i]) or len(entries[i]) % 2)
+    out = []
+    for i in order:
+        (z, s), n = now[i], len(entries[i])
+        h = how["bare" if len(z) == n else "aplib" if s >> 24 == APLIB else "lzma"]
+        h[0] += n
+        h[1] += len(z)
+        if len(z) % 2 and len(z) + 1 < n:
+            z += b"\0"
+        out.append((entries[i], z, s))
+    print("quick:", ", ".join(f"{k} {a / 1e6:.1f} MB in {b / 1e6:.1f}" for k, (a, b) in how.items()))
+    return map(list, zip(*out))
+
+
 BLOCKS = 254  # top byte of the length word
 
 
@@ -211,7 +268,7 @@ def unpack(blob, word):
         return blob
     if p == APLIB:
         return unaplib(blob, size)
-    return lzma.decompress(blob, lzma.FORMAT_RAW, filters=filters(*((p % 9, p // 9 % 5, p // 45) if p else SETTINGS[0])))[:size]
+    return lzma.LZMADecompressor(lzma.FORMAT_RAW, filters=filters(*((p % 9, p // 9 % 5, p // 45) if p else SETTINGS[0]))).decompress(blob, size)
 
 
 TEXTURES = 1  # a kind of page
@@ -371,10 +428,11 @@ def one_language(pages, lang):
 def main():
     f = open(sys.argv[1], "rb")
     fast, open_sounds, open_textures = ("fast" in sys.argv[3:]), ("sounds" in sys.argv[3:]), ("textures" in sys.argv[3:])
-    args = sys.argv[:3] + [a for a in sys.argv[3:] if a not in ("fast", "sounds", "textures")]
+    quick = next((int(a[6:] or QUICK_SIZE) for a in sys.argv[3:] if a == "quick" or a.startswith("quick=")), 0)
+    args = sys.argv[:3] + [a for a in sys.argv[3:] if a not in ("fast", "sounds", "textures") and a[:5] != "quick"]
     option = args[3] if len(args) > 3 else ""
     lang = option[5:] if option.startswith("only=") else ""
-    if len(args) > 4 or option not in ("", "nodemo") and lang not in LANGUAGES:
+    if len(args) > 4 or option not in ("", "nodemo") and lang not in LANGUAGES or fast and quick:
         sys.exit(__doc__.split("\n\n")[1])
     changed = {}
 
@@ -422,6 +480,7 @@ def main():
             change(lba, kept)
         for lba, n in levels:
             change(lba, one_language(read_pages(lba, n), lang))
+    through, often = {lba for name, lba, _ in game if name[-12:] in OFTEN}, set()  # the level files in OFTEN, and their entries
     extents, plain, recipes, known, bare, sheets = [], bytearray(), [], {}, {}, {}  # bare: the recordings to be left as they are; sheets: the pages of textures
     at = 0
     for lba, n in levels + [(end, 0)]:
@@ -454,6 +513,8 @@ def main():
                 elif page[2] in SOUND:
                     es = [r for e in es for r in recordings(e)]
                 ids = [known.setdefault(e, len(known)) for e in es]
+                if lba in through:
+                    often.update(es)
                 recipes.append((table, ids))
         at = lba + n
 
@@ -462,6 +523,11 @@ def main():
     with concurrent.futures.ThreadPoolExecutor(max(1, (os.cpu_count() or 2) // 2)) as pool:
         if entries:
             blobs, sizes = zip(*(squeeze_fast(entries) if fast else pool.map(squeeze, entries)))
+    if quick:
+        whole = 20 + 16 * len(extents) + 12 * len(recipes) + len(plain) + sum(len(t) + 4 * len(i) for t, i in recipes) + 8 * len(known) \
+            + sum(map(len, blobs)) + PAGE * len(sheets) + sum(map(len, bare)) + 16 * len(bare) + 8 * len(sheets) + 64 + len(entries)
+        entries, blobs, sizes = choose(entries, blobs, sizes, often, quick - whole)
+        blobs, sizes = tuple(blobs), tuple(sizes)
     entries += list(sheets) + list(bare)  # last, as they are
     blobs = blobs + tuple(map(in_blocks, sheets)) + tuple(bare)
     sizes = sizes + (PAGE | BLOCKS << 24,) * len(sheets) + tuple(map(len, bare))
@@ -473,7 +539,7 @@ def main():
     pos = head
     for first, n, kind, where in extents:
         out += struct.pack("<4I", first, n, kind, where if kind == 1 else head + where)
-    if bare or sheets:  # they start at a multiple of 16
+    if bare or sheets:  # they start at a multiple of 16 (with quick everything before them is of even length too)
         plain += bytes(-(head + len(plain) + sum(map(len, recipes)) + sum(map(len, blobs[:len(blobs) - len(bare) - len(sheets)]))) % 16)
     pos += len(plain)
     for r in recipes:

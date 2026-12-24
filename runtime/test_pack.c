@@ -14,6 +14,8 @@ void fatal(const char *fmt, ...)
     exit(1);
 }
 
+void mem_put(uint32_t addr, const void *src, uint32_t n) { (void)addr; (void)src; (void)n; } /* pack_page_to, not called here */
+
 int main(int argc, char **argv)
 {
     FILE *p = argc == 3 ? fopen(argv[1], "rb") : NULL, *im = argc == 3 ? fopen(argv[2], "rb") : NULL;

@@ -82,12 +82,13 @@ int cd_lib_read(void)
     static uint8_t raw[2352];
     uint32_t n = cpu.r[A0], to = cpu.r[A1], size = cpu.r[A2] & 0x20 ? 2340 : 2048, i, first = to;
 #ifndef R64_SMALL
-    if (getenv("R64_CDLOG")) printf("cdlog %lu %u\n", hw_frames, (unsigned)where); /* as the drive's: which sector, when */
+    if (getenv("R64_CDLOG")) printf("cdlog %lu %u %u\n", hw_frames, (unsigned)where, (unsigned)n); /* as the drive's: which sector, when; and how many */
 #endif
     for (i = 0; i < n; i++, to += size) {
         const uint8_t *data = raw + 12;
         if (size == 2048) data = disc_data(where + i, raw); else disc_sector(where + i, raw);
         cd_landed(to, size);
+        if (!data) continue; /* the texels of a page of textures, which nobody reads there (r64.h, NO_TEXELS) */
 #ifndef R64_SMALL
         cd_data_log(to, data, size);
 #endif
