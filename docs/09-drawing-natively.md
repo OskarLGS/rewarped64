@@ -813,7 +813,7 @@ Mean difference to the original in steps of 31. Time per 60 frames: `03` from 1,
 Counted by calls, nearly everything was on the second processor. Counted by triangles it was not, and that is what the main processor pays for (24-12-2026):
 
 - **Reflections of a turned model** (`10`). 49 calls in four seconds, one in six of the reflections, but each of them the whole hero, drawn twice: 37,800 triangles by commands. Their corners are turned by a second matrix before the usual one, so that the water is a height. Two turns, one after the other, are one: the main processor multiplies the two matrices (`two_turns`), and for the picture upside down puts the change of sign and the water's height between them. The second processor only had to learn that "up", for the cut, may be any row of three numbers and not the model's y.
-- **Things made of light** (`13` and `03`: one object call in four in `13`; half of those of `03` have no texture). A command routine we had never written (`8003EA9C`): the usual one, but the triangle always adds to what is behind it. It is the same model with another number in its textures (`GLOWS` in `runtime/objects.c`).
+- **Things made of light** (`13` and `03`: one object call in four in `13`; half of those of `03` have no texture). A command routine we had never written (`8003EA9C`): the usual one, but the triangle always adds to what is behind it. It is the same model with another number in its textures (`GLOWS` in `runtime/objects.c`). Those with no texture went back to commands when this was joined with the true sum of the section before: on the second processor the beam of fire in `03` was dull again (0.61 steps from the original, 0.48 by commands), and it costs 27 ms per 60 frames there.
 
 Smaller, in the same round:
 
@@ -834,6 +834,8 @@ Smaller, in the same round:
 Milliseconds per 60 frames, in ares' timing, before the code is placed again. Level 1 is at full speed: what it saves it waits. Against the original's commands, `samepicture.py` gives 0.09% in `10` and 0.00% in `03`, `13`, `0B` and `0F`.
 
 The worst second of all, `03` from 9,360 to 9,420, is not play: the hero has just lost a life, and the game brings eight pages before going on. 625 of its 1,700 ms are the LZMA decoder. It would take them spread over the seconds before, or a pack that is quicker to open and does not fit.
+
+Everything of the day joined and the code placed again: `10` 1,005 (worst 1,028), `13` 1,053 (1,128), `03` 1,032 (1,223), `03` from 9,000 1,100 (1,714), `05` 1,089 (1,148), level 1 999 (1,031).
 
 What gained nothing: `polished` and other loops that ask for a hook through a global variable at every triangle got 30 ms *worse* when an unrelated change moved that variable on top of what they write; asking once, before the loop, gives those back and is safe from the next change. And functions that grow out of their place in `code_usa.ld` push everything behind them: +100 to +250 ms at first, in a build that did less work. The grown ones are now at the end of that file, each at the same place of the cache, until `tools/cachetrace/again.sh` is run.
 

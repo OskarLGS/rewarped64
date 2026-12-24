@@ -2,6 +2,9 @@
 
 What is left, in the order it should be done, written so that someone (or an agent) who was not here can pick any step and know when it is finished. State on 20-12-2026. `AGENTS.md` has the measurements and the traps; `docs/decisions.md` has the reasons; this file has the plan.
 
+
+**The order, since 24-12-2026 (the author):** 1. a steady 30 pictures a second; 2. all the code by hand ("Long term", below) and the project cleaned of what it no longer needs; 3. the build for 4 MB, and better pictures.
+
 ## Where we are
 
 - **PC:** playable with sound. All code translated to C and checked against the interpreter on four discs (recorded sessions, a sweep of every level, a test of every function).
@@ -135,8 +138,8 @@ Rules for each function:
 
 | Of the executable (USA), 24-12-2026 | Functions | Instructions |
 |---|---|---|
-| Rewritten, by `runtime/natives.txt` (some of its 96 lines are ways into the middle of one) | 85 (7%) | 11,488 (15%) |
-| Left | 1,211 | 65,719 |
+| Rewritten, by `runtime/natives.txt` (some of its lines are ways into the middle of one) | 92 (7%) | 12,287 (16%) |
+| Left | 1,204 | 64,920 |
 | All | 1,296 | 77,207 |
 
 (Not counted: the loops of the scenery, the objects and the reflections, and the calls to the CD's and the controller's libraries, which are ours by another way in. Of what is left, 843 functions are of 50 instructions or fewer.) The code in level files, about 35,000 instructions, is all still translated.

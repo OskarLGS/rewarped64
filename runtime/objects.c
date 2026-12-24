@@ -296,6 +296,7 @@ static RARE SMALL int walk(Model *m, uint32_t word, int two_bases, uint32_t shif
             goto next;
         }
         if (m->shiny == 1 && !(word & 0x10000000)) return 0; /* seen from both sides, each with its own look: one in 700 */
+        if (m->shiny == 2 && !tex) return 0; /* light with no texture: as commands it is a true sum on the console (over_ground, n64/draw.c), and there are few */
         if (!number[tex]) {
             order[textures] = (uint16_t)tex;
             number[tex] = (uint16_t)++textures;
