@@ -39,7 +39,7 @@ register uint32_t kept_home __asm__("$23");
 #include <stdlib.h>
 #include "r64.h"
 
-int script_operand(void), script_operand_address(void), script_show_frame(void);
+int script_operand(void), script_operand_address(void), script_show_frame(void), script_question(void);
 
 /* Scripts can point anywhere: a link that is not there makes an address of 0 or a little above, which the
  * console's memory repeats (the original reads and writes there too). The N64 build reaches only main memory
@@ -273,7 +273,11 @@ static __attribute__((noinline)) int call_out(uint32_t op)
     r[A0] = s0;
     if (op == 0x1C) {
         r[RA] = 0x80039388u;
+#ifdef R64_SMALL
+        p = script_question() ? 0x80039388u : ({ extern uint32_t f_80035D08(uint32_t) __attribute__((weak)); f_80035D08(1); }); /* 1: ours has been asked */
+#else
         p = CALL_GAME(80035D08);
+#endif
         if (p != 0x80039388u) { native_next = p; return 2; }
         r[S3] = get(get(s0 + 0x14) + 0x18); r[S4] = get(get(s0 + 0x10) + 0x18);
         r[S6] = get(s0 + 0xBC);

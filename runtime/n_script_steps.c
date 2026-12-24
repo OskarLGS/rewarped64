@@ -8,6 +8,8 @@
  *   script_move         (80036B88) the instruction for movement: along the path, or a speed along the heading (another
  *                       six things it can do are left to the original)
  *   script_jump_to      (80037EDC) go to another state if a condition holds; ours does it when it does not
+ *   script_question     (80035D08) how far or in what direction something is, or a field of a linked object, on the stack
+ *                       (the busiest four of its fifteen kinds)
  *   box_touched         (80031868 and 800317C0) is this place inside a box of the level? */
 #include "parts.h"
 #include "n_object.h"
@@ -15,7 +17,7 @@
 
 int32_t follow_path(uint32_t o, int32_t along, uint32_t out);
 
-enum { GO_ON = -0xFF, POP = 0xE1F, PLACES = 0x1F800040 };
+enum { GO_ON = -0xFF, POP = 0xE1F, PLACES = 0x1F800040, HERO_AT = 0x8005C1A4 };
 
 /* 80035410: a word of one of the object's two tables of constants; one of the frame of its script; a field of one it is
  * linked to; nothing, or one; or a number written in the operand, put in one of two places of the scratchpad by turns. */
@@ -50,6 +52,46 @@ static uint32_t operand(uint32_t o, uint32_t x)
 static uint32_t word_at(uint32_t at) { return r32(PLAIN(at) ? at : 0x80000000u | (at & 0x1FFFFC)); }
 
 int operand_place(void) { R[V0] = operand_at(R[A0], R[A1]); SPARE(COMPILED); return 1; }
+
+static uint32_t apart(uint32_t a, uint32_t b) { return (int32_t)(a - b) < 0 ? b - a : a - b; }
+static uint32_t quarter(uint32_t v) { return (uint32_t)((int32_t)(v + ((int32_t)v < 0 ? 3 : 0)) >> 2); }
+
+int script_question(void)
+{
+    uint32_t o = R[A0], w = R[A1], kind = w >> 20 & 15, how = w >> 15 & 7, at, top, from, to, v;
+
+    if (kind == 1 || kind == 6) { if (how & 1) return 0; } /* the other lengths */
+    else if (kind != 2 && kind != 3) return 0;
+    at = operand(o, w);
+    from = r32(o + 0x40 + (w >> 10 & 0x1C)); /* the linked object */
+    if (kind == 3) { /* a field of it, by number */
+        v = word_at(from + (word_at(at) >> 8) * 4 + 0x40);
+    } else {
+        to = w >> 15 & (kind == 2 ? 1 : 8) ? HERO_AT : from + O_AT;
+        if (kind == 2) { /* the direction of a place from that object, across or, for what is seen from the side, up */
+            uint32_t up = mem_r8(o + O_KIND) - 6 < 2;
+            if (up) to = from + O_AT; /* never the hero */
+            up = up ? 4 : 8;
+            v = (uint32_t)angle_of((int32_t)(word_at(at) - word_at(to)), (int32_t)(word_at(at + up) - word_at(to + up))) & 0xFFF;
+        } else { /* a cheap length: the longest side and a quarter of the others */
+            uint32_t x, y, z;
+            if (kind != 6) at = o + O_AT;
+            x = apart(word_at(at), word_at(to)); z = apart(word_at(at + 8), word_at(to + 8));
+            if (how & 2) v = (int32_t)x < (int32_t)z ? z + quarter(x) : x + quarter(z);
+            else {
+                y = apart(word_at(at + 4), word_at(to + 4));
+                if (!((int32_t)x < (int32_t)y) && !((int32_t)x < (int32_t)z)) v = x + quarter(y + z);
+                else if (!((int32_t)y < (int32_t)x) && !((int32_t)y < (int32_t)z)) v = y + quarter(x + z);
+                else v = z + quarter(y + x);
+            }
+        }
+    }
+    top = r32(o + O_TOP);
+    w32(top, v);
+    w32(o + O_TOP, top + 4);
+    SPARE(COMPILED | NO_V0);
+    return 1;
+}
 
 int script_show_frame(void)
 {
