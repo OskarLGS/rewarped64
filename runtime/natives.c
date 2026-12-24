@@ -21,7 +21,11 @@
 
 uint32_t native_next GP_AREA;
 uint32_t native_also; /* set by a native function: registers to compare besides the usual ones, one bit each (results handed back where no compiled function would) */
+#ifndef R64_SMALL
+enum { KEPT = 2048 }; /* more than there are: what does not fit is counted under the name of the last */
+#else
 enum { KEPT = 256 };
+#endif
 static struct { uint32_t start; unsigned long calls, left, wrong; } tally[KEPT];
 #ifndef R64_SMALL
 uint32_t native_spare; /* set by a native function (parts.h): registers not to compare, one bit each; bit 0, hi and lo; bit 1, the coprocessor's vectors and answers */
