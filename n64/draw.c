@@ -817,7 +817,14 @@ enum { WHITER = 1 };
 static int true_light; /* the light's own colour, with no white in it: add_to_ground does better */
 #define WHITEN (true_light ? 0 : WHITER)
 #else
-#define WHITEN WHITER
+static int true_light; /* the light's own colour, with no white in it: over_ground takes care */
+#define WHITEN (true_light ? 0 : WHITER)
+#endif
+#ifndef R64_FIRST_GAMES
+static int doubled_later; /* light of an object: rsp_object.S doubles its amount after the fog; before, it stopped at 255 and then dimmed */
+#define LATER (bl && t && !t->twice && (texpage & 0x20) ? 0x1000u : 0u)
+#else
+#define LATER 0u
 #endif
 static uint32_t paint(uint32_t c, int tint, const Tile *t)
 {
@@ -832,7 +839,7 @@ static uint32_t paint(uint32_t c, int tint, const Tile *t)
 #ifdef R64_FIRST_GAMES
         if (!overbright && (many || !(bl && t && t->twice)) && !(true_light && (how == 1 || how == 3))) { r = r > 127 ? 255 : r * 2; g = g > 127 ? 255 : g * 2; b = b > 127 ? 255 : b * 2; }
 #else
-        if (!overbright && !(bl && t && t->twice)) { r = r > 127 ? 255 : r * 2; g = g > 127 ? 255 : g * 2; b = b > 127 ? 255 : b * 2; }
+        if (!overbright && !(bl && t && (t->twice || (doubled_later && (how & 1))))) { r = r > 127 ? 255 : r * 2; g = g > 127 ? 255 : g * 2; b = b > 127 ? 255 : b * 2; }
 #endif
         if (overbright && t) {
             /* The RDP CC wraps 2*TEX0*SHADE to 0 once it hits 1.5 (384/255): cap each channel safely below that. */
@@ -1341,6 +1348,32 @@ static __attribute__((noinline)) int add_to_ground(const uint32_t *f, int corner
 }
 #endif
 
+#ifndef R64_FIRST_GAMES
+/* A command without texture that adds light (a beam of fire). The blender gives front * a + back * (1 - a), never past white; if the front is the light's colour plus the
+ * back's, that is light * a + back, a true sum, and nothing is taken from what is bright. So the back is needed, and is read at each corner from
+ * an earlier picture, less this light's own share, which is there already: with it in, a light that stays grew whiter with every picture. */
+static __attribute__((noinline)) void over_ground(const uint32_t *f, int corners, int step, int off_x, int off_y, Corner *p)
+{
+    const Shown *q = &shown[1];
+    int k, i;
+    if (!q->px) return;
+    for (k = 0; k < corners; k++) {
+        int x = (sx11(f[1 + k * step]) + off_x) & ~3, y = sx11(f[1 + k * step] >> 16) + off_y;
+        uint32_t c = p[k].rgba, share = c & 255, back[3] = { 0, 0, 0 }, sum = 0;
+        uint64_t four;
+        x = x < 0 ? 0 : x + 4 > screen_w ? screen_w - 4 : x;
+        y = y < top ? top : y >= top + window_h ? top + window_h - 1 : y;
+        four = *(const Eight *)(const void *)&q->px[y * q->stride + x];
+        for (i = 0; i < 4; i++, four >>= 16) { back[0] += (uint32_t)four >> 10 & 62; back[1] += (uint32_t)four >> 5 & 62; back[2] += (uint32_t)four & 62; } /* a quarter of eight times five bits: twice */
+        for (i = 0; i < 3; i++, c <<= 8) {
+            uint32_t light = c >> 24, own = light * share >> 8, v = light + (back[i] > own ? back[i] - own : 0);
+            sum = sum << 8 | (v > 255 ? 255 : v);
+        }
+        p[k].rgba = sum << 8 | (p[k].rgba & 255);
+    }
+}
+#endif
+
 /* Pass 1 of a mixed-tile polygon: solid texels only (marked entries left out by alpha compare). */
 static __attribute__((noinline)) void draw_solid_pass(const uint32_t *f, int corners, int step, int off_x, int off_y, const Corner *p, const Tile *t)
 {
@@ -1400,9 +1433,10 @@ static void command(const uint32_t *f, int n, int off_x, int off_y, int clip_x, 
         again = bl && (texpage & 0x20) && !(t && t->many) && add_to_ground(f, corners, step, off_x, off_y, p, t, more);
         if (t && bl && (texpage >> 5 & 3) == 2) take_from_ground(f, corners, step, off_x, off_y, p);
 #else
-        allow_overbright = allow_mixed = 1;
+        allow_overbright = allow_mixed = 1; true_light = !textured;
         t = make_up(f, corners, step, p, &m);
-        allow_overbright = allow_mixed = 0;
+        allow_overbright = allow_mixed = true_light = 0;
+        if (bl && !t && (texpage & 0x20)) over_ground(f, corners, step, off_x, off_y, p);
 #endif
         if (t && t->solid == 2) draw_solid_pass(f, corners, step, off_x, off_y, p, t);
 #ifdef R64_FIRST_GAMES
@@ -1728,12 +1762,18 @@ static void object_texture(ObjectTexture *o, uint32_t code, const uint32_t *uv, 
     allow_overbright = 2; /* its splinters and insects are grey textures in colours up to twice as bright: all its solid objects are drawn that way */
 #endif
     if (code & 0x100) allow_overbright = 2; /* polished: their glints */
+#ifndef R64_FIRST_GAMES
+    doubled_later = 1;
+#endif
     t = make_up(f, 3, step, p, &m);
+#ifndef R64_FIRST_GAMES
+    doubled_later = 0;
+#endif
     allow_overbright = 0;
     for (k = 0; k < 3; k++) o->st[k] = p[k].st;
     o->far = p[0].rgba;
     o->tints = bl && (texpage & 0x20) && !MANY_OF(t) ? 0 : ~0u; /* light: paint has put how much there is in "a" and left the colour at its brightest. Fog on both would dim it twice */
-    w = (uint32_t)(!t ? 0 : code & 2 ? 0x7FFF << 1 : (uv[0] >> 16 & 0x7FFF) << 1) << 16 | (t ? TEXTURED | t->kind : SHADED) | (uint32_t)mode_code(m) << 3;
+    w = (uint32_t)(!t ? 0 : code & 2 ? 0x7FFF << 1 : (uv[0] >> 16 & 0x7FFF) << 1) << 16 | (t ? TEXTURED | t->kind : SHADED) | (uint32_t)mode_code(m) << 3 | LATER;
     o->tag = (uint16_t)(w >> 16); o->how = (uint16_t)w;
     o->tile = t ? PhysicalAddr(t->texels) : 0;
     o->what = t ? (uint32_t)(t - tiles) | (uint32_t)t->turn << 9 : ~0u;
@@ -1754,6 +1794,9 @@ static void object_paint(uint32_t *rgba, const uint32_t *colors, uint32_t code, 
     overbright = t && !bl; /* as object_texture chose */
 #else
     overbright = t && !bl && (code & 0x100); /* the same */
+#ifndef R64_FIRST_GAMES
+    doubled_later = 1;
+#endif
 #endif
     if (colors[0] == colors[1] && colors[1] == colors[2]) rgba[0] = rgba[1] = rgba[2] = paint(colors[0], (int)(code & 4), t);
     else {
@@ -1761,6 +1804,9 @@ static void object_paint(uint32_t *rgba, const uint32_t *colors, uint32_t code, 
         same_light(p, 3);
         for (k = 0; k < 3; k++) rgba[k] = p[k].rgba;
     }
+#ifndef R64_FIRST_GAMES
+    doubled_later = 0;
+#endif
     texpage = page;
 }
 

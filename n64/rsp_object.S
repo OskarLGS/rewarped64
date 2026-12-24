@@ -45,7 +45,7 @@ NUMBER:  .half 0                  # of the last triangle written for this pictur
 	RSPQ_EndSavedState
 
 	.align 4
-LIMITS:  .half -4096, 4092, 0, 0, 0, 0, 0, 0 # where the original cuts a place on the screen, in quarters of a pixel
+LIMITS:  .half -4096, 4092, 1024 * 4, 512 * 4, 0, 0, 0, 0 # where the original cuts a place on the screen, in quarters of a pixel; from what size it draws no triangle
 MASK:    .half 0, 0, 0, -1, 0, 0, 0, -1 # what the fog changes of two colours: the zeros are written for each texture
 
 	.bss
@@ -393,6 +393,29 @@ Next:
 	or t0, t1
 	and t0, signs
 	bnez t0, Drop
+#ifndef R64_FIRST_GAMES
+	# so wide or so tall that the original's hardware leaves it out? (a flame near the camera, over the whole screen)
+	addiu t0, t4, %lo(PLACE)
+	llv v_a.e0, 0,t0
+	addiu t0, t5, %lo(PLACE)
+	llv v_b.e0, 0,t0
+	addiu t0, t6, %lo(PLACE)
+	llv v_c.e0, 0,t0
+	vsub v_ab, v_a, v_b
+	vsub v_ac, v_a, v_c
+	vsub v_ba, v_b, v_c
+	li t0, %lo(LIMITS) + 4
+	ldv v_hi.e0, 0,t0
+	vabs v_ab, v_ab, v_ab
+	vabs v_ac, v_ac, v_ac
+	vabs v_ba, v_ba, v_ba
+	vge v_ab, v_ab, v_ac
+	vge v_ab, v_ab, v_ba
+	vge v__, v_ab, v_hi
+	cfc2 t0, COP2_CTRL_VCC
+	andi t0, 3
+	bnez t0, Drop
+#endif
 	andi t0, how, 1                 # FACE_ONE_SIDED
 	beqz t0, Seen
 
@@ -554,6 +577,22 @@ Whole:
 	suv v_a, 0x10,output
 	suv v_b, 0x18,output
 7:
+#ifndef R64_FIRST_GAMES
+	lw t0, %lo(TEXTURE) + 24
+	andi t0, 0x1000                 # light: its amounts are doubled now, no more than all of it (LATER in draw.c)
+	beqz t0, 8f
+	li t0, 0x88
+	luv v_a, 0x10,output
+	luv v_b, 0x18,output
+	vadd v_ab, v_a, v_a
+	vadd v_ba, v_b, v_b
+	ctc2 t0, COP2_CTRL_VCC
+	vmrg v_a, v_ab, v_a
+	vmrg v_b, v_ba, v_b
+	suv v_a, 0x10,output
+	suv v_b, 0x18,output
+8:
+#endif
 	lw t0, %lo(TEXTURE) + 0
 	lw t1, %lo(TEXTURE) + 4
 	lw t2, %lo(TEXTURE) + 8

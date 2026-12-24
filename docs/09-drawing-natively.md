@@ -787,6 +787,27 @@ The middle of the whirl into a level was a flat dark diamond, where the original
 
 Mean difference to the original in `10` from 8,700, in steps of 31: frame 9,005 from 1.93 to 1.20; frames 8,985 and 9,030 are at 1.21 and 1.06. The red specks at the left went too. What is left is mostly light missing from the picture that the whirl starts from (the lightning, the lit platform). Speed: 1,146 ms per 60 frames, worst second 1,525 (1,143 and 1,532 before).
 
+## Light that adds: three faults, and one that stays
+
+Lightning, a beam of fire and an explosion were compared with the original on 24-12-2026. The blender's sum was the suspect (it is front × a + back × (1 - a), because a real sum turns black past white), but two of the faults were elsewhere:
+
+- **Flames over the whole screen** (`05`). The original's hardware refuses a triangle more than 1,023 pixels wide or 511 tall. Near the camera some of an explosion's flames are, and the console drew them: everything went salmon. `rsp_object.S` now leaves them out.
+- **Light cut before the fog.** A light's amount is doubled, because 128 means "as it is", and stops at 255. For objects that happened before the fog dimmed it, and the original does it after: a strong light in the distance lost up to a third. Now `rsp_object.S` doubles it after the fog.
+- **The beam's colour** (`03`). For commands without texture, the colour of what is behind is added to the light's, which makes the blender's formula a true sum (`over_ground` in `draw.c`). It is read at each corner from an earlier picture. The first two games do that too (`add_to_ground`), and here it once grew white by itself, because the earlier picture already has the light in it. So the light's own share is taken off first. It cannot pass white, whatever is read.
+
+| Level file and frame | Before | Now |
+|---|---|---|
+| `10`, 8,960 | 1.11 | 1.07 |
+| `03`, 6,200 | 0.61 | 0.48 |
+| `05`, 6,200 | 5.67 | 2.44 |
+| the whirl, `10`, 9,005 | 1.20 | 1.13 |
+
+Mean difference to the original in steps of 31. Time per 60 frames: `03` from 1,041 to 1,065 ms, `05` from 1,143 to 1,120.
+
+**Tried and left out.** The same sum for every light, objects too, done by the second processor as it draws (it fitted in its 4 KB to the last instruction): `03` 0.46, but `05` 2.56 instead of 2.44 (3.04 instead of 2.78 at frame 6,190), and the lightning lost its blue: a texture's light has one average colour here, and what is behind the corners of a big triangle is not what is behind its middle. A real sum only where an earlier picture says that there is room (tried on the PC): some thousands of pixels still wrapped. No white mixed in, and no picture behind: worse in all three.
+
+**What stays.** An explosion is salmon and not red and yellow: a tile that adds keeps only how much each texel adds and how white it is, not its colour.
+
 ## What comes next
 
 The depth of every corner, which the original throws away and which correct perspective needs, can now travel with our own polygons. Of the kinds of object left out, the flat shadow and the rare polished things seen from both sides still go the old way. Water reflections and cut models (unlike the unclipped flat mirror above) are still made on the main processor: on the RSP, like the other objects, that work would leave the processor (not tried).
