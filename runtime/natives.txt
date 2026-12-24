@@ -186,3 +186,29 @@
 80013A30 92971b8dcf86e0068adce833fcc2c91f buffer_give_back parts 80013A90
 80014024 c0dbc4891d6c944a71356e46ad6323f4 hold_page_waiting parts 8001409C
 80019090 611a5db933137f181433eab6c0b030d3 sprite_picture_lookup parts 800190E4
+# Entry kinds (runtime/n_entry_kinds.c); the places after "whole" are the table's targets, functions of their own for the analysis.
+80012144 057327535349fccf840cce5ccc2ec4db entry_kind_of_name whole 8001218C 80012194 8001219C 800121A4 800121AC 800121B4 800121BC 800121C4 800121CC 800121D4 800121DC 800121E4 800121EC 800121F4 800121FC 80012204 8001220C 80012214 8001221C
+800122A0 f3bf4cdcd1bad36592658870fdee8dd0 entry_kind_of_record whole
+800122E4 a7b6dce47abd08c66a7f491435119c0e entry_kind_count whole
+# The memory pool and the game's start-up calls (runtime/n_heap.c).
+800112B8 bbe5ec83c7c6e957d653915757ee926f arena_set whole
+8001152C 49055a2148330db897de1c894162f050 block_give_back whole
+80011540 31a27066c5335e41abf3c3e729e165b1 block_resize parts 80011568 80011580 80011594 800115AC
+800115D4 22e2b716ab9609f92efb41ece3842fd1 block_new_cleared parts 800115F4 80011608
+80011F68 943ba9c86ca97d05344a188b3810ed85 function_table_fill whole
+80011FB8 ed6a5fb642531d287ee94f43ef2396ac do_nothing_a whole
+80011FC0 ed6a5fb642531d287ee94f43ef2396ac do_nothing_b whole
+# Waiting for pages and calls into the disc and sound libraries (runtime/n_page_wait.c).
+80012EAC dd88fbec223e896a762f76c6476ef08c wait_until_loaded parts 80012F00 80012F08 80012F44
+80012F80 97a4957e61122c89aec31e1f661489cd sound_message_send parts 80012FB0 80012FE4 80012FF0
+80013000 7274ae41cc48409ae9647fe4772d8b14 disc_idle_question parts 8001301C 80013034
+80013158 7dc1ea10e8bbdb4772fdccb80f68f423 position_in_window whole
+# Starting and stopping systems (runtime/n_start_and_stop.c, n_small_helpers.c).
+800156E0 88a3d160a7704c4c65a2e8084cf0705d pads_start parts 80015754 8001575C
+80016048 baefc3acb020418b5a4ec27cbc778443 video_area_set parts 80016070 80016080 8001608C 800160C8
+80016544 37d300ad37cdb1704fe82ba4ad5ccdaa systems_stop parts 80016574 800165DC
+800165F8 5aeb80d4c9bf498debe7b6381f3c470e ring_cleared whole
+8001660C 57c4c73afeacaa379f0caa59975451ee ring_cleared_with_head whole
+80015468 a99bc7c55f7893ecf4f6c5cf0ca47a02 record_mark_cleared whole
+8001549C 8128772f83b78b6630cdc551f7761092 byte_at_fixed_place whole
+8001CA60 3757d727d4dc713aa1ddaad1035d70c3 clear_object_halfword whole

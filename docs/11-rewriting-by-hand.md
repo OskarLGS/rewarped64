@@ -452,3 +452,17 @@ Forty small functions, each written by hand in the same way as the earlier ones 
 - `n_object_helpers.c`: moving a position along a track, a queue of items run one by one, the scale an object's name asks for, a few of the object code's smaller helpers, and the unpacking of a list record of a level.
 
 Some neighbours could not be done this way: a function with a jump table whose cases the analysis took for functions of their own (the music command, the order that sets a level up, the sound order with its fifteen cases, and the function that frees a module's buffers) has places where a call returns that are not blocks of the function itself, and `natives.txt` refuses such a `parts` line without a word. The translator would have to own the cases first.
+
+## Page pools, entry kinds, the memory pool and start-up (24-12-2026)
+
+Another batch of small functions, each compared call by call with the original over `level1s.rec` (`R64_NATIVE=check`, 0 different). Names are guesses from what each one reads and writes.
+
+- `n_entry_names.c`, `n_vector_mul.c`: the packing of an entry's five-letter name into one word, the alphabet lookup, chunk sizes, the turning of offsets into pointers, a checksum over words, and a product of three matrices.
+- `n_page_slots.c`: the pools of page records: taking, holding and letting go of a page with its reference count and pin count, the lookup of a record by handle, the pool of sixteen buffers (choosing one, giving one back), the ten of another kind, and a count of what is not in use. The functions that may have to wait for the game's pager are in parts; the others are whole and call each other in C.
+- `n_sprite_entry.c`: the one-time lookup of a sprite's picture, spreading the finder's answer over the sprite's record. In parts, because the finder may leave a case to the original.
+- `n_entry_kinds.c`: the kind of an entry from the last letter of its name, and the count of entries of a kind. The letter table is a jump table in the original, so its targets are listed after `whole`.
+- `n_heap.c`: setting the memory pool up, giving a block back, resizing and clearing blocks (the game's own allocator is still called), and four tiny table and no-op functions.
+- `n_page_wait.c`: the loop that runs the loader until nothing is left to load, a message to the sound library, a question to the disc library, and a window test.
+- `n_start_and_stop.c`, `n_small_helpers.c`: starting the controllers, setting the video areas, shutting systems down, a small ring of words, and three one-line functions.
+
+What stayed out: `80011628` runs once at start and calls a function that never returns, so the check cannot follow it; `80012764`, `800133A4`, `80013438`, `8001507C`, `80015084`, `80015090` and `800164D0` are pieces from the middle of larger functions that end by jumping into them, and `8001D674` is two instructions that belong to the object turn (already handled there). `800115D0` is the multiply that falls into `800115D4`; ours reads its result from `lo`.
