@@ -253,18 +253,13 @@ uint32_t recomp_bad(uint32_t pc)
  * instruction. A run may only be taken in one go if nothing would have stopped it inside;
  * if a clock tick falls in it or an interrupt is due, the interpreter takes one instruction
  * (interp_force) and goes on by itself until the next place a run starts. Returns 1 to leave
- * the translated code, 0 with the run charged. */
-int run_slow(unsigned k, uint32_t reads)
+ * the translated code, 0 to begin the run again (it charges its time itself). */
+int run_slow(unsigned k, uint32_t pc)
 {
     if (interp_stop && interp_depth == 1) return 1;
-    if (interp_load_reg) {
-        if ((reads >> interp_load_reg) & 1) { interp_force = 1; return 1; }
-        cpu.r[interp_load_reg] = interp_load_val;
-        interp_load_reg = 0;
-    }
+    if (interp_load_reg && load_in_the_way(pc)) return 1;
     if (interp_left <= (int)k || (hw_irq && (cpu.cop0[12] & 0x401) == 0x401)) { interp_force = 1; return 1; }
-    interp_until_tick -= (int)k;
-    interp_attend();
+    interp_attend(); /* and the run, begun again, charges its time */
     return 0;
 }
 
@@ -354,7 +349,7 @@ uint64_t units_in[1024], units_ran[1024];
 /* Is this piece in memory? If not it is brought, unless one that shares its place has been in use in the last few frames:
  * two that take turns would be read from the cartridge again and again (the biggest takes as long as a picture and a half),
  * so the one that is there stays and the interpreter runs the other. One that had to go a moment ago waits longer. */
-static struct { uint32_t used, wait, gone; uint8_t in, running; } level_now[64]; /* the last frame it ran in; until which one there is no asking again; when it had to go; is it in memory; C functions of it under way (interp_run is the only one that calls them) */
+static struct { uint32_t used, wait, gone; uint8_t in, running; } level_now[64]; /* the last frame it ran in; until which one there is no asking again; when it had to go; is it in memory; C functions of it under way (level_enter is the only one that calls them) */
 static int level_ready(const struct level_unit *u)
 {
     const uint32_t now = (uint32_t)hw_frames;
@@ -416,6 +411,61 @@ static const struct level_unit *level_find(uint32_t pc, uint32_t *base)
         if (level_here(pc - off, u)) { c->base = *base = pc - off; return c->u = u; }
     }
     return 0;
+}
+
+/* If there is translated level code at pc, runs it and leaves in pc where to go on. */
+static inline __attribute__((always_inline)) int level_enter(uint32_t *pc)
+{
+    uint32_t base; /* above the executable: perhaps code from a level file */
+    const struct level_unit *u;
+    if (*pc - recomp_base - recomp_words * 4 >= 0x80200000u - recomp_base - recomp_words * 4 || (*pc & 3)) return 0;
+    if (!(u = level_find(*pc, &base)) || !level_ready(u)) return 0;
+#ifndef R64_SMALL
+    uint64_t before = interp_count;
+    int counted = hw_frames >= units_from && hw_frames < units_to;
+    LEVEL_RUNS(u, 1);
+    *pc = ENTER(u->fn, *pc, base);
+    LEVEL_RUNS(u, -1);
+    if (counted) { units_in[u - level_units]++; units_ran[u - level_units] += interp_count - before; }
+#else
+    LEVEL_RUNS(u, 1);
+    *pc = ENTER(u->fn, *pc, base);
+    LEVEL_RUNS(u, -1);
+#endif
+    return 1;
+}
+
+/* Translated code calls something that is not in the executable. Level code is entered here, on top of the caller, so that
+ * its return finds it there; handed back to interp_run, as anything else is, it undid every C call under way, and
+ * each return after that went through interp_run too. Scripts do this thousands of times a second (docs/06). */
+uint32_t level_call(uint32_t pc)
+{
+    if (!interp_stop && !interp_load_reg) level_enter(&pc);
+    return pc;
+}
+
+/* The same for machine code inside a script, pc being right behind the word that announces it (n_script.c), so every pc in
+ * a piece known to be there is a way in: no need to look each up, only which piece. */
+uint32_t level_call_script(uint32_t pc)
+{
+    static struct { uint32_t from, bytes, epoch; const struct level_unit *u; } known[16], *k;
+    uint32_t base;
+    const struct level_unit *u;
+    if (interp_stop || interp_load_reg) return pc;
+    k = &known[pc >> 12 & 15];
+    if (pc - k->from >= k->bytes || k->epoch != mem_epoch) {
+        if (pc - recomp_base - recomp_words * 4 >= 0x80200000u - recomp_base - recomp_words * 4 || !(u = level_find(pc, &base))) return pc;
+        k->from = base; k->bytes = u->count * 4; k->epoch = mem_epoch; k->u = u;
+    }
+    u = k->u;
+    if (!level_ready(u)) return pc;
+#ifndef R64_SMALL
+    if (units_to) { level_enter(&pc); return pc; } /* counted there */
+#endif
+    LEVEL_RUNS(u, 1);
+    pc = ENTER(u->fn, pc, k->from);
+    LEVEL_RUNS(u, -1);
+    return pc;
 }
 
 /* Runs from pc until the program returns to the host, the host asks for control back
@@ -611,23 +661,9 @@ uint64_t interp_run(uint32_t pc, uint64_t budget)
                 npc = pc + 4;
                 continue;
             }
-            if (!code && interp_compiled && !interp_force && pc - recomp_base - recomp_words * 4 < 0x80200000u - recomp_base - recomp_words * 4 && !(pc & 3)) {
-                uint32_t base; /* above the executable: perhaps code from a level file */
-                const struct level_unit *u = level_find(pc, &base);
-                if (u && level_ready(u)) {
-#ifndef R64_SMALL
-                    uint64_t before = interp_count;
-                    int counted = hw_frames >= units_from && hw_frames < units_to;
-                    pc = ENTER(u->fn, pc, base);
-                    if (counted) { units_in[u - level_units]++; units_ran[u - level_units] += interp_count - before; }
-#else
-                    LEVEL_RUNS(u, 1);
-                    pc = ENTER(u->fn, pc, base);
-                    LEVEL_RUNS(u, -1);
-#endif
-                    npc = pc + 4;
-                    continue;
-                }
+            if (!code && interp_compiled && !interp_force && level_enter(&pc)) {
+                npc = pc + 4;
+                continue;
             }
             interp_force = 0;
             /* charged below, with the countdown */

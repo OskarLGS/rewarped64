@@ -274,7 +274,7 @@ class Function:
         exe, name = self.exe, f"f_{self.start:08X}"
 
         def onward(link):  # where one of ours leaves for: the register may name a return or a jump
-            return "R[31]" if link == 31 else f"recomp_goto(R[{link}])"
+            return "R[31]" if link == 31 else "script_goto()" if link == 7 else f"recomp_goto(R[{link}])"
 
         def enter(t):  # into the function at t: straight into ours when it was rewritten by hand (HAND_OK)
             if t in IN_PARTS_AT and compiled.get(t) == t and t != self.start:
@@ -351,7 +351,7 @@ class Function:
                 out.append(f"    if (native_on && (pc == 0x{a:08X}u{' || !pc' if a == self.start else ''}) && native_objects(0x{a:08X}u)) return R[31];")
         out.append(f"    if ({'pc <= 1' if hand else '!pc'}) goto L_{self.start:08X};")
         if any(self.tables.get(pc) for pc in self.addrs):
-            out.append(f"in: if (pc - 0x{first:08X}u > 0x{last - first:X}u || (pc & 3) || !at[(pc - 0x{first:08X}u) >> 2]) return recomp_jump(pc);")
+            out.append(f"in: if (pc - 0x{first:08X}u > 0x{last - first:X}u || (pc & 3) || !at[(pc - 0x{first:08X}u) >> 2]) return recomp_goto(pc);")
         if self.closed - self.middles:
             out.append(f"    NO_DOOR(at[(pc - 0x{first:08X}u) >> 2])")
         out.append("    if (block_enter(pc)) return interp_leave;")
@@ -808,6 +808,8 @@ uint32_t recomp_call(uint32_t t);
  * that made the call is waiting for it; anywhere else it is a jump, and goes straight on in translated code.
  * (Handed back as a return, it undid every C call under way, and each later return went through interp_run.) */
 uint32_t recomp_goto(uint32_t t);
+/* The script interpreter by hand leaves for the handler in a3; or, if something it called did not come back, for where that went. */
+static inline uint32_t script_goto(void) { uint32_t t = native_next; if (__builtin_expect(!t, 1)) return recomp_goto(R[7]); native_next = 0; return t; }
 
 /* A jump through a register that is not a plain return: the BIOS is entered this way. */
 static inline uint32_t recomp_jump(uint32_t t)
@@ -875,7 +877,7 @@ def main():
             f.write("\n".join([HEADER] + decls + hand_decls + [""] + part) + "\n")
     out = [HEADER] + decls + ["", "void op_mult(uint32_t s, uint32_t t) { int64_t x = (int64_t)(int32_t)s * (int32_t)t; cpu.lo = (uint32_t)x; cpu.hi = (uint32_t)(x >> 32); }",
                                "uint32_t recomp_call(uint32_t t)", "{",
-                               "    unsigned code = recomp_code(t);", "    return code && code != 255 ? recomp_run(t) : t;", "}",
+                               "    unsigned code = recomp_code(t);", "    return code && code != 255 ? recomp_run(t) : level_call(t);", "}",
                                "uint32_t recomp_goto(uint32_t t)", "{",
                                "    unsigned code = recomp_code(t);",
                                "    return code && code != 255 && !(recomp_index[(t - recomp_base) >> 2] & RECOMP_RETURN) ? recomp_run(t) : recomp_jump(t);", "}", ""]

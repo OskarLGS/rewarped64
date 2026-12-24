@@ -28,10 +28,11 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # the tools run with python -I
 from analyze import simm, valid  # noqa: E402
-from recomp import HEADER, assign, is_control, load_target, plain, read_mask, reg, sees_old  # noqa: E402
+from recomp import HEADER, assign, is_control, load_target, plain, reg, sees_old  # noqa: E402
 
 PAGE = 0x10000
 GOOL = 11            # entry type
+NEAR_LEVEL = 3000  # words; in a piece shorter than this two places are never 32 KB apart on the N64
 MARKER = 0x49BE0BE0  # bytecode instruction "machine code follows"
 BACK = 21            # register s5: where the bytecode interpreter wants to be called back
 
@@ -170,10 +171,16 @@ class Unit:
             """A jump or branch with its delay slot. Returns True if execution can go on below it."""
             w = words[i]
             op, rs, rt, rd, fn = w >> 26, (w >> 21) & 31, (w >> 16) & 31, (w >> 11) & 31, w & 63
-            slot = "SLOT(); " + instr(i + 1, True)
+            slot = instr(i + 1, True)  # its time went with the run's
             ret = at(i + 2)
             if op == 0 and fn == 8:
                 out.append(f"    {{ uint32_t t = {reg(rs)}; {slot} return t; }}")
+                return
+            if op == 0 and fn == 9 and rs == 31 and rd != 31:
+                # Machine code inside a script ends like this: back to the script interpreter, which gets in a register
+                # where the script goes on. A return, then, for the C function that is waiting for it: taken for a call,
+                # the rest of the script ran on top of this.
+                out.append(f"    {{ uint32_t t = R[31]; {assign(rd, ret)} {slot} return t; }}")
                 return
             if op == 0 and fn == 9:
                 done = "return p;" if i + 2 not in heads else f"if (p != {ret}) return p;"
@@ -199,9 +206,14 @@ class Unit:
             out.append("    " + jump(i + 2))  # step over the delay slot, which may be an entry of its own
 
         out.append(f"static uint32_t {name}(uint32_t pc, uint32_t base)\n{{")
-        out.append("    switch ((pc - base) >> 2) {")
-        out.append("    " + " ".join(f"case {i}: goto L_{i};" for i in sorted(heads)))
-        out.append(f'    default: return recomp_bad(pc);\n    }}')
+        # The ways in, as distances from one place in the function: the compiler made a tree of comparisons out of a switch,
+        # eight of them all over the piece, and that was most of what a short visit cost. The time is charged in one
+        # step for each run, and the rare case that needs more is written once for all of them.
+        out.append(f"    static const {'NEAR_LABEL' if len(words) < NEAR_LEVEL else 'int'} at[] WAYS_IN({name}) = {{" + ",".join(f"&&L_{i}-&&go" if i in heads else "0" for i in range(max(heads) + 1)) + "};")
+        out.append("    uint32_t n = (pc - base) >> 2, k;")
+        out.append("    if (n >= sizeof at / sizeof *at || !at[n]) return recomp_bad(pc);")
+        out.append("go: goto *(&&go + at[n]);")
+        out.append("slow: countdown += (int)k; pc = base + n * 4; if (run_slow(k, pc)) return pc; goto go;")
         falls = None  # the instruction the previous run runs into, if any
         for h in sorted(heads):
             if falls is not None and falls != h:
@@ -209,7 +221,8 @@ class Unit:
             run = [h]
             while not is_control(words[run[-1]]) and run[-1] + 1 in code and run[-1] + 1 not in heads:
                 run.append(run[-1] + 1)
-            out.append(f"L_{h}: RUN({at(h)}, {len(run)}, 0x{read_mask(words[h]):08X}u);")
+            slots = is_control(words[run[-1]])  # a delay slot takes time too
+            out.append(f"L_{h}: RUN({h}, {len(run) + slots});")
             for m, i in enumerate(run):
                 w = words[i]
                 if is_control(w):
@@ -217,7 +230,7 @@ class Unit:
                     falls = None
                     break
                 out.append("    " + instr(i, False))
-                left = len(run) - m - 1
+                left = len(run) + slots - m - 1
                 if left and (0x20 <= w >> 26 <= 0x2E or w >> 26 in (0x32, 0x3A)):
                     out.append(f"    TOUCHED({left}, {at(i + 1)});")  # it may have reached hardware
                 falls = i + 1
@@ -238,18 +251,18 @@ EXTRA = """
  * the same result as long as nothing could have stopped it inside: no clock tick falls in the
  * run (checked here) and no interrupt becomes due (checked after each access to memory, the
  * only way one can). Otherwise the interpreter takes the run, one instruction at a time. */
-#define RUN(addr, k, reads) do { \\
-    if (countdown <= (int)(k)) { if (run_slow(k, reads)) return addr; } \\
-    else countdown -= k; \\
-} while (0)
+#define RUN(at, many) do { if (__builtin_expect((countdown -= (many)) <= 0, 0)) { n = at; k = many; goto slow; } } while (0)
 /* After a memory access inside a run: if it made an interrupt due, give back the time of the
  * instructions not yet run and leave, so that it is taken exactly here. */
+#ifdef R64_SMALL /* the N64 lets it wait until the next run, as it does in the executable's code */
+#define TOUCHED(left, next) ((void)0)
+#define WAYS_IN(name) __attribute__((section(".rodata." #name)))
+#else
 #define TOUCHED(left, next) do { \\
     if (hw_irq && interp_touched(left)) return next; \\
 } while (0)
-
-/* A delay slot: it costs time like any instruction, but nothing can stop the program here. */
-#define SLOT() do { if (--countdown <= 0 && countdown + interp_held <= 0) interp_tick(); } while (0)
+#define WAYS_IN(name)
+#endif
 """
 
 

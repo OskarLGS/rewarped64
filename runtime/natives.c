@@ -19,6 +19,7 @@
 #include <string.h>
 #include "r64.h"
 
+uint32_t native_next GP_AREA;
 uint32_t native_also; /* set by a native function: registers to compare besides the usual ones, one bit each (results handed back where no compiled function would) */
 enum { KEPT = 256 };
 static struct { uint32_t start; unsigned long calls, left, wrong; } tally[KEPT];

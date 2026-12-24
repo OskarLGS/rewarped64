@@ -10,8 +10,9 @@
  *
  * About a third of the handlers call other code: the game's functions (through two small doors, 80038DD8 and
  * 80038DF8, which save the stack and frame in the object first and load them again after), or machine code
- * written right inside the script (0x49). A function rewritten by hand may not call the game's code, so these
- * are not done here. Instead, ours runs every other instruction itself and, at the first it does not do, does
+ * written right inside the script (0x49). The busiest are called from here (call_out, below), and if one does not
+ * come back, everything is left as the original has it and where it went is handed up (native_next). The others
+ * are not done here, nor any while checking. Instead, ours runs every other instruction itself and, at the first it does not do, does
  * exactly what the loop head does (a1, s5, a0, a3) and answers 1: the translated code then goes on through a3,
  * into the original handler, as the loop head would have. That is why ours comes in at nine places, each with
  * a3 as its "return register": the interpreter's start, and the eight places where those handlers' calls come
@@ -30,10 +31,15 @@
  * the original in the interpreter block by block until it reaches the same handler (or the way out) after the
  * same number of instructions, compares, puts everything back again and answers 0: the translated code then
  * does it for real. Time does not pass during those two runs. */
+#include <stdint.h>
+#ifdef N64 /* translated code keeps these two in registers of their own (r64.h), and is called from here */
+register int32_t kept_countdown __asm__("$30");
+register uint32_t kept_home __asm__("$23");
+#endif
 #include <stdlib.h>
 #include "r64.h"
 
-int script_operand(void), script_operand_address(void);
+int script_operand(void), script_operand_address(void), script_show_frame(void);
 
 /* Scripts can point anywhere: a link that is not there makes an address of 0 or a little above, which the
  * console's memory repeats (the original reads and writes there too). The N64 build reaches only main memory
@@ -238,16 +244,67 @@ static unsigned seen; /* instructions done here whose handler is a block of its 
 #define COUNT(x) ((void)0)
 #endif
 
+#ifdef N64
+#define CALL_GAME(f) ({ extern uint32_t f_##f(uint32_t) __attribute__((weak)); f_##f(0); })
+#else
+uint32_t recomp_call(uint32_t t);
+#define CALL_GAME(f) recomp_call(0x##f##u)
+#endif
+/* The handler of a busy instruction that calls the game's code, with that call made in C. 0: done, on with the loop. 1: leave
+ * the run, by a3. 2: the call did not come back (an interrupt, a new video frame); native_next is where to go on, and what
+ * is left of the handler is done when the game comes in again by one of the ways below. */
+static __attribute__((noinline)) int call_out(uint32_t op)
+{
+    uint32_t *r = cpu.r, s0 = r[S0], p;
+    if (op == 0x49) { /* machine code inside the script */
+        r[RA] = 0x800398F0u;
+#ifdef N64
+        interp_until_tick = kept_countdown;
+#endif
+        p = level_call_script(r[S5]);
+#ifdef N64
+        kept_countdown = interp_until_tick;
+#endif
+        if (p != 0x800398F0u) { native_next = p; return 2; }
+        if (!r[S5] && finish()) { r[A3] = LEAVE; return 1; }
+        return 0;
+    }
+    put(s0 + 0xBC, r[S6]); put(s0 + 0xC4, r[S7]);
+    r[A0] = s0;
+    if (op == 0x1C) {
+        r[RA] = 0x80039388u;
+        p = CALL_GAME(80035D08);
+        if (p != 0x80039388u) { native_next = p; return 2; }
+        r[S3] = get(get(s0 + 0x14) + 0x18); r[S4] = get(get(s0 + 0x10) + 0x18);
+        r[S6] = get(s0 + 0xBC);
+        return 0;
+    }
+    r[A2] = r[S1]; r[A3] = r[S2]; /* 0x39 */
+    r[V0] = 0x80037DACu; r[RA] = 0x80038E10u;
+#ifdef R64_SMALL
+    script_show_frame(); /* one of ours that always does the whole job */
+    p = 0x80038E10u;
+#else
+    p = CALL_GAME(80037DAC);
+#endif
+    if (p != 0x80038E10u) { native_next = p; return 2; }
+    r[S5] = get(s0 + 0xC0); r[S6] = get(s0 + 0xBC); r[S7] = get(s0 + 0xC4);
+    if (r[V0]) { r[A3] = LEAVE; return 1; }
+    return 0;
+}
+
 /* From the loop head on: instructions one after the other until one is not done here. Answers 1 with a3 at
  * the original handler for that one, or at the way out. */
 static int loop(void)
 {
-    uint32_t *r = cpu.r, s5 = r[S5], s0 = r[S0], fp = r[FP];
-    uint32_t table = __builtin_expect(fp == 0x1F800000u, 1) ? mem_r32(0x1F80005Cu) : get(fp + 0x5C);
+    uint32_t *r = cpu.r, s5, s0, fp, table;
     static uint32_t last_table;
     static int last_ok;
-    int n = 0, fast_table, s0_ok;
+    int n = 0, fast_table, s0_ok, out;
 
+again: /* and after a call: nothing kept in C is good any more */
+    s5 = r[S5]; s0 = r[S0]; fp = r[FP];
+    table = __builtin_expect(fp == 0x1F800000u, 1) ? mem_r32(0x1F80005Cu) : get(fp + 0x5C);
     if (__builtin_expect(table != last_table, 0)) {
         uint32_t k, ok = table_ok;
         for (k = 0; ok && k < TABLE_LEN; k++)
@@ -437,7 +494,19 @@ static int loop(void)
                 r[A0] = v1 << 2; r[S6] -= r[A0];
             }
             goto next;
-        default:
+        case 0x49:
+            if (w != 0x49BE0BE0u) goto others; /* how level files write it, and what tools/recomp_levels.py looks for */
+            /* fall through */
+        case 0x1C: case 0x39:
+#ifndef R64_SMALL
+            if (native_check) goto others; /* check() compares up to here */
+#endif
+            r[A1] = w; r[S5] = s5; r[A0] = table; r[A3] = HEAD + op_off[op];
+            COUNT(done_by[op]++);
+            out = call_out(op);
+            if (!out) goto again;
+            return 1;
+        default: others:
             COUNT(left_at[op]++);
             h = HEAD + op_off[op];
             goto hand_over;
