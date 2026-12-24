@@ -83,7 +83,7 @@ Expected: `GTE checks passed`, `reverb/extras/quick road/chance checks passed`, 
 1. **Pack the disc image** so it fits a 64 MB cartridge (a few minutes, pure Python):
    ```sh
    # USA (closes the hidden entry to the bundled demo of another game, and leaves the recordings and the textures where the console can read them from):
-   python3 -I tools/pack.py "<image>.bin" build/usa/cart.pack nodemo sounds textures
+   python3 -I tools/pack.py "<image>.bin" build/usa/quick.pack nodemo quick sounds textures
 
    # Europe, keeping one language (en, es, fr, de or it; also closes the hidden demo entry):
    python3 -I tools/pack.py "<image>.bin" build/eur/es.pack only=es
@@ -94,7 +94,7 @@ Expected: `GTE checks passed`, `reverb/extras/quick road/chance checks passed`, 
 2. **Build the ROM:**
    ```sh
    export N64_INST="$HOME/n64/toolchain"   # Windows MSYS2: /c/n64/toolchain
-   make -C n64 IMAGE=../build/usa/cart.pack
+   make -C n64 IMAGE=../build/usa/quick.pack
    ```
    - **Expected result:** `n64/rewarped64.z64` (~62 MB for USA; Europe single language stays under the 67,108,864-byte cartridge limit).
    - For SummerCart64 / flashcarts with 128 KB SRAM saving enabled, the ROM must not exceed **66,977,792 bytes** (the last 128 KB of the 64 MB SDRAM hold the save memory).

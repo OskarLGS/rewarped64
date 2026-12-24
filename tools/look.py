@@ -19,6 +19,7 @@ from PIL import Image, ImageChops, ImageDraw, ImageStat  # noqa: E402
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 BENCH, PACK, EXE = ROOT + "/build/bench/", ROOT + "/build/usa/cart.pack", ROOT + "/extracted/usa/SCUS_942.44"
+# cart.pack, not quick.pack: ares passes no messages on, pictures among them, from a cartridge over 60 MB
 env = dict(os.environ)
 if os.path.exists(ROOT + "/build/tools.env"):
     env.update(l.split("=", 1) for l in subprocess.run(["sh", "-c", ". build/tools.env; env"], cwd=ROOT, capture_output=True, text=True).stdout.splitlines() if re.match(r"(N64_INST|ARES)=", l))

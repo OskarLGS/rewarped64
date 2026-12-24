@@ -3,11 +3,11 @@
 #   sh tools/bench.sh 10 10:9000 03 play      level files (hexadecimal) from a frame (6000 if none); play: level1s.rec, from 14,820
 #   PROF=1 sh tools/bench.sh 10               and where one second of each went: build/bench/<moment>.prof (tools/cachetrace/misses.py)
 # One line per moment: mean, worst second, memory left, change since the last run with SAVE=1. BAD: the program stopped; its log says where.
-# PACK=<file>: with that pack instead of build/usa/cart.pack. Snapshots are made once and kept in build/bench. Wants N64_INST and CT, the cachetrace program (tools/cachetrace/build.sh).
+# PACK=<file>: with that pack instead of build/usa/quick.pack. Snapshots are made once and kept in build/bench. Wants N64_INST and CT, the cachetrace program (tools/cachetrace/build.sh).
 cd "$(dirname "$0")/.." || exit 1
 [ -f build/tools.env ] && . build/tools.env # this machine's N64_INST and CT, if written there
 [ -n "$N64_INST" ] && [ -x "$CT" ] || { echo "bench.sh: N64_INST and CT, here or in build/tools.env"; exit 1; }
-b=$PWD/build/bench; mkdir -p "$b"; PATH=$N64_INST/bin:$PATH; pack=${PACK:-$PWD/build/usa/cart.pack}; jobs=$(nproc)
+b=$PWD/build/bench; mkdir -p "$b"; PATH=$N64_INST/bin:$PATH; pack=${PACK:-$PWD/build/usa/quick.pack}; jobs=$(nproc)
 [ -f "$b/auto.rec" ] || python3 -I tools/autoplay.py "$b/auto.rec" 12000 1
 [ -x build/pc/trace ] || make -j"$jobs" > "$b/make.log" 2>&1 || exit 1
 names=

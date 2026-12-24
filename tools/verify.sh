@@ -58,7 +58,7 @@ if [ "$want" != pc ] && [ -n "$N64_INST" ] && ! skip "$rom" N64; then
     cp n64/rewarped64.z64 $log/$1.z64; ( "$CT" $log/$1.z64 - $6 $7 > $log/time-$1.log 2>&1; rm $log/$1.z64 ) & }
   tell() { [ -n "$CT" ] || return; m=$(awk -v b=$2 '/ms for 60/&&$2+0>b{s+=$3;c++}END{if(c)printf "%.0f",s/c}' $log/time-$1.log); l=$(sed -n 's/.*memory left: //p' $log/time-$1.log | sort -n | head -1)
     [ -n "$m" ] && [ "$m" -le $3 ] && line ok "$1: $m ms, $l left" || line BAD "$1: ${m:-nothing} ms (at most $3), $l left"; }
-  time_of level1 usa usa/cart.pack usa/frame14820-n64.snap level1s.rec 14880 15300
+  time_of level1 usa usa/quick.pack usa/frame14820-n64.snap level1s.rec 14880 15300
   time_of beach usa1 usa1/disc.pack usa1/frame3000.snap first1.rec 3060 3660
   time_of river usa2 usa2/disc.pack usa2/frame8400.snap second1.rec 8460 8880
   wait; tell level1 14880 1040; tell beach 3060 1230; tell river 8460 1830
