@@ -668,8 +668,12 @@ static const Tile *tile_for(uint32_t page, uint32_t clut, int u0, int v0, int u1
 static int overbright, allow_overbright; /* allow: 1: if the colours need it; 2: whatever they are (the second game's objects, whose colours come later) */
 #define DOUBLED(m) ((m) & 32)
 #define DOUBLED_TEX_SHADE RDPQ_COMBINER2((TEX0, 0, SHADE, 0), (TEX0, 0, SHADE, 0), (COMBINED, 0, ENV, COMBINED), (0, 0, 0, COMBINED))
+enum { FROM_PICTURE = 46 }; /* its number is free: nothing see-through is doubled. How much is the corners' alone: a picture's black is drawn too */
 static rdpq_combiner_t combiner(int m)
 {
+#ifndef R64_FIRST_GAMES
+    if (m == FROM_PICTURE) return RDPQ_COMBINER1((TEX0, 0, SHADE, 0), (0, 0, 0, SHADE));
+#endif
     if (m & 32) return DOUBLED_TEX_SHADE;
     if (m & 16) return (m & 3) == 2 ? WHITENED(SHADE) : WHITENED(PRIM);
     return (m & 3) == 0 ? RDPQ_COMBINER_SHADE : (m & 3) == 2 ? RDPQ_COMBINER_TEX_SHADE : RDPQ_COMBINER_TEX_FLAT;
@@ -847,7 +851,14 @@ static uint32_t paint(uint32_t c, int tint, const Tile *t)
     if (how == 0) a = 127;
     else if (how > 0) {
         a = r > g ? (r > b ? r : b) : (g > b ? g : b); /* how much the primitive adds or takes; with a texture, its texels carry the rest of the amount */
-        if (how == 2) { r = g = b = 0; if (tint & 4) a = a > 127 ? 255 : a * 2; }
+        if (how == 2) {
+            r = g = b = 0;
+#ifndef R64_FIRST_GAMES
+            if (t && t->kind == 2 && a < 32) a = (a * 31 >> 7) * 8 + 4; /* the whirl's darkening: whole steps of 31, as many as the original takes from what is dim (1 of 32 of anything takes one) */
+            else
+#endif
+            if (tint & 4) a = a > 127 ? 255 : a * 2;
+        }
         else if (a) {
             uint32_t k = 65280 / a; /* so that the strongest of the three becomes 255 */
             r = r * k >> 8; g = g * k >> 8; b = b * k >> 8;
@@ -964,6 +975,10 @@ static inline __attribute__((always_inline)) const Tile *make_up(const uint32_t 
         texpage = (q[step + 1] >> 16) & 0x1FF;
         t = tile_for(texpage, q[1] >> 16, u0, v0, u1, v1);
         cu = (int)(t->patch & 255); cv = (int)(t->patch >> 8 & 255); s = (int)(t->patch >> 16 & 15);
+#ifndef R64_FIRST_GAMES
+        if (t->solid == 1 && t->kind == 2 && u0 == u1 && v0 == v1 && gpu_part(0, (int)(texpage >> 4 & 1) * 256 + v0, (int)(texpage & 15) * 64 + u0, 1)[(int)(texpage & 15) * 64 + u0] >> 15) ; /* all of it one marked texel (what darkens the middle of the whirl): its neighbours do not matter */
+        else
+#endif
         if (t->solid == 1) bl = 0; /* the original mixes only the marked texels: with few of them (a character's skin) better not at all */
         *m = tex_mode(t, 2);
         overbright = 0;
@@ -993,9 +1008,16 @@ static inline __attribute__((always_inline)) const Tile *make_up(const uint32_t 
 /* A textured four-sided one whose texture is a picture shown (the whirl into a level: the last picture, turned and a
  * little bigger, over and over). Through video memory it would be one tile, shrunk eight times, and the whirl stood
  * still in big blocks; so it is drawn straight from that picture, in pieces of 32 by 32 texels loaded one after
- * another. As on the original, black texels are not drawn: the picture's black pixels get the see-through bit and
+ * another. Before a whirl the game marks every pixel of the picture as see-through (a black polygon that adds nothing,
+ * with the bit that marks what is drawn), so all of it is mixed half and half, black too: that is what makes the hole round.
+ * The first two games' way: black texels are not drawn: the picture's black pixels get the see-through bit and
  * the rest the solid one (the hardware sets that bit as it likes when it draws; nobody shows it). 0: not one of those.
- * ponytail: taken as a parallelogram (the original draws two triangles, each with its own slant). */
+ * The four are exact parallelograms: two triangles with the same slant. */
+#ifdef R64_FIRST_GAMES
+static inline int quarters(float v) { return (int)(v * 4.0f); }
+#else
+static inline int quarters(float v) { return (int)(v * 4.0f + 8192.5f) - 8192; } /* the nearest, left of the screen too */
+#endif
 static __attribute__((noinline)) int from_picture(const uint32_t *f, int step, int off_x, int off_y)
 {
     const uint32_t *q = f + 1;
@@ -1023,6 +1045,7 @@ static __attribute__((noinline)) int from_picture(const uint32_t *f, int step, i
 
     s0 = tx + umin - p->x; t0 = vmin - p->y + p->top; /* in the picture */
     if (s0 < 0 || t0 < 0 || s0 + umax - umin > screen_w || t0 + vmax - vmin > screen_h) return 0; /* partly outside it */
+#ifdef R64_FIRST_GAMES
     if (!p->keyed) { /* once per picture */
         /* through the cache, a piece of it at a time: a word outside it is slow to read, and this is the whole picture */
         uint64_t *w = CachedAddr((uint64_t *)(void *)(uintptr_t)p->px), *end = w + p->stride * screen_h / 4;
@@ -1040,11 +1063,17 @@ static __attribute__((noinline)) int from_picture(const uint32_t *f, int step, i
             data_cache_hit_writeback_invalidate(from, (unsigned long)(to - from) * 8);
         }
     }
+#endif
     draw_flush();
     bl = ((f[0] >> 24) & 2) && !(page & 0x60);
     texpage = page;
     colour = paint(f[0], (int)(f[0] >> 24 & 5), 0);
+#ifdef R64_FIRST_GAMES
     set_mode(bl ? 14 : 6); /* textured, direct colours; 50% blend when asked (the whirl into a level) */
+#else
+    if (bl) colour = (colour & ~255u) | 128; /* 16 of 32: half of each, cut as the original's (127 is 15 of 32, and picture after picture it adds up) */
+    set_mode(FROM_PICTURE);
+#endif
     for (t = 0; t < vmax - vmin; t += 32) for (s = 0; s < umax - umin; s += 32) {
         int w = umax - umin - s < 32 ? umax - umin - s : 32, h = vmax - vmin - t < 32 ? vmax - vmin - t : 32, i;
         Corner c[4];
@@ -1054,7 +1083,7 @@ static __attribute__((noinline)) int from_picture(const uint32_t *f, int step, i
                    2u << 24 | (uint32_t)(s0 + s + w - 1) << 14 | (uint32_t)(t0 + t + h - 1) << 2); /* into kind 2's descriptor, which now starts there; beyond its last texel it clamps */
         for (i = 0; i < 4; i++) {
             int du = umin + s + (i & 1) * w - u[0], dv = vmin + t + (i >> 1) * h - v[0];
-            c[i] = (Corner){ pair((int)((x[0] + dux * (float)du + dvx * (float)dv) * 4.0f), (int)((y[0] + duy * (float)du + dvy * (float)dv) * 4.0f)),
+            c[i] = (Corner){ pair(quarters(x[0] + dux * (float)du + dvx * (float)dv), quarters(y[0] + duy * (float)du + dvy * (float)dv)),
                              colour, pair((s0 + s + (i & 1) * w) * 32, (t0 + t + (i >> 1) * h) * 32), 0x10000, 0x10000 };
         }
         polygon(TEXTURED | 2, c, 4);
