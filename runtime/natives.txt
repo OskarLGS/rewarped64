@@ -212,3 +212,11 @@
 80015468 a99bc7c55f7893ecf4f6c5cf0ca47a02 record_mark_cleared whole
 8001549C 8128772f83b78b6630cdc551f7761092 byte_at_fixed_place whole
 8001CA60 3757d727d4dc713aa1ddaad1035d70c3 clear_object_halfword whole
+# Parts functions with a jump table, or that begin with an instruction or two hoisted out of the next one: the places where a call
+# returns may lie in other functions of the analysis (the cases), and "falls" says the sum is of the whole run of functions it falls into.
+8002A9DC 2fdce57ce09560832cab9e2ae9a54f38 buffers_freed parts falls 8002A9F4 8002AA04
+80029C1C 8c930513840e9f31cd69e5aa0ab6cf4f surface_under parts falls 80029CAC 80029CBC 80029D04 80029DB8
+800281F8 4efd31df83fa2d3dcf68a782ab5f5b3c setting_applied parts 8002827C 80028284 80028320 80028358 800283C0 8002843C
+80033C54 fd2a05562e61a50ca9354b1c84511cb8 sound_command parts 80033EF4 80033FF4 80034074 800340C4 800341BC 80034260
+800352FC 9e764f9037016798c1879d162e1fea73 track_command parts 80035360 8003537C 80035394 800353B0 800353E8
+80034C1C c36270bbdf5142a9801bc79a79d0aa2c music_tracks_set parts falls 80034C74 80034C84 80034CDC 80034CEC 80034D04

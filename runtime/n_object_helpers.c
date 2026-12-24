@@ -220,3 +220,91 @@ uint32_t list_record_unpacked(uint32_t pc)
         return leave_it(pc);
     }
 }
+
+/* What a point stands on (USA 80029C1C: the instruction in front of it, which takes the level's record from 0x80065D5C, falls
+ * into 80029C24, so one function does both). a1: the point, three words, the second of which is moved to the height found.
+ * First the level's boxes (its entries from +0x194, a count at +0x190, those with bit 4 set at +0x1D4) are asked in turn
+ * whether the point is in one (80031868); the first that has it is asked for the piece of its tree the point is in
+ * (8003C990), and if there is none, the boxes are asked again from the first. Then the things in the list of the boxes that touch (GAME + 0x5C
+ * and + 0x390, n_touch_box.c) whose record (+4) says they can be stood on (bit 0x20000 of its +0xAC) are asked for the height of their top
+ * inside a box of 0x4E20 around the point (8002B9A4); the highest wins, and replaces the piece when there was none, or
+ * when it is no lower than the point. Answers the piece or the object's record, or 0. */
+uint32_t surface_under(uint32_t pc)
+{
+    switch (pc) {
+    case 0: {
+        uint32_t sp, x, y, z;
+        R[V0] = r32(0x80065D5C);
+        frame_in(0x70, 0x48, 8);
+        sp = R[SP];
+        R[S7] = R[A1];
+        R[S5] = 0;
+        w32(sp + 0x20, r32(R[S7])); w32(sp + 0x24, r32(R[S7] + 4)); w32(sp + 0x28, r32(R[S7] + 8));
+        R[S4] = r32(R[V0] + 0x10);
+    again:
+        R[S3] = 0;
+        if (i32(R[S4] + 0x190) > 0) {
+            R[S2] = 0x194;
+            R[S1] = R[S4];
+            do {
+                if (r32(R[S1] + 0x1D4) & 4) {
+                    R[A0] = R[S4] + R[S2]; R[A1] = 1; R[A2] = 0;
+                    DEAD(NO_V0);
+                    CALL(800142B4, 3, 80029CAC);
+                    R[S0] = R[V0];
+                    R[A0] = R[S0]; R[A1] = R[S7];
+                    DEAD(NO_V0);
+                    CALL(80031868, 2, 80029CBC);
+                    if (R[V0]) {
+                        R[A0] = r32(R[S0] + 0x14); R[A1] = R[S7]; R[A2] = 9;
+                        DEAD(NO_V0);
+                        CALL(8003C990, 3, 80029D04);
+                        R[S5] = R[V0];
+                        goto searched;
+                    }
+                }
+                R[S2] += 4; R[S3]++; R[S1] += 4;
+            } while ((int32_t)R[S3] < i32(R[S4] + 0x190));
+        }
+    searched:
+        if (R[S3] != r32(R[S4] + 0x190)) { if (!R[S5]) goto again; } /* a box had the point, but no piece: the same boxes again */
+        else R[S5] = 0;
+
+        R[A2] = GAME;
+        R[A1] = r32(GAME + 0x5C);
+        if ((int32_t)R[A1] > 0) {
+            sp = R[SP];
+            R[S2] = 0xC4653601; /* nothing found: what the height routine answers */
+            R[S3] = 0;
+            R[S4] = 0;
+            x = r32(sp + 0x20); y = r32(sp + 0x24); z = r32(sp + 0x28);
+            w32(sp + 0x30, x - 0x4E20); w32(sp + 0x38, z - 0x4E20); w32(sp + 0x3C, x + 0x4E20); w32(sp + 0x44, z + 0x4E20);
+            w32(sp + 0x40, y); w32(sp + 0x34, y);
+            R[S6] = GAME;
+            R[S1] = R[S6];
+            do {
+                R[A0] = r32(R[S1] + 0x390);
+                R[S0] = r32(R[A0] + 4);
+                if (r32(R[S0] + 0xAC) & 0x20000) {
+                    sp = R[SP];
+                    R[A1] = sp + 0x30; R[A2] = 1; R[A3] = 0;
+                    w32(sp + 0x10, R[S2]); w32(sp + 0x14, r32(sp + 0x24)); w32(sp + 0x18, 0);
+                    DEAD(NO_V0);
+                    CALL(8002B9A4, 4, 80029DB8);
+                    if (R[V0] != 0xC4653601u) { R[S4] = R[S0]; R[S2] = R[V0]; }
+                }
+                R[S3]++; R[S1] += 4;
+            } while ((int32_t)R[S3] < i32(R[S6] + 0x5C));
+            if (R[S4] && (!R[S5] || !((int32_t)R[S2] < i32(R[S7] + 4)))) {
+                w32(R[S7] + 4, R[S2]);
+                R[S5] = R[S4];
+            }
+        }
+        R[V0] = R[S5];
+        SPARE(COMPILED);
+        return frame_out(0x70, 0x48, 8);
+    }
+    default:
+        return leave_it(pc);
+    }
+}

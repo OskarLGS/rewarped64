@@ -230,7 +230,7 @@ class Function:
             if op == 3 or (op == 0 and fn == 9) or (op == 1 and (w >> 16) & 0x10):
                 doors.add(pc + 8)  # a callee that did not come back here is passed up, and comes in again
             asks.update(self.tables.get(pc, ()))
-        asks.update(a for a in self.leaders if is_objects(exe, a) or is_scenery(exe, a) or is_wait_loop(exe, a) or a in HAND_OK)
+        asks.update(a for a in self.leaders if is_objects(exe, a) or is_scenery(exe, a) or is_wait_loop(exe, a) or a in HAND_OK or a in PART_PLACES)
         if self.start in IN_PARTS_AT:
             asks.update(IN_PARTS_AT[self.start][1])
         self.quick = self.leaders - asks
@@ -380,10 +380,11 @@ class Function:
                     # pc is 1 when a caller has asked ours already (enter above) and ours left the call to the original
                     skip = "pc != 1 && " if pc == self.start else ""
                     out.append(f"    if ({skip}{'NATIVE_PC' if pc_only else 'NATIVE'}({fn}, 0x{pc:08X}u, {link})) return {onward(link)};")
-                if parts and (pc == self.start or pc in parts[1]):
+                here = parts if parts and (pc == self.start or pc in parts[1]) else (PART_PLACES[pc][0], 0, PART_PLACES[pc][1]) if pc in PART_PLACES else None
+                if here:  # a "parts" function's start or one of its places, in this function or, for a case of a jump table, in the one the analysis made of it
                     skip = "pc != 1 && " if pc == self.start else ""
-                    ask = f"    {{ uint32_t t; if ({skip}native_on && native_part({parts[0]}, 0x{pc:08X}u, {int(pc == self.start)}, &t)) return t; }}"
-                    out.append(f"#ifndef R64_SMALL\n{ask}\n#endif" if parts[2] else ask)
+                    ask = f"    {{ uint32_t t; if ({skip}native_on && native_part({here[0]}, 0x{pc:08X}u, {int(here is parts and pc == self.start)}, &t)) return t; }}"
+                    out.append(f"#ifndef R64_SMALL\n{ask}\n#endif" if here[2] else ask)
             if pc in self.middles:
                 out.append(f"M_{pc:08X}:;")
             w = exe.word(pc)
@@ -507,11 +508,13 @@ def natives():
     addresses after it are functions only its own jumps reach, left out too; "cd" is a call of the CD library,
     done without the drive when cd_direct is on (runtime/n_cd.c), never compared call by call; "hw" is a call of
     the controller library, done without the serial port when hw_direct is on (runtime/n_hw.c); "parts" is one that calls
-    the game's own functions, and the addresses after it are where it comes in again when they return (runtime/parts.h)."""
+    the game's own functions, and the addresses after it are where it comes in again when they return (runtime/parts.h); those
+    places may lie in other functions than its own (the analysis makes each case of a jump table a function); "falls" is
+    one that begins with a few instructions and falls into the next function, the sum then being of the whole run."""
     path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "runtime", "natives.txt")
     lines = [l.split() for l in open(path) if l.strip() and not l.startswith("#")]
     return {int(p[0], 16): (p[1], p[2], next((int(x) for x in p[3:] if x.isdigit() and len(x) <= 2), 31), "pc" in p[3:], "whole" in p[3:],
-                               [int(x, 16) for x in p[3:] if len(x) == 8], "cd" in p[3:], "hw" in p[3:], "parts" in p[3:]) for p in lines}
+                               [int(x, 16) for x in p[3:] if len(x) == 8], "cd" in p[3:], "hw" in p[3:], "parts" in p[3:], "falls" in p[3:]) for p in lines}
 
 
 NATIVES = natives()
@@ -519,16 +522,49 @@ IN_PARTS_AT = {}  # address -> (name, the places it comes in again, PC only), fo
 HAND_OK = {}  # address -> (name, link register, pc only, whole), for the lines of natives.txt whose sum matches: filled in main()
 
 
+def fall_chain(f, by_start):
+    """The addresses of a function and of those it falls into, one after the other: the end of a function that does not
+    end in a jump goes on at the next, which the analysis made a function of its own. Empty when it does not fall into one."""
+    addrs, g = set(f.addrs), f
+    while True:
+        last = max(g.addrs)
+        before = f.exe.word(last - 4)
+        if before >> 26 == 2 or (before >> 26 == 0 and before & 63 == 8) or before >> 16 == 0x1000:  # j, jr, b: it does not fall
+            return addrs
+        g = by_start.get(last + 4)
+        if g is None:
+            return set()
+        addrs |= set(g.addrs)
+
+
+def native_words(f, native, by_start, owner_of):
+    """What the sum of a line of natives.txt is of: the function; with "falls" those it falls into; and, for a "parts" line, the
+    functions that hold the places where its calls return, when they are not its own (the cases of a jump table)."""
+    addrs = set(f.addrs)
+    if native[9]:
+        addrs = fall_chain(f, by_start)
+    if native[8]:
+        for a in native[5]:
+            if a in owner_of:
+                addrs |= set(owner_of[a].addrs)
+    return sorted(addrs)
+
+
 def hand_ok(good):
     """Which lines of natives.txt are the function at their address on this disc. At a function's start the
-    sum is of the whole function; at a way into its middle, from there to the first jr."""
+    sum is of the whole function; at a way into its middle, from there to the first jr. A line whose sum is the
+    one on this disc and still does not get hooked is a mistake, not another disc: it stops the translation."""
+    owner_of = {a: f for f in good for a in f.leaders}
+    by_start = {f.start: f for f in good}
+    seen = set()
     for f in good:
         for pc in sorted(f.leaders | f.middles):
             if pc not in NATIVES:
                 continue
+            seen.add(pc)
             want, fn, link, pc_only, whole = NATIVES[pc][:5]
             if pc == f.start:
-                sum_ = f.words_sum()
+                sum_ = hashlib.md5(b"".join(f.exe.word(x).to_bytes(4, "little") for x in native_words(f, NATIVES[pc], by_start, owner_of))).hexdigest()
             else:
                 words = range(pc, next(x for x in range(pc, pc + 0x4000, 4) if f.exe.word(x) >> 26 == 0 and f.exe.word(x) & 63 == 8) + 8, 4)
                 sum_ = hashlib.md5(b"".join(f.exe.word(x).to_bytes(4, "little") for x in words)).hexdigest()
@@ -541,10 +577,28 @@ def hand_ok(good):
                 if pc == f.start:
                     HW_HOOKS[pc] = fn
             elif NATIVES[pc][8]:
-                if pc == f.start and all(a in f.leaders for a in NATIVES[pc][5]):
-                    IN_PARTS_AT[pc] = (fn, NATIVES[pc][5], pc_only)
+                places = NATIVES[pc][5]
+                if pc != f.start or not all(a in owner_of for a in places):
+                    raise SystemExit(f"runtime/natives.txt: {pc:08X} ({fn}) is that function, but is not hooked: it must be at the start of a function, and every place after \"parts\" the start of a block")
+                IN_PARTS_AT[pc] = (fn, [a for a in places if owner_of[a] is f], pc_only)
+                for a in places:
+                    if owner_of[a] is not f:  # the analysis put it in another function (a case of a jump table): that one asks ours there
+                        PART_PLACES[a] = (fn, pc_only)
             else:
                 HAND_OK[pc] = (fn, link, pc_only, whole)
+    return seen
+
+
+def hand_missing(seen, funcs):
+    """A line of natives.txt that is the function at its address, by its sum, and which no function of the translation
+    holds (it was left to the interpreter) would be dropped without a word: stop. At an address where there is no
+    function, or another sum, it is another disc: the lines for those say nothing, as before."""
+    by_start = {f.start: f for f in funcs}
+    for pc in sorted(set(NATIVES) - seen):
+        f = by_start.get(pc)
+        if f and not f.ok and f.words_sum() == NATIVES[pc][0]:
+            raise SystemExit(f"runtime/natives.txt: {pc:08X} is that function here, but the translation leaves it to the interpreter: not hooked")
+PART_PLACES = {}  # place -> (name, PC only): where a call of a "parts" function returns, when that lies in another translated function
 DROPPED = set()  # filled in main()
 IDLE_HEADS = set()  # likewise
 CD_HOOKS = {}  # the CD library's calls hooked in this executable: the interpreter takes them too (cd_hook, interp.c)
@@ -795,7 +849,7 @@ def main():
     decls = [f"uint32_t f_{f.start:08X}(uint32_t pc);" for f in good]
     bodies = []
     IDLE_HEADS.update(idle_heads(exe, compiled))
-    hand_ok(good)
+    hand_missing(hand_ok(good), funcs)
     for f in good:  # the functions that whole natives make unreachable
         if f.start in HAND_OK and HAND_OK[f.start][3]:
             DROPPED.update(NATIVES[f.start][5])

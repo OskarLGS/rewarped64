@@ -142,3 +142,24 @@ uint32_t sectors_read(uint32_t pc)
         return leave_it(pc);
     }
 }
+
+/* Gives the two buffers back (the library's own call marks a block free: 8001152C), the one whose pointer was kept twice first, and
+ * answers -255. The instruction in front (USA 8002A9DC) takes that first pointer and falls into the function, so one covers both. */
+uint32_t buffers_freed(uint32_t pc)
+{
+    switch (pc) {
+    case 0:
+        R[A0] = r32(0x80060AB8);
+        frame_in(0x18, 0x10, 0);
+        DEAD(NO_V0);
+        CALL(8001152C, 1, 8002A9F4);
+        R[A0] = r32(0x80060AA8);
+        DEAD(NO_V0);
+        CALL(8001152C, 1, 8002AA04);
+        R[V0] = (uint32_t)-0xFF;
+        SPARE(COMPILED);
+        return frame_out(0x18, 0x10, 0);
+    default:
+        return leave_it(pc);
+    }
+}
