@@ -1024,13 +1024,20 @@ static __attribute__((noinline)) int from_picture(const uint32_t *f, int step, i
     s0 = tx + umin - p->x; t0 = vmin - p->y + p->top; /* in the picture */
     if (s0 < 0 || t0 < 0 || s0 + umax - umin > screen_w || t0 + vmax - vmin > screen_h) return 0; /* partly outside it */
     if (!p->keyed) { /* once per picture */
-        uint64_t *w = (uint64_t *)(void *)p->px, *end = w + p->stride * screen_h / 4;
+        /* through the cache, a piece of it at a time: a word outside it is slow to read, and this is the whole picture */
+        uint64_t *w = CachedAddr((uint64_t *)(void *)(uintptr_t)p->px), *end = w + p->stride * screen_h / 4;
+        const uint64_t colour = 0xFFFEFFFEFFFEFFFEull, low = 0x7FFE7FFE7FFE7FFEull, carry = 0x7FFF7FFF7FFF7FFFull, ones = 0x0001000100010001ull;
         p->keyed = 1;
         draw_wait();
-        for (; w < end; w++) { /* eight bytes at a time: memory outside the cache is slow to read whatever the size */
-            uint64_t a = *w, b = 0;
-            for (k = 0; k < 64; k += 16) { uint64_t c = a >> k & 0xFFFE; b |= (c | (c != 0)) << k; }
-            if (b != a) *w = b;
+        while (w < end) {
+            uint64_t *from = w, *to = end - w > 512 ? w + 512 : end;
+            data_cache_hit_invalidate(from, (unsigned long)(to - from) * 8);
+            for (; w < to; w++) { /* four pixels at once: a colour that is not 0 carries into its top bit */
+                uint64_t a = *w, b = a & colour;
+                b |= (b | ((b & low) + carry)) >> 15 & ones;
+                if (b != a) *w = b;
+            }
+            data_cache_hit_writeback_invalidate(from, (unsigned long)(to - from) * 8);
         }
     }
     draw_flush();

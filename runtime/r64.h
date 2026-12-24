@@ -430,11 +430,11 @@ typedef struct {               /* one object of one picture. Its matrix and the 
     int small;                 /* the second game's: a corner is the sum of both poses times 2; a triangle, by the depths' sum over 2 to the 4th; and it is not drawn if a corner is behind */
 #endif
 } ObjectCall;
-enum { OBJECT_CORNERS = 448, OBJECT_CUT_CORNERS = 296 /* rsp_object.S */, OBJECT_PARTS = 6, OBJECT_FACES = 2816, OBJECT_DRAWN = 2176,
+enum { OBJECT_CORNERS = 448, OBJECT_CUT_CORNERS = 296 /* rsp_object.S */, OBJECT_PARTS = 8, OBJECT_FACES = 2816, OBJECT_DRAWN = 2176,
 #if defined(PROFILE) && defined(R64_SNAPSHOTS) /* the profiler's 76 KB do not fit next to the snapshot reader otherwise (docs/06): objects remade a little more often */
-    OBJECT_MEMORY = 0x18000 };
+    OBJECT_MEMORY = 0x40000 };
 #else
-    OBJECT_MEMORY = 0x30000 };
+    OBJECT_MEMORY = 0x80000 };
 #endif /* at most: corners in a part of an object, parts, triangles of all the objects in a picture, and those of them that are drawn (the rest look away or are outside: measured, one in four at least) */
 /* The land under the levels flown over, or the sea (n_surface.c, which explains it): a grid of 48 by 48 cells of which the platform
  * works out every corner. A line is the corners of one row; a row of cells is between two lines, the farthest first. */
