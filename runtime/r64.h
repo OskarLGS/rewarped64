@@ -273,9 +273,12 @@ extern int interp_held;
 #define interp_left (interp_until_tick + interp_held)
 void load_waits(int reg, uint32_t v);                       /* a load whose value must not reach its register yet */
 int block_slow(uint32_t addr); /* a block, already charged, that needs attention; 1 = leave, for interp_leave */
+extern uint32_t native_next GP_AREA; /* where the script interpreter by hand (n_script.c) had to be left, when not through a3; else 0 */
+uint32_t level_call_script(uint32_t pc); /* the same for the code after a script's instruction 0x49 */
+uint32_t level_call(uint32_t pc); /* translated code calls an address outside the executable: level code runs there; the rest comes back as it is, for interp_run */
 int block_enter(uint32_t addr); /* coming into translated code from outside: the whole rule, charge included; the same answer */
 extern uint32_t interp_leave;                              /* (not the return value: any address is possible, 0 too) */
-int run_slow(unsigned k, uint32_t reads);                       /* the same for a run of level-file code; 1 = leave */
+int run_slow(unsigned k, uint32_t pc);                       /* the same for a run of level-file code; 1 = leave */
 
 /* Hardware registers. */
 uint32_t hw_read(uint32_t addr, int size);
@@ -689,6 +692,15 @@ uint32_t gte_sides(uint32_t xy, uint32_t z, uint32_t w, uint32_t h);          /*
 int gte_light(int32_t x, int32_t y, int32_t z, int16_t *out);              /* NCCT for our own routines: the light on a normal (the first game's builds only) */
 void gte_point(uint32_t xy, uint32_t z, uint32_t *screen, uint32_t *far); /* RTPS for our own routines: place on the screen and depth, nothing else */
 void gte_shape(const uint8_t *a, const uint8_t *b, uint32_t n, uint32_t oxy, uint32_t oz, uint32_t *out); /* the same for a whole pose */
+/* RTPT for the rain (n_draw_rain.c): lines around the camera, both ends moved by the same amount. */
+typedef struct {
+    uint32_t xy[2], z[2];           /* what is added to every drop's numbers for each of its two ends */
+    uint32_t done;                  /* how many the original gives the coprocessor; what follows is for its registers */
+    uint32_t tried[2], last_xy[2], last_z[2];
+} Streaks;
+int gte_streaks_can(void);
+uint32_t gte_streaks(Streaks *s, const uint32_t *drop, uint32_t n, uint32_t *ends);
+void gte_streaks_end(const Streaks *s);
 
 /* Prints the message only the first time it is seen with this key. */
 void log_once(uint32_t key, const char *fmt, ...);
@@ -809,8 +821,9 @@ uint32_t enter_translated(uint32_t pc, uint32_t base, void *fn);
 #define OUT(call) ({ interp_until_tick = countdown; __auto_type r_ = (call); countdown = interp_until_tick; r_; })
 #define OUT_VOID(call) ({ interp_until_tick = countdown; call; countdown = interp_until_tick; })
 #define block_enter(a) OUT(block_enter(a))
+#define level_call(a) OUT(level_call(a))
 #define block_slow(a) OUT(block_slow(a))
-#define run_slow(k, reads) OUT(run_slow(k, reads))
+#define run_slow(k, pc) OUT(run_slow(k, pc))
 #define interp_touched(left) OUT(interp_touched(left))
 #define bios_call(t) OUT(bios_call(t))
 #define native_world(a) OUT(native_world(a))

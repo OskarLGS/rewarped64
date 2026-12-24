@@ -289,6 +289,91 @@ void gte_shape(const uint8_t *a, const uint8_t *b, uint32_t n, uint32_t oxy, uin
     }
 }
 
+/* The rain. No translation, corners at most 0x4000 from the camera on each axis and a matrix that makes nothing much
+ * longer: then no sum needs more than 32 bits and nothing is ever cut to 16, whatever the drop. */
+int gte_streaks_can(void)
+{
+    int i;
+    for (i = 0; i < 9; i += 3) {
+        int32_t a = HALF(c, i), b = HALF(c, i + 1), e = HALF(c, i + 2);
+        if ((a < 0 ? -a : a) + (b < 0 ? -b : b) + (e < 0 ? -e : e) > 0x1FFF) return 0;
+    }
+    return (c[H] & 0xFFFF) < 0x8000 && (uint32_t)((int32_t)c[OFX] >> 16) < 0x200 && (uint32_t)((int32_t)c[OFY] >> 16) < 0x200;
+}
+
+/* n drops, each three numbers of eight bits in a word, x lowest, in steps of 128 (z too; y goes in the upper half of a corner).
+ * Leaves in ends where the two ends of each drop to be drawn fall, and answers how many. */
+uint32_t gte_streaks(Streaks *s, const uint32_t *drop, uint32_t n, uint32_t *ends)
+{
+    const int32_t m0 = HALF(c, 0), m1 = HALF(c, 1), m2 = HALF(c, 2), m3 = HALF(c, 3), m4 = HALF(c, 4), m5 = HALF(c, 5), m6 = HALF(c, 6), m7 = HALF(c, 7), m8 = HALF(c, 8);
+    const int32_t h = (int32_t)(c[H] & 0xFFFF);
+    const int64_t to_x = (int32_t)c[OFX], to_y = (int32_t)c[OFY];
+    const uint32_t xy0 = s->xy[0], xy1 = s->xy[1], z0 = s->z[0], z1 = s->z[1], gap = xy0 - xy1, gap_z = z0 - z1;
+    /* two pixels more than the screen on each side: the division is rounded */
+    const int32_t left = (int32_t)(to_x >> 16) + 2, right = 0x202 - left + 2, up = (int32_t)(to_y >> 16) + 2, down = 0xDA - up + 4;
+    const int32_t dx = (int16_t)gap, dy = (int32_t)(gap - (uint32_t)dx) >> 16, dz = (int16_t)gap_z;
+    const int32_t g1 = m0 * dx + m1 * dy + m2 * dz, g2 = m3 * dx + m4 * dy + m5 * dz, g3 = m6 * dx + m7 * dy + m8 * dz;
+    uint32_t *out = ends;
+
+    for (; n--; drop++) {
+        uint32_t w = *drop, b = (w << 7 & 0x7F80) | (w << 14 & 0x3FC00000), a0 = (b + xy0) & 0x3FFF7FFF, a1 = (b + xy1) & 0x3FFF7FFF, e0, e1, k, q0, q1;
+        int32_t x, y, z, r1, r2, r3, p0, p1, d0, d1;
+        if (a0 - a1 != gap) continue; /* cut by the edge of the box */
+        a0 = (a0 - 0x20004000) & ~0x10000u; a1 = (a1 - 0x20004000) & ~0x10000u;
+        s->tried[0] = a0; s->tried[1] = a1;
+        w = w >> 9 & 0x7F80;
+        e0 = (w + z0) & 0x7FFF; e1 = (w + z1) & 0x7FFF;
+        if (e0 - e1 != gap_z) continue;
+        s->last_xy[0] = a0; s->last_xy[1] = a1; s->last_z[0] = e0 - 0x4000; s->last_z[1] = e1 - 0x4000;
+        s->done++;
+        x = (int16_t)a0; y = (int32_t)a0 >> 16; z = (int32_t)e0 - 0x4000;
+        r3 = m6 * x + m7 * y + m8 * z;
+        if (a0 - a1 == gap) {
+            d0 = r3 >> 12; d1 = (r3 - g3) >> 12;
+            if ((d0 | d1) < 0) continue; /* behind the camera */
+            r1 = m0 * x + m1 * y + m2 * z;
+            r2 = m3 * x + m4 * y + m5 * z;
+            p0 = r1 >> 12; p1 = (r1 - g1) >> 12;
+            q0 = (uint32_t)(r2 >> 12); q1 = (uint32_t)((r2 - g2) >> 12);
+        } else { /* the halves of a packed corner borrow from each other: the ends are not quite as far apart */
+            int32_t x1 = (int16_t)a1, y1 = (int32_t)a1 >> 16, zz = (int32_t)e1 - 0x4000;
+            d0 = r3 >> 12; d1 = (m6 * x1 + m7 * y1 + m8 * zz) >> 12;
+            if ((d0 | d1) < 0) continue;
+            p0 = (m0 * x + m1 * y + m2 * z) >> 12; p1 = (m0 * x1 + m1 * y1 + m2 * zz) >> 12;
+            q0 = (uint32_t)((m3 * x + m4 * y + m5 * z) >> 12); q1 = (uint32_t)((m3 * x1 + m4 * y1 + m5 * zz) >> 12);
+        }
+        if (h < d0 * 2 && h < d1 * 2) { /* both ends off the same side? without the division */
+            int32_t u = p0 * h, v = p1 * h;
+            if (u < 0 ? v < 0 && u < -left * d0 && v < -left * d1 : v > 0 && u > right * d0 && v > right * d1) continue;
+            u = (int32_t)q0 * h; v = (int32_t)q1 * h;
+            if (u < 0 ? v < 0 && u < -up * d0 && v < -up * d1 : v > 0 && u > down * d0 && v > down * d1) continue;
+        }
+        {
+            uint32_t f0 = h < d0 * 2 ? divide((uint32_t)h, (uint32_t)d0) : 0x1FFFF, f1 = h < d1 * 2 ? divide((uint32_t)h, (uint32_t)d1) : 0x1FFFF;
+            int32_t sx0 = (int32_t)((wide(f0, p0) + to_x) >> 16), sy0 = (int32_t)((wide(f0, (int32_t)q0) + to_y) >> 16);
+            int32_t sx1 = (int32_t)((wide(f1, p1) + to_x) >> 16), sy1 = (int32_t)((wide(f1, (int32_t)q1) + to_y) >> 16);
+#define CUT(v) ((v) < -0x400 ? -0x400 : (v) > 0x3FF ? 0x3FF : (v))
+            e0 = ((uint32_t)CUT(sx0) & 0xFFFF) | (uint32_t)CUT(sy0) << 16;
+            e1 = ((uint32_t)CUT(sx1) & 0xFFFF) | (uint32_t)CUT(sy1) << 16;
+        }
+        k = ~((e0 - 0x00D90200) | (e1 - 0x00D90200)) | (e0 & e1);
+        if ((int32_t)k < 0 || (int32_t)(k << 16) < 0) continue;
+        *out++ = e0; *out++ = e1;
+    }
+    return (uint32_t)(out - ends) / 2;
+}
+
+/* The registers as the last drop leaves them. The third corner is always the camera itself, so its depth, 0, is in the queue. */
+void gte_streaks_end(const Streaks *s)
+{
+    if (s->done) {
+        d[VXY0] = s->last_xy[0]; d[VZ0] = s->last_z[0]; d[VXY1] = s->last_xy[1]; d[VZ1] = s->last_z[1];
+        if (s->done > 1) d[SZ3] = 0;
+        gte_project(0, 0);
+    }
+    d[VXY0] = s->tried[0]; d[VXY1] = s->tried[1]; /* one more may have been cut by the box in depth, after these two were written */
+}
+
 /* Where a point would land against the screen, without the division: 1 left of it, 2 above, 4 right
  * of it (x at least w), 8 below (y at least h); 16 when that cannot be told this way (too near, or
  * numbers RTPS would saturate). x < 0 is n * m1 + OFX < 0, with n = H * 65536 / m3: both sides
