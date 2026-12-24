@@ -517,3 +517,14 @@ Functions whose `switch` is a jump table into code that calls the game are writt
 - `n_level_vars_reset.c`: setting and clearing the variables a level keeps (start place, pictures, checkpoint taken and restored). `n_random_pick.c`: the small random generator and picking which variant of the music plays.
 - `n_distance_angle.c`, `n_more_distances.c`: cheap and exact distances between two places and the angle from one to another; plain functions that touch no game code. They use unsigned arithmetic, as the original wraps around.
 - `n_voice_calls_misc.c`, `n_sound_bank_step.c`: raising, stopping, setting up and clearing a voice, and the step that brings a sound bank in page by page. A branch delay slot that adds to a register ran on the way out of a loop too: one of this batch's mistakes, found by the call-by-call check.
+## Batch 6: the lists, the camera and the text (24-12-2026)
+
+- `n_angle_steps.c`: three ways of turning a value a little towards a target, each by a share of a speed that depends on how much of a tick has passed (a division by 1,020, worked out from the multiplier and shift of the original).
+- `n_type_records.c`: the records of object kinds: marking them in use or not, linking them, and the release that follows.
+- `n_property_rows.c`: the lookups that hand rows of properties to a caller, and the ones that follow a row to the entry it refers to.
+- `n_script_entries.c`: small helpers around the script interpreter (asking for a slot, jumping to an entry, walking the lists for an object), the point-to-screen conversions and the buffers made and given back with a level.
+- `n_object_state.c`: entering a new state of an object, and carrying one object by another.
+- `n_pending_records.c`: settling the records that wait to be handed over.
+- `n_camera_rows.c`: the camera's squares: neighbours, updates, choosing one near a point, the clear-way test and following an object. A division by zero that would trap in the original is guarded.
+- `n_text_layout.c`: laying out a text block line by line, with a stack buffer for a piece up to the next separator; a trailing space is trimmed only where the original does.
+- Also fixed: `block_give_back` in `n_heap.c` read the header back after writing it, which differs from the original where an address has no memory. The fuzz test found it.

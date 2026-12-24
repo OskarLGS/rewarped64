@@ -357,7 +357,7 @@ uint32_t camera_way_clear(uint32_t pc)
         R[A3] = sp + 0x34u;
         w32(sp + 0x10u, sp + 0x38u);
         DEAD(NO_V0);
-        CALL(8002616C, 5, 80023E40);
+        CALL(8002616C, 4, 80023E40);
         sp = R[SP];
         R[A0] = r32(sp + 0x38u);
         cosine();
@@ -372,7 +372,7 @@ uint32_t camera_way_clear(uint32_t pc)
         w32(sp + 0x14u, 4u);
         w32(sp + 0x18u, sp + 0x3Cu);
         DEAD(NO_V0);
-        CALL(8002697C, 7, 80023E80);
+        CALL(8002697C, 4, 80023E80);
         if (R[V0] != 0) {
             R[V0] = 1;
             SPARE(COMPILED);
@@ -385,7 +385,7 @@ uint32_t camera_way_clear(uint32_t pc)
         R[A3] = 0;
         w32(sp + 0x10u, 0);
         DEAD(NO_V0);
-        CALL(80028740, 5, 80023EA0);
+        CALL(80028740, 4, 80023EA0);
         R[V0] = 0;
         SPARE(COMPILED);
         return frame_out(0x50, 0x40, 3);
@@ -431,7 +431,7 @@ uint32_t camera_follow_object(uint32_t pc)
         R[A3] = 0;
         w32(sp + 0x10u, 0);
         DEAD(NO_V0);
-        CALL(80028740, 5, 80023F64);
+        CALL(80028740, 4, 80023F64);
         sp = R[SP];
         R[S1] = 0u - r32(sp + 0x28u);
         R[A0] = R[S1];
@@ -456,7 +456,7 @@ uint32_t camera_follow_object(uint32_t pc)
             w32(sp + 0x10u, R[S1]);
             w32(sp + 0x14u, 1u);
             DEAD(NO_V0);
-            CALL(80026464, 6, 80024018);
+            CALL(80026464, 4, 80024018);
             sp = R[SP];
             R[A0] = R[S0];
             R[A1] = R[V0];
@@ -477,7 +477,7 @@ uint32_t camera_follow_object(uint32_t pc)
             w32(sp + 0x10u, R[S1]);
             w32(sp + 0x14u, 1u);
             DEAD(NO_V0);
-            CALL(80026464, 6, 8002406C);
+            CALL(80026464, 4, 8002406C);
             sp = R[SP];
             R[A0] = R[S0];
             R[A1] = R[V0];
