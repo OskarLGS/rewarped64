@@ -510,3 +510,10 @@ Functions whose `switch` is a jump table into code that calls the game are writt
 - `n_view_setup.c`: the view's matrices and the lists of entries placed in it. `n_node_tree.c`: the tree of nodes (moving under another, visiting, finding). `n_collision_candidates.c`: one test of a candidate pair.
 - `n_node_make.c`: making a node (`node_made`, `node_set_up`), removing one (`node_removed`, `node_removed_if`, and the walker's two callers) and two small lists. `n_object_made.c`: the long function that makes an object under another, which asks the entry's properties a good dozen times; each of those asks is one macro so the many return places stay readable. `n_primitive_quad.c`: hand-written drawing code that makes one four-cornered primitive with the 3D coprocessor, leaving every register and hi/lo as the original does.
 - A branch delay slot that sets a register is easy to lose: three of the first mistakes of the day were that (a `v0` set in the slot of a branch not taken, an `s0` the original holds at a call, a `v0` that the original leaves at 0).
+
+## Floors, lines of a plan, voices and distances (24-12-2026)
+
+- `n_floor_probe.c`: finding the floor under a thing (the step of a probe, the ground under a place, whether it has settled or just landed) and the per-picture level step that calls them. `n_plan_lines.c`: cutting a plan's walls into segments and finding the cell nearest to a place.
+- `n_level_vars_reset.c`: setting and clearing the variables a level keeps (start place, pictures, checkpoint taken and restored). `n_random_pick.c`: the small random generator and picking which variant of the music plays.
+- `n_distance_angle.c`, `n_more_distances.c`: cheap and exact distances between two places and the angle from one to another; plain functions that touch no game code. They use unsigned arithmetic, as the original wraps around.
+- `n_voice_calls_misc.c`, `n_sound_bank_step.c`: raising, stopping, setting up and clearing a voice, and the step that brings a sound bank in page by page. A branch delay slot that adds to a register ran on the way out of a loop too: one of this batch's mistakes, found by the call-by-call check.
