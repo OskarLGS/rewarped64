@@ -143,7 +143,7 @@ uint32_t systems_stop(uint32_t pc)
         v = r32(0x80060ABCu);
         if (v == 2 || v == 0x3C) {
             DEAD(NO_V0);
-            CALL(8007170C, 0, 800165DC);
+            CALL_AT(0x8007170Cu, 0, 800165DC);
         }
         R[V0] = 0xFFFFFF01u;
         SPARE(COMPILED);

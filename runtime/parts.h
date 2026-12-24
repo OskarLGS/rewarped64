@@ -53,11 +53,14 @@ enum { AT_THE_END = -1, LEFT = -2 };
 
 #define DEAD(regs) SPARE(COMPILED | (regs)) /* before a call: registers the original has just used and nobody reads again, not copied */
 
+/* Only for the program's own functions: what a file of the disc brings to memory above it has no name here, and on the
+ * N64 a call to it would go to address 0 without a word from the linker. That is for CALL_AT. */
+#define IN_THE_PROGRAM(f) _Static_assert(0x##f##u < 0x8005DDC4u, "not in the program: use CALL_AT")
 #ifdef N64 /* weak: the other games' ROMs do not have it, nor this function in use */
-#define GAME(f) ({ extern uint32_t f_##f(uint32_t) __attribute__((weak)); f_##f(0); })
+#define GAME(f) ({ IN_THE_PROGRAM(f); extern uint32_t f_##f(uint32_t) __attribute__((weak)); f_##f(0); })
 #else
 uint32_t recomp_call(uint32_t t);
-#define GAME(f) recomp_call(0x##f##u)
+#define GAME(f) ({ IN_THE_PROGRAM(f); recomp_call(0x##f##u); })
 #endif
 #ifndef R64_SMALL
 #define STOP(target, args) if (native_check) return native_stopped = (args), (target)
