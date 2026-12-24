@@ -30,9 +30,9 @@ static void block_release(uint32_t block)
 
 int block_give_back(void)
 {
-    uint32_t block = R[A0];
-    block_release(block);
-    R[V0] = r32(block - 4u);
+    uint32_t block = R[A0], v = r32(block - 4u) | 1u; /* the answer is what was written, not what is read back (at a place with no memory it differs) */
+    w32(block - 4u, v);
+    R[V0] = v;
     SPARE(COMPILED);
     return 1;
 }
