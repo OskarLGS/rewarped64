@@ -69,3 +69,54 @@ int camera_place_tail(void)
     return 1;
 }
 
+int place_lit_object(void)
+{
+    uint32_t saved_also = native_also;
+    uint32_t pad = R[V1], rec = R[GP], sp = R[SP], m;
+    uint32_t rx = r32(rec + 0x6Cu), ry = r32(rec + 0x70u), rz = r32(rec + 0x74u);
+
+    w32(pad + 0x64u, R[RA]);
+
+    R[A0] = 0u - rz;
+    sine_cosine();
+    R[T0] = R[V0]; R[T1] = R[A1]; R[T2] = 0x1000u; R[11] = (0u - R[A1]) & 0xFFFFu; R[12] = R[V0];
+    set_rotation();
+
+    if (rx) {
+        R[A0] = 0u - rx;
+        sine_cosine();
+        R[T0] = 0x1000u; R[T1] = 0u; R[T2] = ((0u - R[A1]) << 16) | R[V0]; R[11] = R[A1] << 16; R[12] = R[V0];
+        multiply_matrix();
+    }
+
+    if (rz != ry) {
+        R[A0] = rz - ry;
+        sine_cosine();
+        R[T0] = R[V0]; R[T1] = R[A1]; R[T2] = 0x1000u; R[11] = (0u - R[A1]) & 0xFFFFu; R[12] = R[V0];
+        multiply_matrix();
+    }
+
+    gte_write(0, r32(sp + 0x50u));
+    gte_write(1, r32(sp + 0x54u));
+    gte_command(0x4A486012u);
+    gte_write(40, (gte_read(9) & 0xFFFFu) | (gte_read(10) << 16));
+    gte_write(41, gte_read(11));
+
+    gte_write(0, r32(sp + 0x58u));
+    gte_write(1, r32(sp + 0x5Cu));
+    gte_command(0x4A486012u);
+    gte_write(43, (gte_read(9) & 0xFFFFu) | (gte_read(10) << 16));
+    gte_write(44, gte_read(11));
+
+    m = r32(sp + 0x14u);
+    R[T0] = r32(m); R[T1] = r32(m + 4u); R[T2] = r32(m + 8u); R[11] = r32(m + 12u); R[12] = r32(m + 16u);
+    set_rotation();
+
+    R[A0] = pad + 0x20u;
+    load_and_multiply_matrix();
+    camera_place_at(pad + 0x20u, pad, rec, sp);
+
+    native_also = saved_also;
+    SPARE(COMPILED | NO_V0);
+    return 1;
+}

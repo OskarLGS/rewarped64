@@ -103,6 +103,7 @@
 8002F678 cca38bc4e3ce78c0dbd2faf3c735d61f grid_walls_on_plan parts 8002F710
 8002D944 f45b6a747c0b467b4686ee7444a98a9b plan_stamp_checked whole
 80042058 119c741788e820e0941d35af9c668cef camera_place_tail
+8003CE70 dcbce8742f5d99bc7d00630bdf65b82c place_lit_object whole
 800435DC e87bef2ab20a6efb8027c2246c52d299 draw_land whole
 80043FFC 64ac65a6942b7524fbbc8888996e8328 draw_sea whole
 800450D4 4f38137be0b9c786d8da0fc155003213 sea_height pc
