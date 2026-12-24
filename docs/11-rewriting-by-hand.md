@@ -500,3 +500,12 @@ Left out: the functions whose switch is a jump table that calls the game (`80012
 Most of what else it reports is not a mistake: nonsense makes a function write over the program, or walk memory for ever, and the script interpreter cannot start from it. It has to be read, function by function; what tells is a short one that differs in a plain value, always in the same way.
 
 A third mistake that day could only be seen on the console. `systems_stop`, which runs when a level is left, calls code that is not in the program: a file of the disc brings it to memory above. On the PC a call goes by address and finds it; on the N64 `CALL` is a plain C call to the translated function, declared weak because the other games lack some, and a weak function that does not exist is address 0: no word from the linker, and the console stopped at the first portal taken. Such calls are for `CALL_AT`, and now `CALL` does not compile with an address outside the program.
+
+## Functions that jump through tables, and the nodes (24-12-2026)
+
+Functions whose `switch` is a jump table into code that calls the game are written as `parts` too: every place a case can return to is listed in `natives.txt`, and an inner C `switch` must not hold a call (its labels would bind to the inner one), so those became `if` blocks.
+
+- `n_page_finish.c`: what happens when a page of a level has been brought in (a state machine per kind of page) and the slot's follow-up steps. `n_level_slots.c`: the memory a level's records are given, by level.
+- `n_script_services.c`: the numbered services the object scripts can ask for. `n_sprite_groups.c`, `n_text_and_blocks.c`: groups of records of sprites, text lines and moves of video-memory blocks.
+- `n_view_setup.c`: the view's matrices and the lists of entries placed in it. `n_node_tree.c`: the tree of nodes (moving under another, visiting, finding). `n_collision_candidates.c`: one test of a candidate pair.
+- Not done in this round: the removal and creation of nodes (`8001A42C` to `8001A9A8`), the three-dimensional drawing leaf at `800192F8` and the 466-instruction function at `80019CE4`.
