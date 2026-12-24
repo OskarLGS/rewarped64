@@ -861,6 +861,23 @@ Level 1 takes 1,044 ms (1,061 before: its pieces are the same as always, but now
 
 Only for the American disc of the third game: the others have no list of what runs where. The first game has no use for it; the second links five pieces.
 
+### Called, not looked for
+
+In level file `13` (24-12-2026) `interp_run` was 75 ms of every second, and it interpreted nothing. A third of the scripts' busy instructions are machine code written inside the script, and translated code did not know how to call that: it handed the address back, which undid every C call under way, and from there on each return went through `interp_run` too, more than 16,000 times a second.
+
+- **A call is a call.** `level_call` enters level code on top of whoever called it. The code inside scripts ends with a jump that notes in a register where the script goes on; translated as a call, the rest of the script ran on top of it, deeper each time. It is a return. A jump through a table to a case that the translator had made a function of its own goes straight there too. `interp_run` goes round about 1,000 times in 150 frames now, where the first of these steps alone left 41,000.
+- **The script interpreter makes its busiest calls itself** (`call_out`, `runtime/n_script.c`): the code inside the script, the questions about distances and directions (`script_question`, now ours as well) and "show this frame". If a call does not come back, because of an interrupt or a new video frame, everything is as the original has it and the game goes on from there as before.
+- **One table instead of a tree.** Each piece begins with a `switch` over all its ways in. The compiler made comparisons out of it, about eight for a visit, each in another line of the instruction cache. A table of distances does it in one step. And the time is charged once a run, with the rare case written once for the whole piece. The 58 pieces went from 1,504 KB to 673, so the room they take turns in needs 208 KB and not 272.
+
+| From frame 6,000, ms per 60 frames | `game` before | Now | Worst second before | Now |
+|---|---|---|---|---|
+| `13` | 1,029 | 881 | 1,118 | 1,003 |
+| `05` (nearly all of it from chapter 9, "Specks that fly past") | 1,023 | 714 | 1,106 | 1,005 |
+
+`game` is the mean of the seven seconds, in ares' timing, before the code is placed again: in `13` a quarter of the time is still waiting for code. A second that takes 1,000 is at full speed.
+
+On the PC, with our own functions off, both programs end in the same state from three snapshots, and every way into the 58 pieces gives what the interpreter gives (`tools/fuzz.py ... levels=`). With them on, only a few words that hold clock readings differ, as our functions take no time.
+
 ### What is left
 
 Thirty pictures a second need seven times the speed first measured. No tuning gives that. The drawing routines, the coprocessor they drive and the commands they emit are 57% together, and they exist only to feed a graphics chip this console does not have: that block has to be understood and rewritten for the chip it does have. The plan is in [the roadmap](roadmap.md).

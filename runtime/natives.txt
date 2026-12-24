@@ -24,7 +24,7 @@
 80041FBC 1d3b5ad6d24cb4a9a58539bcb00de242 set_rotation whole
 80041FC0 24049c156e71314e7f1b335372a27426 set_rotation_but_one whole
 80043310 a2afef5a175e3f33347badcc34e1ea75 draw_stars
-80043050 aea77a7420e58e3a0dd375198549efa6 draw_rain
+80043050 aea77a7420e58e3a0dd375198549efa6 draw_streaks
 # The CD library's calls, done without the drive (runtime/n_cd.c; "cd": switched by cd_direct, not by native_on).
 80045750 22192a0af5fcde37821076e8739ddc3d cd_lib_init cd
 80045A1C 738311f0ef839c3e60e9476fceca00ed cd_lib_control cd

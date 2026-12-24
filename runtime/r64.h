@@ -692,14 +692,14 @@ uint32_t gte_sides(uint32_t xy, uint32_t z, uint32_t w, uint32_t h);          /*
 int gte_light(int32_t x, int32_t y, int32_t z, int16_t *out);              /* NCCT for our own routines: the light on a normal (the first game's builds only) */
 void gte_point(uint32_t xy, uint32_t z, uint32_t *screen, uint32_t *far); /* RTPS for our own routines: place on the screen and depth, nothing else */
 void gte_shape(const uint8_t *a, const uint8_t *b, uint32_t n, uint32_t oxy, uint32_t oz, uint32_t *out); /* the same for a whole pose */
-/* RTPT for the rain (n_draw_rain.c): lines around the camera, both ends moved by the same amount. */
+/* RTPT for the specks that fly past (n_draw_streaks.c): lines around the camera, both ends moved by the same amount. */
 typedef struct {
-    uint32_t xy[2], z[2];           /* what is added to every drop's numbers for each of its two ends */
+    uint32_t xy[2], z[2];           /* what is added to every speck's numbers for each of its two ends */
     uint32_t done;                  /* how many the original gives the coprocessor; what follows is for its registers */
     uint32_t tried[2], last_xy[2], last_z[2];
 } Streaks;
 int gte_streaks_can(void);
-uint32_t gte_streaks(Streaks *s, const uint32_t *drop, uint32_t n, uint32_t *ends);
+uint32_t gte_streaks(Streaks *s, const uint32_t *speck, uint32_t n, uint32_t *ends);
 void gte_streaks_end(const Streaks *s);
 
 /* Prints the message only the first time it is seen with this key. */

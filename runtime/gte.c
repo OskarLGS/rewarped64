@@ -289,8 +289,8 @@ void gte_shape(const uint8_t *a, const uint8_t *b, uint32_t n, uint32_t oxy, uin
     }
 }
 
-/* The rain. No translation, corners at most 0x4000 from the camera on each axis and a matrix that makes nothing much
- * longer: then no sum needs more than 32 bits and nothing is ever cut to 16, whatever the drop. */
+/* Specks that fly past (n_draw_streaks.c). No translation, corners at most 0x4000 from the camera on each axis and a matrix that makes nothing much
+ * longer: then no sum needs more than 32 bits and nothing is ever cut to 16, whatever the speck. */
 int gte_streaks_can(void)
 {
     int i;
@@ -301,9 +301,9 @@ int gte_streaks_can(void)
     return (c[H] & 0xFFFF) < 0x8000 && (uint32_t)((int32_t)c[OFX] >> 16) < 0x200 && (uint32_t)((int32_t)c[OFY] >> 16) < 0x200;
 }
 
-/* n drops, each three numbers of eight bits in a word, x lowest, in steps of 128 (z too; y goes in the upper half of a corner).
- * Leaves in ends where the two ends of each drop to be drawn fall, and answers how many. */
-uint32_t gte_streaks(Streaks *s, const uint32_t *drop, uint32_t n, uint32_t *ends)
+/* n specks, each three numbers of eight bits in a word, x lowest, in steps of 128 (z too; y goes in the upper half of a corner).
+ * Leaves in ends where the two ends of each one to be drawn fall, and answers how many. */
+uint32_t gte_streaks(Streaks *s, const uint32_t *speck, uint32_t n, uint32_t *ends)
 {
     const int32_t m0 = HALF(c, 0), m1 = HALF(c, 1), m2 = HALF(c, 2), m3 = HALF(c, 3), m4 = HALF(c, 4), m5 = HALF(c, 5), m6 = HALF(c, 6), m7 = HALF(c, 7), m8 = HALF(c, 8);
     const int32_t h = (int32_t)(c[H] & 0xFFFF);
@@ -315,8 +315,8 @@ uint32_t gte_streaks(Streaks *s, const uint32_t *drop, uint32_t n, uint32_t *end
     const int32_t g1 = m0 * dx + m1 * dy + m2 * dz, g2 = m3 * dx + m4 * dy + m5 * dz, g3 = m6 * dx + m7 * dy + m8 * dz;
     uint32_t *out = ends;
 
-    for (; n--; drop++) {
-        uint32_t w = *drop, b = (w << 7 & 0x7F80) | (w << 14 & 0x3FC00000), a0 = (b + xy0) & 0x3FFF7FFF, a1 = (b + xy1) & 0x3FFF7FFF, e0, e1, k, q0, q1;
+    for (; n--; speck++) {
+        uint32_t w = *speck, b = (w << 7 & 0x7F80) | (w << 14 & 0x3FC00000), a0 = (b + xy0) & 0x3FFF7FFF, a1 = (b + xy1) & 0x3FFF7FFF, e0, e1, k, q0, q1;
         int32_t x, y, z, r1, r2, r3, p0, p1, d0, d1;
         if (a0 - a1 != gap) continue; /* cut by the edge of the box */
         a0 = (a0 - 0x20004000) & ~0x10000u; a1 = (a1 - 0x20004000) & ~0x10000u;
@@ -363,7 +363,7 @@ uint32_t gte_streaks(Streaks *s, const uint32_t *drop, uint32_t n, uint32_t *end
     return (uint32_t)(out - ends) / 2;
 }
 
-/* The registers as the last drop leaves them. The third corner is always the camera itself, so its depth, 0, is in the queue. */
+/* The registers as the last speck leaves them. The third corner is always the camera itself, so its depth, 0, is in the queue. */
 void gte_streaks_end(const Streaks *s)
 {
     if (s->done) {

@@ -653,6 +653,17 @@ On the console, from the snapshot of the hub, milliseconds per 60 video frames, 
 
 The first version kept 12 bytes a star (6 KB) and stopped the ROM made from the opening's snapshot at frame 800: "packed disc: no memory". A ROM built with a snapshot has 40 KB left before the first page is unpacked, and the unpacker then wants 28 KB of it in one piece. At 8 bytes a star it runs. The ROM for playing, from power-on, has 68 KB left from frame 120 on, against 76 without the stars (the rest is code, and the heap's own bookkeeping).
 
+### Specks that fly past
+
+A brother of the stars (`80043050`, `runtime/n_draw_streaks.c`), and a third of all the time in level file `05` (24-12-2026): a cloud of short lines around the camera. Each has two ends, and the original projects both, with a third corner that is always the camera itself and is never used. It is also the most expensive one: at no distance at all, every shortcut of our coprocessor fails.
+
+- The random numbers are the same in every picture, so they are kept, 4 bytes a speck.
+- Both ends move by the same amount, so the second one's place is the first one's less a constant: 9 products and not 27.
+- Behind the camera, or with both ends off the same side of the screen: dropped before any division.
+- The registers are left as the last speck leaves them, with one real command at the end.
+
+Some 340 ms per 60 frames, with the coprocessor's part, became 62. No difference from the original in 1,579 calls, and the console's pictures are the same to the pixel.
+
 ### A matrix product that gained nothing
 
 The busiest user of `gte_multiply` was a routine of 46 instructions (`80041F18`, and `80041EF0`, which first loads the rotation from memory): the coprocessor's rotation times another matrix, which becomes the rotation. Every object is drawn after a few of them (its turn, the camera's, a tilt), some forty times a picture. It is entered in the middle of a translated function, where `scale_to_fit` (chapter 11) jumps into it at its end, so the translator now accepts a line of `runtime/natives.txt` for a way into the middle of a function too (summed from that address to its first return). `runtime/n_multiply_matrix.c` does the three columns in plain sums and sets every register the original leaves; 0 differences over `level1b.rec` (346,619 and 115,626 calls) and the 42 level files (4.3 and 1.4 million).
