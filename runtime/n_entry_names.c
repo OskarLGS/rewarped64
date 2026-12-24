@@ -15,8 +15,7 @@ int entry_id_from_name(void)
 
     while (left > 0) {
         uint32_t ch = mem_r8(s++);
-        if (!ch) {
-            left--;
+        if (!ch) { /* a short name: as many fillers as letters are missing */
             while (left > 0) {
                 id = (id << 6) | 0x3Eu;
                 left--;

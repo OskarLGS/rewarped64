@@ -850,11 +850,11 @@ int buffers_lay_out(void)
 {
     enum { BUFFERS = 0x80060BB8u, BLOCK = 0xFF90, MAGIC = 0x6396347F };
     int32_t a2 = (int32_t)R[A2], extra = i32(R[SP] + 0x10u), t0 = 0x80000 - (int32_t)R[A1];
-    int32_t count = (a2 + 0xFF8F) / 65028, i, limit, kept;
+    int32_t count = (a2 + 0xFF8F) / BLOCK, i, limit, kept;
     uint32_t rec;
 
     if (count - 1 >= 0) {
-        a2 -= BLOCK * (a2 / 65028);
+        a2 -= BLOCK * (a2 / BLOCK);
         for (i = count - 1; i >= 0; i--) {
             rec = BUFFERS + (uint32_t)i * SLOT_STRIDE;
             mem_w16(rec + 0xCu, (uint32_t)i);

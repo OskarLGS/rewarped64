@@ -489,3 +489,14 @@ A further batch, compared call by call with the original (`R64_NATIVE=check`, 0 
 - `n_screen_commands.c` (new): the rectangle command, the cover of the screen with a diamond or full pattern, clearing and covering, and a fading band, all writing words into the draw list.
 
 Left out: the functions whose switch is a jump table that calls the game (`800126D0` with its pieces `80012848` and `8001295C`, `800132F8`, `800163F8`, `80017CA8`), because `parts` cannot handle them yet. `80017CF0`, `80017D10`, `80017D30`, `80017D50`, `80017D98`, `80017DA8`, `80017DB8`, `80017DC8`, `80017EBC` are cases of that last switch, `800164C4` is a case of `800163F8`, `80015098` is the middle of a function and `80012F7C` is one instruction that falls into a function already done.
+
+## Right in every game played, and wrong (24-12-2026)
+
+`R64_NATIVE=check` only compares the branches that a recorded game goes through. Some of the new functions had never run at all, so `tools/fuzz_natives.py` calls every function rewritten by hand from registers and memory full of plausible nonsense, and compares it with the original. Over all of them, 206 with 16 situations each, it takes some six minutes and found two mistakes in functions that had passed every other check:
+
+- **A divisor.** Compilers divide by a constant by multiplying by another one and shifting. Undoing that by hand, `buffers_lay_out` got 65,028 where the original divides by 65,424 (0xFF90). In the game played both give the same number of buffers. To undo it well: 2 to the power of 32 plus the shift, divided by the multiplier.
+- **A filler.** `entry_id_from_name` packs five letters into a number and fills up names that are shorter. Ours put one filler less. All the names the game looks up while playing have five letters.
+
+Most of what else it reports is not a mistake: nonsense makes a function write over the program, or walk memory for ever, and the script interpreter cannot start from it. It has to be read, function by function; what tells is a short one that differs in a plain value, always in the same way.
+
+A third mistake that day could only be seen on the console. `systems_stop`, which runs when a level is left, calls code that is not in the program: a file of the disc brings it to memory above. On the PC a call goes by address and finds it; on the N64 `CALL` is a plain C call to the translated function, declared weak because the other games lack some, and a weak function that does not exist is address 0: no word from the linker, and the console stopped at the first portal taken. Such calls are for `CALL_AT`, and now `CALL` does not compile with an address outside the program.

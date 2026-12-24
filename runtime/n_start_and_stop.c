@@ -497,7 +497,7 @@ uint32_t boot_load_and_pool(uint32_t pc)
             w32(0x8005BC98u + 0x254u, 0x8006F64Cu);
             w32(0x8005BC98u + 0x264u, 0x8006F780u);
             DEAD(NO_V0);
-            CALL(800716A0, 0, 80016378);
+            CALL_AT(0x800716A0u, 0, 80016378);
         } else {
             R[S0] = 0x8006EA80u;
             w32(0x8005BC98u + 0x254u, 0);
