@@ -43,9 +43,9 @@ VERTICES:
 
 #ifndef R64_FIRST_GAMES
 	# For the effects: the two marks; the six bits that choose an entry of the waves; how far a lamp's light goes, how much there
-	# is where there is some of its own, and all of it; the whole part of a colour
+	# is where there is some of its own, and all of it; the whole part of a colour; what is taken off it: see paint in draw.c
 	.align 4
-EFFECTS: .half 3, 0, 0xFC, 1300, 0x4CB, 4096, 0x7F80, 0
+EFFECTS: .half 3, 0, 0xFC, 1300, 0x4CB, 4096, 0x7F80, 0x600
 #endif
 
 	# For each kind of tile (see kinds in draw.c): how to point at its texels, how to load them, how to
@@ -582,6 +582,12 @@ Shine:
 	li t2, 0x77                     # red, green and blue of two corners
 	vadd v_x, v_x, v_x              # (stops at the most there is)
 	vadd v_y, v_y, v_y
+	andi t0, t1, 0x80               # light that is added: as it is
+	bnez t0, 1f
+	vmudm v_w, v_x, v_effects.e7
+	vsub v_x, v_x, v_w
+	vmudm v_w, v_y, v_effects.e7
+	vsub v_y, v_y, v_w
 1:	andi t1, 0x80
 	beqz t1, 1f
 	li t0, %lo(VERTICES)

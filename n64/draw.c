@@ -1488,7 +1488,8 @@ void draw_prepare(uint32_t *f, int corners)
     }
     for (k = 0; k < corners; k++, f += 3) {
         uint32_t c = f[0], xy = f[1], bright = c >> 7 & 0x010101;
-        c = (c << 1 & 0xFEFEFE) | bright * 255; /* 0x80 means "as it is": twice, and no more than 255 (the last bit is always 0 or all are 1, as in paint) */
+        c = (c << 1 & 0xFEFEFE) | bright * 255; /* 0x80 means "as it is": twice, and no more than 255 */
+        c = ((c & 0xFF00FF) * 250 >> 8 & 0xFF00FF) | ((c & 0xFF00) * 250 >> 8 & 0xFF00); /* as in paint */
         f[0] = (c & 255) << 16 | (c & 0xFF00) | (c >> 16 & 255) | (k == 0 ? (uint32_t)GPU_PREPARED << 24 : k == 1 ? (uint32_t)(e->what >> 8) << 24 : (uint32_t)e->what << 24);
         f[1] = xy << 18 | (xy >> 14 & 0xFFFC);
         f[2] = e->st[k];

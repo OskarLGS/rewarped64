@@ -195,6 +195,7 @@ static void colours(Float *p, uint32_t c, int op, int how, int mixed, const Tile
         if ((op & 4) && mixed && t->twice) k = (op & 1) ? 128 : k;
         else if (over) { if (k * t->bright[i] > 184 * 255) k = 184 * 255 / t->bright[i]; } /* the hardware doubles it: as it is, but for what would go round past its top */
         else if (op & 4) k = (op & 1) ? 255 : k > 127 ? 255 : k * 2;
+        if ((op & 4) && !mixed) k = k * 250 >> 8; /* a texel's 31 is 255 here, more than 31 steps of 8 */
         q[i] = (float)k / 255.0f;
         if ((op & 4) && mixed && (how & 1)) q[i] *= (float)t->hue[i] / 255.0f;
     }

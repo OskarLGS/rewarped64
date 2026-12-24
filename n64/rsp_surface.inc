@@ -36,6 +36,7 @@
 LIMITS:  .half -4096, 4092, 0, 0, 0, 0, 0, 0 # as in rsp_object.S
 #ifndef SEA
 DOUBLE:  .half -1, -1, -1, 0, 0, 0, 0, 0     # red, green and blue, not how much is left
+LESS:    .half 0x600, 0x600, 0x600, 0, 0, 0, 0, 0 # what is taken off them, see paint in draw.c
 #endif
 
 	.bss
@@ -712,7 +713,15 @@ Triangle:
 2:	vlt v_x, v_x, v_cap
 	vlt v_y, v_y, v_cap
 	vlt v_z, v_z, v_cap
-3:	suv v_x, 0x00,t0
+3:	li t1, %lo(LESS)
+	lqv v_1, 0x00,t1
+	vmudm v_2, v_x, v_1
+	vmudm v_3, v_y, v_1
+	vmudm v_1, v_z, v_1
+	vsub v_x, v_x, v_2
+	vsub v_y, v_y, v_3
+	vsub v_z, v_z, v_1
+	suv v_x, 0x00,t0
 	suv v_y, 0x08,t0
 	suv v_z, 0x10,t0
 	lw t0, %lo(COLOURS) + 0
