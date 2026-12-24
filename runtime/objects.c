@@ -516,7 +516,10 @@ static RARE uint32_t polished(const Model *m, uint32_t picture, uint32_t fog, ui
  * origin moved by level_2, colours shifted and masked, base P_BASE_3) and then as it is (base P_BASE_2).
  * glints, or 0: polished, and where its table is; or GLOWS.
  * turn_it: with water, its corners are turned by the light matrix first (turned): the two matrices go as one.
- * water, or 0: with mirror, the height the object is cut at both times: only what is over it (its y greater) is seen. */
+ * water, or 0: with mirror, the height the object is cut at both times: only what is over it (its y greater) is seen.
+ * BOTH_SIDES in place of mirror: not mirrored, but what is under that height is drawn as well, with the colours and the base that
+ * the mirrored one has. With water and no mirror, only what is over it. */
+enum { BOTH_SIDES = 2 };
 /* The coprocessor's matrix, with the one the reflections keep in the light matrix before it, and between them, if mirror, y turned
  * round and moved up by level (its upper half). 0: some number does not fit. */
 static RARE SMALL int two_turns(uint32_t *out, int mirror, int32_t level)
@@ -552,9 +555,9 @@ static RARE int hand_object(int two_bases, uint32_t average, uint32_t screen, in
 
     if (!s || model.mask != (model.poses == 1 ? SECOND ? 0x03FC03FCu : 0x1FE01FE0u : 0x00FF00FFu)) { n_refused++; return 0; }
     if (turn_it) {
-        if ((level_2 & 0xFFFF) || !two_turns(turns[0], 1, (int32_t)level_2 >> 16) || !two_turns(turns[1], 0, 0)) { n_refused++; return 0; }
+        if ((level_2 & 0xFFFF) || !two_turns(turns[0], mirror == 1, (int32_t)level_2 >> 16) || !two_turns(turns[1], 0, 0)) { n_refused++; return 0; }
         for (k = 0; k < 8; k++) as_it_was[k] = gte_read(32 + (int)k);
-    } else if (mirror) {
+    } else if (mirror == 1) {
         int32_t level = (int16_t)(level_2 >> 16);
         origin_y_m = origin_y - level;
         g0 = gte_read(32 + 0); g2 = gte_read(32 + 2); g3 = gte_read(32 + 3);
@@ -634,7 +637,7 @@ static RARE int hand_object(int two_bases, uint32_t average, uint32_t screen, in
     pose0[0] = o.pose[0]; pose0[1] = o.pose[1];
     o.textures = m->textures;
     o.origin[0] = (int16_t)model.origin_xy; o.origin[1] = origin_y; o.origin[2] = (int16_t)model.origin_z;
-    o.base[0] = (int32_t)ram_r32(PAD(two_bases || mirror ? P_BASE_2 : P_BASE)); o.base[1] = look & 1 ? o.base[0] - (look == 1 ? 2 : 10) : (int32_t)ram_r32(PAD(P_BASE_3)); /* of a polished thing, for what is seen from behind */
+    o.base[0] = (int32_t)ram_r32(PAD(two_bases || mirror || water ? P_BASE_2 : P_BASE)); o.base[1] = look & 1 ? o.base[0] - (look == 1 ? 2 : 10) : (int32_t)ram_r32(PAD(P_BASE_3)); /* of a polished thing, for what is seen from behind */
     o.average = (int32_t)average;
     o.cut = water != 0;
     o.level = water ? *water : 0;
@@ -648,9 +651,10 @@ static RARE int hand_object(int two_bases, uint32_t average, uint32_t screen, in
         o.origin[1] = origin_y_m;
         o.level -= origin_y - origin_y_m;
         if (!two_bases) o.base[0] = o.base[1]; /* P_BASE_3 for the mirrored pass */
-        o.side ^= 0x80000000u;
+        if (mirror == 1) o.side ^= 0x80000000u;
+        else { o.level = -o.level; for (k = 0; k < 3; k++) o.up[k] = (int16_t)-o.up[k]; }
         if (turn_it) WHERE(turns[0]);
-        else {
+        else if (mirror == 1) {
         gte_write(32 + 0, (g0 & 0xFFFFu) | ((uint32_t)(uint16_t)(-r12) << 16));
         gte_write(32 + 2, (g2 & 0xFFFF0000u) | (uint16_t)(-r22));
         gte_write(32 + 3, (g3 & 0xFFFFu) | ((uint32_t)(uint16_t)(-r32) << 16));
@@ -663,7 +667,7 @@ static RARE int hand_object(int two_bases, uint32_t average, uint32_t screen, in
             o.n_corners = m->part[k].n_corners;
             if (!object_hooks.draw(s, &o)) {
                 if (turn_it) WHERE(as_it_was);
-                else { gte_write(32 + 0, g0); gte_write(32 + 2, g2); gte_write(32 + 3, g3); }
+                else if (mirror == 1) { gte_write(32 + 0, g0); gte_write(32 + 2, g2); gte_write(32 + 3, g3); }
                 memcpy(pose, as_they_were, sizeof pose);
                 model.packing = r[GP];
                 n_refused++;
@@ -672,10 +676,11 @@ static RARE int hand_object(int two_bases, uint32_t average, uint32_t screen, in
             s->objects++;
         }
         if (turn_it) WHERE(turns[1]);
-        else { gte_write(32 + 0, g0); gte_write(32 + 2, g2); gte_write(32 + 3, g3); }
+        else if (mirror == 1) { gte_write(32 + 0, g0); gte_write(32 + 2, g2); gte_write(32 + 3, g3); }
         o.pose[0] = pose0[0]; o.pose[1] = pose0[1];
         o.origin[1] = origin_y;
         o.level = water ? *water : 0;
+        if (mirror == BOTH_SIDES) for (k = 0; k < 3; k++) o.up[k] = (int16_t)-o.up[k];
         o.base[0] = (int32_t)ram_r32(PAD(P_BASE_2));
         o.side = flags & 0x80000000;
     }
@@ -1159,6 +1164,10 @@ static SMALL int reflect_or_cut(uint32_t start, int mirror)
      * water. That is the whole object drawn twice and cut at a height, which the platform can do by itself. */
     if (object_hooks.draw && mirror && rf.piece == R_UNDER && rf.cut == R_BLEND && rf.emit == R_NORMAL && r[T9]
         && (int32_t)rf.level == (int16_t)rf.level && hand_object(0, (uint32_t)(int16_t)gte_read(32 + 29), rf.edge, 1, rf.shift, rf.mask, ram_r32(PAD(P_LEVEL_2)), (const int32_t *)&rf.level, turn_it, 0)) return 1;
+    /* Standing in the water: whole, with what is under it darker, or only what is over it. */
+    if (object_hooks.draw && !mirror && rf.cut == R_BLEND && (rf.piece == R_DARK || (rf.piece == R_SIDE && (int32_t)rf.shift < 0)) && r[T9]
+        && (int32_t)rf.level == (int16_t)rf.level && hand_object(rf.emit == R_TWO_BASES, (uint32_t)(int16_t)gte_read(32 + 29), rf.edge, rf.piece == R_DARK ? BOTH_SIDES : 0, rf.shift, rf.mask, 0, (const int32_t *)&rf.level, turn_it, 0)) return 1;
+    for (; object_colours; object_colours--) ram_w32(PAD(P_KEPT + 4 * (object_colours - 1)), mem_r32(model.colors + 4 * (object_colours - 1)));
 
     if (r[T9]) for (;;) {
         uint32_t tex, *f = rf.fs, *fz = rf.fz;

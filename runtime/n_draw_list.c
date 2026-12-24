@@ -9,23 +9,28 @@
  *
  *   - a model, one frame or two to blend: is any corner of its box on the screen? Then its colours, its lists and the
  *     rest are put where the loop that draws triangles wants them, and that loop is ours already (objects.c);
- *   - a flat picture that faces the camera: four corners and one command.
+ *   - a flat picture that faces the camera, or several around one place: four corners and one command each;
+ *   - a model standing in water. If any of it is under, it goes to the loop that cuts it along the water (objects.c),
+ *     which wants its corners upright first, by a matrix of their own, and the camera's turn apart.
+ *
+ * Some have besides a fog worked out here: the light that ripples over the floor of a place.
  *
  * A record with any other function in it goes by the original's three, one after the other. That, and the loop when ours
  * leaves an object to it, make this a function in parts (parts.h). */
 #include "parts.h"
 #include "n_object.h"
+#include "n_math.h"
 
 int scale_to_fit(void);
 
 enum { PAD_AT = 0x1F800000, OURS = 0x8003F4C0 };
 enum { /* the scratchpad */
-    P_STACK = 0, P_LIST = 0xC, P_OUT = 0x14, P_TIME = 0x1C, P_CAMERA = 0x20, P_FROM = 0x34, P_GIVEN = 0x60, P_BACK = 0x64, P_RETURN = 0x68,
+    P_STACK = 0, P_LIST = 0xC, P_BACK_2 = 0x5C, P_HALVED = 0xEC, P_WATER = 0x124, P_CUT = 0x130, P_PIECE = 0x134, P_WATER_2 = 0x138, P_OUT = 0x14, P_TIME = 0x1C, P_CAMERA = 0x20, P_FROM = 0x34, P_GIVEN = 0x60, P_BACK = 0x64, P_RETURN = 0x68,
     P_FOG = 0xE8, P_BASE = 0xF0, P_BASE_2 = 0xF4, P_HIGH = 0xFC, P_LAST = 0x110, P_BOX = 0x118, P_COLORS = 0x140,
 };
 enum { /* a record */
     D_NEXT = 0, D_PLACE = 4, D_BESIDES = 8, D_DRAW = 0xC, D_OBJECT = 0x10, D_MATRIX = 0x14, D_TIME = 0x18, D_FOG = 0x1C, D_FAR = 0x20,
-    D_SEEN = 0x24, D_LIGHT = 0x28, D_EMIT = 0x2C, D_FRAME = 0x30, D_FRAME_2 = 0x34, D_FACES = 0x38, D_PALETTE = 0x3C, D_TEXTURES = 0x40, D_SERIES = 0x44, D_PACKING = 0x60, D_STRETCH = 0x6C,
+    D_SEEN = 0x24, D_LIGHT = 0x28, D_EMIT = 0x2C, D_FRAME = 0x30, D_FRAME_2 = 0x34, D_FACES = 0x38, D_PALETTE = 0x3C, D_TEXTURES = 0x40, D_SERIES = 0x44, D_LAMPS = 0x50, D_PACKING = 0x60, D_TURNS = 0x64, D_LEAN = 0x68, D_STRETCH = 0x6C,
     /* a flat picture's */
     D_PICTURE = 0x24, D_WIDE = 0x28,
 };
@@ -34,10 +39,10 @@ enum { /* a record */
 
 /* Where the object is and how it is turned, for the camera (8003D054 for models, 8003D078 for flat pictures, which are
  * not turned by the camera; and 80042058). Left in the coprocessor. Answers how far ahead it is. */
-static int32_t placed(uint32_t rec, uint32_t o, int flat)
+static int32_t moved(uint32_t rec, uint32_t o)
 {
     int32_t v[3], out[3];
-    uint32_t matrix = r32(rec + D_MATRIX), fog = r32(rec + D_FOG), i, j;
+    uint32_t fog = r32(rec + D_FOG), i, j;
 
     for (i = 0; i < 3; i++) v[i] = i32(o + O_AT + i * 4);
     if (fog & 0x40000000) { /* a model: its frames may have been made around another place */
@@ -59,22 +64,119 @@ static int32_t placed(uint32_t rec, uint32_t o, int flat)
         for (j = 0; j < 3; j++) out[i] += (int32_t)((int64_t)v[j] * i16(at + j * 2) >> 12);
         gte_reg[32 + 5 + i] = (uint32_t)out[i];
     }
-    {
-        int32_t m[9], cam[3], t;
-        for (i = 0; i < 9; i++) {
-            if (flat) {
-                t = i16(matrix + i * 2);
-                m[i] = i < 3 ? t : i < 6 ? -(t * 160 >> 8) : -t;
-                continue;
-            }
-            if (i % 3 == 0) for (j = 0; j < 3; j++) cam[j] = i16(PAD_AT + P_CAMERA + i * 2 + j * 2);
-            t = (int32_t)(((int64_t)(cam[0] * i16(matrix + i % 3 * 2)) + cam[1] * i16(matrix + 6 + i % 3 * 2) + cam[2] * i16(matrix + 12 + i % 3 * 2)) >> 12);
-            m[i] = t < -0x8000 ? -0x8000 : t > 0x7FFF ? 0x7FFF : t;
-        }
-        for (i = 0; i < 4; i++) gte_reg[32 + i] = (uint32_t)(uint16_t)m[i * 2] | (uint32_t)m[i * 2 + 1] << 16;
-        gte_reg[36] = (uint32_t)m[8];
-    }
     return out[2];
+}
+
+static int32_t fits(int32_t v) { return v < -0x8000 ? -0x8000 : v > 0x7FFF ? 0x7FFF : v; } /* as the coprocessor's answers */
+static void read_matrix(int32_t *m, uint32_t from) { uint32_t i; for (i = 0; i < 9; i++) m[i] = i16(from + i * 2); }
+static void to_coprocessor(const int32_t *m, uint32_t at)
+{
+    uint32_t i;
+    for (i = 0; i < 4; i++) gte_reg[at + i] = (uint32_t)(uint16_t)m[i * 2] | (uint32_t)m[i * 2 + 1] << 16;
+    gte_reg[at + 4] = (uint32_t)m[8];
+}
+/* a by b, in a. */
+static void by(int32_t *a, const int32_t *b)
+{
+    uint32_t i, j;
+    for (i = 0; i < 3; i++, a += 3) {
+        int32_t x = a[0], y = a[1], z = a[2];
+        for (j = 0; j < 3; j++) a[j] = fits((int32_t)(((int64_t)(x * b[j]) + y * b[3 + j] + z * b[6 + j]) >> 12));
+    }
+}
+/* For the screen, which is wider than it is tall and looks the other way (80041FD8). */
+static void unturned(int32_t *m)
+{
+    uint32_t i;
+    for (i = 3; i < 9; i++) m[i] = i < 6 ? -(m[i] * 160 >> 8) : -m[i];
+    to_coprocessor(m, 32);
+}
+static int32_t placed(uint32_t rec, uint32_t o, int flat)
+{
+    int32_t m[9], cam[9];
+    read_matrix(m, r32(rec + D_MATRIX));
+    if (flat) unturned(m);
+    else {
+        read_matrix(cam, PAD_AT + P_CAMERA);
+        by(cam, m);
+        to_coprocessor(cam, 32);
+    }
+    return moved(rec, o);
+}
+
+/* Always at the same place before the camera, as what is written on the screen (8003E67C); and, if lit, with its two
+ * lamps turned against its own turn, so that they stay where they are (8003D3AC). */
+static int32_t on_screen(uint32_t rec, uint32_t o, int lit)
+{
+    int32_t m[9], ahead = (int32_t)gte_read(32 + 26);
+    int near = (int32_t)(r32(rec + D_FOG) << 1) < 0;
+    if (lit) {
+        uint32_t i, angle = 0 - r32(o + 0x70);
+        int32_t s = sine_of(angle), c = cosine_of(angle);
+        for (i = 0; i < 2; i++) {
+            int32_t x = i16(rec + D_LAMPS + i * 8), y = i16(rec + D_LAMPS + 2 + i * 8), z = i16(rec + D_LAMPS + 4 + i * 8);
+            gte_write(32 + 8 + (int)i * 3, (uint32_t)(uint16_t)fits((c * x + s * z) >> 12) | (uint32_t)y << 16);
+            gte_write(32 + 9 + (int)i * 3, (uint32_t)fits((c * z - s * x) >> 12));
+        }
+    }
+    read_matrix(m, r32(rec + D_MATRIX));
+    unturned(m);
+    if (near) ahead *= 16;
+    gte_write(32 + 5, (uint32_t)(i32(o + O_AT) >> (near ? 4 : 8)));
+    gte_write(32 + 6, (uint32_t)-(i32(o + O_AT + 4) >> (near ? 4 : 8)));
+    gte_write(32 + 7, (uint32_t)ahead);
+    return ahead;
+}
+
+/* Columns p and q of m mixed by a turn. */
+static void turn(int32_t *m, int p, int q, uint32_t angle)
+{
+    int32_t s, c, i, a, b;
+    if (!angle) return;
+    s = sine_of(angle); c = cosine_of(angle);
+    if (p == 1) s = -s;
+    for (i = 0; i < 3; i++, m += 3) {
+        a = m[p]; b = m[q];
+        m[p] = fits((a * c - b * s) >> 12);
+        m[q] = fits((a * s + b * c) >> 12);
+    }
+}
+static void turns(int32_t *m, uint32_t angles)
+{
+    if (!angles) return;
+    turn(m, 0, 2, r32(angles + 4)); turn(m, 1, 2, r32(angles)); turn(m, 0, 1, r32(angles + 8));
+}
+
+/* An object to be cut along the water (8003F7B4): how it is turned in the world, in the light matrix, so that the water is a
+ * height; and how the camera is, for after. */
+static void upright(uint32_t rec, uint32_t o)
+{
+    int32_t m[9], own[9];
+    uint32_t lean = r32(rec + D_LEAN), n = pad(P_HALVED), i;
+    for (i = 0; i < 9; i++) m[i] = i & 3 ? 0 : 0x1000;
+    if (lean) { turn(m, 0, 1, 0 - r32(lean + 8)); turn(m, 1, 2, 0 - r32(lean)); turn(m, 0, 2, 0 - r32(lean + 4)); }
+    read_matrix(own, r32(rec + D_MATRIX));
+    by(m, own);
+    turns(m, r32(rec + D_TURNS));
+    if (n) for (i = 0; i < 9; i++) m[i] = m[i] * (0x1000 >> (n & 31)) >> 12;
+    to_coprocessor(m, 32 + 8);
+    read_matrix(m, r32(pad(P_GIVEN) + 0x10));
+    turns(m, lean);
+    unturned(m);
+    moved(rec, o);
+    for (i = 0; i < 3; i++) gte_write(32 + 5 + (int)i, (uint32_t)((int32_t)gte_read(32 + 5 + (int)i) >> (n & 31)));
+}
+
+/* The fog of what stands where the light ripples: by its place and the time (8003FA00). */
+static void ripples(uint32_t rec, uint32_t o)
+{
+    uint32_t block = pad(P_GIVEN);
+    int32_t where = (int32_t)(r32(o + O_AT) + r32(o + O_AT + 8)) >> 12, far = i32(PAD_AT + P_TIME) >> (r32(block + 0x40) & 31), v;
+    w32(rec + D_FAR, r32(block + 0x360));
+    where = where & 0x20 ? -(where + far) : where + far;
+    v = i16(where & 16 ? 0x8005C91Cu + 0x1000 - (uint32_t)(where & 31) * 128 : 0x8005C91Cu + (uint32_t)(where & 31) * 128) >> 2; /* the table of sines */
+    v += v >> 1;
+    mem_w16(rec + D_FOG, (uint32_t)(v < 0 ? -v : v));
 }
 
 static void far_colour(uint32_t c)
@@ -83,14 +185,14 @@ static void far_colour(uint32_t c)
 }
 
 /* A flat picture (8003D524). */
-static void picture(uint32_t rec, uint32_t table)
+static void picture(uint32_t rec, uint32_t table, uint32_t pic, const uint16_t *edges)
 {
     static const uint8_t corners[4] = { 1, 3, 0, 2 }; /* bit 0, up or down; bit 1, left or right */
-    uint32_t out = pad(P_OUT), pic = r32(rec + D_PICTURE), half = 200u << (r32(rec + D_WIDE) & 31), i, sum = 0, slot, colour = r32(pic), fog = r32(rec + D_FOG) & 0xFFFF;
+    uint32_t out = pad(P_OUT), i, sum = 0, slot, colour = r32(pic), fog = r32(rec + D_FOG) & 0xFFFF;
 
     for (i = 0; i < 4; i++) {
-        uint32_t x = corners[i] & 2 ? half : 0 - half, y = corners[i] & 1 ? half : 0 - half, at, z;
-        gte_point((x & 0xFFFF) | y << 16, 0, &at, &z);
+        uint32_t at, z;
+        gte_point(edges[corners[i] >> 1] | (uint32_t)edges[2 + (corners[i] & 1)] << 16, 0, &at, &z);
         w32(out + 8 + i * 8, at);
         sum += z;
     }
@@ -110,6 +212,30 @@ static void picture(uint32_t rec, uint32_t table)
     to_pad(P_OUT, out + 0x28);
 }
 
+/* As many as its list says, one behind another, for the moment of the animation it is in (8003E3AC). */
+static void pictures(uint32_t rec, uint32_t table)
+{
+    uint32_t list = r32(rec + D_PICTURE), n = r32(list + 8), i;
+    list += 12 + r32(rec + D_EMIT) * 24 * n;
+    do {
+        uint16_t edges[4];
+        for (i = 0; i < 4; i++) edges[i] = (uint16_t)mem_r16(list + 0x10 + (i >> 1) * 2 + (i & 1) * 4);
+        picture(rec, table, list, edges);
+        list += 24;
+    } while ((int32_t)--n > 0);
+}
+
+/* The ways to draw that are done here: one frame or two, and which of the loops for water, by the low half of the address of
+ * the routine that looks at each piece: 0988, all of it, darker under the water; 09C8, only what is over it; 09B4, that and its reflection. */
+static const struct { uint16_t draw, two, piece, seen, upright, ready; } ways[] = { /* and where the original's calls come back */
+    { 0xFC50, 0, 0, 0xFC6C, 0, 0xFC7C }, { 0xF2FC, 1, 0, 0xF318, 0, 0xF328 },
+    { 0xE6D0, 0, 0x0988, 0xE72C, 0xE73C, 0xE74C }, { 0xD788, 1, 0x0988, 0xD7E4, 0xD7F4, 0xD804 },
+    { 0xDA2C, 0, 0x09C8, 0, 0xDA70, 0xDA80 }, { 0xD8F8, 1, 0x09C8, 0, 0xD93C, 0xD94C },
+    { 0xD954, 0, 0x09B4, 0xD9B4, 0xD9C4, 0xD9D4 }, { 0xD80C, 1, 0x09B4, 0xD86C, 0xD87C, 0xD88C },
+};
+enum { WAYS = sizeof ways / sizeof *ways };
+#define CODE(low) (0x80030000u | (low))
+
 /* Is any corner of the box, 0x1FE0 a side, on the screen and not too near (8003DEF4)? */
 static int seen(void)
 {
@@ -128,7 +254,7 @@ static void colours_copied(uint32_t from, uint32_t n) { uint32_t i; for (i = 0; 
 
 uint32_t drawn_list(uint32_t pc)
 {
-    uint32_t rec, o, i, a, b, place, draw, light, look, two;
+    uint32_t rec, o, i, a, b, place, draw, light, look, two, way, piece, besides, turned, loop, seen_at, ready_at;
 
     switch (pc) {
     case 0:
@@ -155,9 +281,14 @@ uint32_t drawn_list(uint32_t pc)
             to_pad(P_TIME, r32(rec + D_TIME));
             to_pad(P_LIST, r32(rec + D_NEXT));
             light = r32(rec + D_LIGHT); look = r32(rec + D_SEEN);
-            two = draw == 0x8003F2FCu;
-            if (r32(rec + D_BESIDES) != 0x8003F518u || (place != 0x8003D054u && place != 0x8003D078u)
-                || (draw != 0x8003D524u && ((draw != 0x8003FC50u && !two) || (light != 0x8003E078u && light != 0x8003FC40u) || (look != 0x8003DEF4u && look != 0x8003E034u)))) {
+            besides = r32(rec + D_BESIDES);
+            turned = 0;
+            for (way = 0; way < WAYS && draw != CODE(ways[way].draw); way++) {}
+            if (way < WAYS && ways[way].piece) turned = r32(o + 0x6C) | r32(rec + D_TURNS) | r32(rec + D_LEAN);
+            if ((besides != 0x8003F518u && besides != 0x8003FA80u && (besides != 0x8003E370u || (!(r32(rec + D_FOG) & 0xFFFF) && r32(pad(P_GIVEN) + 0x2C) != 0x8003FA00u)))
+                || (place != 0x8003D054u && place != 0x8003D09Cu && place != 0x8003D078u && place != 0x8003D030u && place != 0x8003E67Cu && place != 0x8003D3ACu)
+                || (draw != 0x8003D524u && draw != 0x8003E3ACu && (way == WAYS || (light != 0x8003E078u && light != 0x8003FC40u && light != 0x8003E040u) || (look != 0x8003DEF4u && look != 0x8003E034u)
+                    || (ways[way].piece == 0x09B4 && !turned)))) {
                 b = r32(rec + D_MATRIX);
                 for (i = 0; i < 5; i++) { R[i < 3 ? T0 + i : 8 + i] = r32(b + i * 4); gte_write(32 + (int)i, r32(b + i * 4)); }
 #ifndef R64_SMALL
@@ -173,14 +304,24 @@ uint32_t drawn_list(uint32_t pc)
                 continue;
             }
             to_pad(P_BACK, 0x8003F4A0u); /* (where the originals keep their return addresses) */
-            i = (uint32_t)placed(rec, o, place == 0x8003D078u);
+            i = (uint32_t)(place == 0x8003E67Cu || place == 0x8003D3ACu ? on_screen(rec, o, place == 0x8003D3ACu) : placed(rec, o, place == 0x8003D078u || place == 0x8003D030u));
             scale_to_fit();
-            if (draw == 0x8003D524u) {
-                if ((int32_t)i > 0) picture(rec, R[FP]);
+            if (besides != 0x8003F518u) {
+                to_pad(P_WATER, r32(rec + 0x54)); to_pad(P_WATER + 4, r32(rec + 0x58)); to_pad(P_WATER + 8, r32(rec + 0x5C));
+                if (besides == 0x8003E370u && !(r32(rec + D_FOG) & 0xFFFF)) ripples(rec, o);
+            }
+            if (way == WAYS) {
+                if ((int32_t)i <= 0) continue;
+                if (draw == 0x8003D524u) {
+                    uint16_t edges[4];
+                    a = 200u << (r32(rec + D_WIDE) & 31);
+                    edges[1] = edges[3] = (uint16_t)a; edges[0] = edges[2] = (uint16_t)(0 - a);
+                    picture(rec, R[FP], r32(rec + D_PICTURE), edges);
+                } else pictures(rec, R[FP]);
                 continue;
             }
+            two = ways[way].two; piece = ways[way].piece;
             to_pad(P_RETURN, OURS);
-            if (look == 0x8003DEF4u) to_pad(P_BACK, two ? 0x8003F318u : 0x8003FC6Cu);
             a = r32(rec + D_FRAME); b = r32(rec + D_FRAME_2);
             if (two) {
                 mem_w16(PAD_AT + P_BOX, (uint32_t)((i16(a) + i16(b)) >> 1));
@@ -189,13 +330,44 @@ uint32_t drawn_list(uint32_t pc)
             } else { to_pad(P_BOX, r32(a)); to_pad(P_BOX + 4, r32(a + 4)); }
             i = r32(rec + D_FOG);
             to_pad(P_FOG, i);
-            if (light == 0x8003E078u) { /* (the other only notes the fog: the colours are there already) */
+            if (light != 0x8003FC40u) { /* (that one only notes the fog: the colours are there already) */
                 gte_write(6, 0);
-                if (i & 0xFFFF) far_colour(r32(rec + D_FAR));
+                if ((i & 0xFFFF) || light == 0x8003E040u) far_colour(r32(rec + D_FAR));
             }
-            w32(o + O_IS, r32(o + O_IS) & 0xFF7FFFFF);
-            to_pad(P_BASE, pad(P_BASE_2));
-            if (look == 0x8003DEF4u && !seen()) continue; /* some are drawn without asking */
+            loop = 0;
+            if (piece) { /* how high the water is for the object's corners, and is any of it under? */
+                int32_t level;
+                to_pad(P_PIECE, 0x80040000u | piece); to_pad(P_CUT, 0x80040840);
+                loop = 0x8003DC88u;
+                if (piece == 0x09C8) { /* the water is as high as the camera, more or less */
+                    uint32_t camera = r32(pad(P_GIVEN)), lean = r32(rec + D_LEAN);
+                    to_pad(P_WATER + 4, ~0u);
+                    w32(lean, 0x400 - r32(camera + 0xC)); w32(lean + 4, 0x800 + r32(camera + 0x10)); w32(lean + 8, r32(camera + 0x14));
+                    level = (0x429 >> (pad(P_HALVED) & 31)) - (int32_t)gte_read(32 + 7);
+                } else if (turned) {
+                    level = (int32_t)(pad(P_WATER) - (r32(o + O_AT + 4) << 4)) >> 12;
+                    if (piece == 0x09B4) { loop = 0x8003FC88u; to_pad(P_WATER_2, (uint32_t)level << 17); }
+                    else if (level + 0x16A < 0) loop = 0;
+                } else {
+                    int32_t high = (int32_t)(pad(P_WATER) - (pad(P_HIGH) << 4)), size = i16(r32(rec + D_MATRIX) + 0x18);
+                    level = size ? high / size : high < 0 ? 1 : -1;
+                    if (level - i16(PAD_AT + P_BOX + 2) < 0) loop = 0;
+                }
+                to_pad(P_WATER, (uint32_t)level);
+                if (piece != 0x09C8 && !(turned && loop)) way = two; /* as if it were not in the water */
+            }
+            seen_at = CODE(ways[way].seen); ready_at = CODE(ways[way].ready);
+            if (loop && way < 2) { seen_at = two ? 0x8003D8E0u : 0x8003D730u; ready_at = two ? 0x8003D8F0u : 0x8003D740u; }
+            if (loop) w32(o + O_IS, r32(o + O_IS) | 0x800000);
+            else {
+                w32(o + O_IS, r32(o + O_IS) & 0xFF7FFFFF);
+                to_pad(P_BASE, pad(P_BASE_2));
+            }
+            if (piece != 0x09C8) {
+                if (look == 0x8003DEF4u) to_pad(P_BACK, seen_at);
+                if (look == 0x8003DEF4u && !seen()) continue; /* some are drawn without asking */
+            }
+            if (loop && way >= 2) { to_pad(P_BACK_2, CODE(ways[way].upright)); upright(rec, o); }
 
             R[S4] = a + r32(a + 0x18);
             if (two) R[S5] = b + r32(b + 0x18);
@@ -205,7 +377,7 @@ uint32_t drawn_list(uint32_t pc)
             R[T0] = r32(i + 4); R[25] = R[T0] + 1;
             R[S6] = r32(rec + D_PALETTE); R[S1] = r32(rec + D_TEXTURES); R[S0] = r32(rec + D_SERIES);
             R[GP] = r32(rec + D_PACKING);
-            R[S7] = two ? 0x8003E0FC : 0x8003D0FC;
+            R[S7] = (two ? 0x8003E0FC : 0x8003D0FC) + (loop && way >= 2 ? 0x2000 : 0);
             R[T1] = two ? 0x00FF00FF : 0x1FE01FE0; R[T2] = 0xFFFEFFFF;
             R[11] = R[12] = 0;
             to_pad(P_LAST, 0);
@@ -215,22 +387,24 @@ uint32_t drawn_list(uint32_t pc)
                 colours_copied(R[S6], r32(R[S2] - 8));
                 native_also = 1u << T0 | 1u << T1 | 1u << T2 | 1u << 11 | 1u << 12 | 1u << 25;
                 if (!two) SPARE(COMPILED | 1u << S5);
-                R[RA] = two ? 0x8003F328u : 0x8003FC7Cu;
+                R[RA] = ready_at;
                 native_stopped = 0;
-                return 0x8003CC88u;
+                return loop ? loop : 0x8003CC88u;
             }
 #endif
 #ifdef N64
             interp_until_tick = kept_countdown;
 #endif
             object_colours = r32(R[S2] - 8);
-            i = (uint32_t)native_objects(0x8003CC88u);
+            i = (uint32_t)(!loop ? native_objects(0x8003CC88u) : loop == 0x8003DC88u ? native_cut(loop) : native_reflection(loop));
             object_colours = 0;
 #ifdef N64
             kept_countdown = interp_until_tick;
 #endif
             if (!i) {
                 colours_copied(R[S6], r32(R[S2] - 8));
+                R[RA] = ready_at;
+                if (loop) return loop;
                 i = GAME(8003CC88);
                 if (i != OURS) return i;
             }
