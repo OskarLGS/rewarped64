@@ -84,6 +84,14 @@ int plan_stamp_regs(void)
     return 1;
 }
 
+/* Bounds-checked wrapper (USA 8002D944). */
+int plan_stamp_checked(void)
+{
+    stamp_checked((int32_t)R[A0], (int32_t)R[A1]);
+    SPARE(COMPILED | NO_V0);
+    return 1;
+}
+
 /* Stamps the corridor edges of the level's wall grid around a position (USA 8002F678).
  * Builds the level-specific entry name, asks find_entry (800142B4) for the grid table, then
  * walks the three rows spanning the position and stamps both slanted sides into the scratchpad plan. */
