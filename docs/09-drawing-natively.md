@@ -813,7 +813,7 @@ Mean difference to the original in steps of 31. Time per 60 frames: `03` from 1,
 Counted by calls, nearly everything was on the second processor. Counted by triangles it was not, and that is what the main processor pays for (24-12-2026):
 
 - **Reflections of a turned model** (`10`). 49 calls in four seconds, one in six of the reflections, but each of them the whole hero, drawn twice: 37,800 triangles by commands. Their corners are turned by a second matrix before the usual one, so that the water is a height. Two turns, one after the other, are one: the main processor multiplies the two matrices (`two_turns`), and for the picture upside down puts the change of sign and the water's height between them. The second processor only had to learn that "up", for the cut, may be any row of three numbers and not the model's y.
-- **Things made of light** (`13` and `03`: one object call in four in `13`, a light with no texture among them). A command routine we had never written (`8003EA9C`): the usual one, but the triangle always adds to what is behind it. It is the same model with another number in its textures (`GLOWS` in `runtime/objects.c`).
+- **Things made of light** (`13` and `03`: one object call in four in `13`; half of those of `03` have no texture). A command routine we had never written (`8003EA9C`): the usual one, but the triangle always adds to what is behind it. It is the same model with another number in its textures (`GLOWS` in `runtime/objects.c`).
 
 Smaller, in the same round:
 
