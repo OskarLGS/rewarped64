@@ -42,6 +42,8 @@ static int n_words, n_waits, piped; /* piped: the pipeline has drained since the
 #define DEFINE_RSP_UCODE(name) static int name
 #define rspq_overlay_register(u) ((uint32_t)*(u))
 #define data_cache_hit_writeback(p, n) ((void)(p))
+#define data_cache_hit_invalidate(p, n) ((void)(p))
+#define data_cache_hit_writeback_invalidate(p, n) ((void)(p))
 #define rdpq_attach(fb, z) ((void)(fb))
 #define rdpq_set_scissor(x0, y0, x1, y1) ((void)0)
 #define rdpq_set_tile(...) ((void)0)

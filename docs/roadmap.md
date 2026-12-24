@@ -116,6 +116,16 @@ In this order:
 2. **Then the interpreter leaves the ROM.** The translated code of each level is loaded from the cartridge with the level, so nothing is left for the interpreter to run. This is done for the goal, not for speed: measured, it gains under 2% (phase 1, step 6). What has to be solved: room in memory for the largest level's code, and the jumps that today only the interpreter can follow. Done when: the ROM is linked without the interpreter and every level file runs.
 3. **Once the N64 reaches 30 pictures a second, function by function** until none is left translated: the game's logic, the code in level files, and the libraries (which are better replaced by what they are for than copied: phase 1, step 2). Done when: the ROM is linked without any generated file.
 
+**Decided on 24-12-2026: every function, used or not, and in parallel with phase 1** (it no longer waits for 30 pictures a second). By batches, each on its own branch:
+
+1. Functions that something else already rewritten calls: each one done takes a way out of our code and into the translated one.
+2. The rest of what the sweeps enter, area by area, so that whoever writes one has just read its neighbours.
+3. The manufacturer's libraries: better replaced by what they are for than copied.
+4. What no test enters: compared with the original only in made-up situations (`tools/fuzz.py`), and marked so.
+5. The code in level files.
+
+Then: which ones nothing reaches (who calls whom, `tools/funcmap.py`, and what the sweeps never entered, together: neither is proof alone). Those are left out of the N64 build, not of the project. **An idea for later:** the same C, with the drawing of a PSX, as a faster version for the original console.
+
 Rules for each function:
 
 - **Compared with the original**, as `R64_NATIVE=check` does today: both run from the same state and must leave the same memory and registers, over the recorded session and every level file, plus made-up situations (`tools/fuzz.py`) for the functions no session enters (406 the last time they were listed). Where ours is different on purpose, as on the RSP, pictures are compared instead.
@@ -123,10 +133,13 @@ Rules for each function:
 - **Counted.** A table of how many functions and instructions are still translated, kept here, so that progress can be seen.
 - **One way in** (chapter 11): `runtime/n_<name>.c`, listed in `runtime/natives.txt`, called through `native_call`.
 
-| Rewritten by hand (USA) | Functions | Instructions |
+| Of the executable (USA), 24-12-2026 | Functions | Instructions |
 |---|---|---|
-| Of the executable (1,296; 77,207) | 3 (scenery, objects' loop, sine) | about 550 |
-| Run inside level 1 (439; 38,000) | the same 3 | about 550 |
+| Rewritten, by `runtime/natives.txt` (some of its 96 lines are ways into the middle of one) | 85 (7%) | 11,488 (15%) |
+| Left | 1,211 | 65,719 |
+| All | 1,296 | 77,207 |
+
+(Not counted: the loops of the scenery, the objects and the reflections, and the calls to the CD's and the controller's libraries, which are ours by another way in. Of what is left, 843 functions are of 50 instructions or fewer.) The code in level files, about 35,000 instructions, is all still translated.
 
 **The interpreter stays, for tests only**: in the PC's test program it is the reference that says what the original does. The translator stays with it as a tool.
 

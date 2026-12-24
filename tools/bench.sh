@@ -30,6 +30,7 @@ for n in $names; do echo "$n"; done | xargs -P "$jobs" -I{} sh -c '
   [ -z "$PROF" ] || { "$CT" $b/$n.z64 $b/$n.report $((f + ${PROF_AT:-240})) $((f + ${PROF_AT:-240} + 60)) > /dev/null 2>&1; python3 -I tools/cachetrace/misses.py $b/$n.report $b/syms 60 > $b/$n.prof; rm -f $b/$n.report; }
   rm -f $b/$n.z64'
 for n in $names; do
+  if grep -aq '^FATAL' "$b/$n.log"; then echo "BAD  $n: $(grep -a '^FATAL' "$b/$n.log" | head -1)"; continue; fi
   if grep -aq 'CPU EXCEPTION' "$b/$n.log"; then echo "BAD  $n: $(grep -a 'exception at' "$b/$n.log" | head -1), $(grep -a -A2 Backtrace "$b/$n.log" | sed -n 2,3p | tr -s ' \n' ' ')"; continue; fi
   now=$(awk -v s="${n#*-}" '/ms for 60/&&$2+0>s+60{t+=$3;c++;if($3>w)w=$3}END{if(c)printf "%.0f %d",t/c,w}' "$b/$n.log")
   echo "$n: mean ${now% *} ms, worst ${now#* }, $(sed -n 's/.*memory left: //p' "$b/$n.log" | sort -n | head -1) left; before: $(cat "$b/$n.was" 2>/dev/null || echo -)"

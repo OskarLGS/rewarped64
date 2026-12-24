@@ -434,7 +434,11 @@ enum { OBJECT_CORNERS = 448, OBJECT_CUT_CORNERS = 296 /* rsp_object.S */, OBJECT
 #if defined(PROFILE) && defined(R64_SNAPSHOTS) /* the profiler's 76 KB do not fit next to the snapshot reader otherwise (docs/06): objects remade a little more often */
     OBJECT_MEMORY = 0x40000 };
 #else
+#ifdef R64_FIRST_GAMES /* their textures are still in memory: no room for more */
+    OBJECT_MEMORY = 0x30000 };
+#else
     OBJECT_MEMORY = 0x80000 };
+#endif
 #endif /* at most: corners in a part of an object, parts, triangles of all the objects in a picture, and those of them that are drawn (the rest look away or are outside: measured, one in four at least) */
 /* The land under the levels flown over, or the sea (n_surface.c, which explains it): a grid of 48 by 48 cells of which the platform
  * works out every corner. A line is the corners of one row; a row of cells is between two lines, the farthest first. */

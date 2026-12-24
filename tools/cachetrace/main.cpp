@@ -57,7 +57,8 @@ struct Host : ares::Platform {
       putchar(c);
       if(c != '\n') { text.append(c); continue; }
       if(crashed && !--crashed) { fflush(stdout); _exit(3); }
-      if(!crashed && text.find("CPU EXCEPTION")) crashed = 60; // the lines that say where; it would wait for ever after them
+      if(!crashed && text.find("CPU EXCEPTION")) crashed = 60;
+      if(!crashed && text.beginsWith("FATAL")) crashed = 2; // the lines that say where; it would wait for ever after them
       long frame;
       if(sscanf(text.data(), "frame %ld:", &frame) == 1) {
         if(frame == from && path[0] != '-') { trace_on = true; if(getenv("RUNS")) runs = fopen(getenv("RUNS"), "wb"); }

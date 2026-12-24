@@ -21,3 +21,6 @@ Gemini_Generated_Image_*.png
 
 # Working copies of parallel sessions
 .claude/worktrees/
+
+# What an emulator saves next to a ROM
+*.ram
