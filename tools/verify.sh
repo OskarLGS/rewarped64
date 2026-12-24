@@ -10,6 +10,8 @@ cd "$(dirname "$0")/.." || exit 1
 data=$(cd "$(git rev-parse --git-common-dir)/.." && pwd)/build; done=$data/verified; log=build/verify; mkdir -p "$done" $log
 [ -e extracted ] || ln -s "$data/../extracted" extracted
 case "$1" in ""|pc|n64|all) ;; *) echo "verify.sh [pc|n64|all]"; exit 2;; esac
+[ -z "$N64_INST" ] && [ -f build/tools.env ] && . build/tools.env && PATH=$N64_INST/bin:$PATH # as bench.sh does
+[ -n "$N64_INST" ] || [ "$1" = pc ] || echo "note: no N64_INST, the console's part is NOT checked"
 mkdir $log/running 2>/dev/null || { echo "already running here (or cut short: rmdir $log/running)"; exit 2; }; trap 'rmdir $log/running' EXIT; trap 'exit 3' INT TERM
 LC_ALL=C; export LC_ALL # the same order of files everywhere
 want=${1:-needed}; bad=0; jobs=$(nproc 2>/dev/null || echo 4)

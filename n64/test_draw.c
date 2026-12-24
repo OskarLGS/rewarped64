@@ -204,8 +204,9 @@ static void colours(Float *p, uint32_t c, int op, int how, int mixed, const Tile
     m = fmaxf(q[0], fmaxf(q[1], q[2]));
     p->a = 1.0f;
     if (mixed && how == 0) p->a = 0.5f;
-    else if (mixed && how == 2) { q[0] = q[1] = q[2] = 0; p->a = (op & 4) ? (m > 0.5f ? 1.0f : m * 2.0f) : m; }
-    else if (mixed) { for (i = 0; i < 3 && m > 0; i++) q[i] = 0.75f * q[i] / m + 0.25f; p->a = how == 3 ? m * 0.25f : m; }
+    else if (mixed && how == 2) { q[0] = q[1] = q[2] = 0; p->a = (op & 4) ? (m > 0.5f ? 1.0f : m * 2.0f) : m;
+        if ((op & 4) && t->kind == 2 && m * 255 < 31.5f) p->a = (float)((int)(m * 255 + 0.5f) * 31 / 128 * 8 + 4) / 255.0f; } /* direct colours, little: whole steps of 31 */
+    else if (mixed) { float white = op & 4 ? 0.25f : 0; for (i = 0; i < 3 && m > 0; i++) q[i] = (1 - white) * q[i] / m + white; /* with no texture its colour goes pure: over_ground adds what is behind (not here: no picture has been shown) */ p->a = how == 3 ? m * 0.25f : m; }
     p->r = q[0]; p->g = q[1]; p->b = q[2];
 }
 
@@ -332,7 +333,12 @@ static void polygon_test(void)
     read_run();
     n_commands++;
     mixed = op & 2;
-    if (tex) { if (loaded == 0) fail("no tile"); check_tile(loaded, page, clut, mixed); if (loaded->solid) mixed = 0; }
+    if (tex) { if (loaded == 0) fail("no tile"); check_tile(loaded, page, clut, mixed);
+        if (loaded->solid) { /* few marked texels: drawn solid, unless all it uses is one of them (the whirl's darkening) */
+            int one = loaded->solid == 1 && loaded->kind == 2 && vram[((page >> 4 & 1) * 256 + (uint32_t)v[0]) * 1024 + (page & 15) * 64 + (uint32_t)u[0]] >> 15;
+            for (k = 1; k < corners; k++) if (u[k] != u[0] || v[k] != v[0]) one = 0;
+            if (!one) mixed = 0;
+        } }
     if (tex && !(op & 1) && !mixed && !prepared_one) for (k = 0; k < corners; k++) for (i = 0; i < 24; i += 8) if (((uint32_t)p[k].s >> i & 255) > 128) over = 1;
     if (n_words && over != doubled) fail("doubled or not");
     n_doubled += (unsigned long)over;
@@ -375,7 +381,7 @@ static void polygon_test(void)
                     rdpq_words(other, &p[k], tex);
                     if (p[k].a > p[best].a - 1.5f / 255.0f && alike(slot[j][2], other[2] & ~255u, p[best].a)) { want[2] = slot[j][2]; break; }
                 }
-                if (slot[j][2] != want[2]) fail("colour");
+                if (slot[j][2] != want[2]) { printf("op %02X page %03X kind %d solid %d twice %d got %08X want %08X\n", op, texpage, tex ? loaded->kind : -1, tex ? loaded->solid : 0, tex ? loaded->twice : 0, slot[j][2], want[2]); fail("colour"); }
                 if (memcmp(want, slot[j], 24)) fail("corner");
             }
             piped = 0; drawn++; n_triangles++; i++;
