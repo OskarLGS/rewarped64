@@ -384,7 +384,7 @@ class Function:
                 if here:  # a "parts" function's start or one of its places, in this function or, for a case of a jump table, in the one the analysis made of it
                     skip = "pc != 1 && " if pc == self.start else ""
                     ask = f"    {{ uint32_t t; if ({skip}native_on && native_part({here[0]}, 0x{pc:08X}u, {int(here is parts and pc == self.start)}, &t)) return t; }}"
-                    out.append(f"#ifndef R64_SMALL\n{ask}\n#endif" if here[2] else ask)
+                    out.append(f"#ifndef R64_SMALL\n{ask}\n#endif" if here[2] else ask) if here is parts or here[2] else out.append(f"#ifdef R64_SMALL\n    return {here[0]}(0x{pc:08X}u); /* the N64 asks nobody */\n#else\n{ask}\n#endif")
             if pc in self.middles:
                 out.append(f"M_{pc:08X}:;")
             w = exe.word(pc)

@@ -863,7 +863,7 @@ What gained nothing: remembering the painted colour of each direction, not only 
 
 Level files `27` (the sea at dusk) and `04` from frame 3,600 were over 1.1 seconds per 60 frames. Four things were left on the slow road:
 
-- **Objects standing in water.** Sand banks and floating crates are cut at the water, and what is under it is darker. That is the reflection's cut without the mirror: the object is handed over twice, once keeping what is over the water and once, with the height and its direction turned round, what is under it (`BOTH_SIDES` in `runtime/objects.c`); or once, if what is under it is not drawn.
+- **Objects standing in water.** Sand banks and floating crates are cut at the water, and what is under it is darker. That is the reflection's cut without the mirror: the object is handed over twice, once keeping what is over the water and once, with the height and its direction turned round, what is under it (`BOTH_HALVES` in `runtime/objects.c`); or once, if what is under it is not drawn.
 - **The lists that call the objects.** `drawn_list` (`runtime/n_draw_list.c`) now prepares nearly every kind of entry itself and enters the drawing loops as plain C.
 - **Animated scenery.** In `04` some 115 polygons a picture have a texture that is one of 8 or 16 pictures in turn, another one each time. Each was worked out again for the occasion. Now each picture of the series keeps its own record, as each size of a texture already did (`SERIES` in `runtime/world.c`).
 - **The hero's shadow** went the slow way whenever its pose had not been unpacked for the object; now it unpacks it.

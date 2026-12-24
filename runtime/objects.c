@@ -517,9 +517,9 @@ static RARE uint32_t polished(const Model *m, uint32_t picture, uint32_t fog, ui
  * glints, or 0: polished, and where its table is; or GLOWS.
  * turn_it: with water, its corners are turned by the light matrix first (turned): the two matrices go as one.
  * water, or 0: with mirror, the height the object is cut at both times: only what is over it (its y greater) is seen.
- * BOTH_SIDES in place of mirror: not mirrored, but what is under that height is drawn as well, with the colours and the base that
+ * BOTH_HALVES in place of mirror: not mirrored, but what is under that height is drawn as well, with the colours and the base that
  * the mirrored one has. With water and no mirror, only what is over it. */
-enum { BOTH_SIDES = 2 };
+enum { BOTH_HALVES = 2 };
 /* The coprocessor's matrix, with the one the reflections keep in the light matrix before it, and between them, if mirror, y turned
  * round and moved up by level (its upper half). 0: some number does not fit. */
 static RARE SMALL int two_turns(uint32_t *out, int mirror, int32_t level)
@@ -694,7 +694,7 @@ static RARE int hand_object(int two_bases, uint32_t average, uint32_t screen, in
         o.pose[0] = pose0[0]; o.pose[1] = pose0[1];
         o.origin[1] = origin_y;
         o.level = water ? *water : 0;
-        if (mirror == BOTH_SIDES) for (k = 0; k < 3; k++) o.up[k] = (int16_t)-o.up[k];
+        if (mirror == BOTH_HALVES) for (k = 0; k < 3; k++) o.up[k] = (int16_t)-o.up[k];
         o.base[0] = (int32_t)ram_r32(PAD(P_BASE_2));
         o.side = flags & 0x80000000;
     }
@@ -1181,7 +1181,7 @@ static SMALL int reflect_or_cut(uint32_t start, int mirror)
         && (int32_t)rf.level == (int16_t)rf.level && hand_object(0, (uint32_t)(int16_t)gte_read(32 + 29), rf.edge, 1, rf.shift, rf.mask, ram_r32(PAD(P_LEVEL_2)), (const int32_t *)&rf.level, turn_it, 0)) return 1;
     /* Standing in the water: whole, with what is under it darker, or only what is over it. */
     if (object_hooks.draw && !mirror && rf.cut == R_BLEND && (rf.piece == R_DARK || (rf.piece == R_SIDE && (int32_t)rf.shift < 0)) && r[T9]
-        && (int32_t)rf.level == (int16_t)rf.level && hand_object(rf.emit == R_TWO_BASES, (uint32_t)(int16_t)gte_read(32 + 29), rf.edge, rf.piece == R_DARK ? BOTH_SIDES : 0, rf.shift, rf.mask, 0, (const int32_t *)&rf.level, turn_it, 0)) return 1;
+        && (int32_t)rf.level == (int16_t)rf.level && hand_object(rf.emit == R_TWO_BASES, (uint32_t)(int16_t)gte_read(32 + 29), rf.edge, rf.piece == R_DARK ? BOTH_HALVES : 0, rf.shift, rf.mask, 0, (const int32_t *)&rf.level, turn_it, 0)) return 1;
     for (; object_colours; object_colours--) ram_w32(PAD(P_KEPT + 4 * (object_colours - 1)), mem_r32(model.colors + 4 * (object_colours - 1)));
 
     if (r[T9]) for (;;) {
