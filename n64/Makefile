@@ -66,6 +66,12 @@ $(BUILD_DIR)/splash.o: CFLAGS += -I../runtime -I$(BUILD_DIR)
 # The ROM lands next to this file (libdragon's rules want it so); *.z64 is ignored by git.
 all: rewarped64.z64
 
+# SHOT=<frame>: EXTRA=-DDUMP_PICTURE=<frame> without compiling anything but main.c again (tools/look.py)
+$(BUILD_DIR)/shot: FORCE
+	@mkdir -p $(BUILD_DIR)
+	@[ "$$(cat $@ 2>/dev/null)" = "$(SHOT)" ] || echo "$(SHOT)" > $@
+$(BUILD_DIR)/main.o: $(BUILD_DIR)/shot
+$(BUILD_DIR)/main.o: CFLAGS += $(if $(SHOT),-DDUMP_PICTURE=$(SHOT))
 $(BUILD_DIR)/first_obj.o: CFLAGS += -DHAND
 $(BUILD_DIR)/main.o $(BUILD_DIR)/draw.o $(BUILD_DIR)/first_obj.o $(BUILD_DIR)/guest.o: CFLAGS += -I../runtime
 $(BUILD_DIR)/rt_n_%.o: R64_CFLAGS += -DHAND # functions rewritten by hand: straight to the game's memory (r64.h)

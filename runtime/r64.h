@@ -450,7 +450,7 @@ typedef struct {
 } Surface;
 extern struct ObjectHooks {    /* all zero: this platform takes commands */
     uint8_t *memory;           /* OBJECT_MEMORY bytes */
-    void (*texture)(ObjectTexture *t, uint32_t code, const uint32_t *uv, uint32_t far, uint32_t *tint); /* fills it in; tint: whatever it is about the texture that its triangles' colours depend on */
+    void (*texture)(ObjectTexture *t, uint32_t code, const uint32_t *uv, uint32_t far, uint32_t *tint); /* code: the command's, plus 0x100 if its solid colours pass 128. fills it in; tint: whatever it is about the texture that its triangles' colours depend on */
     void (*paint)(uint32_t *rgba, const uint32_t *colors, uint32_t code, const uint32_t *uv, const ObjectTexture *t);
     int (*draw)(Scene *s, const ObjectCall *o); /* 0: not one it can do */
     int (*surface)(Scene *s, const Surface *o); /* the same; may be zero */

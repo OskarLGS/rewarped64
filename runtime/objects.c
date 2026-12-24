@@ -252,7 +252,7 @@ static SMALL uint32_t texture_words(const Model *m, uint32_t id, uint32_t *uv)
     int k;
     if (!id) { uv[0] = uv[1] = uv[2] = 0; return 0x30; }
     for (k = 0; k < 3; k++) uv[k] = mem_r32(m->table + 12 * id - 12 + 4 * (uint32_t)k);
-    if ((uv[1] & 0x600000) == 0x600000) return 0x34;
+    if ((uv[1] & 0x600000) == 0x600000) return m->shiny ? 0x134 : 0x34; /* 0x100: its colours pass 128, twice as bright as the texture at most */
     if (m->shiny) uv[1] |= 0x200000;
     return 0x36;
 }
@@ -460,7 +460,7 @@ static RARE uint32_t polished(const Model *m, uint32_t fog, uint32_t glints)
         }
         uv[1] = from[3];
         c[0] = c[1] = c[2] = known_as[n].colour;
-        object_hooks.paint(c, c, !uv[1] ? 0x30 : (uv[1] & 0x600000) == 0x600000 ? 0x34 : 0x36, uv, &KEPT(ObjectTexture, m->textures)[how.half[1] >> 5]);
+        object_hooks.paint(c, c, !uv[1] ? 0x30 : (uv[1] & 0x600000) == 0x600000 ? 0x134 : 0x36, uv, &KEPT(ObjectTexture, m->textures)[how.half[1] >> 5]);
         out[0] = from[0]; out[1] = how.word;
         for (i = 0; i < 3; i++) out[2 + i] = c[i];
     }

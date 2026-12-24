@@ -1694,14 +1694,13 @@ static void object_texture(ObjectTexture *o, uint32_t code, const uint32_t *uv, 
     Corner p[4];
     const Tile *t;
     for (k = 0; k < 3; k++) { f[k * step] = far; f[k * step + 1] = 0; if (code & 4) f[k * step + 2] = uv[k]; }
-    f[0] |= code << 24;
+    f[0] |= (code & 255) << 24;
 #ifdef R64_SECOND_GAME
     allow_overbright = 2; /* its splinters and insects are grey textures in colours up to twice as bright: all its solid objects are drawn that way */
 #endif
+    if (code & 0x100) allow_overbright = 2; /* polished: their glints */
     t = make_up(f, 3, step, p, &m);
-#ifdef R64_FIRST_GAMES
     allow_overbright = 0;
-#endif
     for (k = 0; k < 3; k++) o->st[k] = p[k].st;
     o->far = p[0].rgba;
     o->tints = bl && (texpage & 0x20) && !MANY_OF(t) ? 0 : ~0u; /* light: paint has put how much there is in "a" and left the colour at its brightest. Fog on both would dim it twice */
@@ -1724,6 +1723,8 @@ static void object_paint(uint32_t *rgba, const uint32_t *colors, uint32_t code, 
     bl = (code & 2) && !(t && t->solid);
 #ifdef R64_SECOND_GAME
     overbright = t && !bl; /* as object_texture chose */
+#else
+    overbright = t && !bl && (code & 0x100); /* the same */
 #endif
     if (colors[0] == colors[1] && colors[1] == colors[2]) rgba[0] = rgba[1] = rgba[2] = paint(colors[0], (int)(code & 4), t);
     else {

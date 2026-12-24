@@ -401,7 +401,7 @@ Half of the triangles are dropped, nearly all for facing away. But the number th
 1. `n64/rsp_object.S`: middle point of the two poses, turn and project the corners eight at a time, drop what faces away, work out the place from the average depth, mix in the fog, and hang each triangle, ready to draw, from its place in a second table of our own.
 2. `n64/rsp_scene.S`, which already walked the scenery from far to near, takes in each place first the objects' triangles and then the scenery.
 
-Left to the old way: the flat shadow, the polished kinds, and whatever does not fit in memory (models of more than 448 corners too, at first: see "A model too big for the RSP" below). In the recorded session 84,394 objects go the new way and 4,733 that could have gone do not.
+Left to the old way: the flat shadow, the polished kinds (until 24-12-2026: "The objects that were left", below), and whatever does not fit in memory (models of more than 448 corners too, at first: see "A model too big for the RSP" below). In the recorded session 84,394 objects go the new way and 4,733 that could have gone do not.
 
 How it was checked:
 
@@ -754,6 +754,29 @@ The sand in the shade of the first game's beach has faint ripples in the origina
 
 With the third game as it was on 24-12-2026, ten level files and 29 pictures, all of them nearer: dots a step lighter from 22% to 9%, a step darker from 4.6% to 5.7%, mean distance from 0.58 to 0.45. Colours are worked out in four places, and it had to go in each: `paint`, the objects' short way (`draw_prepare`), the land (`rsp_surface.inc`) and the scenery with effects (`rsp_scene.S`). Light that is added is left as it was.
 
+## The objects that were left
+
+On 24-12-2026 the two slowest level files, `10` and `03`, were asked who still drew the old way. A few counters in the PC's trace answered, and none of it was what the profile's names suggested:
+
+- **Reflections of big models** (`10`). A model cut along the water may have 296 corners in the second processor's memory, not 448, because the heights need room too. Models had been made in parts of 448, and one with a bigger part went back to the main processor whole: nearly half of the reflections. Now a model that is met at the water is made again in parts of 296.
+- **Polished things** (`03`: a ring of crystals, some 480 triangles a picture). The model gives each triangle a direction instead of a colour, and the light depends on how the thing is turned. Only that part has to be done anew for each picture: the main processor works out the colour of each direction once (`polished` in `runtime/objects.c`), writes it into a copy of the triangles, and the second processor does the rest as for any object. The few seen from both sides, one triangle in 700, still go the old way.
+- **A head of 829 corners** (`03`). Room for more parts did not help, because one triangle goes back to a corner more than 448 places behind. No run of consecutive corners holds that. Now such a corner is written a second time where it is asked for again (`nearer`), and the model fits.
+
+The bits of a packed pose are now taken out in one loop that keeps all it needs in registers (`unpack`): in `10`, 12 ms per 60 frames instead of some 85.
+
+| Level file, from frame | Mean, before | Mean, now | Worst second, before | Now |
+|---|---|---|---|---|
+| `10`, 6,000 | 1,451 | 1,098 | 1,668 | 1,306 |
+| `03`, 6,000 | 1,312 | 1,031 | 1,488 | 1,206 |
+| `03`, 9,000 | 1,547 | 1,104 | 2,154 | 1,799 |
+| `0B`, 14,820 | 1,016 | 997 | 1,068 | 1,034 |
+
+Milliseconds per 60 frames over seven seconds, in ares, which does not count the drawing chip's time. The objects' memory went from 192 to 512 KB; 888 KB are left at the least of the moments timed.
+
+**Grey crystals.** The PC's reference draws from the same lists and agreed with the original to 0.00%. On the console the crystals that caught the light were grey: a glint takes a colour past 128, twice the texture's own brightness at most, and the objects' road stopped at 128. The commands' road had a mode for that and the objects' has it now, for polished things. Once more it took a picture out of the console (`tools/look.py`).
+
+**The whirl stopped the console.** Since 23-12-2026 the see-through whirl into a level asked its texture for something, and it has none: it is drawn from a picture. A null pointer, and the console stood still. No test went through a whirl from its beginning. Its picture is also made ready through the cache now, 512 words at a time. Still to be looked at: in the whirl of `10` the middle is darker than the original's (the same before and after this change).
+
 ## What comes next
 
-The depth of every corner, which the original throws away and which correct perspective needs, can now travel with our own polygons. And the three kinds of object left out still go the old way; the shadow and the polished kinds are also what still asks the coprocessor for most single corners in level 1 (above). Water reflections and cut models (unlike the unclipped flat mirror above) are still made on the main processor: on the RSP, like the other objects, that work would leave the processor (not tried).
+The depth of every corner, which the original throws away and which correct perspective needs, can now travel with our own polygons. Of the kinds of object left out, the flat shadow and the rare polished things seen from both sides still go the old way. Water reflections and cut models (unlike the unclipped flat mirror above) are still made on the main processor: on the RSP, like the other objects, that work would leave the processor (not tried).
