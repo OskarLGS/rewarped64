@@ -682,6 +682,7 @@ void gte_report(void);
 uint32_t gte_sides(uint32_t xy, uint32_t z, uint32_t w, uint32_t h);          /* off the screen? without the division */
 int gte_light(int32_t x, int32_t y, int32_t z, int16_t *out);              /* NCCT for our own routines: the light on a normal (the first game's builds only) */
 void gte_point(uint32_t xy, uint32_t z, uint32_t *screen, uint32_t *far); /* RTPS for our own routines: place on the screen and depth, nothing else */
+void gte_shape(const uint8_t *a, const uint8_t *b, uint32_t n, uint32_t oxy, uint32_t oz, uint32_t *out); /* the same for a whole pose */
 
 /* Prints the message only the first time it is seen with this key. */
 void log_once(uint32_t key, const char *fmt, ...);

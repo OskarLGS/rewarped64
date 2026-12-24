@@ -613,8 +613,8 @@ static RARE uint32_t record(SceneRecord *out, const Section *s, uint32_t shape, 
 #define SECOND_ROOM 32
 #endif
 
-/* The place of a polygon among the known ones, or one to write it in: two to choose from. 0 if
- * both are in pictures still being drawn. */
+/* The place of a polygon among the known ones, or one to write it in. 0 if all it may have are in pictures
+ * still being drawn. */
 /* When it was last needed. While a polygon keeps the size of its texture, only the polygon's own entry is touched, and that
  * of the size counts as used with it. */
 static uint32_t last_seen(const Known *e)
@@ -622,20 +622,29 @@ static uint32_t last_seen(const Known *e)
     const Known *of = &known[e->sub];
     return (e->key >> 13 & 7) && of->sub == e - known && of->used > e->used ? of->used : e->used;
 }
-static RARE Known *new_place(Known *e)
+/* Not in its two places: in the next two, or whichever of the four has been out of the picture longest. */
+static RARE Known *new_place(Known *e, uint32_t key)
 {
-    uint32_t a = last_seen(e), b = last_seen(e + 1);
-    if (b < a) { e++; a = b; }
-    if (a + 2 >= picture) return 0;
-    memset(e, 0, sizeof *e);
-    return e;
+    Known *o = &known[(e - known) ^ 2], *old = e;
+    uint32_t seen, oldest;
+    if (o->key == key) return o;
+    if (o[1].key == key) return o + 1;
+    oldest = last_seen(e);
+    if ((seen = last_seen(e + 1)) < oldest) { oldest = seen; old = e + 1; }
+    if (oldest + 2 >= picture) { /* only then: what is in the first two is found sooner */
+        if ((seen = last_seen(o)) < oldest) { oldest = seen; old = o; }
+        if ((seen = last_seen(o + 1)) < oldest) { oldest = seen; old = o + 1; }
+        if (oldest + 2 >= picture) return 0;
+    }
+    memset(old, 0, sizeof *old);
+    return old;
 }
 static inline Known *look_up(uint32_t key)
 {
     Known *e = &known[(key * 2654435761u >> 21) * 2];
     if (e->key == key) return e;
     if (e[1].key == key) return e + 1;
-    return new_place(e);
+    return new_place(e, key);
 }
 
 /* The second game leaves the first corner of four out of the average, and its corners go four times as far. */

@@ -513,7 +513,7 @@ What the game asks for was counted first, over that game and the level files wit
 
 Such an object is now handed over twice, like the flat mirror's (next section): upside down, with its colours darkened, and as it is; both times with the height of the water and the order to keep what is above it. The second processor turns and projects each corner as always and also notes how high it is, still in the model's own upright. A triangle with all its corners on the wrong side is dropped; one that crosses is cut **on the screen**: for each edge that crosses, the share of the way at which it does comes from the two heights, and with that share go the place, the colour and the coordinate in the texture. One triangle or two come out, with the diagonal that the game would have chosen.
 
-What still goes the old way: corners turned by a matrix first (2 to 10% of the cases in those levels), the ripple and the other routines, objects cut without a reflection, and models in parts of more than 296 corners (the heights live where the corners beyond that would be).
+What still goes the old way: corners turned by a matrix first (2 to 10% of the cases in those levels; until 24-12-2026: "Few calls, many triangles", below), the ripple and the other routines, objects cut without a reflection, and models in parts of more than 296 corners (the heights live where the corners beyond that would be).
 
 It is not the same to the last pixel. The game cuts in space and projects the new corner; here the corner is found between two projected ones, so within a triangle that goes away from the viewer it falls a little to one side. And the game darkens the new corners, while here the darkening came first. `tools/samepicture.py`, the lists against the commands: `0A`, `0B`, `0C` and `3B` 0.00%, `1D` 0.01%, `10` 0.09%, and `0F`, all water, 1.12% of the pixels, over the 1% at which that tool complains (0.40% before). Looked at side by side: only the faint reflections change, most by one step of colour, 332 pixels of 245,760 by more than 40 of 255. Working out the share with the depth taken into account made no difference, and was taken out again.
 
@@ -807,6 +807,35 @@ Mean difference to the original in steps of 31. Time per 60 frames: `03` from 1,
 **Tried and left out.** The same sum for every light, objects too, done by the second processor as it draws (it fitted in its 4 KB to the last instruction): `03` 0.46, but `05` 2.56 instead of 2.44 (3.04 instead of 2.78 at frame 6,190), and the lightning lost its blue: a texture's light has one average colour here, and what is behind the corners of a big triangle is not what is behind its middle. A real sum only where an earlier picture says that there is room (tried on the PC): some thousands of pixels still wrapped. No white mixed in, and no picture behind: worse in all three.
 
 **What stays.** An explosion is salmon and not red and yellow: a tile that adds keeps only how much each texel adds and how white it is, not its colour.
+
+## Few calls, many triangles
+
+Counted by calls, nearly everything was on the second processor. Counted by triangles it was not, and that is what the main processor pays for (24-12-2026):
+
+- **Reflections of a turned model** (`10`). 49 calls in four seconds, one in six of the reflections, but each of them the whole hero, drawn twice: 37,800 triangles by commands. Their corners are turned by a second matrix before the usual one, so that the water is a height. Two turns, one after the other, are one: the main processor multiplies the two matrices (`two_turns`), and for the picture upside down puts the change of sign and the water's height between them. The second processor only had to learn that "up", for the cut, may be any row of three numbers and not the model's y.
+- **Things made of light** (`13` and `03`: one object call in four in `13`, a light with no texture among them). A command routine we had never written (`8003EA9C`): the usual one, but the triangle always adds to what is behind it. It is the same model with another number in its textures (`GLOWS` in `runtime/objects.c`).
+
+Smaller, in the same round:
+
+- Polygons whose texture has four sizes need two places in the table of known ones, and in level 1 one in twenty-five found both of its choices taken, so its record was written again in every picture. Now it may use the next two places as well (`new_place`): `record` and what it calls, from 37 to 22 ms per 60 frames.
+- `hand_over` notes that a polygon is in use a few pictures ahead, one write in place of nine, and keeps in local variables what it asks for with every polygon: 109 to 100 ms in level 1, 132 to 117 in `10`.
+- The corners of the hero's shadow are projected in one loop that keeps the matrix in registers (`gte_shape`): the shadow, from some 45 ms to 34 in level 1.
+- A page from the cartridge goes from where it was unpacked to the game's memory, and not through a sector of an imaginary disc: about 70 ms less for eight pages.
+
+| Level file, from frame | Mean, before | Mean, now | Worst second, before | Now |
+|---|---|---|---|---|
+| `10`, 6,000 | 1,099 | 1,029 | 1,306 | 1,084 |
+| `13`, 6,000 | 1,174 | 1,081 | 1,271 | 1,164 |
+| `03`, 6,000 | 1,035 | 1,013 | 1,214 | 1,098 |
+| `03`, 9,000 | 1,101 | 1,093 | 1,777 | 1,712 |
+| `05`, 6,000 | 1,136 | 1,104 | - | 1,174 |
+| level 1, 14,820 | 992 | 999 | 1,018 | 1,036 |
+
+Milliseconds per 60 frames, in ares' timing, before the code is placed again. Level 1 is at full speed: what it saves it waits. Against the original's commands, `samepicture.py` gives 0.09% in `10` and 0.00% in `03`, `13`, `0B` and `0F`.
+
+The worst second of all, `03` from 9,360 to 9,420, is not play: the hero has just lost a life, and the game brings eight pages before going on. 625 of its 1,700 ms are the LZMA decoder. It would take them spread over the seconds before, or a pack that is quicker to open and does not fit.
+
+What gained nothing: `polished` and other loops that ask for a hook through a global variable at every triangle got 30 ms *worse* when an unrelated change moved that variable on top of what they write; asking once, before the loop, gives those back and is safe from the next change. And functions that grow out of their place in `code_usa.ld` push everything behind them: +100 to +250 ms at first, in a build that did less work. The grown ones are now at the end of that file, each at the same place of the cache, until `tools/cachetrace/again.sh` is run.
 
 ## What comes next
 

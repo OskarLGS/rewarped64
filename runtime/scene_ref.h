@@ -118,6 +118,12 @@ static int ref_object(Scene *s, const ObjectCall *o)
                 if (t->how & 4) w[2] = (t->st[k] & 0xFFFF0000) | (st[from] & 0xFFFF);
             }
             ref_faces[which][j].words[0] = (ref_faces[which][j].words[0] & 0xFFFFFF) | (uint32_t)t->how << 24;
+            if ((t->how & 6) == 2) { /* light with no texture: the way to mix goes before it */
+                w = ref_faces[which][j].words;
+                for (k = 6; k; k--) w[k] = w[k - 1];
+                w[0] = 0xE1000A20;
+                ref_faces[which][j].n = 7;
+            }
             ref_faces[which][j].next = ref_heads[which][slot];
             ref_heads[which][slot] = j;
         }

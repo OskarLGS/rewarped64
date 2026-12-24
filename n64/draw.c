@@ -1756,6 +1756,7 @@ static void object_texture(ObjectTexture *o, uint32_t code, const uint32_t *uv, 
     int k, m, step = code & 4 ? 3 : 2;
     Corner p[4];
     const Tile *t;
+    if (!(code & 4)) texpage = uv[1] >> 16 & 0x1FF; /* how to mix: with a texture, make_up looks there itself */
     for (k = 0; k < 3; k++) { f[k * step] = far; f[k * step + 1] = 0; if (code & 4) f[k * step + 2] = uv[k]; }
     f[0] |= (code & 255) << 24;
 #ifdef R64_SECOND_GAME

@@ -251,7 +251,7 @@ static uint16_t order[512]; /* the textures a model asks for, as walk found them
 static SMALL uint32_t texture_words(const Model *m, uint32_t id, uint32_t *uv)
 {
     int k;
-    if (!id) { uv[0] = uv[1] = uv[2] = 0; return 0x30; }
+    if (!id) { uv[0] = uv[2] = 0; uv[1] = m->shiny == 2 ? 0x200000 : 0; return m->shiny == 2 ? 0x32 : 0x30; }
     for (k = 0; k < 3; k++) uv[k] = mem_r32(m->table + 12 * id - 12 + 4 * (uint32_t)k);
     if (m->shiny == 2) { uv[1] = (uv[1] & ~0x600000u) | 0x200000; return 0x36; }
     if ((uv[1] & 0x600000) == 0x600000) return m->shiny ? 0x134 : 0x34; /* 0x100: its colours pass 128, twice as bright as the texture at most */
@@ -296,7 +296,6 @@ static RARE SMALL int walk(Model *m, uint32_t word, int two_bases, uint32_t shif
             goto next;
         }
         if (m->shiny == 1 && !(word & 0x10000000)) return 0; /* seen from both sides, each with its own look: one in 700 */
-        if (m->shiny == 2 && !tex) return 0; /* light with no texture: not seen */
         if (!number[tex]) {
             order[textures] = (uint16_t)tex;
             number[tex] = (uint16_t)++textures;
@@ -436,6 +435,8 @@ static RARE uint32_t polished(const Model *m, uint32_t fog, uint32_t glints)
     const Word *from = KEPT(Word, m->faces);
     Word *out = KEPT(Word, to);
     int32_t l[6], far[3], base[3], step[3];
+    const ObjectTexture *textures = KEPT(ObjectTexture, m->textures);
+    void (*const paint)(uint32_t *, const uint32_t *, uint32_t, const uint32_t *, const ObjectTexture *) = object_hooks.paint; /* asked for once: what is written here may keep taking the place of object_hooks in the cache */
     { uint32_t a = gte_read(32 + 8), b = gte_read(32 + 9), c = gte_read(32 + 11), d = gte_read(32 + 12);
       l[0] = (int16_t)a; l[1] = (int32_t)a >> 16; l[2] = (int16_t)b; l[3] = (int16_t)c; l[4] = (int32_t)c >> 16; l[5] = (int16_t)d; }
     for (i = 0; i < 3; i++) {
@@ -463,7 +464,7 @@ static RARE uint32_t polished(const Model *m, uint32_t fog, uint32_t glints)
         }
         uv[1] = from[3];
         c[0] = c[1] = c[2] = known_as[n].colour;
-        object_hooks.paint(c, c, !uv[1] ? 0x30 : (uv[1] & 0x600000) == 0x600000 ? 0x134 : 0x36, uv, &KEPT(ObjectTexture, m->textures)[how.half[1] >> 5]);
+        paint(c, c, !uv[1] ? 0x30 : (uv[1] & 0x600000) == 0x600000 ? 0x134 : 0x36, uv, &textures[how.half[1] >> 5]);
         out[0] = from[0]; out[1] = how.word;
         for (i = 0; i < 3; i++) out[2 + i] = c[i];
     }
@@ -735,19 +736,12 @@ static RARE SMALL int sil_draw(uint32_t edge)
     PACKET_BEGINS;
     for (k = 0; k < m->n_parts; k++) {
         uint32_t off = (m->part[k].corner / 8) * 24u, nc = m->part[k].n_corners;
-        uint32_t f_end = (uint32_t)m->part[k].face + m->part[k].n, f_i, c_i;
+        uint32_t f_end = (uint32_t)m->part[k].face + m->part[k].n, f_i;
         const uint8_t *b0 = base0 + off, *b1 = base1 + off;
 
         n_corners += nc;
         n_projected += nc;
-        for (c_i = 0; c_i < nc; c_i += 8, b0 += 24, b1 += 24) {
-            uint32_t n8 = nc - c_i < 8 ? nc - c_i : 8, j;
-            for (j = 0; j < n8; j++) {
-                uint32_t x = ((uint32_t)b0[j] + b1[j]) << 4, y = ((uint32_t)b0[8 + j] + b1[8 + j]) << 4;
-                uint32_t z = (((uint32_t)b0[16 + j] + b1[16 + j]) << 4) + oz, sz;
-                gte_point(((x | y << 16) + ox) & ~0x10000u, z, &sil_xy[c_i + j], &sz);
-            }
-        }
+        gte_shape(b0, b1, nc, ox, oz, sil_xy);
 
         for (f_i = m->part[k].face; f_i < f_end; f_i++) {
             const ObjectFace *f = &faces[f_i];

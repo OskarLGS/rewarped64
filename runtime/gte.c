@@ -263,6 +263,32 @@ void gte_point(uint32_t xy, uint32_t z0, uint32_t *screen, uint32_t *far)
     *screen = d[SXY0 + 2]; *far = d[SZ0 + 3];
 }
 
+/* The same for n corners of a pose kept as objects.c does (a and b: for every eight, 8 x, 8 y, 8 z; the sum of both, times 16, from
+ * the origin): only where they fall, with all that does not change in hand. */
+void gte_shape(const uint8_t *a, const uint8_t *b, uint32_t n, uint32_t oxy, uint32_t oz, uint32_t *out)
+{
+    const int32_t ox = (int16_t)oxy, oy = (int32_t)oxy >> 16;
+    const uint32_t h = c[H] & 0xFFFF;
+    int64_t from[3], to_x = (int32_t)c[OFX], to_y = (int32_t)c[OFY];
+    int32_t m[9];
+    uint32_t i, j;
+    for (i = 0; i < 9; i++) m[i] = HALF(c, i) * 16;
+    for (i = 0; i < 3; i++) from[i] = ((int64_t)(int32_t)c[TRANSLATION + i] << 12) + (int64_t)HALF(c, 3 * i) * ox + (int64_t)HALF(c, 3 * i + 1) * oy + (int64_t)HALF(c, 3 * i + 2) * (int16_t)oz;
+    j = ox > 0x7FFF - 8160 || oy > 0x7FFF - 8160 || (int16_t)oz > 0x7FFF - 8160 || (oy & 1); /* some number may go round */
+    for (i = 0; i < n; i++, a += i & 7 ? 1 : 17, b += i & 7 ? 1 : 17) {
+        int32_t x = a[0] + b[0], y = a[8] + b[8], z = a[16] + b[16];
+        int64_t m1 = (from[0] + m[0] * x + m[1] * y + m[2] * z) >> 12, m2 = (from[1] + m[3] * x + m[4] * y + m[5] * z) >> 12, m3 = (from[2] + m[6] * x + m[7] * y + m[8] * z) >> 12;
+        if (!j && FIT(m1, m2, m3) && m3 >= 0) {
+            uint32_t q = h < (uint32_t)m3 * 2 ? divide(h, (uint32_t)m3) : 0x1FFFF;
+            int64_t sx = (wide(q, m1) + to_x) >> 16, sy = (wide(q, m2) + to_y) >> 16;
+            out[i] = ((uint32_t)(sx < -0x400 ? -0x400 : sx > 0x3FF ? 0x3FF : sx) & 0xFFFF) | (uint32_t)(sy < -0x400 ? -0x400 : sy > 0x3FF ? 0x3FF : sy) << 16;
+        } else {
+            uint32_t far;
+            gte_point((((uint32_t)x << 4 | (uint32_t)y << 20) + oxy) & ~0x10000u, ((uint32_t)z << 4) + oz, &out[i], &far);
+        }
+    }
+}
+
 /* Where a point would land against the screen, without the division: 1 left of it, 2 above, 4 right
  * of it (x at least w), 8 below (y at least h); 16 when that cannot be told this way (too near, or
  * numbers RTPS would saturate). x < 0 is n * m1 + OFX < 0, with n = H * 65536 / m3: both sides
