@@ -400,3 +400,43 @@ So there is a check of the whole road: `python -I tools/samepicture.py <trace> <
 - With the native functions off both engines still end in `8B5E649D93B2ECAC` over `level1s.rec`, and with `FEW=1` in `C4E25436DB54F812`; the fast sweep of the 42 level files: 0 of 42 different, and all the states different from one another. `make test` passes. The first two games build, for the PC with their usual states over 3,000 frames (`D9627E25989E948C`, `810A872510FA068C`) and as ROMs that start; none of these functions is in them.
 
 Not checked: Europe and Japan (the functions stay out where the words do not match), a real console, Project64, and nobody has listened to the sounds.
+
+## Wall plans, camera placement, events and pitch (24-12-2026)
+
+A pass over the remaining busiest translated functions in level 1, level file `10` and level file `03` rewrote seven functions (eight entries in `runtime/natives.txt`, four new files in `runtime/`):
+
+- **Wall collision plan (`runtime/n_plan.c`, level `10`)**:
+  - `plan_stamp` (`8003BBF0`, and its middle entry `plan_stamp_regs` at `8003BBFC` used by `8003B874`): stamps the 32x32 hero-thickness disc from the scratchpad (`0x1F800380`) into the 32x32 occupancy plan (`0x1F800100`), skipping positions already marked in the 64x32 bitmap (`0x1F800180`).
+  - `plan_stamp_checked` (`8002D944`, `whole`): bounds-checks `|x| < 32` and `|y| < 32`, then stamps in line.
+  - `grid_walls_on_plan` (`8002F678`, `parts 8002F710`): builds the level's wall-grid entry name and packs its 5-character 6-bit identifier in C, calls `find_entry` (`800142B4`) for the grid table, walks the three rows spanning the position, and stamps both slanted corridor edges directly without calling `8002D944` or `8003BBF0`.
+- **Camera placement and lighting (`runtime/n_camera_place.c`, level `03`)**:
+  - `camera_place_tail` (`80042058`, not `whole` because `8003CFFC` enters at `80042060`): applies the optional frame offset (or midpoint blend between two frames), stores world Y at scratchpad `+0xFC`, subtracts the camera origin, multiplies by the 3x3 matrix at `a0`, and writes the result to the coprocessor translation registers (`37..39`). Leaves `s0..s2` exactly as the original hand-written routine does on the offset path.
+  - `place_lit_object` (`8003CE70`, `whole`): builds the light rotation from the object's angles, transforms the two light vectors on the stack into the coprocessor light matrix (`40, 41, 43, 44`), loads the object matrix, multiplies by the camera matrix, and calls `camera_place_tail` in line using the existing native matrix helpers.
+- **Script event dispatch (`runtime/n_script_event.c`, level `03`)**:
+  - `script_event` (`8001DB38`, `parts 8001DC08 8001DCE4 8001DDB0`): checks that the target object exists and supports the event index, optionally runs its pre-event hook through `script_run` (`80038E28`), looks up the event entry in the object type's table, and either invokes a script handler (bit 15 set, calling `push_frame` in line) or requests a state change through `8001D2D4` if allowed by the object's mask.
+- **Sound library pitch conversion (`runtime/n_spu_pitch.c`, bonus from level `10`)**:
+  - `spu_pitch` (`80052718`, `whole`): converts a 16-bit hardware sample rate relative to a base note and fine offset back into `(note << 8) | fine` by stepping through 48 octave subdivisions and 32 linear substeps, skipping the inner 32-step loop whenever the target lies above the subdivision ceiling.
+
+**Skipped from the list:**
+
+- `80038DD8` is the script interpreter's door that saves `s6`/`s7`, jumps through an arbitrary function pointer in `a3`, and returns to `80038DE8` (already `script_back_call` in `runtime/n_script.c`). Rewriting it without changing `n_script.c` cannot avoid the handover cost.
+- `80039828` and `80038EE8` are the entry points of the two large blocks containing the remaining script handlers delegated by `n_script.c` (plus their return labels `80039338`, `80039388`, `800398F0`, `80039BD0`, `80039C28`).
+- `8003F5D8` was left out because another branch is working on object drawing. `8001166C` did not appear in the top 60 of any of the three profiles, and `80035D08` is a 928-instruction command dispatcher with over 30 callees.
+
+**Checked with `R64_NATIVE=check`** (snapshots run with `R64_HW=direct R64_CD=direct` and `build/bench/auto.rec`):
+
+- `10-6000.snap`: `8003BBF0` 3,370 calls, `8002F678` 269 calls (`8002F710`: 269), `8002D944` 122,638 calls, `80042058` 10,517 calls, `8001DB38` 92 calls (`8001DC08`: 41, `8001DCE4`: 12, `8001DDB0`: 3), `80052718` 42 calls — all `0 left, 0 different`.
+- `03-9000.snap`: `80042058` 4,245 calls, `8003CE70` 2,235 calls, `8001DB38` 1,053 calls (`8001DC08`: 972, `8001DCE4`: 1, `8001DDB0`: 36) — all `0 left, 0 different`.
+- `build/level1s.rec` (17,000 frames): `80042058` 82,942 calls, `8002D944` 2,726 calls, `8001DB38` 1,376 calls (`8001DC08`: 978, `8001DCE4`: 14, `8001DDB0`: 128), `80052718` 3 calls — all `0 left, 0 different` (script interpreter self-check: 306,959 compared, 0 different).
+- Sabotage check: skipping the stamp in `plan_stamp` when `x == 1` reported 50 differences in the scratchpad on `10-6000.snap`.
+- `8003BBFC` is called only by `8003B874` (which is marked `pc` on the PC build and therefore runs `n_walls.c` instead of calling `8003BBFC`). It shares `stamp_disc` with `8003BBF0`.
+
+**Console timings and profiles** (`PROF=1 sh tools/bench.sh play 10 03:9000`, milliseconds per 60 frames):
+
+| Moment | Baseline mean | After `n_plan.c` | After all seven | Profile `everything` | Profile `running` | Memory left |
+|---|---:|---:|---:|---:|---:|---:|
+| `play-14820` | 992 | 998 | 995 | 961.9 -> 945.7 | 387.7 -> 366.5 | 925 -> 861 KB |
+| `10-6000` | 1,099 | 1,080 | 1,091 | 1,055.5 -> 1,042.4 | 413.7 -> 394.2 | 925 -> 861 KB |
+| `03-9000` | 1,101 | 1,101 | 1,107 | 1,016.2 -> 987.9 | 467.2 -> 431.2 | 897 -> 833 KB |
+
+In `10-6000.prof`, translated game code fell from 163.8 ms to 122.9 ms (-40.9 ms): `8003BBF0` (10.3), `8002F678` (10.2) and `8002D944` (9.8) collapsed into `grid_walls_on_plan` (7.3 ms, -23.0 ms), and `80052718` (5.9 ms) left the top 60. In `03-9000.prof`, `camera_place_at` (0.6 ms running vs 0.9), `script_event` (0.5 vs 0.7) and `place_lit_object` (0.4 running) all ran fewer CPU instructions, while their instruction-cache miss time (`code`) rose to 2.4–3.7 ms because new `runtime/n_*.c` files are not yet listed for `-Os` in `n64/Makefile` and have not been placed by `tools/cachetrace/again.sh`. Free memory dropped one 64 KB alignment step (`.sdata` boundary).
