@@ -399,21 +399,22 @@ static RARE void set_up(int effect, uint32_t start, uint32_t par, uint32_t time)
     }
 }
 
-/* Where a polygon's texture is, for how far it is: its place in the table of texture coordinates. */
-static uint32_t texture(const Section *s, uint32_t tex, uint32_t depth, uint32_t detail, uint32_t time)
+/* Where a polygon's texture is, for how far it is: its place in the table of texture coordinates. e: the entry of one that changes. */
+static uint32_t shown(const Section *s, uint32_t e, uint32_t depth, uint32_t detail, uint32_t time)
 {
-    uint32_t i = tex & 0x7FF, e;
-    if (tex & 0x800) {
+    uint32_t i;
+    if (!(e >> 31)) { /* animated: which picture of the series is on now */
+        i = (e + (((time >> (e >> 26 & 31)) + (e >> 19)) & (e >> 12 & 0x7F))) & 0x7FF;
+        if (!(e & 0x800)) return s->coords + 12 * i - 12;
         e = mem_r32(s->info + 4 * i);
-        if (!(e >> 31)) { /* animated: which picture of the series is on now */
-            i = (e + (((time >> (e >> 26 & 31)) + (e >> 19)) & (e >> 12 & 0x7F))) & 0x7FF;
-            if (!(e & 0x800)) return s->coords + 12 * i - 12;
-            e = mem_r32(s->info + 4 * i);
-        }
-        /* four sizes of the same texture, the smaller ones for farther away */
-        i = (e & 0x7FF) + ((e >> (mem_r8(PAD + 0xD0 + (depth >> (detail & 31))) & 31)) & 3);
     }
+    /* four sizes of the same texture, the smaller ones for farther away */
+    i = (e & 0x7FF) + ((e >> (mem_r8(PAD + 0xD0 + (depth >> (detail & 31))) & 31)) & 3);
     return s->coords + 12 * i - 12;
+}
+static inline uint32_t texture(const Section *s, uint32_t tex, uint32_t depth, uint32_t detail, uint32_t time)
+{
+    return tex & 0x800 ? shown(s, mem_r32(s->info + 4 * (tex & 0x7FF)), depth, detail, time) : s->coords + 12 * (tex & 0x7FF) - 12;
 }
 
 /* From here to draw: the scenery for a platform that does the geometry itself (see Scene in r64.h).
@@ -422,12 +423,12 @@ static uint32_t texture(const Section *s, uint32_t tex, uint32_t depth, uint32_t
  * known of a polygon without knowing where the camera is gets worked out once, into a record. What is
  * left for each picture: how far its middle is, which decides its place in the table and the size of its
  * texture. Polygons that change by themselves (water, textures in motion) get a record for the occasion. */
-enum { FIXED, SIZES, MOVING }; /* kinds: one record for ever; one per size of the texture; one per picture */
+enum { FIXED, SIZES, SERIES, MOVING }; /* kinds: one record for ever; one per size of the texture; one per picture of an animated texture, as if they were sizes (THIRD); one for the occasion */
 typedef struct {        /* two lines of the N64's data cache: finding a polygon again and placing it reads nothing else */
     uint32_t key;       /* which piece of scenery, texture size, shape and number */
-    uint32_t info;      /* SIZES: the texture's entry; FIXED: what make answered */
+    uint32_t info;      /* SIZES, SERIES: the texture's entry; FIXED: what make answered */
     uint32_t used;      /* the last picture it was in, or a few more (AHEAD): then it need not be written in each; of the record of one size, see last_seen */
-    uint8_t kind, size; /* size: the one it had the last time, from 1; 0: none yet */
+    uint8_t kind, size; /* size: the one it had the last time, from 1; 0: none yet. SERIES: which picture of the series */
     uint16_t sub;       /* the record to draw: its own, or that size's. Of a record of one size: the polygon it belongs to */
     uint16_t x, y, z;   /* the sums of its corners' places, divided by 4 (STEP): each is a multiple of 4, from 0 to 0x3FFC */
     uint16_t reach;     /* how far from their middle the farthest of them is, x, y and z added up, times the number of corners. 0xFFFF: too much to say */
@@ -780,7 +781,7 @@ static RARE int hand_over(const Section *sec, uint32_t list, int32_t n, uint32_t
             e->kind = FIXED; e->info = 0;
             if (tex & 0x800) {
                 e->info = mem_r32(s->info + 4 * (tex & 0x7FF));
-                e->kind = e->info >> 31 ? SIZES : MOVING;
+                e->kind = e->info >> 31 ? SIZES : THIRD && e != &once && !(e->info & 0x20800) && names < 2048 ? SERIES : MOVING; /* (of 32 pictures at most, and without sizes) */
             } else if (tex) t = s->coords + 12 * tex - 12;
             if (THIRD) {
                 e->waves = waving && (marks & MARK_A);
@@ -799,7 +800,7 @@ static RARE int hand_over(const Section *sec, uint32_t list, int32_t n, uint32_t
             if (e->kind == FIXED) {
                 if (e == &once) e->kind = MOVING; /* no place to keep it */
                 else e->what = e->info = record(&scene_hooks.records[e - known], s, item >> 11 & 3, v, t, 0);
-            } else if (e->kind == SIZES && e != &once) { /* its own record is never drawn (each size has one): it keeps the corners, for the depth */
+            } else if ((e->kind == SIZES && e != &once) || e->kind == SERIES) { /* its own record is never drawn (each size, or each texture, has one): it keeps the corners, for the depth */
                 SceneRecord *r = &scene_hooks.records[e - known];
                 for (k = 0; k < 4; k++) {
                     uint32_t c = v[k < corners_n ? k : corners_n - 1], a = mem_r32(s->verts - 4 - 4 * c);
@@ -871,17 +872,19 @@ static RARE int hand_over(const Section *sec, uint32_t list, int32_t n, uint32_t
 #ifdef R64_FIRST_GAMES
         if (shading && e->kind != MOVING && shaded(e->marks, corners_n)) goto once_only;
 #endif
-        if (e->kind == SIZES) {
-            uint32_t size = (e->info >> sizes[(depth >> (detail & 31)) & (SECOND ? 127 : 31)] & 3) + 1, info = e->info;
+        if (e->kind == SIZES || e->kind == SERIES) {
+            uint32_t info = e->info, size = 1 + (e->kind == SIZES ? info >> sizes[(depth >> (detail & 31)) & (SECOND ? 127 : 31)] & 3 : ((time >> (info >> 26 & 31)) + (info >> 19)) & (info >> 12 & 0x1F));
             if (e->size != size) { /* not the one of the picture before */
                 Known *r;
+                uint32_t sized;
                 if (e->size && known[e->sub].sub == e - known && known[e->sub].used < was) known[e->sub].used = was; /* that one is on its own from here on */
                 e->size = 0; e->sub = (uint16_t)(e - known);
-                r = look_up(key | size << 13);
+                sized = e->kind == SIZES ? key | size << 13 : key | 7 << 13 | (size - 1) << 27; /* (names are below 2048 where there are SERIES) */
+                r = look_up(sized);
                 if (!r) goto once_only;
-                if (r->key != (key | size << 13)) {
+                if (r->key != sized) {
                     take_apart(s, item >> 11 & 3, item & 0x7FF, v);
-                    r->key = key | size << 13;
+                    r->key = sized;
                     r->kind = FIXED;
                     r->info = record(&scene_hooks.records[r - known], s, item >> 11 & 3, v, s->coords + 12 * ((info & 0x7FF) + size - 1) - 12, 0);
                 }

@@ -540,6 +540,21 @@ static RARE SMALL int two_turns(uint32_t *out, int mirror, int32_t level)
     return 1;
 }
 
+/* The first of a model's textures, from k on, that does not show what it did or has lost its place. By itself, with all it needs
+ * in registers: a model may have 150, and in hand_object the stack and the model kept taking each other's place in the cache. */
+static RARE uint32_t unchanged(const Model *m, uint32_t k, uint32_t time)
+{
+    const State *st = KEPT(State, m->states);
+    const ObjectTexture *t = KEPT(ObjectTexture, m->textures);
+    uint32_t n = m->n_textures, series = m->series;
+    int (*const still)(uint32_t) = scene_hooks.still;
+    for (; k < n; k++) {
+        uint32_t id = st[k].id;
+        if ((id >> 16 & 0x100 ? texture(id >> 16, series, time) : id >> 16) != (id & 0xFFFF) || !still(t[k].what)) break;
+    }
+    return k;
+}
+
 static RARE int hand_object(int two_bases, uint32_t average, uint32_t screen, int mirror, uint32_t shift, uint32_t mask, uint32_t level_2, const int32_t *water, int turn_it, uint32_t glints)
 {
     const uint32_t *r = cpu.r;
@@ -587,6 +602,7 @@ static RARE int hand_object(int two_bases, uint32_t average, uint32_t screen, in
     s->faces += (int)need;
 
     if (!(look & 1)) for (k = 0; k < 3; k++) { uint32_t c = gte_read(32 + 21 + (int)k); far |= ((int32_t)c < 0 ? 0 : c > 0xFF0 ? 255 : c >> 4) << (8 * k); }
+    if (!(flags & 0xFFFF)) far = m->far; /* no fog, no colour of its */
     if (again) {
         m->textures = object_memory(m->n_textures * (uint32_t)sizeof(ObjectTexture));
         m->states = object_memory(m->n_textures * (uint32_t)sizeof(State));
@@ -598,11 +614,10 @@ static RARE int hand_object(int two_bases, uint32_t average, uint32_t screen, in
         for (k = 0; k < m->n_textures; k++) KEPT(State, m->states)[k].id = (uint32_t)order[k] << 16 | 0xFFFF;
         n_walked++;
     }
-    for (k = 0; k < m->n_textures; k++) { /* what each shows now, and whether the platform still has it */
+    for (k = 0; (k = far == m->far ? unchanged(m, k, time) : k) < m->n_textures; k++) { /* what each shows now, and whether the platform still has it */
         State *st = &KEPT(State, m->states)[k];
         ObjectTexture *t = &KEPT(ObjectTexture, m->textures)[k];
         uint32_t id = st->id, tex = texture(id >> 16, m->series, time), uv[3], tint;
-        if ((id & 0xFFFF) == tex && far == m->far && scene_hooks.still(t->what)) continue;
         if (taken == 1) {
             m->textures = copied(m->textures, m->n_textures * (uint32_t)sizeof *t);
             t = &KEPT(ObjectTexture, m->textures)[k];
