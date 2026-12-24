@@ -440,3 +440,15 @@ A pass over the remaining busiest translated functions in level 1, level file `1
 | `03-9000` | 1,101 | 1,101 | 1,107 | 1,016.2 -> 987.9 | 467.2 -> 431.2 | 897 -> 833 KB |
 
 In `10-6000.prof`, translated game code fell from 163.8 ms to 122.9 ms (-40.9 ms): `8003BBF0` (10.3), `8002F678` (10.2) and `8002D944` (9.8) collapsed into `grid_walls_on_plan` (7.3 ms, -23.0 ms), and `80052718` (5.9 ms) left the top 60. In `03-9000.prof`, `camera_place_at` (0.6 ms running vs 0.9), `script_event` (0.5 vs 0.7) and `place_lit_object` (0.4 running) all ran fewer CPU instructions, while their instruction-cache miss time (`code`) rose to 2.4–3.7 ms because new `runtime/n_*.c` files are not yet listed for `-Os` in `n64/Makefile` and have not been placed by `tools/cachetrace/again.sh`. Free memory dropped one 64 KB alignment step (`.sdata` boundary).
+
+## A batch of small ones around the sound, the plan and the objects (24-12-2026)
+
+Forty small functions, each written by hand in the same way as the earlier ones and checked call by call against the original. The names are guesses from what each reads and writes; the files group neighbours that share data.
+
+- `n_sound_volume.c`: the sound library's three volumes (whole chip, effects, music), starting and stopping the library's two modules, a sound that is let go, and the stopping of every sound of one object. All of them call the game's own library, so they are written in parts.
+- `n_plan_cells.c`: the cells of the collision plan in the scratchpad (opening it, asking whether a cell is free, filling or emptying a rectangle) and the small grid in which the hero's path is counted, four bits a cell.
+- `n_box_and_angle_tests.c`: whether two boxes touch or one lies inside another, cheap and exact lengths, the angle from one place to another, two ways of easing an angle, a point from a length and two angles, and which reverb a level wants. All of them call only functions that are ours already.
+- `n_game_setup.c`: the options as a new game has them, the game's variables for a new game, a module's two buffers, the seed of the random numbers, and a read of sectors from the disc.
+- `n_object_helpers.c`: moving a position along a track, a queue of items run one by one, the scale an object's name asks for, a few of the object code's smaller helpers, and the unpacking of a list record of a level.
+
+Some neighbours could not be done this way: a function with a jump table whose cases the analysis took for functions of their own (the music command, the order that sets a level up, the sound order with its fifteen cases, and the function that frees a module's buffers) has places where a call returns that are not blocks of the function itself, and `natives.txt` refuses such a `parts` line without a word. The translator would have to own the cases first.
