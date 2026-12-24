@@ -426,7 +426,7 @@ static RARE int hand_object(int two_bases, uint32_t average, uint32_t screen, in
         walk(m, r[T0], two_bases, 0, ~0u, m->faces);
         n_painted++;
     }
-    if (mirror && (taken || m->faces_m == ~0u || !FRESH(m->at_m) || m->shift != shift || m->mask != mask)) {
+    if (mirror && (m->faces_m == ~0u || !FRESH(m->at_m) || m->shift != shift || m->mask != mask)) {
         m->faces_m = object_memory(m->n_faces * (uint32_t)sizeof(ObjectFace));
         m->at_m = object_given; m->shift = shift; m->mask = mask;
         walk(m, r[T0], two_bases, shift, mask, m->faces_m);

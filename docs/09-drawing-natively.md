@@ -147,6 +147,8 @@ Milliseconds per 60 frames, mean of six lines, the same ROM without and with it,
 | from frame 6,000 | 2,583 | 1,908 | 45 to 4,450 | 7 to 53 |
 | from frame 9,000 | 2,703 | 1,939 | 1,922 to 4,855 | 30 to 48 |
 
+With the functions placed again after that day's merge (chapter 6) they are 1,595 and 1,613.
+
 Tried first: taking always the one that had gone longest unused. It is what one would do by the book, and it is wrong here: when the tiles go round in the same order in every picture, the one longest unused is the next to be asked for (2,300 pieces a line instead of 3,700), and looking for it reads all 192 places each time.
 
 Of eight other level files counted, the one that needs the most is `13`, 159 small tiles in a picture; none of them was in this trap at the moments looked at.
@@ -502,6 +504,36 @@ Measured in the emulator, unthrottled, with the same person's game in the ROM, s
 | Whole game, 10,320 frames | 2.09 | 2.08 |
 
 Two stretches gain a lot, and the water level loses 3%. A loss that small may be no more than where code and data fall in the console's caches (chapter 6), and it was not looked into: the build that measures where the time goes no longer had the memory to start.
+
+### Cut by the second processor
+
+A robot (`runtime/main_explore.c`) that plays level 1 to its end showed what the first minute hides: past the middle there is water, and there a second of the game took up to two on the console. A fifth of that was the routine above, on the main processor, while the objects with nothing to cut had long gone to the second one (`n64/rsp_object.S`).
+
+What the game asks for was counted first, over that game and the level files with water (`0A`, `0C`, `0F`, `10`): of the four routines that decide what happens to a piece, the reflections use only one in those games, "drop what is on the other side". So nothing is ever drawn in three pieces there: of a triangle that crosses the surface only one side is seen, one triangle or a four-sided shape.
+
+Such an object is now handed over twice, like the flat mirror's (next section): upside down, with its colours darkened, and as it is; both times with the height of the water and the order to keep what is above it. The second processor turns and projects each corner as always and also notes how high it is, still in the model's own upright. A triangle with all its corners on the wrong side is dropped; one that crosses is cut **on the screen**: for each edge that crosses, the share of the way at which it does comes from the two heights, and with that share go the place, the colour and the coordinate in the texture. One triangle or two come out, with the diagonal that the game would have chosen.
+
+What still goes the old way: corners turned by a matrix first (2 to 10% of the cases in those levels), the ripple and the other routines, objects cut without a reflection, and models in parts of more than 296 corners (the heights live where the corners beyond that would be).
+
+It is not the same to the last pixel. The game cuts in space and projects the new corner; here the corner is found between two projected ones, so within a triangle that goes away from the viewer it falls a little to one side. And the game darkens the new corners, while here the darkening came first. `tools/samepicture.py`, the lists against the commands: `0A`, `0B`, `0C` and `3B` 0.00%, `1D` 0.01%, `10` 0.09%, and `0F`, all water, 1.12% of the pixels, over the 1% at which that tool complains (0.40% before). Looked at side by side: only the faint reflections change, most by one step of colour, 332 pixels of 245,760 by more than 40 of 255. Working out the share with the depth taken into account made no difference, and was taken out again.
+
+**Painted once is enough.** With that in place, the same second still spent 100 ms preparing models that had been prepared already. The darkened copy of a model's triangles was made again for each object after the first that used the same model in a picture (a row of crates, a line of fruit): a precaution copied from the case where the textures change in between, which has a check of its own. Without it, in 640 frames there, models painted went from 606 to 76, and the memory given out to them from 1,856 KB to 856.
+
+Milliseconds per 60 frames on the console, in the slowest stretch of the robot's game:
+
+| Until frame | Before | Cut by the second processor | Placement made again | Painted once |
+|---|---|---|---|---|
+| 19,020 | 1,901 | 1,649 | 1,448 | 1,346 |
+| 19,080 | 1,929 | 1,540 | 1,340 | 1,257 |
+| 19,140 | 2,133 | 1,824 | 1,622 | 1,535 |
+| 19,200 | 1,591 | 1,482 | 1,261 | 1,190 |
+| 19,260 | 1,560 | 1,547 | 1,294 | 1,269 |
+| 19,320 | 1,283 | 1,291 | 1,111 | 1,110 |
+| 19,380 | 1,366 | 1,366 | 1,178 | 1,175 |
+| 19,440 | 1,578 | 1,374 | 1,192 | 1,195 |
+| 19,500 | 1,649 | 1,411 | 1,220 | 1,223 |
+
+("Placement": chapter 6, "Placed from what really happens". The program had changed under it with the last merge, and the old order left holes: making it again also gave back 128 KB.) Of the 1,521 ms left in the worst second, 300 are pages being unpacked while playing and 145 the choice of the scenery's polygons; nothing else passes 41.
 
 ### The third loop: a flat mirror (`8003EC88`)
 
