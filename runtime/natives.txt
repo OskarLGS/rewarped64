@@ -157,3 +157,11 @@
 80029BBC dba493595a3c7020910440f9792bfccb scale_from_digit_set parts 80029BE0 80029C04
 8002A728 5c9ad24a715fd0bf264a7dabe8d17835 path_scale_applied parts 8002A764 8002A798
 8002AA14 e1438bfba23553420a3436c1984486d3 list_record_unpacked parts 8002AA4C 8002AA6C 8002AA7C
+# Entry names, chunk helpers, and 3x3 matrix multiply (runtime/n_entry_names.c, runtime/n_vector_mul.c).
+800120AC afa0ba1e50467c8a4bd0a101190e4626 entry_id_from_name whole
+80012224 f2376e5faa45e300b7b40c2beb2ca4d6 charset_char whole
+80012288 ac30442527a024a1ecc0326d788f55cf name_table_base whole
+800123F4 f91ddac699a0429f2cd103f8ee782fda entry_item_size whole
+80012588 5d9bfaca24e47836a064cc8f0045419c relocate_entry whole
+80012634 aba43f92a4c55eb29ccee647dfb1a46a checksum_words whole
+80018DD4 2d7321697b263812af4185054ac8c11f matrix_mul_three whole
