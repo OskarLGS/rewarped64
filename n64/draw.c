@@ -826,9 +826,9 @@ static uint32_t paint(uint32_t c, int tint, const Tile *t)
     if (tint & 4) {
         if (tint & 1) r = g = b = 128; /* "raw": the texture alone */
 #ifdef R64_FIRST_GAMES
-        if (!overbright && (many || !(bl && t->twice)) && !(true_light && (how == 1 || how == 3))) { r = r > 127 ? 255 : r * 2; g = g > 127 ? 255 : g * 2; b = b > 127 ? 255 : b * 2; }
+        if (!overbright && (many || !(bl && t && t->twice)) && !(true_light && (how == 1 || how == 3))) { r = r > 127 ? 255 : r * 2; g = g > 127 ? 255 : g * 2; b = b > 127 ? 255 : b * 2; }
 #else
-        if (!overbright && !(bl && t->twice)) { r = r > 127 ? 255 : r * 2; g = g > 127 ? 255 : g * 2; b = b > 127 ? 255 : b * 2; }
+        if (!overbright && !(bl && t && t->twice)) { r = r > 127 ? 255 : r * 2; g = g > 127 ? 255 : g * 2; b = b > 127 ? 255 : b * 2; }
 #endif
         if (overbright && t) {
             /* The RDP CC wraps 2*TEX0*SHADE to 0 once it hits 1.5 (384/255): cap each channel safely below that. */
@@ -839,7 +839,7 @@ static uint32_t paint(uint32_t c, int tint, const Tile *t)
         /* A texel's 31 is 255 here and 248 in the original's sums, which cut what is under a step of its 32: as it was, one dot in
          * five came out a step lighter. A colour that much smaller gives texel * colour / 128 of the original's, cut the same (249 of 256 on paper; 250 measured nearer). */
         if (how < 0) { r = r * 250 >> 8; g = g * 250 >> 8; b = b * 250 >> 8; }
-        if (how == 1 || how == 3) { r = r * t->hue[0] / 255; g = g * t->hue[1] / 255; b = b * t->hue[2] / 255; }
+        if (t && (how == 1 || how == 3)) { r = r * t->hue[0] / 255; g = g * t->hue[1] / 255; b = b * t->hue[2] / 255; }
     }
 #ifdef R64_FIRST_GAMES
     if (many) a = MANY_ALPHA;

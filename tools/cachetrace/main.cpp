@@ -48,7 +48,7 @@ static void report(const char* path) {
 struct Host : ares::Platform {
   std::shared_ptr<vfs::directory> console, cartridge;
   const char* path; long from, to;
-  string text;
+  string text; int crashed = 0;
   auto pak(ares::Node::Object n) -> std::shared_ptr<vfs::directory> override {
     return n->name() == "Nintendo 64" ? console : n->name().endsWith("Cartridge") ? cartridge : nullptr;
   }
@@ -56,6 +56,8 @@ struct Host : ares::Platform {
     for(char c : message) {
       putchar(c);
       if(c != '\n') { text.append(c); continue; }
+      if(crashed && !--crashed) { fflush(stdout); _exit(3); }
+      if(!crashed && text.find("CPU EXCEPTION")) crashed = 60; // the lines that say where; it would wait for ever after them
       long frame;
       if(sscanf(text.data(), "frame %ld:", &frame) == 1) {
         if(frame == from && path[0] != '-') { trace_on = true; if(getenv("RUNS")) runs = fopen(getenv("RUNS"), "wb"); }
