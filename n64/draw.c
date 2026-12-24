@@ -1725,9 +1725,12 @@ static void object_paint(uint32_t *rgba, const uint32_t *colors, uint32_t code, 
 #ifdef R64_SECOND_GAME
     overbright = t && !bl; /* as object_texture chose */
 #endif
-    for (k = 0; k < 3; k++) p[k].rgba = paint(colors[k], (int)(code & 4), t);
-    same_light(p, 3);
-    for (k = 0; k < 3; k++) rgba[k] = p[k].rgba;
+    if (colors[0] == colors[1] && colors[1] == colors[2]) rgba[0] = rgba[1] = rgba[2] = paint(colors[0], (int)(code & 4), t);
+    else {
+        for (k = 0; k < 3; k++) p[k].rgba = paint(colors[k], (int)(code & 4), t);
+        same_light(p, 3);
+        for (k = 0; k < 3; k++) rgba[k] = p[k].rgba;
+    }
     texpage = page;
 }
 

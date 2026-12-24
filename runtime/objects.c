@@ -324,7 +324,7 @@ static RARE SMALL int walk(Model *m, uint32_t word, int two_bases, uint32_t shif
             colors[2] = (color_3 >> (shift & 31)) & mask;
             f.corner[0] = (uint16_t)((a - first) * 4); f.corner[1] = (uint16_t)((b - first) * 4); f.corner[2] = (uint16_t)((c - first) * 4);
             f.how = (uint16_t)((number[tex] - 1) << 5 | (word >> 28 & 1) | (word >> 28 & 2) | (word >> 22 & 4) | (two_bases && (int32_t)(word << 6) <= 0 ? FACE_BASE_2 : 0));
-            if (m->shiny) { f.how |= FACE_NO_FOG; f.rgba[0] = color_1; f.rgba[1] = id; f.rgba[2] = 0; } /* its light has the fog in it */
+            if (m->shiny) { texture_words(m, id, uv); f.how |= FACE_NO_FOG; f.rgba[0] = color_1; f.rgba[1] = id ? uv[1] : 0; f.rgba[2] = 0; } /* its light has the fog in it */
             else { k = texture_words(m, id, uv); object_hooks.paint(f.rgba, colors, k, uv, t); }
             for (k = 0; k < sizeof f / 4; k++) ((Word *)&out[faces])[k] = ((const Word *)&f)[k];
         }
@@ -338,6 +338,44 @@ static RARE SMALL int walk(Model *m, uint32_t word, int two_bases, uint32_t shif
     if (!out) { m->n_parts = (uint16_t)parts; m->n_again = (uint16_t)again; }
     if (again > sizeof repeats / sizeof *repeats) return 0;
     return parts <= OBJECT_PARTS && faces <= OBJECT_DRAWN && corners;
+}
+
+/* unpacked's loop for a pose of differences: take and next_corner with all they keep in registers */
+static RARE void unpack(Pose *p, uint32_t packing, uint32_t n, uint64_t *out, const struct Again *next, const struct Again *end)
+{
+    const uint8_t *in = MEM_AT(p->at), *hows = MEM_AT(packing), *from = in, *place = (const uint8_t *)out;
+    uint32_t bits = p->bits, x = p->last & 255, z = p->last >> 8 & 255, y = p->last >> 16 & 255, k, j;
+    int used = p->used;
+#define TAKE(to, count) do { \
+        int count_ = (int)(count); uint32_t v_ = bits; \
+        used += count_; \
+        if (used > 0) { uint32_t w_ = ram_r32(in); in += 4; v_ |= w_ >> (count_ - used); bits = w_ << used; used -= 32; } else bits = v_ << count_; \
+        v_ = (uint32_t)((int32_t)v_ >> (32 - count_)); to = count_ == 8 ? v_ : to + v_; } while (0)
+    for (k = 0; k < n; k += 8, out += 3) {
+        uint32_t xs[2] = { 0, 0 }, ys[2] = { 0, 0 }, zs[2] = { 0, 0 };
+        for (j = 0; j < 8 && k + j < n; j++) {
+            uint32_t to = 24 - 8 * (j & 3), h = j >> 2, how;
+            if (next < end && next->to == k + j) { /* one there was already, long enough ago to have been written */
+                const uint8_t *was = place + next->from / 8 * 24u + next->from % 8;
+                xs[h] |= (uint32_t)was[0] << to; ys[h] |= (uint32_t)was[8] << to; zs[h] |= (uint32_t)was[16] << to;
+                next++;
+                continue;
+            }
+            how = ram_r32(hows); hows += 4;
+            x += (uint32_t)((int32_t)how >> 25) * 2; TAKE(x, (how >> 6 & 7) + 1);
+            y += how >> 17;                          TAKE(y, (how >> 3 & 7) + 1);
+            z += how >> 9;                           TAKE(z, (how & 7) + 1);
+            xs[h] |= (x & 255) << to; ys[h] |= (y & 255) << to; zs[h] |= (z & 255) << to;
+        }
+#if __BYTE_ORDER__ == __ORDER_BIG_ENDIAN__
+#define EIGHT_BYTES(a) ((uint64_t)a[0] << 32 | a[1])
+#else
+#define EIGHT_BYTES(a) ((uint64_t)__builtin_bswap32(a[1]) << 32 | __builtin_bswap32(a[0]))
+#endif
+        out[0] = EIGHT_BYTES(xs); out[1] = EIGHT_BYTES(ys); out[2] = EIGHT_BYTES(zs);
+    }
+    p->at += (uint32_t)(in - from); p->bits = bits; p->used = used;
+    p->last = (p->last & 0xFF000000) | (x & 255) | (z & 255) << 8 | (y & 255) << 16;
 }
 
 /* The corners of a pose, kept or unpacked now. last: what the packing needs to know of the corner before, and then of its last one. */
@@ -356,10 +394,11 @@ static RARE SMALL uint32_t unpacked(int i, uint32_t packing, uint32_t n, const M
     e->place = object_memory((n + 7) / 8 * 24);
     e->given = object_given;
     model.packing = packing;
-    for (k = 0; k < n; k += 8) {
+    if (packing) unpack(&pose[i], packing, n, KEPT(uint64_t, e->place), next, end);
+    else for (k = 0; k < n; k += 8) {
         union { uint8_t b[24]; uint64_t d[3]; } eight;
         for (j = 0; j < 8; j++) {
-            uint32_t how = 0, v = 0;
+            uint32_t v = 0;
             if (next < end && next->to == k + j) { /* one there was already, long enough ago to have been written */
                 const uint8_t *was = KEPT(uint8_t, e->place) + next->from / 8 * 24u + next->from % 8;
                 eight.b[j] = was[0]; eight.b[8 + j] = was[8]; eight.b[16 + j] = was[16];
@@ -367,8 +406,7 @@ static RARE SMALL uint32_t unpacked(int i, uint32_t packing, uint32_t n, const M
                 continue;
             }
             if (k + j < n) {
-                if (model.packing) { how = mem_r32(model.packing); model.packing += 4; }
-                v = next_corner(&pose[i], how);
+                v = next_corner(&pose[i], 0);
             }
             eight.b[j] = (uint8_t)v; eight.b[8 + j] = (uint8_t)(v >> 16); eight.b[16 + j] = (uint8_t)(v >> 8);
         }
@@ -389,9 +427,9 @@ static RARE uint32_t copied(uint32_t from, uint32_t bytes)
  * direction, of which a model has a few dozen. Always seen from the front (walk). glints: the table's address. */
 static RARE uint32_t polished(const Model *m, uint32_t fog, uint32_t glints)
 {
-    static struct { uint32_t turn, id, rgba[3], colour; } known_as[128];
+    static struct { uint32_t turn, colour; } known_as[128];
     static uint32_t turn;
-    uint32_t to = object_memory(m->n_faces * (uint32_t)sizeof(ObjectFace)), own = gte_read(6), k, i, p;
+    uint32_t to = object_memory(m->n_faces * (uint32_t)sizeof(ObjectFace)), own = gte_read(6), k, i, p, uv[3] = { 0, 0, 0 }, c[3];
     const Word *from = KEPT(Word, m->faces);
     Word *out = KEPT(Word, to);
     int32_t l[6], far[3], base[3], step[3];
@@ -403,7 +441,7 @@ static RARE uint32_t polished(const Model *m, uint32_t fog, uint32_t glints)
     }
     turn++;
     for (p = 0; p < m->n_parts; p++) for (from = KEPT(Word, m->faces) + m->part[p].face * 5u, out = KEPT(Word, to) + m->part[p].face * 5u, k = m->part[p].n; k; k--, from += 5, out += 5) {
-        uint32_t n = from[2] & 127, id = from[3]; union { uint32_t word; uint16_t half[2]; } how;
+        uint32_t n = from[2] & 127; union { uint32_t word; uint16_t half[2]; } how;
         how.word = from[1];
         if (known_as[n].turn != turn) {
             uint32_t v = mem_r32(m->colors + 4 * n), glint = 0, sum = 0;
@@ -418,16 +456,13 @@ static RARE uint32_t polished(const Model *m, uint32_t fog, uint32_t glints)
                 c = (c < 0 ? 0 : c > 255 ? 255 : c) + (int32_t)glint;
                 sum |= (uint32_t)(c > 255 ? 255 : c) << 8 * i;
             }
-            known_as[n].turn = turn; known_as[n].id = ~0u; known_as[n].colour = sum;
+            known_as[n].turn = turn; known_as[n].colour = sum;
         }
-        if (known_as[n].id != id) {
-            uint32_t uv[3], c[3], code = texture_words(m, id, uv);
-            c[0] = c[1] = c[2] = known_as[n].colour;
-            object_hooks.paint(known_as[n].rgba, c, code, uv, &KEPT(ObjectTexture, m->textures)[how.half[1] >> 5]);
-            known_as[n].id = id;
-        }
+        uv[1] = from[3];
+        c[0] = c[1] = c[2] = known_as[n].colour;
+        object_hooks.paint(c, c, !uv[1] ? 0x30 : (uv[1] & 0x600000) == 0x600000 ? 0x34 : 0x36, uv, &KEPT(ObjectTexture, m->textures)[how.half[1] >> 5]);
         out[0] = from[0]; out[1] = how.word;
-        for (i = 0; i < 3; i++) out[2 + i] = known_as[n].rgba[i];
+        for (i = 0; i < 3; i++) out[2 + i] = c[i];
     }
     return to;
 }
