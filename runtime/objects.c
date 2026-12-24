@@ -690,8 +690,7 @@ static RARE int hand_object(int two_bases, uint32_t average, uint32_t screen, in
             }
             s->objects++;
         }
-        if (turn_it) WHERE(turns[1]);
-        else if (mirror == 1) { gte_write(32 + 0, g0); gte_write(32 + 2, g2); gte_write(32 + 3, g3); }
+        if (mirror == 1 && !turn_it) { gte_write(32 + 0, g0); gte_write(32 + 2, g2); gte_write(32 + 3, g3); }
         o.pose[0] = pose0[0]; o.pose[1] = pose0[1];
         o.origin[1] = origin_y;
         o.level = water ? *water : 0;
@@ -699,6 +698,7 @@ static RARE int hand_object(int two_bases, uint32_t average, uint32_t screen, in
         o.base[0] = (int32_t)ram_r32(PAD(P_BASE_2));
         o.side = flags & 0x80000000;
     }
+    if (turn_it) WHERE(turns[1]);
     for (k = 0; k < m->n_parts; k++) {
         uint32_t i, ahead = m->part[k].corner / 8 * 24u - (k ? m->part[k - 1].corner / 8 * 24u : 0);
         for (i = 0; i < 2; i++) o.pose[i] += ahead;

@@ -859,6 +859,26 @@ Milliseconds per 60 frames, in ares' timing, before the code is placed again. In
 
 What gained nothing: remembering the painted colour of each direction, not only the light. Three triangles in four have a direction of their own, so 4 ms went and the mean did not move. It was taken out.
 
+## The slowest levels (24-12-2026)
+
+Level files `27` (the sea at dusk) and `04` from frame 3,600 were over 1.1 seconds per 60 frames. Four things were left on the slow road:
+
+- **Objects standing in water.** Sand banks and floating crates are cut at the water, and what is under it is darker. That is the reflection's cut without the mirror: the object is handed over twice, once keeping what is over the water and once, with the height and its direction turned round, what is under it (`BOTH_SIDES` in `runtime/objects.c`); or once, if what is under it is not drawn.
+- **The lists that call the objects.** `drawn_list` (`runtime/n_draw_list.c`) now prepares nearly every kind of entry itself and enters the drawing loops as plain C.
+- **Animated scenery.** In `04` some 115 polygons a picture have a texture that is one of 8 or 16 pictures in turn, another one each time. Each was worked out again for the occasion. Now each picture of the series keeps its own record, as each size of a texture already did (`SERIES` in `runtime/world.c`).
+- **The hero's shadow** went the slow way whenever its pose had not been unpacked for the object; now it unpacks it.
+
+Milliseconds per 60 frames in ares, with the functions where the old placement leaves them:
+
+| Moment | Mean before | Mean now | Worst before | Worst now |
+|---|---|---|---|---|
+| `27` from 6,060 | 1,323 | 1,004 | 1,436 | 1,038 |
+| `04` from 3,660 | 1,146 | 1,095 | 1,281 | 1,250 |
+
+A quarter to a third of what is left is waiting for code to arrive from memory, so the placement has to be made again: `tools/cachetrace/again.sh` now also looks at a second of each of these two.
+
+**A mistake the checks did not see.** The first version drew the nearest sand bank with the wrong matrix: the one for a turned object was set only on the way through the mirrored drawing. `R64_NATIVE=check` compares the road by commands, not this one, and said 0 differences; the picture beside the original's showed a black hole at once. After the correction the picture of `27` is 0.59 steps from the original, 0.54 before all this: what is left is on the edges and textures of the objects that changed roads, because the second processor places corners in quarters of a pixel and the game in whole ones.
+
 ## What comes next
 
 The depth of every corner, which the original throws away and which correct perspective needs, can now travel with our own polygons. Of the kinds of object left out, the flat shadow and the rare polished things seen from both sides still go the old way. Water reflections and cut models (unlike the unclipped flat mirror above) are still made on the main processor: on the RSP, like the other objects, that work would leave the processor (not tried).
