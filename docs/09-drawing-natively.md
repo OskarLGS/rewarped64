@@ -890,6 +890,21 @@ A quarter to a third of what is left is waiting for code to arrive from memory, 
 
 **A mistake the checks did not see.** The first version drew the nearest sand bank with the wrong matrix: the one for a turned object was set only on the way through the mirrored drawing. `R64_NATIVE=check` compares the road by commands, not this one, and said 0 differences; the picture beside the original's showed a black hole at once. After the correction the picture of `27` is 0.59 steps from the original, 0.54 before all this: what is left is on the edges and textures of the objects that changed roads, because the second processor places corners in quarters of a pixel and the game in whole ones.
 
+## Made again for nothing
+
+In level file `1B`, 80 to 100 ms of every second went into preparing objects that were prepared already (24-12-2026). A model's triangles and a pose's corners are kept ("The objects too"), so why? Writing down the reason each time gave three:
+
+- **An animated light repainted its whole model.** The colour of a texture that adds light is partly in its triangles' corners. When its next picture has another tint, the model was painted again: 402 triangles, for a lamp of a few. Now only the triangles of the textures that changed (`paint_these`, `walk`).
+- **A pose was not recognised.** The packing gives each corner as a difference from the one before, so a kept pose was good only if the corner *before the first* was the same: whatever the last object had left there. But the first corner nearly always comes with all its 8 bits and does not look back; then it does not matter. Poses unpacked in a second: from 67 to between 22 and 32. (5,500 poses accepted by the new rule were unpacked all the same, on the PC: no byte different.)
+- **What is in use grew old.** The memory for all this is given out round and round, and nothing is used after half a turn. So a model that never left the screen was made again every half turn. Now, at three eighths, it is copied to the front.
+
+| Milliseconds of `game` per 60 frames, to frame | 3,660 | 3,720 | 3,780 | 3,840 | 3,900 | 3,960 |
+|---|---|---|---|---|---|---|
+| `1B`, before | 980 | 1,026 | 907 | 821 | 867 | 794 |
+| `1B`, now | 906 | 939 | 859 | 780 | 792 | 696 |
+
+It is for all levels: 10 to 50 ms a second in `03`, `10` and `18`. The functions are not placed again yet.
+
 ## What comes next
 
 The depth of every corner, which the original throws away and which correct perspective needs, can now travel with our own polygons. Of the kinds of object left out, the flat shadow and the rare polished things seen from both sides still go the old way. Water reflections and cut models (unlike the unclipped flat mirror above) are still made on the main processor: on the RSP, like the other objects, that work would leave the processor (not tried).

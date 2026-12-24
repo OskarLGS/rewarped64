@@ -149,6 +149,18 @@ The eight pages of the lost life: 728 ms before, 35 now. Of what is left in the 
 
 Other levels' pages, at their start and in play, gain only what the budget gave them: two thirds of the time LZMA took them is still there. Not done: unpacking a little of the neighbours in each picture before they are asked for, which would hide that too.
 
+**Two more, that evening.** The second in which a level is left and the room between levels comes in still took 1,570 ms from `1B`. Frame by frame, one picture alone took 513 ms and another, five frames later, 185: 28 pages, and seven of them were sound.
+
+- **Recordings are not brought either.** The sound chip's recordings stay in the cartridge ([chapter 6](06-n64-first-steps.md#the-recordings-stay-in-the-cartridge)), and yet their pages were read whole, put into the game's memory, and added up again there to find out which recordings they were. But the pack knows: a page of sound is a list of recordings with some 400 bytes in between (heads and tables). Now only those bytes are brought (`pack_put_sounds`), and it is written down which page landed where; when the game uploads it, the page's list says what went up (`pack_uploaded`, `NO_SAMPLES`). The loop point is found by reading the first and the last block, and the rest of the few recordings that go back to somewhere in the middle. Every level has such pages, seven or eight at its start. Checked on the PC over six level files, 12,000 frames each: every upload worked out both ways gives the same pieces, but for a last half block that nobody plays; and with the recordings really left out, the sound of three (`1B`, `13`, `18`) is the same bit by bit and the game's memory differs only in the places of pages.
+- **The room is brought during the scene.** On the way out there is always the same short scene, which asks for its pages at once and then leaves the console three quarters idle for one to three seconds. Twelve pages of the room are asked for whatever its corner. So `pack_ahead` brings one in each idle picture, to memory that is free just then (it leaves 128 KB), and gives it back a second after the room is there. The game asks as always, and finds the page here. A console with no memory to spare brings nothing ahead and loses nothing but time.
+
+| From frame | Worst second, before | Recordings left out | And the room ahead |
+|---|---|---|---|
+| `1B`, 3,600 | 1,570 ms | 1,415 | 1,307 |
+| `18`, 3,960 | 1,643 | - | 1,377 |
+
+Of what is left over a normal second, some 100 ms are the copy into the game's memory with its bytes turned round, 30 the level's own code from the cartridge, and the rest the game setting up the room.
+
 ## No drive
 
 Everything above still pretended to be a CD drive. The game's code includes the CD library its makers linked in, and that library talks to the drive through four hardware registers: it sends a command ("go to this place", "read"), the drive answers with an interrupt, each sector arrives a while after the last one and is copied into memory by DMA, and the game asks now and then how many sectors are still to come. `cdrom.c` played the drive's part, register by register, with made-up delays. On the N64 that is work for nothing: the data is in the cartridge, and the cartridge does not need to be waited for.
