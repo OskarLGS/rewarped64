@@ -11,6 +11,7 @@ data=$(cd "$(git rev-parse --git-common-dir)/.." && pwd)/build; done=$data/verif
 [ -e extracted ] || ln -s "$data/../extracted" extracted
 case "$1" in ""|pc|n64|all) ;; *) echo "verify.sh [pc|n64|all]"; exit 2;; esac
 mkdir $log/running 2>/dev/null || { echo "already running here (or cut short: rmdir $log/running)"; exit 2; }; trap 'rmdir $log/running' EXIT; trap 'exit 3' INT TERM
+LC_ALL=C; export LC_ALL # the same order of files everywhere
 want=${1:-needed}; bad=0; jobs=$(nproc 2>/dev/null || echo 4)
 sum() { cat "$@" 2>/dev/null | cksum | cut -d' ' -f1; }
 pc=pc-$(sum Makefile runtime/*.[ch] runtime/natives.txt tools/recomp*.py tools/analyze.py tools/sweep.py tools/autoplay.py)
