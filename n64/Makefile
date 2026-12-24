@@ -21,7 +21,8 @@ endif
 # IMAGE has to be a pack made with tools/pack.py <image> <out> nodemo sounds. SOUND_CART= puts the chip's memory back.
 SOUND_CART ?= $(if $(filter test_sound.z64,$(MAKECMDGOALS)),,$(if $(filter usa,$(REGION)),1))
 N64_CFLAGS += $(if $(SOUND_CART),-DSOUND_CART)
-# The same for the 512 KB of textures (runtime/gpu_cart.c): the pack with textures too. On with TEXTURE_CART=1.
+# The same for the 512 KB of textures (runtime/gpu_cart.c): the pack with textures too (nodemo sounds textures). TEXTURE_CART= puts them back.
+TEXTURE_CART ?= $(if $(filter usa,$(REGION)),1)
 N64_CFLAGS += $(if $(TEXTURE_CART),-DTEXTURE_CART)
 # The SDK fills every variable that the C leaves unset with a pattern, to show mistakes: here it is code and time
 # in the busiest places (docs/06, "What the compiler was told").
