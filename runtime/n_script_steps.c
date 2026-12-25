@@ -7,7 +7,7 @@
  *   script_show_frame   (80037DAC) show this frame of the animation and wait so many pictures, maybe mirrored
  *   script_move         (80036B88) the instruction for movement: along the path, a speed along the heading, and
  *                       other ways of making a place out of another: one of the screen, one of another object
- *   script_jump_to      (80037EDC) go to another state if a condition holds; ours does it when it does not
+ *   script_jump_to      (80037EDC) go to another state if a condition holds
  *   script_question     (80035D08) how far or in what direction something is, or a field of a linked object, on the stack
  *                       (the busiest four of its fifteen kinds)
  *   box_touched         (80031868 and 800317C0) is this place inside a box of the level? */
@@ -217,20 +217,41 @@ uint32_t script_move(uint32_t pc)
     }
 }
 
-int script_jump_to(void)
+/* It goes by telling another object, one it is linked to (usually itself), of an event (8001DB38): the operand says where the
+ * event's number is, and up to seven things go with it, from the top of the stack. */
+uint32_t script_jump_to(uint32_t pc)
 {
-    uint32_t o = R[A0], w = R[A1], which = w >> 12 & 0x3F, top = r32(o + O_TOP) - ((w & 0xFFF) == POP ? 4 : 0), is;
+    uint32_t o, w, which, what, count, i;
 
-    if (r32(which == 0x1F ? top - 4 : o + 0x40 + which * 4)) return 0; /* it goes */
-    if ((w & 0xFFF) != POP) operand(o, w);
-    if (which == 0x1F) top -= 4;
-    is = r32(o + O_IS) & 0xFFFDFFFF;
-    w32(o + O_IS, is);
-    w32(o + O_WAIT, 0);
-    w32(o + O_TOP, top - (w >> 16 & 0x1C)); /* and what was for it on the stack goes */
-    R[V0] = 0;
-    SPARE(COMPILED);
-    return 1;
+    switch (pc) {
+    case 0:
+        o = R[A0]; w = R[A1];
+        frame_in(0x70, 0x58, 4);
+        R[S0] = o; R[S1] = w; R[S3] = R[A2];
+        R[S2] = r32(o + 0x40 + (w >> 19 & 0x1C));
+        what = operand(o, w);
+        w32(o + O_IS, r32(o + O_IS) & 0xFFFDFFFF);
+        which = w >> 12 & 0x3F;
+        if (which == 0x1F) { which = r32(o + O_TOP) - 4; w32(o + O_TOP, which); }
+        else which = o + 0x40 + which * 4;
+        if (r32(which) && R[S2] && what) {
+            count = w >> 18 & 7;
+            for (i = 0; i < count; i++) w32(R[SP] + 0x18 + i * 4, r32(r32(o + O_TOP) + (i - count) * 4));
+            w32(R[SP] + 0x10, R[SP] + 0x18);
+            R[A0] = o; R[A1] = R[S2]; R[A2] = word_at(what); R[A3] = count;
+            DEAD(NO_V0);
+            CALL(8001DB38, 5, 8003801C);
+        } else w32(o + O_WAIT, 0);
+        o = R[S0];
+        R[V0] = 0;
+        if (!(r32(o + O_IS) & 0x20000)) w32(o + O_TOP, r32(o + O_TOP) - (R[S1] >> 16 & 0x1C)); /* what was for it on the stack goes */
+        else if (R[S3] & 2) R[V0] = (uint32_t)GO_ON;
+        else w32(o + O_TOP, r32(o + O_TOP) - 4);
+        SPARE(COMPILED);
+        return frame_out(0x70, 0x58, 4);
+    default:
+        return leave_it(pc);
+    }
 }
 
 /* A box of a level: a corner and three sides, in 256ths of what places are counted in. */

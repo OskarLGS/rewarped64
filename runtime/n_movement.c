@@ -246,7 +246,7 @@ uint32_t object_movement(uint32_t pc)
         if (!r32(o + O_DOES)) {
             w32(o + O_IS, r32(o + O_IS) & 0xF8CA207E);
             R[A0] = o; R[A1] = o + O_SIZE;
-            if (!object_frame()) {
+            if (!object_frame_now()) {
                 CALL(8001B0BC, 2, 8001E7EC);
             }
             R[A0] = o; R[A1] = R[S8];
@@ -272,7 +272,7 @@ uint32_t object_movement(uint32_t pc)
         if (d & 0x80000) w32(o + O_TURN + 4, turned_by(r32(o + O_TURN + 4), r32(o + O_HEADING), i32(o + O_TURNING), o));
         if (d & 0x2000) w32(o + O_TURN, turned_towards(r32(o + O_TURN), r32(o + O_PITCH), i32(o + 0x124), 0));
         R[A0] = o; R[A1] = o + O_SIZE;
-        if (!object_frame()) {
+        if (!object_frame_now()) {
             DEAD(S0_ | S1_ | S3_ | S4_);
             CALL(8001B0BC, 2, 8001F0F8);
         }

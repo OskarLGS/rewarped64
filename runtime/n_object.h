@@ -44,5 +44,5 @@ static inline __attribute__((always_inline)) uint32_t frame_out(uint32_t size, u
     return R[RA] = r32(sp + at + n * 4);
 }
 int object_box(uint32_t o, uint32_t out); /* n_object_box.c; 0 = left to the original, nothing touched */
-int object_frame(void);
+int object_frame_now(void); /* n_object_frame.c; the same */
 int32_t clock_step(void);

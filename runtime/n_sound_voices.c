@@ -24,18 +24,26 @@ static uint32_t at_most(uint32_t v, uint32_t most) { return v < most ? v : most;
 
 /* What the chip is told of some voices (80051F54). The record: which voices; which of the things that follow, a bit each,
  * or 0 for all; and those: the two volumes, the pitch, where the sound is and where it goes back to, how it swells and
- * fades. A volume can also be one of seven ways to slide. One of the things, a note, is left to the original. */
-static int voices_told(uint32_t a)
+ * fades. A volume can also be one of seven ways to slide. And the pitch can be told as a note, against the one the sound was
+ * recorded at (n_odd_jobs_5.c): the game never does. */
+int pitch_gap_rate(void);
+
+static void voices_told(uint32_t a)
 {
     uint32_t which = r32(a), what = r32(a + 4), v, i;
 
     if (!what) what = ~0u;
-    if (what & 0x20) return 0;
     for (v = 0; v < 24; v++) {
         uint32_t reg = chip_at() + v * 16, swell, fade, x, how;
         if (!(which >> v & 1)) continue;
         if (what & 0x10) chip_w16(reg + 4, h16(a + 0x14));
         if (what & 0x40) mem_w16(0x8005FF68 + v * 2, h16(a + 0x18));
+        if (what & 0x20) {
+            x = h16(0x8005FF68 + v * 2); how = h16(a + 0x16);
+            R[A0] = x >> 8; R[A1] = x & 0xFF; R[A2] = how >> 8; R[A3] = how & 0xFF;
+            pitch_gap_rate();
+            chip_w16(reg + 4, R[V0]);
+        }
         for (i = 0; i < 2; i++) if (what >> i & 1) {
             x = h16(a + 8 + i * 2);
             how = what >> i & 4 ? h16(a + 0xC + i * 2) - 1 : 7;
@@ -66,7 +74,6 @@ static int voices_told(uint32_t a)
             if (what & 0x6000) chip_w16(reg + 10, fade);
         }
     }
-    return 1;
 }
 
 /* Some voices start (on) or are let go (80051714); at once, or when the library gets to it. */
@@ -351,8 +358,8 @@ uint32_t music_told(uint32_t pc)
     }
 }
 
-int voice_attributes(void) { if (!voices_told(R[A0])) return 0; SPARE(COMPILED | NO_V0); return 1; }
-int voice_keys(void) { if (R[A0] > 1) return 0; keyed(R[A0], R[A1]); SPARE(COMPILED | NO_V0); return 1; }
+int voice_attributes(void) { voices_told(R[A0]); SPARE(COMPILED | NO_V0); return 1; }
+int voice_keys(void) { if (R[A0] < 2) keyed(R[A0], R[A1]); /* any other: nothing */ SPARE(COMPILED | NO_V0); return 1; }
 int voice_states(void) { voices_asked(R[A0]); SPARE(COMPILED | NO_V0); return 1; }
 int place_for_camera(void) { seen_from_camera(R[A0], R[A1]); R[V0] = (uint32_t)-0xFF; SPARE(COMPILED); return 1; }
 int loud_each_side(void) { heard_in_each_ear(R[A0], R[A1], (int32_t)R[A2]); R[V0] = R[GP] + EARS; SPARE(COMPILED); return 1; }

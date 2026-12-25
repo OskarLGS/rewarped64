@@ -82,7 +82,7 @@ int draw_stars(void)
     uint32_t place = fp + (mem_r32(a2 + 0x94) << 2) + 0x20, *g = gte_reg + 32;
     int32_t n = (int32_t)r[A0], i, r31, r32, r33;
 
-    if ((n != sky_n || shift != sky_shift || t2 != sky_t2) && n >= 0 && !make_sky(n, shift, t2, r[V0])) return 0;
+    if ((n != sky_n || shift != sky_shift || t2 != sky_t2) && n >= 0 && !make_sky(n, shift, t2, r[V0])) return NOT_OURS("no memory for the stars");
     s7 = mem_r32(fp + 8);
     mem_w32(0x1F800000, r[SP] - 0x44);
     gte_write(37, 0); gte_write(38, 0); gte_write(39, 0);

@@ -11,7 +11,9 @@
  * place of the table).
  *
  * Ours keeps the specks' numbers, 4 bytes each, and gives them to gte_streaks, which only works out in full the ones that may be
- * seen. The last one goes the coprocessor's own way, for what it leaves in its registers. */
+ * seen. The last one goes the coprocessor's own way, for what it leaves in its registers. That needs a camera whose matrix makes
+ * nothing much longer and a picture no larger than 512 (gte_streaks_can): the game's camera only turns, and its pictures are of
+ * 512 by 216. */
 #include <stdlib.h>
 #include "r64.h"
 
@@ -53,7 +55,8 @@ int draw_streaks(void)
     int32_t n = (int32_t)r[A0], from;
     Streaks s;
 
-    if (n > 4095 || !gte_streaks_can() || (n >= 0 && n != specks_n && !make_specks(n))) return 0;
+    if (n > 4095 || !gte_streaks_can()) return NOT_OURS("specks fly past in a way that n_draw_streaks.c does not have");
+    if (n >= 0 && n != specks_n && !make_specks(n)) return NOT_OURS("no memory for the specks");
     xy = ((mem_r32(camera + 0x14) & 0xFFFF) | mem_r32(camera + 0x18) << 16) & ~0x10000u;
     z = mem_r32(camera + 0x1C);
     s.xy[0] = ((mem_r32(a2 + 0x64) & ~0x10000u) - xy) & ~0x10000u;

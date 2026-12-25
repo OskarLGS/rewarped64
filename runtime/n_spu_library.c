@@ -81,13 +81,13 @@ int chip_register_set(void)
 
 /* A byte address a1 of the chip's memory, rounded up to the unit when the library asks for it, in chip units. a0 says
  * what to do with it: -2 answer the rounded byte address, -1 answer the units, any other: write the units to that register
- * and answer the byte address. A unit of 0 is left to the game (USA 80050364). */
+ * and answer the byte address. The unit is 8 from the library's start on (USA 80050364). */
 int chip_address(void)
 {
     uint32_t which = R[A0], at = R[A1], unit, units;
     if (r32(ALIGNED)) {
         unit = r32(UNIT);
-        if (!unit) return 0;
+        if (!unit) return NOT_OURS("the sound library was not started");
         if (at % unit) at = (at + unit) & ~r32(UNIT_MASK);
     }
     units = at >> (r32(SHIFT) & 31);
