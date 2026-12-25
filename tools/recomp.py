@@ -41,10 +41,6 @@ def sees_old(w, r):
     return r in reads(w)
 
 
-def read_mask(w):
-    return sum(1 << r for r in range(1, 32) if sees_old(w, r))
-
-
 def reg(n):
     return f"R[{n}]" if n else "0u"
 

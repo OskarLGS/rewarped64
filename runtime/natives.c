@@ -130,7 +130,6 @@ uint32_t native_odd(uint32_t a) /* a function of parts.h reads or writes where t
     }
     return a;
 }
-#endif
 
 /* Pages of main memory written during a check: each saved as it was before its first write. */
 enum { PAGE = 4096, PAGES = RAM_SIZE / PAGE };
@@ -146,7 +145,6 @@ void mem_dirty_note(uint32_t a)
     memcpy(backup + p * PAGE, ram + p * PAGE, PAGE);
 }
 
-#ifndef R64_SMALL
 /* The clock held while the original runs to be compared: the sound chip, for one, would go on, and what it answers with
  * it. The countdown is put far off and what was charged is given back after (interp_count: what has been charged). */
 enum { HELD = 1 << 28 };

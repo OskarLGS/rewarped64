@@ -11,12 +11,6 @@ enum { O_TYPE_OF = 0xB4, O_LIMIT_1 = 0x16C, O_LIMIT_2 = 0x170, O_LIMIT_3 = 0x174
 static inline uint32_t without_way(uint32_t o) { return get(O_COLOURS) & 0xFFFF00FFu; }
 static inline uint32_t without_tint(uint32_t o) { return get(O_COLOURS) & 0xFF00FFFFu; }
 
-/* Born: the colour word given its tint of 6 and the growth and steps asked for */
-static inline void born(uint32_t o, uint32_t grows, uint32_t steps)
-{
-    put(O_GROWS, grows); put(O_STEPS, steps); put(O_COLOURS, without_tint(o) | 0x60000);
-}
-
 /* Takes the stage's way from one of three numbers the script gave it, and goes by it */
 static inline void takes_way(uint32_t o, uint32_t own, uint32_t put_in)
 {

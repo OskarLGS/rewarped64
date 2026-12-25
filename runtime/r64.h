@@ -900,6 +900,6 @@ static inline uint32_t recomp_run(uint32_t pc)
     unsigned i = recomp_index[(pc - recomp_base) >> 2];
     return ENTER_HERE(recomp_fns[i & (RECOMP_RETURN - 1)], i & RECOMP_START ? 0 : pc);
 #endif
-} /* loads a PS-X EXE, sets up the registers, returns the entry point */
+}
 
 #endif

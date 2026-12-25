@@ -26,7 +26,6 @@ static inline uint32_t apart(uint32_t v) { return size_of(sar((game(G_ANGLE) << 
 static inline uint32_t angle_of(uint32_t a, uint32_t b) { return sar((a << 20) - (b << 20), 20); }
 /* Aim at the hero's place on the ground */
 static inline void aim(uint32_t o) { const uint32_t g = r32(S_GAME); put(0x9C, r32(g + G_AT_X)); put(0xA4, r32(g + G_AT_Z)); }
-static inline void no_more(uint32_t o) { put(O_HOW, 0); }
 
 /* After a lap of the path: what the path was is put by, and what its maker has takes its place */
 static inline void lap_done(uint32_t o)

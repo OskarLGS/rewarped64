@@ -17,8 +17,6 @@ enum {
 static inline uint32_t is_less(uint32_t a, uint32_t b) { return (int32_t)a < (int32_t)b; }
 static inline void push_one(uint32_t v) { w32(R[S6], v); stack_moves(1); }
 static inline void push_pair(uint32_t low, uint32_t high) { w32(R[S6] + 4, high); w32(R[S6], low); stack_moves(2); }
-/* A twelve-bit angle from the low bits of a word, taken as signed */
-static inline uint32_t twelve_bits(uint32_t v) { return sar(v << 20, 20); }
 static inline uint32_t keep_between(uint32_t v, uint32_t low, uint32_t high)
 {
     if (is_less(high, v)) v = high;

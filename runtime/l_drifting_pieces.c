@@ -8,7 +8,6 @@ enum { O_OWNER = 0x54, O_FLAG = 0xD4, O_COUNT = 0x16C, O_HOLD = 0x174, G_ANGLE =
 
 /* The difference of two angles, of 4,096 to the turn, within half a turn either way */
 static inline uint32_t angle_diff(uint32_t a, uint32_t b) { return sar((a << 20) - (b << 20), 20); }
-static inline uint32_t farther_than(uint32_t v, uint32_t limit) { return (int32_t)limit < (int32_t)v; }
 
 
 /* The turn that goes with the swing: its pace comes a share of the way to what is aimed at, kept in `slot` (the stack's

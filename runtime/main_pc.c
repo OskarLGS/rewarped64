@@ -6,7 +6,7 @@
  *       Q/W = L1/R1, 1/2 = L2/R2, Enter = start, Backspace = select, Esc = quit.
  * A gamepad works too, with its buttons and sticks where the original controller has them, and it vibrates.
  *
- * ponytail: no sound, and the picture is uploaded whole every frame. */
+ * ponytail: the picture is uploaded whole every frame. */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
