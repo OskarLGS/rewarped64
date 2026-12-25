@@ -152,7 +152,7 @@ A plugged-in SDL game controller works too, with its sticks and vibration mapped
 
 ## Known limitations
 
-- **N64 speed (in `ares`, USA disc, 25-12-2026):** practically the original's: 60 video frames, a second of the game, take 1.00 to 1.05 seconds in fifteen moments of the levels, and up to 1.4 in the second in which a level is left. `ares` does not count the time the graphics chip takes to paint, so a console may be slower in some scenes.
+- **N64 speed (in `ares`, USA disc, 25-12-2026):** practically the original's: 60 video frames, a second of the game, take 1.00 to 1.05 seconds in 41 of the 42 level files, and up to 1.4 in the second in which a level is left. `ares` does not count the time the graphics chip takes to paint, so a console may be slower in some scenes.
 - **Not yet tested on real hardware or Project64:** the N64 port (including its TLB memory mapping and RSP microcode) has only been run in `ares`.
 - **Hardly tried by a person:** the author has played several levels of an older version in `ares`. Nobody has judged the sound since it is read from the cartridge, nor felt the vibration of a gamepad or a Rumble Pak.
 - **Graphics gaps on N64:** texture windows are missing, and light that adds to the picture (glows, explosions) is paler than the original's.

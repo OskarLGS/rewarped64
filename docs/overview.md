@@ -39,7 +39,7 @@ flowchart LR
     Exe --> N64
 ```
 
-On the PC, the same runtime builds two programs: `rewarped` (interactive window with SDL2 video, audio and gamepad) and `trace` (headless verification and benchmarking against the reference interpreter). On the N64, `n64/Makefile` puts in the ROM the executable's data, the packed disc and, for the USA disc, the code of the level files in a file of its own (`levels.bin`), from which each piece is brought to memory when it runs. Most of the game's code is no longer the translated one: functions rewritten by hand (`runtime/n_*.c`, `runtime/l_*.c`, [chapter 11](11-rewriting-by-hand.md)) take its place, and the translator leaves the originals out. The other discs still have most level-file code run by the interpreter.
+On the PC, the same runtime builds two programs: `rewarped` (interactive window with SDL2 video, audio and gamepad) and `trace` (headless verification and benchmarking against the reference interpreter). On the N64, `n64/Makefile` puts in the ROM the executable's data, the packed disc and, for the USA disc, the code of the level files in a file of its own (`levels.bin`), from which each piece is brought to memory when it runs. None of the USA disc's code there is the translated one any more: functions rewritten by hand (`runtime/n_*.c`, `runtime/l_*.c`, [chapter 11](11-rewriting-by-hand.md)) have taken its place, and the translator writes only the table that finds them. The other discs still carry translated code, and have most level-file code run by the interpreter.
 
 ## Inside the N64
 
@@ -53,7 +53,7 @@ flowchart TD
     end
 
     subgraph CPU["Main CPU (VR4300, 8 MB with Expansion Pak)"]
-        Game["Game code: by hand, the rest translated C, interpreter as fallback"]
+        Game["Game code: by hand (other discs: the rest translated C, interpreter as fallback)"]
         Runtime["Shared runtime (BIOS, disc and pad libraries by hand, SPU state, scenery and objects)"]
         TLB["TLB fast path (n64/guest.c)"]
         Draw["n64/draw.c (tile cache + command lists)"]
