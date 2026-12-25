@@ -216,3 +216,11 @@ F4A9CF8A80B7D282 animation_put_back 003A8 003C4
 F4A9CF8A80B7D282 animation_goes_on 00408
 F4A9CF8A80B7D282 height_is_asked_about 00418 0049C
 F4A9CF8A80B7D282 height_is_far 004C4
+# Things drawn in towards a point of the game's (l_pulls.c), in three level files
+960F84EE8D936856 pull_begins 00000
+960F84EE8D936856 pull_strength 0021C 002C4
+960F84EE8D936856 pull_speed 003FC
+960F84EE8D936856 pull_kind 00470
+960F84EE8D936856 pull_size 004A0
+960F84EE8D936856 pull_copies_its_maker 00658
+960F84EE8D936856 pull_moves 006BC
