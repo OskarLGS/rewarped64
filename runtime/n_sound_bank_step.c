@@ -103,7 +103,7 @@ uint32_t sound_bank_step(uint32_t pc)
                 CALL(80048040, 1, 80034F30);
             }
             DEAD(NO_V0);
-            CALL(8005AE6C, 0, 80034F38);
+            CALL(8005AE6C, 1, 80034F38);
             mem_w16(R[GP] + 0x2A4u, R[V0] & 0xFFFF);
             R[V0] = (uint32_t)(int32_t)(int16_t)R[V0];
             if (R[V0] == R[S0]) {

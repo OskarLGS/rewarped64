@@ -292,9 +292,10 @@ uint32_t camera_enter(uint32_t pc)
             w32(V + 0xECu, R[S7]);
             w32(V + 0xE4u, r32(sp + 0x3Cu));
             w32(V + 0xF0u, r32(sp + 0x34u));
+            R[A1] = r32(sp + 0x7Cu);
             R[A0] = R[S4] + 0x2C0u;
             DEAD(NO_V0);
-            CALL_OURS(type_released, 80021E60, 1, 80021B10);
+            CALL_OURS(type_released, 80021E60, 2, 80021B10);
             if (r32(SPV + 0x40u) != 0) {
                 DEAD(NO_V0);
                 CALL_OURS(wait_until_loaded, 80012EAC, 0, 80021B28);

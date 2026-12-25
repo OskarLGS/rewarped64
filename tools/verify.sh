@@ -28,6 +28,7 @@ if [ "$want" != n64 ] && ! skip "$pc" PC; then
   was=$bad; bad=0; : > $log/states
   for r in usa usa1 usa2; do for few in "" 1; do
     make -j"$jobs" REGION=$r FEW=$few > $log/make-$r$few.log 2>&1 || line BAD "PC build $r FEW=$few"; done; done
+  python3 -I tools/callargs.py extracted/usa/SCUS_942.44 > $log/callargs.log && line ok "arguments of the calls to the game" || line BAD "arguments of the calls to the game"
   make test > $log/test.log 2>&1 && line ok "make test" || line BAD "make test"
   U=extracted/usa/SCUS_942.44; O=extracted/usa1/SCUS_949.00; T=extracted/usa2/SCUS_941.54
   for f in "" -few; do

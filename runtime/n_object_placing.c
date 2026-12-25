@@ -39,8 +39,9 @@ uint32_t object_placing(uint32_t pc)
         if (((r32(R[GP] + 0xA8u) >> (R[A3] & 31u)) & 1u) == 0) {
             R[A0] = o;
             R[A1] = other;
+            R[A2] = R[A3];
             DEAD(NO_V0);
-            CALL_OURS(script_ask_for_slot, 8001CD28, 2, 8001CE84);
+            CALL_OURS(script_ask_for_slot, 8001CD28, 3, 8001CE84);
         }
         R[A1] = r32(HEAP + 0xC) + 0x2034u;
         R[A0] = R[S0];

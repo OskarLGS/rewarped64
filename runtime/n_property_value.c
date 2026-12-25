@@ -24,7 +24,14 @@ int property_value(void)
     mem_w32(s + 0x18, s + 0x28);
     mem_w32(s + 0x1C, 1);
     mem_w32(s + 0x20, s + 0x38);
-    if (!(at = ask(sp, s))) { cpu.r[V0] = mem_r32(sp + 0x18); return 1; }
+    if (!(at = ask(sp, s))) {
+#ifndef R64_SMALL
+        extern uint32_t native_spare;
+        native_spare |= 1u << 3; /* v1: what the look-up leaves there when it finds nothing, and nobody reads */
+#endif
+        cpu.r[V0] = mem_r32(sp + 0x18);
+        return 1;
+    }
     kind = mem_r8(mem_r32(s + 0x38) + 4) & 0x1F;
     cpu.r[V1] = kind;
     cpu.r[V0] = kind == 1 ? mem_r8(at) : kind == 17 ? (uint32_t)(int8_t)mem_r8(at) : kind == 2 ? mem_r16(at) : kind == 18 ? (uint32_t)(int16_t)mem_r16(at) : mem_r32(at);
