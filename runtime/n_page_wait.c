@@ -77,6 +77,14 @@ uint32_t sound_message_send(uint32_t pc)
     }
 }
 
+/* Its first instruction, which the compiler moved up: is there a disc drive to tell? (USA 80012F7C) */
+uint32_t sound_message_send_plain(uint32_t pc)
+{
+    if (pc) return leave_it(pc);
+    R[V0] = r32(R[GP] + 0x2C);
+    return sound_message_send(0);
+}
+
 /* A question to the disc library (80047F44 with a0 == 0 as 1, and 0 otherwise, and 0), then, when it answers 0, a second
  * (80045E48): -16 for an error from either, 0 when the first answers more than 0, otherwise 1 when the second answers 0
  * (USA 80013000). */

@@ -110,6 +110,14 @@ uint32_t block_new_cleared(uint32_t pc)
     }
 }
 
+/* Its first instruction, which the compiler moved up: the multiply (USA 800115D0, the way everybody comes in). */
+uint32_t block_new_counted(uint32_t pc)
+{
+    if (pc) return leave_it(pc);
+    cpu.lo = R[A0] * R[A1];
+    return block_new_cleared(0);
+}
+
 /* Fills in four function pointers of a table (at 0x800676B0 +0x18..+0x24) with the game's own functions, once: only when
  * the word at 0x80060878 is still 0 (USA 80011F68). */
 int function_table_fill(void)

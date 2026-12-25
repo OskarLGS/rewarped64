@@ -1,11 +1,9 @@
 /* The graphics library's calls that write the chip's two ports and the DMA channels that feed it (USA 8004E29C, 8004E2D4,
- * 8004E314, 8004E38C, 8004E3B0, 8004E8C0, 8004EA10, 8004EB4C, 8004ECC4, 8004DDE0). The library keeps the address of each
+ * 8004E314, 8004E38C, 8004E3B0, 8004E8C0, 8004EA10, 8004EB4C, 8004ECC4, 8004DDE0, 8004E01C). The library keeps the address of each
  * register in a word of memory (0x8005F4DC the data port, 0x8005F4E0 the control port and its status, then channel 2's
  * address, block and control registers, 0x8005F4FC the DMA control), so every one goes through the slow ways of r64.h and
  * chip_w32 of parts.h. The ports cannot be read back as written: while checking, natives.c compares what ours notes with
- * what the original really writes, address, size, value and order. Not here: the call that reads a rectangle back from video
- * memory (8004E01C: it takes the words out of the data port one by one, and the chip hands a word out only once, so ours
- * would take them before the original could) and the waits that give up with a timeout (8004EB80, 8004E660: left to the
+ * what the original really writes, address, size, value and order. Not here: the waits that give up with a timeout (8004EB80, 8004E660: left to the
  * original, called). Names and meanings are guesses from what the functions touch. */
 #include "parts.h"
 #include "n_object.h"
@@ -15,7 +13,7 @@ enum {
     QUEUE_HEAD = 0x8005F500, QUEUE_TAIL = 0x8005F504, SAVED_MASK = 0x8005F508, SAVED_MASK_2 = 0x8005F510, DEADLINE = 0x8005F514, WAITED = 0x8005F518,
     SENT_STATE = 0x8005F408, QUEUE_SLOTS = 0x8006D5B0, SENT_BYTES = 0x8006D4A8,
     MAX_WIDTH = 0x8005F40C, MAX_HEIGHT = 0x8005F40E,
-    READY = 0x04000000, BUSY = 0x01000000
+    READY = 0x04000000, TO_BE_READ = 0x08000000, BUSY = 0x01000000
 };
 
 static uint32_t port_data(void) { return r32(DATA_AT); }
@@ -298,6 +296,77 @@ uint32_t image_loaded(uint32_t pc)
         R[V0] = 0;
     out:
         return frame_out(0x30, 0x10, 6);
+    default:
+        return leave_it(pc);
+    }
+}
+
+/* For the call below, which reads what it has just asked the chip for: while checking, a word for the chip is noted as always
+ * and given to it as well. The original then asks again from the beginning, and what is asked only reads video memory. */
+static void port_asked(int control, uint32_t v)
+{
+    chip_w32(control ? port_control() : port_data(), v);
+#ifndef R64_SMALL
+    if (native_check) { if (control) gpu_gp1(v); else gpu_gp0(v); }
+#endif
+}
+
+/* The other way: the rectangle a0 of video memory (cut to the picture, as above) read into a1, the odd words one by one from the
+ * data port and the rest by DMA in blocks of 16; answers 0, or -1 if there is nothing to read or a wait gives up (USA 8004E01C). */
+uint32_t image_stored(uint32_t pc)
+{
+    uint32_t rect, status;
+    int32_t size, words;
+    switch (pc) {
+    case 0:
+        frame_in(0x28, 0x10, 5);
+        R[S1] = R[A0]; R[S2] = R[A1];
+        CALL(8004EB4C, 0, 8004E044);
+        rect = R[S1];
+        size = i16(rect + 4);
+        mem_w16(rect + 4, size < 0 ? 0 : i16(MAX_WIDTH) < size ? mem_r16(MAX_WIDTH) : (uint32_t)size);
+        size = i16(rect + 6);
+        mem_w16(rect + 6, size < 0 ? 0 : i16(MAX_HEIGHT) < size ? mem_r16(MAX_HEIGHT) : (uint32_t)size);
+        words = (i16(rect + 4) * i16(rect + 6) + 1) / 2;
+        R[V0] = 0xFFFFFFFFu;
+        if (words <= 0) goto out;
+        R[S4] = (uint32_t)words >> 4; R[S0] = (uint32_t)words & 15;
+        if (!(mem_r32_slow(port_control()) & READY)) {
+            R[S3] = READY;
+            do {
+                DEAD(NO_V0);
+                CALL(8004EB80, 0, 8004E128);
+                if (R[V0]) { R[V0] = 0xFFFFFFFFu; goto out; }
+            } while (!(mem_r32_slow(port_control()) & READY));
+        }
+        port_asked(1, 0x04000000);
+        port_asked(0, 0x01000000);
+        port_asked(0, 0xC0000000u);
+        port_asked(0, r32(R[S1]));
+        port_asked(0, r32(R[S1] + 4));
+        status = mem_r32_slow(port_control());
+        if (!(status & TO_BE_READ)) {
+            R[S1] = TO_BE_READ;
+            do {
+                DEAD(NO_V0);
+                CALL(8004EB80, 0, 8004E1D4);
+                if (R[V0]) { R[V0] = 0xFFFFFFFFu; goto out; }
+            } while (!(mem_r32_slow(port_control()) & TO_BE_READ));
+        }
+        for (; R[S0]; R[S0]--) { w32(R[S2], mem_r32_slow(port_data())); R[S2] += 4; }
+        if (R[S4]) {
+            chip_w32(port_control(), 0x04000003);
+            chip_w32(r32(MADR_AT), R[S2]);
+            chip_w32(r32(BCR_AT), R[S4] << 16 | 0x10);
+            chip_w32(r32(CHCR_AT), 0x01000200);
+#ifndef R64_SMALL
+            if (native_check) for (size = 0; size < (int32_t)R[S4] * 16; size++) w32(R[S2] + (uint32_t)size * 4, mem_r32_slow(port_data())); /* the channel, which is only noted */
+#endif
+        }
+        R[V0] = 0;
+    out:
+        SPARE(COMPILED);
+        return frame_out(0x28, 0x10, 5);
     default:
         return leave_it(pc);
     }

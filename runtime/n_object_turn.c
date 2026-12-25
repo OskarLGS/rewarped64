@@ -223,3 +223,11 @@ uint32_t object_turn(uint32_t pc)
     }
 #undef o
 }
+
+/* The first instruction of the above, which the compiler moved up: which object is the hero (USA 8001D674). */
+uint32_t object_turn_of_first(uint32_t pc)
+{
+    if (pc) return leave_it(pc);
+    R[V0] = r32(HERO);
+    return object_turn(0);
+}
