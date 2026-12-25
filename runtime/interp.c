@@ -417,7 +417,7 @@ static const struct level_unit *level_find(uint32_t pc, uint32_t *base)
 /* Is this place written by hand (runtime/level_natives.txt)? Then ours does it, or is compared. A stretch of a script is
  * told where it is by its place in the piece and where the piece is, and goes back through ra. One answer more than
  * the original's: 0, it has to do it itself. On the N64 ours are inside the pieces (STRETCH, tools/recomp_levels.py). */
-extern uint32_t native_as;
+extern uint32_t native_as, native_place;
 static struct { const struct level_hand *h; uint32_t at, base; } hand;
 static uint8_t in_parts[1024]; /* pieces with functions that call the game (parts.h). Checked, the original is interpreted there: the
                                 * translation goes on by itself after a call, and ours was never asked where the call comes back */
@@ -431,10 +431,11 @@ static int level_hand(const struct level_unit *u, uint32_t *pc, uint32_t base)
         if (level_hands[mid].where < where) lo = mid + 1; else hi = mid;
     }
     if (lo == level_nhands || level_hands[lo].where != where) return 0;
+    native_place = 1u << 31 | where;
     if (level_hands[lo].part) { in_parts[u - level_units] = 1; return native_part(level_hands[lo].part, *pc, level_hands[lo].start, pc); }
     hand.h = &level_hands[lo]; hand.at = *pc - base; hand.base = base;
     native_as = where;
-    if (!native_call(hand_stretch, *pc, 31)) return 0;
+    if (!native_call(hand_stretch, *pc, 31)) { native_place = 0; return 0; }
     *pc = cpu.r[31];
     return 1;
 }

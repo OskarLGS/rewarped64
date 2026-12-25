@@ -171,6 +171,18 @@ int main(int argc, char **argv)
         unsigned long frame = hw_frames;
         if (check_from && hw_frames >= check_from) native_check = 1, check_from = 0;
         uint8_t b[2];
+        if (getenv("R64_PUT")) { /* R64_PUT=frame:address=word,word/frame:address=word...: words (hex) written to memory before that frame (decimal), to put the hero somewhere else (its place: three words at 80068E60) */
+            const char *p = getenv("R64_PUT");
+            while (*p) {
+                char *q;
+                unsigned long f = strtoul(p, &q, 10), at;
+                if (*q != ':') break;
+                at = strtoul(q + 1, &q, 16);
+                for (; *q == '=' || *q == ','; at += 4) { uint32_t v = (uint32_t)strtoul(q + 1, &q, 16); if (f == hw_frames) mem_w32((uint32_t)at, v); }
+                if (*q != '/') break;
+                p = q + 1;
+            }
+        }
         if (getenv("R64_SNAPSHOT_OUT") && hw_frames == strtoul(getenv("R64_SNAPSHOT_FRAME") ? getenv("R64_SNAPSHOT_FRAME") : "0", 0, 10)) {
             snapshot_save(getenv("R64_SNAPSHOT_OUT")); /* R64_SNAPSHOT_OUT=<file> R64_SNAPSHOT_FRAME=<n>: the machine before frame n, and the run ends */
             printf("snapshot of frame %lu written to %s\n", hw_frames, getenv("R64_SNAPSHOT_OUT"));
