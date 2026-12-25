@@ -27,7 +27,7 @@ enum { KEPT = 2048 }; /* more than there are: what does not fit is counted under
 enum { KEPT = 256 };
 #endif
 #ifndef R64_SMALL
-static struct { uint32_t start, where; unsigned long calls, left, wrong; } tally[KEPT]; /* where: for level code, 1<<31 | piece << 16 | place in it (the PC's report only) */
+static struct { uint32_t start, where; unsigned long calls, left, wrong, compared; } tally[KEPT]; /* where: for level code, 1<<31 | piece << 16 | place in it (the PC's report only) */
 uint32_t native_place; /* set by level_hand (interp.c) just before it asks for a call or a part, taken by the tally */
 #define WHERE(k) tally[k].where = native_place; native_place = 0
 #else
@@ -171,6 +171,7 @@ int native_call(int (*fn)(void), uint32_t start, int link)
     for (k = 0; k < KEPT - 1 && tally[k].start && tally[k].start != called; k++) ;
     tally[k].start = called; tally[k].calls++; WHERE(k);
     if (!native_check) { if (fn()) return 1; tally[k].left++; return 0; }
+    tally[k].compared++;
 
     if (!backup) { backup = malloc(RAM_SIZE); ours = malloc(RAM_SIZE); }
     if (!backup || !ours) fatal("no memory for the check");
@@ -265,6 +266,7 @@ int native_part(uint32_t (*fn)(uint32_t pc), uint32_t at, int start, uint32_t *n
     for (k = 0; k < KEPT - 1 && tally[k].start && tally[k].start != at; k++) ;
     tally[k].start = at; tally[k].calls++; WHERE(k);
     if (!native_check) { *next = fn(start ? 0 : at); if (interp_force) { tally[k].left++; if (*next == at) { interp_force = 0; return 0; } } return 1; }
+    tally[k].compared++;
 
     if (!backup) { backup = malloc(RAM_SIZE); ours = malloc(RAM_SIZE); }
     if (!backup || !ours) fatal("no memory for the check");
@@ -352,12 +354,17 @@ back:
 }
 #endif
 
+#ifndef R64_SMALL
+#define TOLD(k) (native_check || tally[k].compared == tally[k].calls ? "" : "not compared, ") /* under R64_NATIVE=levels only level code is */
+#else
+#define TOLD(k) "not compared, "
+#endif
 void natives_report(void)
 {
     int k;
     for (k = 0; k < KEPT && tally[k].start; k++)
     {
-        printf("native %08X: %lu calls, %lu left to the original, %s%lu different", (unsigned)tally[k].start, tally[k].calls, tally[k].left, native_check ? "" : "not compared, ", tally[k].wrong);
+        printf("native %08X: %lu calls, %lu left to the original, %s%lu different", (unsigned)tally[k].start, tally[k].calls, tally[k].left, TOLD(k), tally[k].wrong);
 #ifndef R64_SMALL
         if (tally[k].where >> 31) /* level code: tools/level_coverage.py adds these up */
             printf(", level piece %016llX place %05X", (unsigned long long)level_units[tally[k].where >> 16 & 0x7FFF].sum, (unsigned)(tally[k].where & 0xFFFF));

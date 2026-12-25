@@ -196,6 +196,7 @@ They are environment variables, put in front of the command. The ones that chang
 | `R64_WATCH=<address>,<address>` | says in which frame those words of memory change |
 | `R64_STORES=<address>` | who writes a word; needs `R64_INTERPRET=1` |
 | `R64_POKE=<address>,<register>,<value>,<times to let pass>` | changes a register when execution gets to a place |
+| `R64_PUT=<frame>:<address>=<word>,.../<frame>:!<function>=<argument>,...` | writes words to memory before a frame, or calls a function of the game there (USA); numbers in hex, the frame in decimal; chapter 11, "Visiting a level" |
 | `R64_PROFILE=<file>`, `R64_COVER=<file>` | how many times each instruction ran; which ones ever ran; both need `R64_INTERPRET=1` |
 | `R64_CDLOG=1` | the sectors read, frame by frame |
 | `R64_PADLOG=1` | what the program tells the controller |

@@ -50,6 +50,40 @@ static uint32_t likely(uint32_t *seed, const uint32_t *w, uint32_t n)
     return v;
 }
 
+/* The game's function `at` called with the arguments `a` where the USA disc's main loop has just dealt with a change of level and
+ * has nothing half done: at 80012CBC, which it calls next every picture. That place is walked to in the interpreter. The call
+ * begins here and goes on in the frames that follow; call_over puts the registers back when it returns. */
+static Cpu call_was;
+static int calling;
+
+static uint64_t call_between(uint32_t at, const uint32_t *a)
+{
+    enum { NEXT = 0x80012CBCu };
+    const int natives = native_on, compiled = interp_compiled;
+    uint64_t n = 0;
+    if (calling) { printf("frame %lu: another call is not over\n", hw_frames); return 0; }
+    native_on = interp_compiled = 0;
+    while (interp_pc != NEXT && n < 20000000) { interp_stop = 0; n += interp_run(interp_pc, 1); }
+    native_on = natives; interp_compiled = compiled;
+    if (interp_pc != NEXT) { printf("frame %lu: the main loop did not come\n", hw_frames); return n; }
+    interp_flush_load();
+    call_was = cpu;
+    calling = 1;
+    memcpy(&cpu.r[A0], a, 4 * sizeof *a);
+    for (int k = 4; k < 8; k++) mem_w32(cpu.r[SP] + 4 * (uint32_t)k, a[k]); /* there the main loop puts its own at each call */
+    cpu.r[RA] = RETURN_TO_HOST;
+    interp_pc = at;
+    return n;
+}
+
+static void call_over(void)
+{
+    if (!calling || interp_pc != RETURN_TO_HOST) return;
+    memcpy(cpu.r, call_was.r, sizeof cpu.r); cpu.hi = call_was.hi; cpu.lo = call_was.lo;
+    interp_pc = 0x80012CBCu;
+    calling = 0;
+}
+
 int main(int argc, char **argv)
 {
     uint64_t budget, n = 0;
@@ -93,7 +127,7 @@ int main(int argc, char **argv)
     hw_direct = getenv("R64_HW") && !strcmp(getenv("R64_HW"), "direct"); /* the pad library and timer-2 callback done directly (n_hw.c) */
     if (getenv("R64_LIST")) spu_list_start(list = malloc(sizeof *list)); /* mixed from lists, the way the N64's second processor does it */
     spu_slow = getenv("R64_SPUSLOW") != NULL; /* sound sample by sample always: to compare its output with the quick road's */
-    if (getenv("R64_NATIVE")) { native_on = 1; native_check = !strcmp(getenv("R64_NATIVE"), "check"); if (!strcmp(getenv("R64_NATIVE"), "scene") || !strcmp(getenv("R64_NATIVE"), "objects")) scene_reference(getenv("R64_NATIVE")[0] == 'o'); } /* our own drawing routines; "check" compares them with the game's at every call, "scene" takes the scenery as a list, the way the N64 does, "objects" the objects too */
+    if (getenv("R64_NATIVE") && *getenv("R64_NATIVE")) { native_on = 1; native_check = !strcmp(getenv("R64_NATIVE"), "check"); native_check_levels = !strcmp(getenv("R64_NATIVE"), "levels"); if (!strcmp(getenv("R64_NATIVE"), "scene") || !strcmp(getenv("R64_NATIVE"), "objects")) scene_reference(getenv("R64_NATIVE")[0] == 'o'); } /* our own drawing routines; "check" compares them with the game's at every call, "levels" only those of the level files (much quicker), "scene" takes the scenery as a list, the way the N64 does, "objects" the objects too */
     interp_skip_wait = !getenv("R64_NOSKIP"); /* R64_NOSKIP: run the wait-for-frame loop turn by turn */
     if (getenv("R64_FUZZ")) { /* R64_FUZZ=function,seed (hex): call one function of the executable in a made-up situation.
         * Nothing sensible happens, and that is the point: whatever happens must happen the same in both engines.
@@ -171,14 +205,35 @@ int main(int argc, char **argv)
         unsigned long frame = hw_frames;
         if (check_from && hw_frames >= check_from) native_check = 1, check_from = 0;
         uint8_t b[2];
-        if (getenv("R64_PUT")) { /* R64_PUT=frame:address=word,word/frame:address=word...: words (hex) written to memory before that frame (decimal), to put the hero somewhere else (its place: three words at 80068E60) */
+        if (getenv("R64_PUT")) { /* R64_PUT=frame:address=word,word/frame:address=word...: words (hex) written to memory before that
+            * frame (decimal), to put the hero somewhere else; word*n is that word n times (hex). frame:!function=argument,...: that
+            * function of the game called (call_between; eight arguments at most, *address for the word there). tools/visit_level.py goes round a level with it */
             const char *p = getenv("R64_PUT");
             while (*p) {
                 char *q;
-                unsigned long f = strtoul(p, &q, 10), at;
+                unsigned long f = strtoul(p, &q, 10), at, many;
+                int call;
                 if (*q != ':') break;
+                call = q[1] == '!';
+                q += call;
                 at = strtoul(q + 1, &q, 16);
-                for (; *q == '=' || *q == ','; at += 4) { uint32_t v = (uint32_t)strtoul(q + 1, &q, 16); if (f == hw_frames) mem_w32((uint32_t)at, v); }
+                if (f == hw_frames) printf("frame %lu: %s %08lX\n", f, call ? "called" : "words written from", at);
+                if (call) {
+                    uint32_t a[8] = {0};
+                    int k = 0, star;
+                    while (*q == '=' || *q == ',') {
+                        uint32_t v;
+                        star = q[1] == '*'; /* what is there in memory */
+                        v = (uint32_t)strtoul(q + 1 + star, &q, 16);
+                        if (star && f == hw_frames) v = mem_r32(v);
+                        if (k < 8) a[k++] = v;
+                    }
+                    if (f == hw_frames) n += call_between((uint32_t)at, a);
+                }
+                while (*q == '=' || *q == ',') {
+                    uint32_t v = (uint32_t)strtoul(q + 1, &q, 16);
+                    for (many = *q == '*' ? strtoul(q + 1, &q, 16) : 1; many; many--, at += 4) if (f == hw_frames) mem_w32((uint32_t)at, v);
+                }
                 if (*q != '/') break;
                 p = q + 1;
             }
@@ -203,7 +258,7 @@ int main(int argc, char **argv)
             if (interp_profile) memset(interp_profile, 0, 2 * 0x80000 * sizeof *interp_profile);
         }
         interp_compiled = !getenv("R64_INTERPRET") && !interp_poke[0]; /* a poke is waited for in the interpreter; both engines keep the same time */
-        while (hw_frames == frame && interp_pc != RETURN_TO_HOST) n += interp_run(interp_pc, ~0ull); /* always whole frames */
+        while (hw_frames == frame && interp_pc != RETURN_TO_HOST) { n += interp_run(interp_pc, ~0ull); call_over(); } /* always whole frames */
         if (units_to) { /* and how much level code was interpreted meanwhile */
             static uint64_t was;
             if (hw_frames == units_from) was = interp_slow[2];
