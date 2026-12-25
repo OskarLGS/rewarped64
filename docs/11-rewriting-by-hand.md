@@ -715,7 +715,7 @@ The objects' scripts were compiled by a program of the authors that wrote part o
 
 The other 38 pieces have less than 1% each. (Piece 57's share counts the functions of the game it calls, about an eighth of it.)
 
-**What is written**, 8,895 instructions:
+**What is written**, 14,881 instructions (copies of the same code counted each):
 
 - `l_effects.c`: piece 0 whole. Short-lived things: puffs, rings, bits thrown about, what grows, fades or falls.
 - `l_crate.c`: piece 9 whole. How one is made and begins, which picture it shows, the ones that change.
@@ -746,7 +746,7 @@ Functions of the libraries between `80044000` and `8004F1A4` that an earlier pas
 - The check (`natives.c`, `hw.c`, `r64.h`): writes to ports that cannot be read back (interrupt status, DMA registers, the graphics chip's two ports, the sound chip) are no longer written and read back. Ours notes each write in order, the original's real writes are noted too (`hw_write_seen`), and the two sequences are compared by address, size and value. This also covers the sound chip's registers, whose envelope levels the chip answers for itself.
 - Skipped: the timer set-up (80055218, with a busy wait and kernel calls).
 
-One of these handlers, the pass over the pending interrupts (`8004B710`, `interrupt_pass`), is written but not in `natives.txt`: the game runs with it, but while comparing (`R64_NATIVE=check`) the interrupt never seems to be over and the function is called again for ever. Until the reason is known the translated one stays.
+The pass over the pending interrupts (`8004B710`, `interrupt_pass`) seemed impossible to compare: the interrupt was never over and it was called for ever. And with this batch in, the recorded game compared from the start stopped at a black screen, waiting for the end of a sound transfer, though without comparing it played well and 0 differences were printed. Both were one mistake of the check. For a function that calls the game's code the original runs twice, once to be compared and once for good, and in between memory is put back; but the interrupt lines were not. The trial run answered the interrupt, and the real one found nothing to answer. Now they are kept and put back too (`hw_lines`, `hw.c`). It was found because fewer functions were compared than the time before, not because anything failed: `verify.sh` now asks how many were compared.
 
 ## Batch 17: the ride on the sea, its wake, and functions done only in part (25-12-2026)
 

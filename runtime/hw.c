@@ -299,6 +299,13 @@ uint32_t hw_read(uint32_t addr, int size)
 }
 
 #ifndef R64_SMALL
+/* The interrupt lines, kept while the original runs once to be compared (natives.c), and put back before it runs for good: else an
+ * interrupt that the first run answers is gone for the second. */
+void hw_lines(uint32_t kept[3], int put_back)
+{
+    if (put_back) { i_stat = kept[0]; i_mask = kept[1]; dicr = kept[2]; irq_changed(); }
+    else { kept[0] = i_stat; kept[1] = i_mask; kept[2] = dicr; }
+}
 void (*hw_write_seen)(uint32_t addr, uint32_t v, int size); /* natives.c, while the original runs to be compared */
 #endif
 void hw_write(uint32_t addr, uint32_t v, int size)

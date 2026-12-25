@@ -247,7 +247,7 @@ int native_part(uint32_t (*fn)(uint32_t pc), uint32_t at, int start, uint32_t *n
 {
     Cpu was = cpu, mine;
     uint8_t scratch_before[sizeof scratch], scratch_ours[sizeof scratch];
-    uint32_t gte_before[64], gte_mine[64], pc = at, t, a, i;
+    uint32_t gte_before[64], gte_mine[64], lines[3], pc = at, t, a, i;
     union interp_event event = interp_event;
     int compiled = interp_compiled, k, mine_n, j, args, near = 0, left = 0;
     uint64_t since;
@@ -288,6 +288,7 @@ int native_part(uint32_t (*fn)(uint32_t pc), uint32_t at, int start, uint32_t *n
 
     cpu.cop0[12] &= ~1u;
     interp_compiled = 0;
+    hw_lines(lines, 0);
     since = clock_held();
     hw_write_seen = port_seen;
     for (step = 0; step < 400000; step++) {
@@ -330,6 +331,7 @@ out:
     cpu = was;
     clock_goes_on(since);
     interp_compiled = compiled; interp_event = event;
+    hw_lines(lines, 1);
     interp_attend();
 back:
     busy = 0; mem_dirty_on = 0; interp_force = 0;

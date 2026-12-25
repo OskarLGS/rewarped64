@@ -36,13 +36,17 @@ if [ "$want" != n64 ] && ! skip "$pc" PC; then
     states "usa1$f" build/pc-usa1$f/trace $O "$data/usa1/disc.pack" "$data/first1.rec" >> $log/states &
     states "usa2$f" build/pc-usa2$f/trace $T "$data/usa2/disc.pack" "$data/second1.rec" >> $log/states &
   done
-  R64_NATIVE=check build/pc/trace $U "$data/usa/nodemo.pack" 999999 "$data/level1s.rec" > $log/natives-usa.log 2>&1 &
+  # as the N64 runs: the start, and level 1 from its snapshot. (Ours take no time while comparing, and a recording can go another way: on
+  # 25-12-2026 it stopped entering the level and a third as much was compared. So how much is asked too, and level code)
+  R64_NATIVE=check R64_CD=direct R64_HW=direct build/pc/trace $U "$data/usa/nodemo.pack" 999999 "$data/level1s.rec" > $log/natives-usa.log 2>&1 &
+  R64_NATIVE=check R64_CD=direct R64_HW=direct R64_SNAPSHOT_IN="$data/usa/frame14820-n64.snap" build/pc/trace $U "$data/usa/nodemo.pack" 999999 "$data/level1s.rec" > $log/natives-level1.log 2>&1 &
   R64_NATIVE=check build/pc-usa1/trace $O "$data/usa1/disc.pack" 999999 "$data/first1.rec" > $log/natives-usa1.log 2>&1 &
   R64_NATIVE=check build/pc-usa2/trace $T "$data/usa2/disc.pack" 999999 "$data/second1.rec" > $log/natives-usa2.log 2>&1 &
   wait
   n=$(grep -c '^ok' $log/states); [ "$n" = 6 ] && line ok "both engines the same, three games, FEW and not" || { line BAD "engines: $n of 6 the same"; grep BAD $log/states; }
   n=$(cat $log/natives-*.log | grep -a different | grep -a -v -c ' 0 different'); k=$(cat $log/natives-*.log | grep -a -c ' 0 different')
-  [ "$n" = 0 ] && [ "$k" -gt 90 ] && line ok "routines by hand: $k, 0 different" || line BAD "routines by hand: $n different, $k equal"
+  l=$(grep -a -c '^native 00.* 0 different' $log/natives-level1.log)
+  [ "$n" = 0 ] && [ "$k" -gt 1000 ] && [ "$l" -gt 50 ] && line ok "routines by hand: $k, $l of them of level files, 0 different" || line BAD "routines by hand: $n different, $k equal, $l of level files"
   python3 -I tools/sweep.py build/pc/trace $U "$data/usa/nodemo.pack" 80014BC8 fast=1 > $log/sweep.log 2>&1
   tail -1 $log/sweep.log | grep -q '^42 levels, 0 with' && line ok "42 level files, both engines the same" || { line BAD "level files"; grep DIFFERENT $log/sweep.log | cut -c1-80 | head -5; }
   [ $bad = 0 ] && date '+%d-%m-%Y %H:%M' > "$done/$pc"; [ $was = 0 ] || bad=1
