@@ -36,6 +36,7 @@ from recomp import HEADER, assign, is_control, load_target, plain, reg, sees_old
 PAGE = 0x10000
 GOOL = 11            # entry type
 NEAR_LEVEL = 3000  # words; in a piece shorter than this two places are never 32 KB apart on the N64
+NEAR_CODE = 800  # nor in one with fewer instructions than this still translated, the rest being by hand
 MARKER = 0x49BE0BE0  # bytecode instruction "machine code follows"
 BACK = 21            # register s5: where the bytecode interpreter wants to be called back
 
@@ -262,7 +263,7 @@ class Unit:
         # The ways in, as distances from one place in the function: the compiler made a tree of comparisons out of a switch,
         # eight of them all over the piece, and that was most of what a short visit cost. The time is charged in one
         # step for each run, and the rare case that needs more is written once for all of them.
-        out.append(f"    static const {'NEAR_LABEL' if len(words) < NEAR_LEVEL else 'int'} at[] WAYS_IN({name}) = {{" + ",".join(f"&&L_{i}-&&go" if i in heads else "0" for i in range(max(heads) + 1)) + "};")
+        out.append(f"    static const {'NEAR_LABEL' if len(words) < NEAR_LEVEL or len(code) < NEAR_CODE else 'int'} at[] WAYS_IN({name}) = {{" + ",".join(f"&&L_{i}-&&go" if i in heads else "0" for i in range(max(heads) + 1)) + "};")
         out.append("    uint32_t n = (pc - base) >> 2, k;")
         out.append("    if (n >= sizeof at / sizeof *at || !at[n]) return recomp_bad(pc);")
         out.append("go: goto *(&&go + at[n]);")

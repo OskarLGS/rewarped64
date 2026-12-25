@@ -676,3 +676,52 @@ Nobody can reach these (no call, no word of the executable holding their address
 8005BAC0 8005BB38
 
 Also left: 80010DD0 is text decoded as code; the cases 8002B228 to 8002B318 belong to the state function already ours; 800372AC is a case of the script move function (not a parts function, so it cannot take `drops`) and stays translated; the three BIOS stubs (80051704, 8005BBC8, 8005BBD8) stay translated.
+
+## The code of the level files (25-12-2026)
+
+The objects' scripts were compiled by a program of the authors that wrote part of them as MIPS code, between the script's own instructions. That code comes in the level files: 58 different pieces, some 35,000 instructions. It never calls the game. It comes in **stretches**: the script's interpreter jumps to one, which does a few sums on the object and leaves in a register where the script goes on, or 0 if it is over for this picture. The exception is the last piece, the extra code file, which has a fixed address and real functions.
+
+**The way in.**
+
+- `runtime/level_natives.txt` is the list: the sum that a piece is known by, a function's name, and the places where its stretches begin, in bytes from the piece's start. In the extra code file a line is a function "in parts" with its return places, as in `natives.txt`. The same function may be listed for two pieces with the same code.
+- `runtime/stretch.h` has the few words such a function is written with: `get` and `put` a field of the object, `push` and `pop` on the script's stack, `GO(place)` and `DONE` to end a stretch.
+- On the PC `level_enter` (`interp.c`), which already knows the piece and the place, looks in the list only when natives are on; with none on it costs one test for each entry. `R64_NATIVE=check` compares each stretch with the original as for any other function.
+- On the N64 the translator (`tools/recomp_levels.py`) leaves out the original instructions that only the listed places reach and puts a jump to ours, and `tools/levelcode.py` links each piece with its own copy of the functions it calls. So they come from the cartridge with their piece and take nothing while their level is not there. Three pieces share the same code and each has its copy: 700 bytes twice, cheaper than keeping it always in memory. With their code gone, the tables of entry points of these pieces fit in two bytes an entry. Piece 0 went from 31 KB to 15, piece 9 from 20 to 10, pieces 4, 12 and 17 from 18 to 9 each. Five level files timed on the N64 (`03`, `0E`, `10`, `1D`, `21`, seven seconds each) keep 30 pictures a second.
+
+**What runs.** 42 level files, 33 seconds of each with made-up buttons (`tools/autoplay.py`). All the level code together is 0.16% of the instructions, or 0.3% leaving out the loops that wait: writing it by hand is for the sake of the source and of memory, not of speed. The pieces with 1% of that or more:
+
+| Piece | Instructions | Stretches | Levels it runs in | Entries | Share of the level code |
+|---|---|---|---|---|---|
+| 57 (extra code file) | 3,503 | functions | 14 | 223,857 | 29.6% |
+| 0 | 1,485 | 118 | 34 | 389,776 | 9.1% |
+| 9 | 1,383 | 62 | 25 | 176,489 | 6.4% |
+| 1 | 145 | 3 | 28 | 72,034 | 5.8% |
+| 40 | 2,156 | 109 | 3 | 88,818 | 5.1% |
+| 37 | 882 | 53 | 3 | 126,431 | 4.7% |
+| 36 | 3,307 | 142 | 2 | 83,201 | 4.4% |
+| 12 | 223 | 15 | 27 | 183,634 | 4.2% |
+| 14 | 362 | 25 | 4 | 96,853 | 3.6% |
+| 7 | 123 | 6 | 18 | 110,832 | 3.4% |
+| 51 | 2,239 | 128 | 1 | 80,116 | 3.3% |
+| 26 | 1,208 | 80 | 4 | 74,531 | 3.0% |
+| 4 | 223 | 15 | 21 | 102,024 | 2.3% |
+| 53 | 1,426 | 59 | 1 | 39,652 | 2.0% |
+| 5 | 726 | 50 | 14 | 53,398 | 2.0% |
+| 38 | 463 | 8 | 2 | 43,812 | 1.7% |
+| 43 | 2,201 | 107 | 1 | 33,964 | 1.4% |
+| 6 | 282 | 22 | 13 | 69,646 | 1.3% |
+| 29 | 252 | 10 | 3 | 29,127 | 1.2% |
+| 55 | 33 | 2 | 2 | 29,989 | 1.0% |
+
+The other 38 pieces have less than 1% each. (Piece 57's share counts the functions of the game it calls, about an eighth of it.)
+
+**What is written**, 3,546 instructions:
+
+- `l_effects.c`: piece 0 whole. Short-lived things: puffs, rings, bits thrown about, what grows, fades or falls.
+- `l_crate.c`: piece 9 whole. How one is made and begins, which picture it shows, the ones that change.
+- `l_shadow.c`: piece 1 whole. The shadow's place and size under its owner.
+- `l_fruit.c`: pieces 12, 4 and 17 whole, the same code three times.
+- `l_moving_picture.c`: of piece 57, only what unpacks a small film: 310 of its 3,503 instructions, which are nearly all that it spends (one loop, that copies bytes seen before, was 99% where it was measured). The rest is not written.
+
+One thing the original does wrong and ours repeats: where a crate changes, the authors' compiler kept a value in one word of the stack and reads it back from the next.
+
