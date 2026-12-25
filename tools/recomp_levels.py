@@ -295,7 +295,7 @@ class Unit:
         if falls is not None:
             out.append(f"    return {at(falls)};")
         for name, kind in sorted({(name, bool(kind)) for name, kind in small.values()}):
-            out.append(f"H_{name}: {'IN_PARTS' if kind else 'STRETCH'}({name}, {self.starts[name]});")
+            out.append(f"H_{name}: {f'IN_PARTS({name}, {self.starts[name]})' if kind else f'STRETCH({name})'};")
         out.append("}\n")
 
 
@@ -326,7 +326,7 @@ EXTRA = """
 /* Written by hand (runtime/level_natives.txt), on the N64: ours in place of the original. n is the place, in words. A load
  * may still be on its way when the interpreter comes here: it runs this once itself. */
 #define NOT_YET if (countdown <= 0 && interp_load_reg) { interp_force = 1; return base + n * 4; }
-#define STRETCH(name, start) NOT_YET { void name(uint32_t, uint32_t); name(n * 4, base); } return R[31]
+#define STRETCH(name) NOT_YET { void name(uint32_t, uint32_t); name(n * 4, base); } return R[31]
 #define IN_PARTS(name, start) NOT_YET { uint32_t name(uint32_t); return name(n == (start) ? 0 : base + n * 4); }
 """
 

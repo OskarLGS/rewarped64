@@ -7,6 +7,8 @@ The pieces (tools/recomp_levels.py, "cartridge") are compiled for an address, an
 one stretch of memory. "place" gives each its place in it: the ones that run in the same level (n64/level_use.txt; and,
 with less weight, the ones that are in the same level file) must not overlap, or as little as can be. "bind", once the
 program is linked, links each piece to its place and to what it calls in the program, and writes them one after another.
+Among the objects are those of the functions written by hand (rt_l_*.o, runtime/level_natives.txt): each piece takes with
+it a copy of the ones it calls, so they are in memory when it is.
 """
 import collections
 import os
@@ -28,15 +30,30 @@ def read_pieces(path):
         return [(p[1], set(p[3:])) for p in map(str.split, f)]
 
 
-def sizes(objects, n):
-    size, of = [0] * n, [""] * n
+def by_hand(objects):
+    return [o for o in objects if os.path.basename(o).startswith("rt_l_")]
+
+
+def owners(objects, n):
+    """The object that has each piece."""
+    of = [""] * n
     for o in objects:
-        for m in re.finditer(r"^\.(text|rodata)\.g_(\d+)\s+(\d+)", tool("size", "-A", o), re.M):
-            size[int(m[2])] += int(m[3]) + 32
-            if m[1] == "text":
-                of[int(m[2])] = o
+        for m in re.finditer(r"^\.text\.g_(\d+)\s", tool("size", "-A", o), re.M):
+            of[int(m[1])] = o
     assert all(of), "a piece is in none of the objects"
-    return [-(-(s + SPARE) // GRAIN) * GRAIN for s in size], of
+    return of
+
+
+def sizes(objects, n):
+    """How much each piece takes with what it calls of ours: linked, but not for any place yet."""
+    size = []
+    with tempfile.TemporaryDirectory() as tmp:
+        whole = os.path.join(tmp, "piece.o")
+        for k, o in enumerate(owners(objects, n)):
+            tool("ld", "-EB", "-r", "--gc-sections", "-e", f"g_{k}", "-o", whole, o, *by_hand(objects))
+            parts = re.findall(r"^\.(?:text|rodata|data|sdata|bss|sbss)\S*\s+(\d+)", tool("size", "-A", whole), re.M)
+            size.append(sum(int(p) + 32 for p in parts if int(p)))
+    return [-(-(s + SPARE) // GRAIN) * GRAIN for s in size]
 
 
 def weights(pieces, use):
@@ -81,7 +98,7 @@ def main():
     pieces = read_pieces(sys.argv[2])
     if sys.argv[1] == "place":
         use, room, out, objects = sys.argv[3], int(sys.argv[4]) * 1024, sys.argv[5], sys.argv[6:]
-        size, _ = sizes(objects, len(pieces))
+        size = sizes(objects, len(pieces))
         assert max(size) <= room, f"the biggest piece takes {max(size)} bytes"
         cost, _, at = min((place(size, weights(pieces, use), room, seed) for seed in range(12)), key=lambda x: x[:2])
         lines, where = [f"/* Written by tools/levelcode.py. */\n#define LEVEL_ROOM {room}"], 0
@@ -98,14 +115,16 @@ def main():
     places, elf, out, objects = sys.argv[3], sys.argv[4], sys.argv[5], sys.argv[6:]
     with open(places) as f:
         spots = [tuple(map(int, m)) for m in re.findall(r"\{ (\d+), (\d+), (\d+) \}", f.read())]
-    _, of = sizes(objects, len(pieces))
+    of = owners(objects, len(pieces))
     room = int(re.search(r"^(\w+) \w level_room$", tool("nm", elf), re.M)[1][-8:], 16)
     with open(out + ".new", "wb") as f, tempfile.TemporaryDirectory() as tmp:
         script, piece, image = (os.path.join(tmp, x) for x in ("piece.ld", "piece.elf", "piece.bin"))
         for n, (at, size, where) in enumerate(spots):
             with open(script, "w") as s:
                 s.write(f"SECTIONS {{ .piece 0x{0xFFFFFFFF00000000 | room + at:X} : {{ *(.text.g_{n}) *(.text .text.* .rodata .rodata.* .data .data.* .sdata* .bss .bss.* .sbss*) }} /DISCARD/ : {{ *(*) }} }}\n")
-            tool("ld", "-EB", "--gc-sections", "-e", f"g_{n}", "-T", script, "-R", elf, "-o", piece, of[n])
+            tool("ld", "-EB", "--gc-sections", "-e", f"g_{n}", "-T", script, "-R", elf, "-o", piece, of[n], *by_hand(objects))
+            lost = re.findall(r"^\s+[wv] (\S+)", tool("nm", piece), re.M)
+            assert not lost, f"piece {n} would call address 0 for {lost}: not in the program"
             tool("objcopy", "-O", "binary", "-j", ".piece", piece, image)
             with open(image, "rb") as i:
                 data = i.read()

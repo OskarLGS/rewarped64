@@ -101,7 +101,8 @@ LEVEL_CODE_usa = CA97828C857AB33D,1E05AD9BF2584824,C2ACB4F64055B621,F350BCAA6FD0
 # Second game (USA): the pieces that run most in the river demo (second1.rec frames 8,520-8,880)
 LEVEL_CODE_usa2 = BD03D2000AEB1F23,6AA42A2AE2D8587B,09500265BF23D465,EE40ADAA5F75527A,57D55E77A1EC89CB
 ifeq (,$(CARTRIDGE_LEVELS))
-$(BUILD_DIR)/recomp_module.c: ../tools/recomp_levels.py ../tools/recomp.py $(BUILD_DIR)/options
+$(BUILD_DIR)/rewarped64.elf: $(LEVEL_HANDS)
+$(BUILD_DIR)/recomp_module.c: ../tools/recomp_levels.py ../tools/recomp.py ../runtime/level_natives.txt $(BUILD_DIR)/options
 	@mkdir -p $(BUILD_DIR)
 	$(PYTHON) -I ../tools/recomp_levels.py ../extracted/$(REGION) $@ module=$(LEVEL_CODE)
 $(BUILD_DIR)/recomp_module.o: $(BUILD_DIR)/recomp_module.c ../runtime/r64.h
@@ -111,19 +112,19 @@ else
 # is, each on its own for its place in level_room, and go in one file of the ROM.
 LEVEL_ROOM_KB ?= 208
 LEVEL_PARTS = $(BUILD_DIR)/recomp_module_0 $(BUILD_DIR)/recomp_module_1 $(BUILD_DIR)/recomp_module_2 $(BUILD_DIR)/recomp_module_3
-$(BUILD_DIR)/recomp_module.c $(LEVEL_PARTS:%=%.c) $(BUILD_DIR)/recomp_module.txt &: ../tools/recomp_levels.py ../tools/recomp.py $(BUILD_DIR)/options
+$(BUILD_DIR)/recomp_module.c $(LEVEL_PARTS:%=%.c) $(BUILD_DIR)/recomp_module.txt &: ../tools/recomp_levels.py ../tools/recomp.py ../runtime/level_natives.txt $(BUILD_DIR)/options
 	@mkdir -p $(BUILD_DIR)
 	$(PYTHON) -I ../tools/recomp_levels.py ../extracted/$(REGION) $(BUILD_DIR)/recomp_module.c cartridge
 $(LEVEL_PARTS:%=%.o): %.o: %.c ../runtime/r64.h $(BUILD_DIR)/options Makefile
 	$(CC) -c $(R64_CFLAGS) -Os -Wno-unused-label -o $@ $<
-$(BUILD_DIR)/level_places.h: ../tools/levelcode.py level_use.txt $(LEVEL_PARTS:%=%.o) $(BUILD_DIR)/recomp_module.txt
-	$(PYTHON) -I ../tools/levelcode.py place $(BUILD_DIR)/recomp_module.txt level_use.txt $(LEVEL_ROOM_KB) $@ $(LEVEL_PARTS:%=%.o)
+$(BUILD_DIR)/level_places.h: ../tools/levelcode.py level_use.txt $(LEVEL_PARTS:%=%.o) $(LEVEL_HANDS) $(BUILD_DIR)/recomp_module.txt
+	$(PYTHON) -I ../tools/levelcode.py place $(BUILD_DIR)/recomp_module.txt level_use.txt $(LEVEL_ROOM_KB) $@ $(LEVEL_PARTS:%=%.o) $(LEVEL_HANDS)
 $(BUILD_DIR)/recomp_module.o: $(BUILD_DIR)/recomp_module.c $(BUILD_DIR)/level_places.h ../runtime/r64.h
 	$(CC) -c $(R64_CFLAGS) -I$(BUILD_DIR) -Os -Wno-unused-label -o $@ $<
 $(BUILD_DIR)/levels.o: $(BUILD_DIR)/level_places.h
 $(BUILD_DIR)/levels.o: CFLAGS += -I../runtime -I$(BUILD_DIR)
-$(BUILD_DIR)/levels.bin: $(BUILD_DIR)/rewarped64.elf $(LEVEL_PARTS:%=%.o)
-	$(PYTHON) -I ../tools/levelcode.py bind $(BUILD_DIR)/recomp_module.txt $(BUILD_DIR)/level_places.h $< $@ $(LEVEL_PARTS:%=%.o)
+$(BUILD_DIR)/levels.bin: $(BUILD_DIR)/rewarped64.elf $(LEVEL_PARTS:%=%.o) $(LEVEL_HANDS)
+	$(PYTHON) -I ../tools/levelcode.py bind $(BUILD_DIR)/recomp_module.txt $(BUILD_DIR)/level_places.h $< $@ $(LEVEL_PARTS:%=%.o) $(LEVEL_HANDS)
 $(BUILD_DIR)/rewarped64.dfs: $(BUILD_DIR)/levels.bin
 # what only the pieces call has to be in the program all the same
 $(BUILD_DIR)/rewarped64.elf: N64_LDFLAGS += -u run_slow -u interp_touched -u op_mult -u recomp_bad -u interp_attend -u interp_tick
