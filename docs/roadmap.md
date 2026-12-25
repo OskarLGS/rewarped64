@@ -142,7 +142,7 @@ Rules for each function:
 | Left | 608 | 20,966 |
 | All | 1,296 | 77,207 |
 
-(Not counted: the loops of the scenery, the objects and the reflections, and the calls to the CD's and the controller's libraries, which are ours by another way in.) Of the code in level files, about 35,000 instructions, 14,881 are by hand (`runtime/level_natives.txt`, chapter 11).
+(Not counted: the loops of the scenery, the objects and the reflections, and the calls to the CD's and the controller's libraries, which are ours by another way in.) Of the code in level files, about 35,000 instructions, 28,712 are by hand (`runtime/level_natives.txt`, chapter 11).
 
 **The interpreter stays, for tests only**: in the PC's test program it is the reference that says what the original does. The translator stays with it as a tool.
 

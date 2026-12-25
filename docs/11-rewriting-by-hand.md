@@ -715,7 +715,7 @@ The objects' scripts were compiled by a program of the authors that wrote part o
 
 The other 38 pieces have less than 1% each. (Piece 57's share counts the functions of the game it calls, about an eighth of it.)
 
-**What is written**, 14,881 instructions (copies of the same code counted each):
+**What is written**, 28,712 instructions (copies of the same code counted each):
 
 - `l_effects.c`: piece 0 whole. Short-lived things: puffs, rings, bits thrown about, what grows, fades or falls.
 - `l_crate.c`: piece 9 whole. How one is made and begins, which picture it shows, the ones that change.
