@@ -205,3 +205,14 @@ C40934788171902B height_from_owner 00000 0007C
 7167359D2C9AB569 height_is_judged 006F4
 7167359D2C9AB569 number_is_scaled 00740
 7167359D2C9AB569 place_is_pushed 00770
+# Things that take one of a few kinds of animation (l_animation_kinds.c), in one level file
+F4A9CF8A80B7D282 first_animation_picked 00000
+F4A9CF8A80B7D282 first_animation_begins 0007C 000AC 000DC 0010C 0013C 0016C
+F4A9CF8A80B7D282 first_animation_steps 001C0
+F4A9CF8A80B7D282 second_animation_picked 001EC
+F4A9CF8A80B7D282 second_animation_begins 00260 00288 002B0 002D8 00300 00328
+F4A9CF8A80B7D282 second_animation_steps 0037C
+F4A9CF8A80B7D282 animation_put_back 003A8 003C4
+F4A9CF8A80B7D282 animation_goes_on 00408
+F4A9CF8A80B7D282 height_is_asked_about 00418 0049C
+F4A9CF8A80B7D282 height_is_far 004C4
