@@ -203,7 +203,7 @@ The handler calls the game's function, and the function comes back to the handle
 
 The end of a run is the same trick with another address: when the script is over, ours points `a3` at the interpreter's own way out (`80038EAC`), which writes the object's state back and returns. `a3` is then the one register ours leaves otherwise than the original would; the code that called the interpreter is compiled C and never reads it.
 
-After 1,000 instructions without a pause ours hands the next one to the original anyway: a script that waits in a loop for something an interrupt changes would otherwise never see it, since no interrupt happens inside a native.
+After 1,000 instructions without a pause ours stops to ask the clock, as a block of translated code does: a script that waits in a loop for something an interrupt changes would otherwise never see it, since no interrupt happens inside a native. (At first it handed the next instruction to the original; see "Batch 26" below.)
 
 Ours leaves every register as the original does, not only those a compiled function hands back: the code that runs after it is a hand-written handler, which may read anything. So ours sets `v0`, `v1`, `a0`, `a2`, `at`, `ra`, `hi` and `lo` as each handler leaves them, down to the return address of the last helper it called; the helpers rewritten before do the same for theirs.
 
@@ -754,10 +754,10 @@ Functions of the libraries between `80044000` and `8004F1A4` that an earlier pas
 
 - `n_irq_handlers.c`: the library's start-up check, the pass that runs the interrupt callbacks, and the calls that set the interrupt, timer and DMA callbacks. The status and mask registers are reached through pointers kept in memory, so they use the slow ways; a local mask of acknowledged bits stands in for the acknowledge that the check only notes.
 - `n_formatted_print.c`: the library's `printf` engine (flags, width, precision with `*`, size modifiers, the integer, character and string conversions). State lives in the frame, as in the original, because the engine calls the kernel's string and memory calls between pieces.
-- `n_graphics_ports.c`: the calls that write the graphics chip's data and control ports, the command queue, the reset and the waits for drawing; `display_env_put` is in `n_graphics_calls.c`. The word-reading function at `8004E01C` is left out: it reads the data port, which pops the chip's read-back queue, so ours would eat the words the original needs.
+- `n_graphics_ports.c`: the calls that write the graphics chip's data and control ports, the command queue, the reset and the waits for drawing; `display_env_put` is in `n_graphics_calls.c`. The word-reading function at `8004E01C` came later (batch 26): it reads the data port, which pops the chip's read-back queue, so ours would eat the words the original needs.
 - `n_land_cells.c`: the hand-written three-corner height sampling for a land cell (the clipping piece before it, 80044CA0, was left out: it ends by jumping into a tail shared with other callers and the made-up-situations test never agreed on where it goes).
 - The check (`natives.c`, `hw.c`, `r64.h`): writes to ports that cannot be read back (interrupt status, DMA registers, the graphics chip's two ports, the sound chip) are no longer written and read back. Ours notes each write in order, the original's real writes are noted too (`hw_write_seen`), and the two sequences are compared by address, size and value. This also covers the sound chip's registers, whose envelope levels the chip answers for itself.
-- Skipped: the timer set-up (80055218, with a busy wait and kernel calls).
+- Skipped then, done in batch 26: the timer set-up (80055218, with a busy wait and kernel calls).
 
 The pass over the pending interrupts (`8004B710`, `interrupt_pass`) seemed impossible to compare: the interrupt was never over and it was called for ever. And with this batch in, the recorded game compared from the start stopped at a black screen, waiting for the end of a sound transfer, though without comparing it played well and 0 differences were printed. Both were one mistake of the check. For a function that calls the game's code the original runs twice, once to be compared and once for good, and in between memory is put back; but the interrupt lines were not. The trial run answered the interrupt, and the real one found nothing to answer. Now they are kept and put back too (`hw_lines`, `hw.c`). It was found because fewer functions were compared than the time before, not because anything failed: `verify.sh` now asks how many were compared.
 
@@ -800,3 +800,29 @@ The fading triangles in the water have a surprise that shows why no level has th
 
 **What it is worth.** 67 KB of translated code less. The program itself shrinks by only 9 KB until its functions are placed again (chapter 6, "Placed from what really happens"): each has its place in the instruction cache, and where one went a hole stays. The speed is the same, as it should be: those bodies never ran.
 
+## Batch 26: what was left of the program in the console's build (25-12-2026)
+
+Of the program's functions that play reaches, these were the last ones translated. What is left on the N64 is at the end.
+
+- `n_spu_transfers.c`: the sound library's start, and what waits for the chip or for its transfers. While checking, the registers are only noted, so a wait for the chip's status works it out from what was just written.
+- `n_program_start.c`: where the program begins, and its main function.
+- `n_frame_wait.c`: the wait for the next picture. It is the one function by hand in which time has to pass: each turn of the loop is charged as the original's blocks are, the clock is asked at its head, and `interp_wait_turns` takes at once the turns in which nothing can happen, as before. While checking no time passes, so each turn is compared as if it were a call.
+- `n_music_timer.c`: which timer drives the music player, how fast, and what the timer calls.
+- `n_graphics_ports.c`: reading a picture back (`8004E01C`). While checking, ours really asks the chip: the original asks again after it, and starts the queue anew.
+- `n_heap.c`, `n_page_wait.c`, `n_object_turn.c`: three beginnings that fall into a function done already.
+- `n_script.c`: no instruction of a script goes to translated code any more. The last case was a script with 1,000 instructions and no pause: ours handed one over so that the clock was asked. Now it asks the clock itself, by the block that the "do nothing" instruction is, and the time of that block is charged. No recording gets to 1,000, so it was tried with the limit at 5: the clock was asked 237,021 times in the recorded game, which drew the same number of polygons and ran the same number of script instructions.
+
+**Left out of the N64.** The script interpreter's 11 functions have only their ways in ("drops" on its line of `natives.txt`). The disc's and the controllers' libraries are answered a level higher (`n_cd.c`, `n_hw.c`), and 104 of their functions are reached only from inside them: on the `cd` and `hw` lines, "drops" leaves them out, unless the build has the drive (`DRIVE=1`) or the controllers' port (`HW=1`). Fifty functions whose C always answers "done" had never been marked `whole`; now they are. If something did get to one of these, the interpreter would run it: slower, but right.
+
+**Compared.** The recorded game from the start, 0 different; the places it does not reach (time-outs, other speeds of the music, the picture read back) with made-up registers, 0 different where the constants the function keeps in registers were given. On the N64 it has only been built, not run.
+
+**What is left translated**, 192 functions and 80 KB of the 183 KB before:
+
+| What | Functions | Bytes |
+|---|---|---|
+| Doors to the kernel and other pieces of six instructions or fewer that play uses | 43 | 4,828 |
+| The same, never seen running | 41 | 4,536 |
+| Longer ones never seen running, that nothing calls | 67 | 27,612 |
+| Longer ones never seen running, that something calls | 26 | 21,472 |
+| By hand, but ours may still leave a call to the original | 11 | 15,324 |
+| By hand, but not on the N64 (`pc`), with `800454D4` | 4 | 6,152 |

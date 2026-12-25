@@ -13,9 +13,10 @@
  * written right inside the script (0x49). They are called from here (call_out the busiest, rare the others, below), and if one does not
  * come back, everything is left as the original has it and where it went is handed up (native_next). While checking,
  * the comparison ends at the call. At an instruction that is not done (three that call, while checking; one that no
- * script has; a long run cut short), ours does
+ * script has; while checking, a long run cut short), ours does
  * exactly what the loop head does (a1, s5, a0, a3) and answers 1: the translated code then goes on through a3,
- * into the original handler, as the loop head would have. Ours comes in at nine places, each with
+ * into the original handler, as the loop head would have. On the N64 there are no translated handlers any more, and none is
+ * ever asked for: a long run stops to look at the clock where it is (clock_asked), and something that no script has would go to runtime/interp.c. Ours comes in at nine places, each with
  * a3 as its "return register": the interpreter's start, and the eight places where those handlers' calls come
  * back, from which the original goes back to the loop head. Ours does the rest of that handler (reloading
  * what the call may have changed), and goes on with the following instructions.
@@ -254,7 +255,7 @@ static void enter_frame(uint32_t count)
 }
 
 #ifndef R64_SMALL
-static unsigned long done_by[256], left_at[256], runs;
+static unsigned long done_by[256], left_at[256], runs, asked;
 static unsigned seen; /* instructions done here whose handler is a block of its own: for the check */
 #define COUNT(x) (x)
 #else
@@ -430,6 +431,28 @@ static __attribute__((noinline)) int rare(uint32_t op, uint32_t w)
     return 0;
 }
 
+/* A script may wait in a loop for something that only an interrupt changes: now and then the clock is asked, as at the start of
+ * a block, and an interrupt let in. 1: the game goes on at native_next, and comes back by script_back_plain. The time
+ * charged is that of the block there and of one instruction, more or less. */
+static __attribute__((noinline)) int clock_asked(void)
+{
+    enum { NOTHING_LEFT_TO_DO = 0x80039C28, ONE_MORE = 24 };
+    int leaves;
+#ifdef N64
+    interp_until_tick = kept_countdown;
+#endif
+    interp_until_tick -= ONE_MORE + (int)recomp_code(NOTHING_LEFT_TO_DO);
+    leaves = interp_until_tick <= 0 && block_slow(NOTHING_LEFT_TO_DO);
+#ifdef N64
+    kept_countdown = interp_until_tick;
+#endif
+    if (leaves) native_next = interp_leave;
+#ifndef R64_SMALL
+    asked++;
+#endif
+    return leaves;
+}
+
 /* From the loop head on: instructions one after the other until one is not done here. Answers 1 with a3 at
  * the original handler for that one, or at the way out. */
 static int loop(void)
@@ -465,7 +488,13 @@ again: /* and after a call: nothing kept in C is good any more */
             h = HEAD + op_off[op];
             goto hand_over;
         }
-        if (__builtin_expect(n++ >= (int)CAP && op != 0x2F, 0)) { h = HEAD + op_off[op]; goto hand_over; }
+        if (__builtin_expect(n++ >= (int)CAP && op != 0x2F, 0)) {
+            if (native_check) { h = HEAD + op_off[op]; goto hand_over; }
+            r[S5] = s5 - 4; /* not begun yet */
+            if (clock_asked()) return 1;
+            n = 0;
+            goto again;
+        }
         /* Keep s0 + 0xC0 up to date before calling helpers that may read field 0x20 / self-links. */
 #if defined N64 && defined HAND
         if (__builtin_expect(s0_ok, 1)) mem_w32(s0 + 0xC0, s5); else put(s0 + 0xC0, s5);
@@ -631,7 +660,6 @@ again: /* and after a call: nothing kept in C is good any more */
             }
             goto next;
         case 0x49:
-            if (w != 0x49BE0BE0u) goto others; /* how level files write it, and what tools/recomp_levels.py looks for */
             /* fall through */
         case 0x1C: case 0x39:
 #ifndef R64_SMALL
@@ -726,7 +754,7 @@ static void report(void)
     unsigned long done = 0, left = 0;
     int k;
     for (k = 0; k < 256; k++) done += done_by[k], left += left_at[k];
-    printf("script interpreter by hand: %lu ways in, %lu instructions done, %lu handed to the original", runs, done, left);
+    printf("script interpreter by hand: %lu ways in, %lu instructions done, %lu handed to the original, the clock asked %lu times", runs, done, left, asked);
     if (native_check) printf("; %lu compared, %lu different", compared, wrong);
     printf("\n  handed over, by instruction:");
     for (k = 0; k < 256; k++) if (left_at[k]) printf(" %02X:%lu", k, left_at[k]);

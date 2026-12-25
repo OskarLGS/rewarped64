@@ -314,6 +314,19 @@ class Function:
         # does not take up room in the processor's instruction cache) and the general rule in block_enter.
         doors = {a: f"B_{a:08X}" for a in self.leaders} | {a: f"M_{a:08X}" for a in self.middles}
         first, last = min(doors), max(doors)
+        if self.start in ABSENT:
+            # The disc's and the controllers' libraries, whose calls are answered one level higher (n_cd.c, n_hw.c): the N64 has
+            # their doors, and behind them nothing. What nobody should reach would be the interpreter's work.
+            guard, fn = ABSENT[self.start]
+            out.append(f"#if defined R64_SMALL && defined {guard}\nuint32_t {name}(uint32_t pc)\n{{")
+            if fn:
+                out.append(f"    int {fn}(void);\n    if (pc <= 1) goto L;\n    if (pc != 0x{self.start:08X}u) {{ interp_force = 1; return pc; }}")
+                out.append("    if (block_enter(pc)) return interp_leave;\n    goto B;")
+                out.append(f"slow: if (block_slow(0x{self.start:08X}u)) return interp_leave;\n    goto B;")
+                out.append(f"L: BLOCK(0, {self.block_length(self.start)}); B:\n    if ({fn}()) return R[31];")
+                out.append(f"    interp_force = 1; return 0x{self.start:08X}u;\n}}\n#else")
+            else:
+                out.append(f"    interp_force = 1; return pc > 1 ? pc : 0x{self.start:08X}u;\n}}\n#else")
         hand = NATIVES.get(self.start) if self.start in HAND_OK else None  # a function rewritten by hand: runtime/n_<name>.c
         if self.start in DROPPED:
             # Reached only through a whole native's own table of jumps: on the N64 the interpreter takes it, if ever.
@@ -324,6 +337,23 @@ class Function:
                     ways.setdefault(PART_PLACES[a][0], []).append(a)
             back = "".join("".join(f" case 0x{a:08X}u:" for a in w) + f" return block_enter(pc) ? interp_leave : {fn}(pc);" for fn, w in ways.items())
             out.append(f"#ifdef R64_SMALL\nuint32_t {name}(uint32_t pc)\n{{\n" + (f"    switch (pc) {{{back} }}\n" if back else "") + f"    interp_force = 1; return pc > 1 ? pc : 0x{self.start:08X}u;\n}}\n#else")
+        if self.start in WAYS_ONLY:
+            # One of a family of hand-written functions that ours does whole, coming in at several places of them (the
+            # script interpreter): the N64 has those ways in and nothing of the original.
+            ways = [(a, HAND_OK[a]) for a in sorted(self.leaders | self.middles) if a in HAND_OK]
+            out.append(f"#ifdef R64_SMALL\nuint32_t {name}(uint32_t pc)\n{{")
+            if ways:
+                at_start = ways[0][0] == self.start
+                out.append("    if (pc <= 1) " + ("goto L;" if at_start else f"{{ interp_force = 1; return 0x{self.start:08X}u; }}"))
+                out.append("    switch (pc) {" + "".join(f" case 0x{a:08X}u:" for a, _ in ways) + " break; default: interp_force = 1; return pc; }")
+                out.append("    if (block_enter(pc)) return interp_leave;")
+                if at_start:
+                    out.append(f"    goto B;\nslow: if (block_slow(0x{self.start:08X}u)) return interp_leave;\n    goto B;")
+                    out.append(f"L: BLOCK(0, {self.block_length(self.start)}); pc = 0x{self.start:08X}u; B:")
+                out.append("    switch (pc) {" + "".join(f" case 0x{a:08X}u: if ({h[0]}()) return {onward(h[1])}; break;" for a, h in ways) + " }")
+                out.append("    interp_force = 1; return pc;\n}\n#else")
+            else:
+                out.append(f"    interp_force = 1; return pc > 1 ? pc : 0x{self.start:08X}u;\n}}\n#else")
         parts = IN_PARTS_AT.get(self.start)
         if parts and not parts[2]:
             # One that calls the game's functions and comes in again where they return (runtime/parts.h): on the N64
@@ -461,7 +491,9 @@ class Function:
         if falls:
             out.append("    " + go(prev + 4))
         out.extend(hooks.values())
-        out.append("}\n#endif\n" if hand and hand[4] or parts and not parts[2] or self.start in DROPPED or self.start in SCENERY_WHOLE else "}\n")
+        out.append("}\n#endif\n" if hand and hand[4] or parts and not parts[2] or self.start in DROPPED or self.start in WAYS_ONLY or self.start in SCENERY_WHOLE else "}\n")
+        if self.start in ABSENT:
+            out.append("#endif\n")
 
 
 WAIT_HEAD = (0x8FA20010, 0, 0x2442FFFF, 0xAFA20010, 0x8FA20010, 0, 0x1443000C, 0)
@@ -524,7 +556,10 @@ def natives():
     the game's own functions, and the addresses after it are where it comes in again when they return (runtime/parts.h); those
     places may lie in other functions than its own (the analysis makes each case of a jump table a function); "falls" is
     one that begins with a few instructions and falls into the next function, the sum then being of the whole run; "drops", last on a
-    "parts" line, is followed by the functions that only its own jump table reaches: left out of the N64 build, and in the sum too; "scenery" is the routine that world.c does itself, found by
+    "parts" line, is followed by the functions that only its own jump table reaches: left out of the N64 build, and in the sum too; on
+    a line that is neither "parts" nor "whole" it says that this function and those after the word are done by ours alone, coming in at
+    the places of them that have lines of their own: the N64 has those ways in and nothing else of them; on a "cd" or "hw" line, that
+    only that library's own calls get to those, by ours or not: with no such hardware the N64 goes without them; "scenery" is the routine that world.c does itself, found by
     how it begins (is_scenery) and compared there: the line says that on this disc it is never left to the original, so that
     the N64 build does without it and without the functions after the word, which only it reaches (they are in the sum too)."""
     path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "runtime", "natives.txt")
@@ -569,9 +604,9 @@ def native_words(f, native, by_start, owner_of):
         for a in native[5]:
             if a in owner_of:
                 addrs |= set(owner_of[a].addrs)
-        for a in native[10]:
-            if a in by_start:
-                addrs |= set(by_start[a].addrs)
+    for a in native[10]:
+        if a in by_start:
+            addrs |= set(by_start[a].addrs)
     return sorted(addrs)
 
 
@@ -606,12 +641,15 @@ def hand_ok(good):
                 sum_ = hashlib.md5(b"".join(f.exe.word(x).to_bytes(4, "little") for x in words)).hexdigest()
             if sum_ != want:
                 print(f"runtime/natives.txt: {pc:08X} is not that function here (its sum is {sum_})")
-            elif NATIVES[pc][6]:
+            elif NATIVES[pc][6] or NATIVES[pc][7]:
                 if pc == f.start:
-                    CD_HOOKS[pc] = fn
-            elif NATIVES[pc][7]:
-                if pc == f.start:
-                    HW_HOOKS[pc] = fn
+                    guard = "R64_NO_DRIVE" if NATIVES[pc][6] else "R64_NO_HW"
+                    (CD_HOOKS if NATIVES[pc][6] else HW_HOOKS)[pc] = fn
+                    ABSENT[pc] = (guard, fn)
+                    for a in NATIVES[pc][10]:
+                        if a not in by_start:
+                            raise SystemExit(f"runtime/natives.txt: {pc:08X} ({fn}) cannot drop {a:08X}: not the start of a function")
+                        ABSENT[a] = (guard, None)
             elif NATIVES[pc][8]:
                 places = NATIVES[pc][5]
                 if pc != f.start or not all(a in owner_of for a in places):
@@ -626,6 +664,10 @@ def hand_ok(good):
                         PART_PLACES[a] = (fn, pc_only)
             else:
                 HAND_OK[pc] = (fn, link, pc_only, whole)
+                if NATIVES[pc][10]:
+                    if pc != f.start or pc_only or any(a not in by_start for a in NATIVES[pc][10]):
+                        raise SystemExit(f"runtime/natives.txt: {pc:08X} ({fn}) cannot drop what it says: it must be the start of a function, so must they, and ours has to be on the N64")
+                    WAYS_ONLY.update([pc, *NATIVES[pc][10]])
     return seen
 
 
@@ -640,6 +682,8 @@ def hand_missing(seen, funcs):
             raise SystemExit(f"runtime/natives.txt: {pc:08X} is that function here, but the translation leaves it to the interpreter: not hooked")
 PART_PLACES = {}  # place -> (name, PC only): where a call of a "parts" function returns, when that lies in another translated function
 DROPPED = set()  # filled in main()
+ABSENT = {}  # functions of the libraries that n_cd.c and n_hw.c answer for: address -> (the macro that says the N64 build has no such hardware, ours or None)
+WAYS_ONLY = set()  # functions of which the N64 has only the ways in that are ours ("drops" on a line that is not "parts")
 IDLE_HEADS = set()  # likewise
 CD_HOOKS = {}  # the CD library's calls hooked in this executable: the interpreter takes them too (cd_hook, interp.c)
 HW_HOOKS = {}  # the controller library's calls hooked in this executable (hw_hook, interp.c)
