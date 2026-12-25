@@ -1088,3 +1088,46 @@ The screen for a saved game's name is the exception, and it is the RDP's: 16,000
 
 Not to the RSP: the game's logic, which is one decision after another, and the interpreter (7.5% in level 1, 8% in the hub, 15% on the name screen), which, this page used to say, goes away when the level files' code is translated. Most of it was not that: it was jumps through registers taken for returns ([chapter 4](04-translating-to-c.md), "A jump is not a return").
 
+## Figures and limits from the way
+
+Kept from the working notes, for whoever compares or trips over the same.
+
+**Memory.** When the program with its variables (the total that `size` prints) passes a limit, it stops at once, with an assertion of `display_init` in what ares prints: it is out of memory, not frozen. With two pictures the limit was 7,330,000 bytes; with three, a program of 7,019,000 started and one of 7,166,000 did not. On 20-12-2026 the smaller translated code brought it down to 5,976,000. After that the figure to look at is the ROM's own line, "memory left".
+
+**Seconds for 60 video frames, 20-12-2026.** With the scenery on the RSP, and at the end of that day, each against the program without it or as it was that morning (`level1b.rec`; frame 4,800 on is level 1):
+
+| From frame | Scenery on the RSP | Without | End of the day | That morning |
+|---|---|---|---|---|
+| 600 | 0.86 | 0.84 | 0.90 | 0.84 |
+| 900 | 2.06 | 1.98 | 2.01 | 1.95 |
+| 1,500 | 3.33 | 3.11 | 3.16 | 3.12 |
+| 2,400 | 0.95 | 1.66 | 0.94 | 1.64 |
+| 3,300 | | | 1.86 | 2.72 |
+| 4,800 | 3.3 (level 1) | 3.75 | 3.35 | 3.88 |
+| 5,400 | | | 2.62 | 3.70 |
+
+With the sound on the RSP too, that evening: 1.65 on average from 600 to 1,560 (1.73 in the morning) and 2.60 from 4,800 to 5,400 (3.86).
+
+**The way down inside level 1** (frames 5,100 to 5,400 of `level1b.rec`, each step added to the one before): 15.4 all translated; 12.9 scenery by hand; 11.1 the 3D coprocessor's short road; 9.8 small savings; 8.7 objects by hand; 6.1 drawing written again; 5.0 ways into the middle of a block, and the code placed; 4.7 no question about the isolated cache; 4.5 a third picture, `about_to_fill` and leaving out what only the PC's checks need; 4.43 polygons handed over ready made; 4.2 waits skipped up to the next event, and the data placed; 3.98 corners projected for their place and depth only. Two things that gave nothing: clearing the order table in one go (0.0%), and multiplying a voice's level and volume beforehand (0.4%).
+
+**And with `level1s.rec`** (frames 14,940 to 15,300, milliseconds for 60 frames), in two days:
+
+| | |
+|---|---|
+| 21-12-2026 | 2,469 |
+| two more pieces of level code linked in | 2,302 |
+| most blocks only charge their time, and a jump is not taken for a return (chapter 4); level code summed again only when it was written over | 2,050 |
+| mirrored objects to the second processor (chapter 9) | 1,725 |
+| the hero's shadow (chapter 9) | 1,602 |
+| before the next step | 1,534 |
+| triangles in runs, the clock's steps given out in advance | 1,345 |
+| functions placed from what really runs, the two stacks apart, less sound work | 1,092 |
+| the game's logic by hand (chapter 11), and placed again | 998 |
+
+**The self-playing demo's profile, 19-12-2026.** Of the 22.8 million instructions in 60 frames, 14.8 were waits that are skipped, so some 8 million really ran. The slow way out of a block was taken 258,000 times for 89,000 steps of the clock: the rest were values still on their way from memory as a block ended.
+
+**A figure under suspicion.** Every time measured on 19-12-2026 with an extra option was taken by passing `N64_CFLAGS+=` to make, which replaces the SDK's own options instead of adding to them, so the program was 10 to 15% slower than it should have been: the "15% slower with the picture dumped" and the exact figures of the experiment that moved code by some bytes are of that day. The option for that is `EXTRA=`.
+
+**The states of the build without questions.** With `FEW=1` (chapter 4) `level1s.rec` ends in another state than in the usual build, the same in both engines. It changes whenever a function is added to `natives.txt`, because a function with a way in for ours keeps its question: `907616F8DC455ADB`, `CA11A6E85877A8BE` and `C4E25436DB54F812` were three of them.
+
+**A snapshot that lands elsewhere.** The snapshot of the screen for a name was made from the first 16,390 frames of a session played by hand. Another made from the same session at frame 16,140 gets to the level hub on the console. Not looked into.

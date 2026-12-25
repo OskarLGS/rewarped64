@@ -155,7 +155,7 @@ A command goes like this: the program writes parameters and a command number; so
 3. Copy the part of video memory that is on screen to the window, stretched to 4:3.
 4. Wait until the next console frame is due.
 
-Step 2 says "every frame that is due" for a reason found the hard way. At first the loop ran exactly one console frame per picture shown, and the game dropped to half speed whenever its window was not in front. Timing each step showed why: the interpreter needed 3 ms, but showing the picture took 30 ms, because the system holds background windows to 30 pictures per second. The game's pace must come from the clock, never from how fast pictures can be shown. (The first guess, imprecise sleeps, was wrong, and only measuring said so.)
+Step 2 says "every frame that is due" for a reason found the hard way. At first the loop ran exactly one console frame per picture shown, and the game dropped to half speed whenever its window was not in front. Timing each step showed why: the interpreter needed 3 ms, but showing the picture took 30 ms, because the system holds background windows to 30 pictures per second. The game's pace must come from the clock, never from how fast pictures can be shown: measured again after the change, with the window in the background, 60.1 frames a second. (The first guess, imprecise sleeps, was wrong, and only measuring said so.)
 
 Video memory already has a pixel layout SDL understands (15 bits, red lowest), so step 3 needs no conversion.
 
@@ -170,6 +170,37 @@ American and Japanese consoles show 60 frames per second, European ones 50, with
 ## Replaying a session
 
 Nothing in the runtime depends on real time: the clock is the instruction count. So a played session can be repeated exactly. The window writes the controller state of every frame to `build/pc/input.rec`, and the trace takes such a file as its fourth argument. Next to it goes `build/pc/input.sticks`, with what a gamepad adds: five bytes per frame, the kind of controller and the four axes. A session played with a gamepad needs both, the second one through `R64_STICKS=build/pc/input.sticks`. A bug seen while playing can then be reproduced, as many times as needed, with all the counters of the trace. This is how the frozen opening scene was found.
+
+### Playing without hands
+
+A recording is two bytes for each video frame, a bit for each button, clear when it is pressed. So it can also be written by a program: `python -I tools/padscript.py <out>.rec <frames> frame:button[:frames held] ...` (buttons `start x o sq tri up down left right l1 r1 l2 r2 select`). Some that work on the USA disc, from power-on:
+
+| Buttons | Where it goes |
+|---|---|
+| `700:start 1000:start 1300:start 1600:x` | a new game |
+| `700:start 1000:start 1300:start 1900:down 1960:x` | the screen that loads a saved game |
+| `10:down:190 205:left:15 225:up:120` | from the level hub (a recorded session cut at frame 3,200) to the load and save screen |
+| and there `400:x 500:x 600:x 640:down 670:down 700:down 730:down 760:x` | saves |
+
+The trace starts with an empty card that nobody keeps; `R64_CARD=<file>` gives it one.
+
+To see the motors run without a pad in the hands: `R64_DUALPAD=1 R64_PADLOG=1 R64_POKE=80014BC8,5,0B,1` in front of the trace, with the 12,000 frames that `tools/autoplay.py` writes for seed 1. That is level 1 played blindly (chapter 5), and the big motor first runs at frame 2,564. Without the `R64_POKE` the opening scene plays, and the small motor runs at frame 3,575. The sweep of chapter 5 with that controller plugged in: no differences on the USA, European and Japanese discs.
+
+### The trace's switches
+
+They are environment variables, put in front of the command. The ones that change what runs are told where they belong (`R64_INTERPRET`, chapter 4; `R64_NATIVE`, chapters 9 and 11; `R64_CD` and `R64_HW`, chapters 8 and 6; `R64_NODRAW`, chapter 5; `R64_LIST`, `R64_HALF`, `R64_MUTE`, `R64_SNAPSHOT_IN`, chapter 6). These are for looking:
+
+| Switch | What it does |
+|---|---|
+| `R64_RAM=<file>` | writes the game's memory at the end |
+| `R64_WATCH=<address>,<address>` | says in which frame those words of memory change |
+| `R64_STORES=<address>` | who writes a word; needs `R64_INTERPRET=1` |
+| `R64_POKE=<address>,<register>,<value>,<times to let pass>` | changes a register when execution gets to a place |
+| `R64_PROFILE=<file>`, `R64_COVER=<file>` | how many times each instruction ran; which ones ever ran; both need `R64_INTERPRET=1` |
+| `R64_CDLOG=1` | the sectors read, frame by frame |
+| `R64_PADLOG=1` | what the program tells the controller |
+| `R64_WAV=<file>` | the sound, 44,100 samples a second, stereo, 16 bits. It is the game's music: not to be published |
+| `R64_SUMS=<n>` | a sum of the whole machine and its picture every n frames |
 
 ## What the boot trace shows
 
@@ -208,8 +239,8 @@ Each one stopped everything and each one was a line or two.
 4. **A handler that never came back.** A handler queued with the kernel may finish by calling `ReturnFromException` instead of returning. Run as a plain nested call, it resumed the *whole program* inside that call and the trace never ended. The kernel replacement now treats that call as the end of the handler.
 5. **The stack pointer that was not a stack pointer.** After 1,710 good timer interrupts the program jumped to address 0. The interrupt had arrived in the middle of the game's hand-written drawing code, which uses the stack pointer register as ordinary storage for speed, and the kernel replacement was calling the timer function on "the program's stack". The real kernel never does that: it has its own stack. Now so does ours.
 
-6. **The acknowledge that came too early.** The controller answered every byte and the game still ignored the keyboard. Its driver sends a byte, *then* clears the acknowledge flag, then waits for the acknowledge. On the console the acknowledge takes a moment, so that order is fine; ours was instant and got wiped before anyone looked. The driver gave up after two bytes on every frame. The acknowledge now arrives a few hundred instructions late.
-7. **Too little time per frame.** A "frame" was 150,000 instructions, far less work than the console's CPU does in a frame, so busy scenes did not finish in time and the game dropped frames. The figure cannot simply be huge either: the library's wait-for-frame loop counts turns and gives up after a fixed number. It is now 380,000, just under that limit.
+6. **The acknowledge that came too early.** The controller answered every byte and the game still ignored the keyboard. Its driver sends a byte, *then* clears the acknowledge flag, then waits for the acknowledge. On the console the acknowledge takes a moment, so that order is fine; ours was instant and got wiped before anyone looked. The driver gave up after two bytes on every frame. The acknowledge now arrives 300 instructions late, and in a trace of 1,000 million instructions the controller is read whole in 2,725 of 2,756 frames.
+7. **Too little time per frame.** A "frame" was 150,000 instructions, far less work than the console's CPU does in a frame, so busy scenes did not finish in time and the game dropped frames. The figure cannot simply be huge either: the library's wait-for-frame loop counts turns and gives up after a fixed number. It is now 380,000, just under that limit (the message comes back from some 426,000 on).
 
 8. **The speech that never ended.** The opening scene froze on its first shot, still drawing 30 frames per second. The game was waiting for a voice of the sound chip to finish the character's line, and our placeholder chip never started it. A chip with no sound still has to keep time.
 9. **A measuring tool that lied.** The trace's sampler ran the interpreter one instruction at a time, and the interpreter advanced the hardware clock by 256 instructions at the start of every call. Sampled time flew 256 times too fast and the profile showed an interrupt storm that did not exist. The countdown to the next clock step now survives between calls.

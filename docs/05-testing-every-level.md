@@ -204,6 +204,19 @@ Since level-file code is translated in runs (chapter 7), the interpreter takes o
 
 Seeds 4 to 7 of the made-up-state test start with interrupts let through and registers pointing at the interrupt controller, which reaches the paths where an interrupt becomes due in the middle of a block.
 
+### Everything it takes to run them
+
+The function that loads a level gets its number in the second argument (`a1`). Its address, which the sweep needs, is `80014BC8` on the USA disc, `80014C70` on the European one, `80014D20` on the Japanese one and `80014C78` on the Japanese demo. Look at the states a sweep prints: all of them must be different from one another, or the swap did not happen.
+
+`tools/fuzz.py` takes, after the image: `seeds=<n>` situations for each start, from `first=<n>` on; `blocks=<file>` and `levels=<file>` (above); `short=<n>` to stop after some n instructions; `cover=<file>` to add to the record of what ran. One situation alone is `R64_FUZZ=<address>,<seed>` in front of the trace.
+
+If a mismatch has to be hunted down, `RECOMP_SKIP=<address>,<address>` makes `tools/recomp.py` leave those functions to the interpreter: half of them, then half of that half, until one is left. And run the trace under `timeout`: a mistake in the kernel's part can make it go on for ever.
+
+### What the other discs showed, before the sweeps
+
+- *Europe* (19-12-2026): 1,230 functions translated. A scripted run of 6,579 frames gets to the opening scene, with the same state in both engines; so does a recorded session of 11,050 frames in level 1 (`F78A7E2D1FDDFA20`). The interpreter runs 0.13% of the instructions there, against 0.08% on the USA disc, nearly all of it code from level files (before that was translated).
+- *Japan*: both discs build with no changes. The scripted start of 4,000 frames takes the retail disc to the opening scene (`7DFD5CA638D3A09F`) and the shop demo to the level hub (`A8355969585BC29F`), the same in both engines. The retail disc has files that the others lack (folders whose names begin with `BANJ`, a second executable); nobody has looked at them.
+
 ## A player that remembers
 
 The automatic player presses buttons blindly, so it enters every level and hardly ever gets far. Tool-assisted recordings of whole games exist (made by people, frame by frame, in an emulator), and one was tried on 22-12-2026: it walks through the menus and the first room, and then drifts, because it counts on every load and every late frame lasting what they last there.

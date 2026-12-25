@@ -245,22 +245,22 @@ The pack leaves out the bundled demo of another game, but the game still had a w
 
 Finding the place took four steps, all with tools that already existed:
 
-1. **Press it by script.** A recording with the sequence, played on the PC, shows the third line. (Pressed too early it does nothing: the title's letters are still falling.)
+1. **Press it by script.** A recording with the sequence, played on the PC, shows the third line (`700:start 1000:start`, then up, up, down, down, left, right, left, right and square, 12 frames apart from frame 2,300 on). (Pressed too early it does nothing: the title's letters are still falling.)
 2. **Compare two memories.** The same recording with a wrong last button, and both memories dumped a moment after. Among the differences, one word goes from 0 to 1.
 3. **Ask who wrote it.** The interpreter can report every write to an address. The writer was the interpreter *of the game*: much of its behaviour is not machine code but scripts, in a small language of its own, stored in the level files. Its registers at that moment point at the script instruction being run.
 4. **Read around it.** Just before comes the same block eight times, with a counter: "if the count is 1 and this direction is pressed, add one", and so on. Then: "if the count is 8 and this button is pressed, add the line".
 
 So one number is enough. `pack.py` with `nodemo` turns that 8 into a 15, which the count never reaches. The question appears exactly once on the USA disc and once on the European one, in the file of the title screen, and the script refuses to go on if that is not so. The Japanese discs do not have it.
 
-Checked on the USA disc: with the sequence, the plain pack shows the third line and the new one does not; loading and starting a game from that menu work; the reference session ends in its usual state in both engines. The European pack was made and not played, and this page said so. It did not work: the European game adds up every page it loads, compares the sum with one written in the page, and asks for the page again if they differ, for ever. Changing a number without changing the sum was enough to hang it. `pack.py` now makes the sum again (`seal`). "Not tried" is worth writing down: it is where the next person should look first.
+Checked on the USA disc: with the sequence, the plain pack shows the third line and the new one does not; loading and starting a game from that menu work; the reference session ends in its usual state in both engines. The European pack was made and not played, and this page said so. It did not work: the European game adds up every page it loads, compares the sum with one written in the page, and asks for the page again if they differ, for ever. Changing a number without changing the sum was enough to hang it. `pack.py` now makes the sum again (`seal`): it starts at `0x12345678`, and for each byte of the page, with the four of the sum itself taken as zeros, the byte is added and the whole turned left by three bits. "Not tried" is worth writing down: it is where the next person should look first.
 
 ## One language
 
 The European disc speaks five languages, and speech is 30 of its 88 MB. `pack.py <image> <out> only=es` (or `en`, `fr`, `de`, `it`) keeps one:
 
-- **Speech.** The same line exists five times, with names that differ in the first letter. Four of the five become silence of the same length. Nothing changes size or place, so every index on the disc stays right, and silence compresses to nearly nothing.
-- **Which language it is.** The game keeps it in a variable, and its scripts ask for it with one instruction, always the same. The packer turns that question into a fixed answer. The program itself is not touched.
-- **The menu.** The title screen draws a third line, the language, once per language. Those instructions now jump over it.
+- **Speech.** The same line exists five times, with names that differ in the first letter: S, F, G and I, and for English E, except in file `3B` (U) and `3C` (T). Four of the five become silence of the same length. Nothing changes size or place, so every index on the disc stays right, and silence compresses to nearly nothing.
+- **Which language it is.** The game keeps it in a variable (`80069304`: English 0, Spanish 1, French 2, German 3, Italian 4, times 256), and its scripts ask for it with one instruction, always the same. The packer turns that question into a fixed answer. The program itself is not touched.
+- **The menu.** The title screen draws a third line, the language, once per language. Those instructions now jump over it. (To get to it on the original disc by script: `2400:down 2440:down` and no other button, then right or left.)
 - **The opening scene** exists five times, with its own lip movements. All five places hold the chosen one.
 
 The packs took 63.1 to 63.3 million bytes, whatever the language, against 88.1, and the Spanish ROM 65,830,912, just under the 67,108,864 of a 64 MB cartridge. With sound kept by recordings the Spanish pack takes 55.4 million.
