@@ -746,6 +746,11 @@ extern const uint32_t level_packed[];       /* the entry points in a word each: 
 #define level_hash(w) ((w) * 0x9E3779B1u >> 20)
 void level_bring(int n);                    /* reads piece n into its place */
 #endif
+/* Written by hand (runtime/level_natives.txt, l_*.c): the piece's number and the place in it, in order. stretch: of a
+ * script; part: of the extra code file, as those of parts.h. Only on the PC; on the N64 they are inside the pieces. */
+struct level_hand { uint32_t where; void (*stretch)(uint32_t at, uint32_t base); uint32_t (*part)(uint32_t pc); int start; };
+extern const struct level_hand level_hands[];
+extern const uint32_t level_nhands;
 void level_written(uint32_t at, uint32_t bytes); /* memory written in bulk: moves mem_epoch on if there was level code there */
 extern uint32_t mem_epoch;                /* moved on by DMA and kernel calls: level code may have changed (interp.c) */
 extern const struct level_unit level_units[];

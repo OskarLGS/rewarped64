@@ -28,6 +28,7 @@ enum { KEPT = 256 };
 #endif
 static struct { uint32_t start; unsigned long calls, left, wrong; } tally[KEPT];
 #ifndef R64_SMALL
+uint32_t native_as; /* what to call it in the lists, if not by its address: level code has none of its own (interp.c) */
 uint32_t native_spare; /* set by a native function (parts.h): registers not to compare, one bit each; bit 0, hi and lo; bit 1, the coprocessor's vectors and answers */
 #define SPARED(i) ((native_spare & 2) && ((i) < 32 || (i) == 63))
 int native_stopped;
@@ -91,11 +92,13 @@ int native_call(int (*fn)(void), uint32_t start, int link)
     uint32_t gte_before[64], gte_mine[64], sp = cpu.r[29] & (RAM_SIZE - 1), bad = 0, a, i;
     const char *what = "memory";
     uint64_t since;
+    uint32_t called = native_as ? native_as : start;
     int k, mine_n, j;
 
+    native_as = 0;
     if (busy) return 0; /* inside the original's run of another one: the game's own code only */
-    for (k = 0; k < KEPT - 1 && tally[k].start && tally[k].start != start; k++) ;
-    tally[k].start = start; tally[k].calls++;
+    for (k = 0; k < KEPT - 1 && tally[k].start && tally[k].start != called; k++) ;
+    tally[k].start = called; tally[k].calls++;
     if (!native_check) { if (fn()) return 1; tally[k].left++; return 0; }
 
     if (!backup) { backup = malloc(RAM_SIZE); ours = malloc(RAM_SIZE); }
@@ -109,7 +112,7 @@ int native_call(int (*fn)(void), uint32_t start, int link)
         busy = 0; mem_dirty_on = 0;
         for (j = 0; j < n_dirty; j++) dirty[dirty_list[j]] = 0;
         if (n_dirty || memcmp(scratch_before, scratch, sizeof scratch) || memcmp(&was, &cpu, sizeof cpu))
-            fatal("native %08X answered 0 after changing something", (unsigned)start);
+            fatal("native %08X answered 0 after changing something", (unsigned)called);
         pad_lib_vblank_flush();
         tally[k].left++;
         return 0;
@@ -152,9 +155,9 @@ int native_call(int (*fn)(void), uint32_t start, int link)
     if (!bad && !(native_spare & 1) && (mine.hi != cpu.hi || mine.lo != cpu.lo)) { what = "hi or lo"; bad = 1; }
     if (!bad && (i = (uint32_t)chip_differs()) != ~0u) { what = "a register of the sound chip, number"; bad = chip[i].at & 0xFFF; }
     if (bad && tally[k].wrong++ < 10) {
-        if (bad >= 0x80000000u) printf("native %08X differs in memory at %08X: %08X, the original says %08X (frame %lu, a0-a3 %08X %08X %08X %08X)\n", (unsigned)start, (unsigned)bad,
+        if (bad >= 0x80000000u) printf("native %08X differs in memory at %08X: %08X, the original says %08X (frame %lu, a0-a3 %08X %08X %08X %08X)\n", (unsigned)called, (unsigned)bad,
                                        (unsigned)ram_r32(ours + (bad & (RAM_SIZE - 1))), (unsigned)mem_r32(bad), hw_frames, (unsigned)was.r[4], (unsigned)was.r[5], (unsigned)was.r[6], (unsigned)was.r[7]);
-        else printf("native %08X differs in %s %u (frame %lu, a0-a3 %08X %08X %08X %08X; v0 %08X, the original says %08X)\n", (unsigned)start, what, (unsigned)bad, hw_frames,
+        else printf("native %08X differs in %s %u (frame %lu, a0-a3 %08X %08X %08X %08X; v0 %08X, the original says %08X)\n", (unsigned)called, what, (unsigned)bad, hw_frames,
                     (unsigned)was.r[4], (unsigned)was.r[5], (unsigned)was.r[6], (unsigned)was.r[7], (unsigned)mine.r[2], (unsigned)cpu.r[2]);
     }
     pad_lib_vblank_flush();

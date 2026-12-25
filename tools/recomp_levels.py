@@ -10,6 +10,9 @@ printed and written in the output; R64_UNITS in the trace says which pieces run 
 (docs/06, tools/levelcode.py): <output.c> then has only the tables, <output>_0.c to _3.c the pieces,
 and <output>.txt says of each piece its sum, its words and the level files that have it.
 
+Stretches written by hand (runtime/level_natives.txt, docs/11 "The code of the level files"): <output>_hands.c says
+which they are, for the PC, where both are there; in what is made for the N64 they take the place of the original.
+
 The game's objects are driven by a bytecode of its own, stored in "GOOL" entries of the
 level files. That bytecode can switch to real MIPS instructions and back: a marker word,
 then machine code, until the code jumps back to the bytecode interpreter. This tool finds
@@ -72,6 +75,28 @@ def checksum(words):
     return b << 32 | a
 
 
+def by_hand(sums):
+    """runtime/level_natives.txt: for each piece of this disc with functions written by hand, place -> (name in C, 0 for a
+    stretch of a script, 1 where a function of the extra code file begins, 2 where a call it made comes back)."""
+    hands, elsewhere = {}, 0
+    with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "runtime", "level_natives.txt"), encoding="utf-8") as f:
+        for line in f:
+            part = line.split("#")[0].split()
+            if not part:
+                continue
+            if int(part[0], 16) not in sums:
+                elsewhere += 1
+                continue
+            here, kind, places = hands.setdefault(sums.index(int(part[0], 16)), {}), 0, part[2:]
+            for k, place in enumerate(x for x in places if x != "parts"):
+                kind = 0 if "parts" not in places else 1 if k == 0 else 2
+                assert int(place, 16) // 4 not in here, f"runtime/level_natives.txt: {place} is there twice"
+                here[int(place, 16) // 4] = part[1], kind
+    if elsewhere:
+        print(f"runtime/level_natives.txt: {elsewhere} lines are of pieces this disc does not have")
+    return hands
+
+
 def translatable(w, i):
     return valid(w) and not (w >> 26 == 0 and w & 63 in (0x0C, 0x0D)) and (is_control(w) or "fatal(" not in plain(w, i * 4))
 
@@ -121,7 +146,9 @@ class Unit:
             if w >> 16 != 0x1000:        # anything but "always taken"
                 todo.append(i + 2)
                 heads.add(i + 2)
+        self.hands = {}
         if self.code:
+            self.seeds = {i - min(self.code) for i in seeds if i in self.code}
             self.lo, self.hi = min(self.code), max(self.code | self.slots) + 1
             self.words = words[self.lo:self.hi]
             self.home = address + 4 * self.lo if address else 0  # where the kept words sit, if that is fixed
@@ -129,6 +156,32 @@ class Unit:
             self.code = {i - self.lo for i in self.code}
             self.heads = {i - self.lo for i in self.heads}
             self.slots = {i - self.lo for i in self.slots}
+
+    def only_the_rest(self):
+        """For the N64: what is written by hand goes, and with it what only it led to. (Something may still stop there
+        halfway, if the game comes from a snapshot made with the original: the interpreter does that.)"""
+        reached, todo = set(), [i for i in self.seeds if i not in self.hands]
+        while todo:
+            i = todo.pop()
+            if i in reached or i not in self.code or i in self.hands:
+                continue
+            reached.add(i)
+            w = self.words[i]
+            if not is_control(w):
+                todo.append(i + 1)
+                continue
+            op, rs, fn = w >> 26, (w >> 21) & 31, w & 63
+            if op == 0 and (fn == 8 or rs == 31):
+                continue
+            if op not in (0, 2, 3):
+                todo.append(i + 1 + simm(w))
+            if op != 2 and w >> 16 != 0x1000:
+                todo.append(i + 2)
+        before = len(self.code | self.slots)
+        self.slots = {i + 1 for i in reached if is_control(self.words[i])}
+        self.code = reached
+        self.heads = self.heads & reached | set(self.hands)
+        return before - len(reached | self.slots)
 
     def find_heads(self, words, heads):
         """Where runs start. A run is a stretch of instructions entered only at its first one,
@@ -215,9 +268,14 @@ class Unit:
         out.append("go: goto *(&&go + at[n]);")
         out.append("slow: countdown += (int)k; pc = base + n * 4; if (run_slow(k, pc)) return pc; goto go;")
         falls = None  # the instruction the previous run runs into, if any
+        small = self.hands if self.small else {}
         for h in sorted(heads):
             if falls is not None and falls != h:
                 out.append(f"    return {at(falls)};")
+            if h in small:
+                out.append(f"L_{h}: n = {h}; goto H_{small[h][0]};")
+                falls = None
+                continue
             run = [h]
             while not is_control(words[run[-1]]) and run[-1] + 1 in code and run[-1] + 1 not in heads:
                 run.append(run[-1] + 1)
@@ -236,6 +294,8 @@ class Unit:
                 falls = i + 1
         if falls is not None:
             out.append(f"    return {at(falls)};")
+        for name, kind in sorted({(name, bool(kind)) for name, kind in small.values()}):
+            out.append(f"H_{name}: {'IN_PARTS' if kind else 'STRETCH'}({name}, {self.starts[name]});")
         out.append("}\n")
 
 
@@ -263,6 +323,11 @@ EXTRA = """
 } while (0)
 #define WAYS_IN(name)
 #endif
+/* Written by hand (runtime/level_natives.txt), on the N64: ours in place of the original. n is the place, in words. A load
+ * may still be on its way when the interpreter comes here: it runs this once itself. */
+#define NOT_YET if (countdown <= 0 && interp_load_reg) { interp_force = 1; return base + n * 4; }
+#define STRETCH(name, start) NOT_YET { void name(uint32_t, uint32_t); name(n * 4, base); } return R[31]
+#define IN_PARTS(name, start) NOT_YET { uint32_t name(uint32_t); return name(n == (start) ? 0 : base + n * 4); }
 """
 
 
@@ -350,6 +415,17 @@ def main():
         files.append(set())
     assert len(units) < 65536 and all(len(u.words) < 65536 for u in units)
 
+    sums = [checksum(u.words) for u in units]
+    hands = by_hand(sums)
+    small = cartridge or only is not None  # for the N64
+    for n, u in enumerate(units):
+        u.small, u.hands = small, hands.get(n, {})
+        u.starts = {name: i for i, (name, kind) in u.hands.items() if kind == 1}
+        for i in u.hands:
+            assert i in u.seeds or u.hands[i][1] == 2 and i in u.heads, f"runtime/level_natives.txt: nothing begins at {i * 4:05X} of {sums[n]:016X}"
+        if small and u.hands:
+            print(f"piece {n}: {u.only_the_rest()} of its instructions are written by hand")
+
     out = [HEADER.replace("tools/recomp.py from the game's executable", "tools/recomp_levels.py from the game's level files"), EXTRA]
     for n, u in enumerate(units):
         out.append("#ifndef R64_SMALL")
@@ -369,8 +445,19 @@ def main():
     out.append(f"const uint32_t level_nkeys = {len(keys)};")
     # For tools/fuzz.py: where each piece must sit to be itself (0 = anywhere).
     out.append("/* homes: " + ",".join(f"{u.home:X}" for u in units) + " */")
-    with open(sys.argv[2], "w", newline="\n") as f:
-        f.write("\n".join(out) + "\n")
+    if small or not os.path.exists(sys.argv[2]) or open(sys.argv[2]).read() != "\n".join(out) + "\n":  # it takes minutes to compile
+        with open(sys.argv[2], "w", newline="\n") as f:
+            f.write("\n".join(out) + "\n")
+    if not small:
+        rows = [(n, i, name, kind) for n in sorted(hands) for i, (name, kind) in sorted(hands[n].items())]
+        out = [HEADER.replace("tools/recomp.py from the game's executable", "tools/recomp_levels.py from runtime/level_natives.txt")]
+        out += [f"void {name}(uint32_t, uint32_t);" for name in sorted({r[2] for r in rows if not r[3]})]
+        out += [f"uint32_t {name}(uint32_t);" for name in sorted({r[2] for r in rows if r[3]})]
+        out.append("const struct level_hand level_hands[] = {" + ",".join(f"{{0x{n << 16 | i * 4:X},{name if not kind else 0},{name if kind else 0},{int(kind == 1)}}}" for n, i, name, kind in rows) + "};")
+        out.append(f"const uint32_t level_nhands = {len(rows)};")
+        out.append("/* homes: " + ",".join(f"{u.home:X}" for u in units) + " */")  # for tools/fuzz_natives.py
+        with open(sys.argv[2][:-2] + "_hands.c", "w", newline="\n") as f:
+            f.write("\n".join(out) + "\n")
     for n, u in enumerate(units):
         print(f"piece {n}: sum {checksum(u.words):016X}, {len(u.words)} words")
     print(f"{len(units)} pieces of machine code from the level files translated: "

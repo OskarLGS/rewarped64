@@ -413,6 +413,31 @@ static const struct level_unit *level_find(uint32_t pc, uint32_t *base)
     return 0;
 }
 
+#ifndef R64_SMALL
+/* Is this place written by hand (runtime/level_natives.txt)? Then ours does it, or is compared. A stretch of a script is
+ * told where it is by its place in the piece and where the piece is, and goes back through ra. One answer more than
+ * the original's: 0, it has to do it itself. On the N64 ours are inside the pieces (STRETCH, tools/recomp_levels.py). */
+extern uint32_t native_as;
+static struct { const struct level_hand *h; uint32_t at, base; } hand;
+static int hand_stretch(void) { hand.h->stretch(hand.at, hand.base); return 1; }
+static int level_hand(const struct level_unit *u, uint32_t *pc, uint32_t base)
+{
+    uint32_t where = (uint32_t)(u - level_units) << 16 | (*pc - base), lo = 0, hi = level_nhands;
+    if (interp_stop || interp_load_reg) return 0;
+    while (lo < hi) {
+        uint32_t mid = (lo + hi) / 2;
+        if (level_hands[mid].where < where) lo = mid + 1; else hi = mid;
+    }
+    if (lo == level_nhands || level_hands[lo].where != where) return 0;
+    if (level_hands[lo].part) return native_part(level_hands[lo].part, *pc, level_hands[lo].start, pc);
+    hand.h = &level_hands[lo]; hand.at = *pc - base; hand.base = base;
+    native_as = where;
+    if (!native_call(hand_stretch, *pc, 31)) return 0;
+    *pc = cpu.r[31];
+    return 1;
+}
+#endif
+
 /* If there is translated level code at pc, runs it and leaves in pc where to go on. */
 static inline __attribute__((always_inline)) int level_enter(uint32_t *pc)
 {
@@ -423,6 +448,7 @@ static inline __attribute__((always_inline)) int level_enter(uint32_t *pc)
 #ifndef R64_SMALL
     uint64_t before = interp_count;
     int counted = hw_frames >= units_from && hw_frames < units_to;
+    if (native_on && level_hand(u, pc, base)) return 1;
     LEVEL_RUNS(u, 1);
     *pc = ENTER(u->fn, *pc, base);
     LEVEL_RUNS(u, -1);
@@ -460,7 +486,7 @@ uint32_t level_call_script(uint32_t pc)
     u = k->u;
     if (!level_ready(u)) return pc;
 #ifndef R64_SMALL
-    if (units_to) { level_enter(&pc); return pc; } /* counted there */
+    if (units_to || native_on) { level_enter(&pc); return pc; } /* counted there, or ours */
 #endif
     LEVEL_RUNS(u, 1);
     pc = ENTER(u->fn, pc, k->from);

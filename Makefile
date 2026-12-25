@@ -32,11 +32,11 @@ endif
 # MSYS2 has no Python of its own unless you install one: point this at yours.
 PYTHON = $(firstword $(wildcard /c/Python3*/python.exe) python3)
 
-RUNTIME = runtime/interp.c runtime/bios.c runtime/hw.c runtime/cdrom.c runtime/pack.c runtime/pack_old.c runtime/gte.c runtime/gpu.c runtime/pad.c runtime/cardfs.c runtime/spu.c runtime/world.c runtime/objects.c runtime/log.c runtime/natives.c runtime/snapshot.c $(if $(SOUND_CART),runtime/spu_cart.c) $(if $(TEXTURE_CART),runtime/gpu_cart.c) $(wildcard runtime/n_*.c)
+RUNTIME = runtime/interp.c runtime/bios.c runtime/hw.c runtime/cdrom.c runtime/pack.c runtime/pack_old.c runtime/gte.c runtime/gpu.c runtime/pad.c runtime/cardfs.c runtime/spu.c runtime/world.c runtime/objects.c runtime/log.c runtime/natives.c runtime/snapshot.c $(if $(SOUND_CART),runtime/spu_cart.c) $(if $(TEXTURE_CART),runtime/gpu_cart.c) $(wildcard runtime/n_*.c runtime/l_*.c)
 # The translated functions come in eight parts (tools/recomp.py, PARTS), compiled side by side with make -j.
 PARTS = 0 1 2 3 4 5 6 7
 RECOMP_PARTS = $(PARTS:%=build/$(REGION)/recomp_p%.c)
-GENERATED = $(OUT)/recomp.o $(PARTS:%=$(OUT)/recomp_p%.o) $(OUT)/recomp_levels.o
+GENERATED = $(OUT)/recomp.o $(PARTS:%=$(OUT)/recomp_p%.o) $(OUT)/recomp_levels.o $(OUT)/recomp_levels_hands.o
 # The runtime as objects, built once for both programs and side by side.
 RT_OBJS = $(RUNTIME:runtime/%.c=$(OUT)/rt_%.o)
 
@@ -94,9 +94,13 @@ $(OUT)/recomp_p%.o: build/$(REGION)/recomp_p%.c runtime/r64.h
 	$(CC) $(CFLAGS) -Wno-unused-label -Iruntime -c -o $@ $<
 
 # The same for the machine code inside the level files.
-$(LEVELS): tools/recomp_levels.py tools/recomp.py tools/analyze.py $(EXE)
+# (The big file is only written if it changes: a line more in the list is a small file compiled again, not minutes.)
+$(LEVELS:.c=_hands.c): tools/recomp_levels.py tools/recomp.py tools/analyze.py runtime/level_natives.txt $(EXE)
 	mkdir -p build/$(REGION)
-	$(PYTHON) -I tools/recomp_levels.py extracted/$(REGION) $@
+	$(PYTHON) -I tools/recomp_levels.py extracted/$(REGION) $(LEVELS)
+$(LEVELS): $(LEVELS:.c=_hands.c) ;
+$(OUT)/recomp_levels_hands.o: $(LEVELS:.c=_hands.c) runtime/r64.h
+	$(CC) $(CFLAGS) -Iruntime -c -o $@ $<
 
 $(OUT)/recomp_levels.o: $(LEVELS) runtime/r64.h
 	mkdir -p $(OUT)

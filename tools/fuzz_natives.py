@@ -6,6 +6,9 @@ Playing compares only the branches that the player reaches. Here each function o
 called with registers and memory full of plausible nonsense (R64_FUZZ, as in tools/fuzz.py) and R64_NATIVE=check
 compares it with the original. A line per function that differed, with how many times and the first difference.
 
+With levels=build/<disc>/recomp_levels_hands.c, instead, the places of the level files' code (runtime/level_natives.txt):
+an address is then the piece's number and the place in it, as R64_NATIVE=check writes them (000C0694).
+
 A difference has to be read, not counted: nonsense makes some functions write over the program or walk
 memory for ever, a register that no caller reads may differ, functions that count on gp being the game's give
 another address, and the ways into the script interpreter cannot start from nonsense at all. What tells is a
@@ -23,8 +26,16 @@ import tempfile
 HERE = os.path.dirname(os.path.abspath(__file__))
 
 
+HOMES = {}  # place of level code -> where its piece is put
+
+
 def run(trace, exe, image, address, seed):
-    env = dict(os.environ, R64_NATIVE="check", R64_FUZZ=f"{address},{seed:X}")
+    if address in HOMES:  # a piece of level code: R64_FUZZ=address,seed,piece,where it is put
+        piece, place = int(address, 16) >> 16, int(address, 16) & 0xFFFF
+        where = f"{HOMES[address] + place:X},{seed:X},{piece:X},{HOMES[address]:X}"
+    else:
+        where = f"{address},{seed:X}"
+    env = dict(os.environ, R64_NATIVE="check", R64_FUZZ=where)
     env.pop("R64_INTERPRET", None)
     with tempfile.TemporaryDirectory() as tmp:
         os.makedirs(os.path.join(tmp, "build", "pc"))
@@ -47,6 +58,13 @@ def main():
     with open(os.path.join(HERE, "..", "runtime", "natives.txt"), encoding="utf-8") as f:
         lines = [l.split() for l in f if re.match(r"8[0-9A-F]{7} ", l)]
     addresses = [l[0] for l in lines if (l[0] in only if only else not {"cd", "hw"} & set(l))]
+    if "levels" in options:
+        with open(options["levels"], encoding="utf-8") as f:
+            text = f.read()
+        homes = [int(h, 16) or 0x80100000 for h in re.search(r"/\* homes: ([\w,]+) \*/", text).group(1).split(",")]
+        for where in re.findall(r"\{0x(\w+),\w+,\w+,\d\}", text):
+            HOMES[f"{int(where, 16):08X}"] = homes[int(where, 16) >> 16]
+        addresses = [a for a in HOMES if not only or a in only]
     seeds = range(1, int(options.get("seeds", 24)) + 1)
     seeds = [s for s in seeds if not s & 4]  # those with 4 point registers at the interrupt mask
     bad, late = collections.defaultdict(list), collections.Counter()

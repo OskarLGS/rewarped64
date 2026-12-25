@@ -31,6 +31,25 @@ static void overwritten(void)
     }
 }
 
+/* R64_FUZZ on level code: a value that its comparisons may be about: one of the piece's own numbers, or next to it. */
+static uint32_t likely(uint32_t *seed, const uint32_t *w, uint32_t n)
+{
+    uint32_t x = *seed, k, v;
+#define NEXT (x ^= x << 13, x ^= x >> 17, x ^= x << 5)
+    k = NEXT;
+    if (k % 8 == 0) v = 0u - 0x100u;
+    else if (k % 8 < 3) v = k >> 8 & 0xFF;
+    else if (k % 8 == 3) v = NEXT;
+    else {
+        k = NEXT % (n - 1); v = (uint32_t)(int16_t)w[k];
+        if (w[k] >> 26 == 15) v = w[k] << 16 | (w[k + 1] >> 26 == 13 ? w[k + 1] & 0xFFFF : 0);
+        k = NEXT % 8; v += (k == 0) - (k == 1);
+    }
+    *seed = x;
+#undef NEXT
+    return v;
+}
+
 int main(int argc, char **argv)
 {
     uint64_t budget, n = 0;
@@ -100,6 +119,22 @@ int main(int argc, char **argv)
             cpu.cop0[12] = 0x401;
             for (i = 0; i < 11; i++) hw_raise((int)i);
             for (i = 0; i < 8; i++) { a = 1 + NEXT % 31; cpu.r[a] = 0x1F801074u - 4 * (NEXT % 16); }
+        }
+        if (unit != ~0u && native_check && home != 0x8006EB2Cu) { /* a stretch of a script by hand (level_natives.txt): many situations at
+            * once, with registers and an object such as it finds, and among the values the numbers written near it */
+            const uint32_t from = (interp_pc - home) / 4, first = from > 60 ? from - 60 : 0, last = from + 60 < level_units[unit].count ? from + 60 : level_units[unit].count;
+            const uint32_t pc = interp_pc;
+            for (int again = 0; again < 200; again++) {
+                for (i = 0; i < 1024; i += 4) mem_w32(0x1F800000u + i, likely(&x, level_units[unit].words + first, last - first));
+                for (a = 0x80140000u; a < 0x80142000u; a += 4) mem_w32(a, likely(&x, level_units[unit].words + first, last - first));
+                for (i = 0; i < 8; i++) { a = NEXT % 0x80 & ~3u; size = NEXT % 0x800 & ~3u; mem_w32(0x80140000u + a, 0x80141000u + size); } /* links to others */
+                mem_w32(0x80140044u, 0x80141000u); mem_w32(0x80140054u, 0x80141400u); mem_w32(0x80140058u, NEXT % 4 ? 0x80141000u : 0);
+                mem_w32(0x1F800054u, NEXT % 0x800); mem_w32(0x1F800058u, 0x80141800u);
+                cpu.r[16] = 0x80140000u; cpu.r[23] = 0x80140200u; cpu.r[22] = 0x80140230u; cpu.r[30] = 0x1F800000u;
+                cpu.r[SP] = 0x801FF000u; cpu.r[RA] = RETURN_TO_HOST;
+                hw_irq = 0;
+                level_call(pc);
+            }
         }
         cpu.r[SP] = 0x801FF000u;
         cpu.r[RA] = RETURN_TO_HOST;

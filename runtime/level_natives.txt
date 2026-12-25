@@ -1,0 +1,45 @@
+# Code of the level files rewritten by hand (docs/11, "The code of the level files"), a line for each function: the sum of
+# the piece it is in (tools/recomp_levels.py prints them; the sums are what a piece is known by, wherever a level's page
+# lands), its name in C (in some runtime/l_*.c), and its places, in bytes from the piece's start.
+# In a script's machine code the places are where its stretches begin, those the function does; the same function may
+# be in several lines, for pieces that have the same code. In the extra code file (the last piece) a line is a function that may
+# call others, as in natives.txt: its place, "parts", and the places where what it calls comes back.
+# The extra code file: at 8006EB2C, always. A small picture that moves, from its film (l_moving_picture.c)
+3EF3282BCE0EBDA0 film_goes_on 002D8 parts 00350
+3EF3282BCE0EBDA0 film_piece 003A4 parts 0040C 00458 00490 004B4 004E8
+3EF3282BCE0EBDA0 unpacked 0050C parts 00598 005AC 005C4
+3EF3282BCE0EBDA0 points_changed 005EC parts
+3EF3282BCE0EBDA0 unpack_repeated 00CB4 parts
+3EF3282BCE0EBDA0 unpack_seen_before 00D7C parts
+# What flies, puffs, sparks and fades (l_effects.c)
+3DA5FD489A65704B grows_and_fades 00000 00068
+3DA5FD489A65704B bit_thrown 00088 000BC 000E8 00114 00148 00158 0017C 001AC 001F0 00218 0023C 0026C 00298 002C0 002E4 00314 0034C 00388
+3DA5FD489A65704B sent_off 0044C 0046C 004A0 004CC 004F8 0051C 0054C 005EC 00620 00650 00674 006B4 006D8
+3DA5FD489A65704B sent_at_speed 0070C 00738 00780 007A4 007D4 0082C 00870
+3DA5FD489A65704B puff_to_measure 00894 008C8 00934 00958 00970 0099C 00A20 00A90 00AC0 00B10 00B4C 00B90 00C04 00C34 00C84 00CB0
+3DA5FD489A65704B dark_puff 00CE8 00D28 00D54 00D80 00DAC 00DF4 00E24
+3DA5FD489A65704B flat_ring 021DC 02218 022BC 022D4 02320 02350
+3DA5FD489A65704B opened_by_steps 0236C 02394 023C4 023EC 02414 02444 0246C
+3DA5FD489A65704B all_round 02490 024A0 024D8 02508 02534 02578 025BC 02638 0267C 026D8
+3DA5FD489A65704B dropped 02718 0274C 02788 027A8 027DC 02838 02870 02898 028D0 02928 02958
+3DA5FD489A65704B drawn_to_a_place 02A34 02A80 02AB8 02AE8 02B18 02B7C 02BB4 02BE4
+3DA5FD489A65704B ten_pictures 02C04 02C18 02C6C 02CD0 02D00 02D24 02D6C 02DA0 02DCC 02E2C 02E5C 02E88 02ED0
+# The boxes to break (l_crate.c)
+9960B547BA8BF882 crate_of_a_cloud 00000 0008C 002C4 002D4 0030C 00354 003C4 0040C
+9960B547BA8BF882 crate_switches 00114 00178 00268
+9960B547BA8BF882 crate_each_picture 00430 004EC 00524 00550 00634 0064C 0079C 007C4
+9960B547BA8BF882 crate_that_changes 00928 00978 00998 00A10 00A84 00AB8 00D3C
+9960B547BA8BF882 crate_begins 00DA4 00E04 00E4C 00E6C 00E88 00EA8 00F38 00F80 00FB0 01004 01078 010EC 01124 0115C 01194 011EC 011FC
+9960B547BA8BF882 crate_made 013CC 01460 01570 015B0 01604 01680 016C0 016E4 0174C 0179C 0180C 01838 0188C 018E4 01920 01978 01A20 01A44 01A5C
+# The patch on the ground under an object (l_shadow.c)
+1E05AD9BF2584824 shadow_each_picture 00000 00070 00134
+# The fruit (l_fruit.c), the same in three pieces
+CA97828C857AB33D fruit_turns 00000 00034 00058 000A0 00110
+CA97828C857AB33D fruit_bounces 0066C 00694 006D0 00744 00754 00774 00790
+CA97828C857AB33D fruit_carried 03850 0389C 03908
+AEC6912C2DF3C6E6 fruit_turns 00000 00034 00058 000A0 00110
+AEC6912C2DF3C6E6 fruit_bounces 0066C 00694 006D0 00744 00754 00774 00790
+AEC6912C2DF3C6E6 fruit_carried_2 037D8 03824 03890
+C5B00D5A5A5A7E84 fruit_turns 00000 00034 00058 000A0 00110
+C5B00D5A5A5A7E84 fruit_bounces 0066C 00694 006D0 00744 00754 00774 00790
+C5B00D5A5A5A7E84 fruit_carried_3 03844 03890 038FC
