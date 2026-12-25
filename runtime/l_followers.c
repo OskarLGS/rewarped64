@@ -4,6 +4,7 @@
  * the place it goes on at is counted from where the body began in the copy it is in. Written by hand from piece
  * 353A0D1527F76590. */
 #include "stretch.h"
+#include "stretch_divide.h"
 
 enum {
     F_OWNER = 0x54,
@@ -11,7 +12,7 @@ enum {
     F_DISTANCE = 0x14C, F_BAND = 0x158, F_WAITS = 0x154, F_WAITS_GIVEN = 0x12C,
     F_RANGE = 0x16C, F_LAP = 0x134, F_WAY = 0x70, F_WAY_NOW = 0x74, F_LEAN = 0x9C,
     G_X = 0x94, G_Z = 0x9C, G_ANGLE = 0xA4,
-    IS_ASKED = 0x20
+    O_WAITED = 0xE0, IS_ASKED = 0x20
 };
 
 /* Where a body that begins at `from` in its copy goes on is counted from there: this is the place of the copy's first body
@@ -56,15 +57,16 @@ static uint32_t fifth_wait(uint32_t o, uint32_t d) /* at 0x9AC of the first copy
     push(first ? second : first);
     return d + 0x9E4;
 }
-static uint32_t fourth_wait(uint32_t o, uint32_t d) /* 0x920 */
+static uint32_t heading_wait(uint32_t o); /* what the fourth copy does instead of the fifth wait */
+static uint32_t fourth_wait(uint32_t o, uint32_t d, int fourth_copy) /* 0x920 */
 {
-    if (!((int32_t)get(F_REACHED_COUNT) < 1) || (get(O_SINCE) & 7) != 4) return fifth_wait(o, d);
+    if (!((int32_t)get(F_REACHED_COUNT) < 1) || (get(O_SINCE) & 7) != 4) return fourth_copy ? heading_wait(o) : fifth_wait(o, d);
     eight_words(0x600);
     return d + 0x9A0;
 }
-static uint32_t third_wait(uint32_t o, uint32_t d) /* 0x89C */
+static uint32_t third_wait(uint32_t o, uint32_t d, int fourth_copy) /* 0x89C */
 {
-    if (!((int32_t)get(F_CLOSE_COUNT) < 1) || (get(O_SINCE) & 7)) return fourth_wait(o, d);
+    if (!((int32_t)get(F_CLOSE_COUNT) < 1) || (get(O_SINCE) & 7)) return fourth_wait(o, d, fourth_copy);
     eight_words(0x500);
     return d + 0x914;
 }
@@ -72,7 +74,7 @@ static uint32_t second_wait(uint32_t o, uint32_t d) /* 0x7C4 */
 {
     const uint32_t by = get(F_REACHED);
     uint32_t left;
-    if (!by) return third_wait(o, d);
+    if (!by) return third_wait(o, d, 0);
     left = get(F_REACHED_COUNT) - by;
     put(F_REACHED_COUNT, left);
     if (!((int32_t)left < 1)) { put(F_REACHED, 0); return d + 0x830; }
@@ -141,7 +143,7 @@ void follow_band(uint32_t at, uint32_t base)
     case 0x118: case 0xE34: case 0x1414: case 0x1948: push(0x200); GO(at + 0x18);
     case 0x138: case 0xE54: case 0x1434: case 0x1968: push(0x300); GO(at + 0x18);
     case 0x158: case 0xE74: case 0x1454: case 0x1988: push(0x400); GO(at + 0x18);
-    case 0x178: case 0xE94: w32(TOP, get(F_BAND)); GO(at + 0x18);
+    case 0x178: case 0xE94: case 0x1474: w32(TOP, get(F_BAND)); GO(at + 0x18);
     }
     DONE;
 }
@@ -296,7 +298,7 @@ void follow_waits_run(uint32_t at, uint32_t base)
     switch (at) {
     case 0x748: put(F_CLOSE, 0); GO(at + 0x10);
     case 0x820: put(F_REACHED, 0); GO(at + 0x10);
-    case 0x760: case 0x838: w32(TOP, sar((r32(TOP) + 0x800) << 6, 8)); GO(at + 0x20);
+    case 0x760: case 0x838: case 0x1C6C: case 0x23D4: w32(TOP, sar((r32(TOP) + 0x800) << 6, 8)); GO(at + 0x20);
     case 0x794: case 0x86C: {
         const uint32_t v = r32(TOP), s = R[S6];
         w32(s + 4, 0); w32(s, v); w32(s - 4, at == 0x794 ? 0x500 : 0x600);
@@ -304,8 +306,8 @@ void follow_waits_run(uint32_t at, uint32_t base)
         GO(at + 0x28);
     }
     case 0x7C4: CONTINUE(second_wait(o, 0));
-    case 0x89C: CONTINUE(third_wait(o, 0));
-    case 0x91C: CONTINUE(fourth_wait(o, at - 0x91C));
+    case 0x89C: CONTINUE(third_wait(o, 0, 0));
+    case 0x91C: CONTINUE(fourth_wait(o, at - 0x91C, 0));
     case 0x9A8: CONTINUE(fifth_wait(o, at - 0x9A8));
     case 0xEB8: CONTINUE(fifth_wait(o, at - 0x9AC));
     case 0x9EC: lap_to_frame(o); GO(at + 0x50);
@@ -326,7 +328,7 @@ void follow_heading(uint32_t at, uint32_t base)
         GO(at + 0x38);
     }
     case 0xA88: case 0x10D8: case 0x15F4: put(O_HEADING, r32(TOP)); stack_moves(-1); GO(at + 0x1C);
-    case 0xAAC: case 0x10FC: {
+    case 0xAAC: case 0x10FC: case 0x1618: {
         const uint32_t v = r32(TOP), turn = get(F_WAY);
         uint32_t side = sar(sar((get(O_HEADING) << 20) - (turn << 20), 20), 3), aside, sum, now, t0, step;
         put(F_LEAN, v); put(0xA0, side);
@@ -381,6 +383,272 @@ void follow_near(uint32_t at, uint32_t base)
         CONTINUE(held_band(o));
     }
     case 0xFF8: case 0x1514: CONTINUE(laps(o, at));
+    }
+    DONE;
+}
+
+/* The third copy: the same, with its own ways in. The one that says where the wait is kept, and the asks, are the same */
+void follow_third(uint32_t at, uint32_t base)
+{
+    IN_A_SCRIPT;
+    switch (at) {
+    case 0x12FC: if (get(O_IS) & IS_ASKED) GO(0x1318); GO(0x14E4);
+    case 0x14DC: GO(0x14E4);
+    case 0x1494: {
+        const uint32_t first = (int32_t)get(F_CLOSE_COUNT) < 1, second = (int32_t)get(F_REACHED_COUNT) < 1;
+        push(first ? second : first);
+        put(O_DOES, 0);
+        GO(at + 0x40);
+    }
+    case 0x14EC: {
+        const uint32_t v = r32(TOP);
+        w32(TOP, (int32_t)v < 0x3E8000);
+        put(F_DISTANCE, v);
+        GO(at + 0x20);
+    }
+    }
+    DONE;
+}
+
+/* The fourth copy begins with a number of its own: the owner's place is taken and stood for, and the first of its asks
+ * is made at once */
+static uint32_t held_in_a_band(uint32_t o, uint32_t band) /* the table the band stands for is picked from the object's own */
+{
+    put(0x15C, R[S3] + (band == 1 ? 0xE8 : band == 2 ? 0xC8 : band == 3 ? 0x8C : 0x60));
+    stack_moves(-1);
+    return 0x1C64;
+}
+static uint32_t no_table(uint32_t o)
+{
+    put(0x15C, 0);
+    stack_moves(-1);
+    return 0x1C64;
+}
+static uint32_t heading_wait(uint32_t o) /* 0x1E5C: turn to the owner's way, count up the turn, and ask for the wobble */
+{
+    const uint32_t turn = get(F_WAY), yaw = get(O_HEADING), here = get(O_TURN);
+    uint32_t side = sar(sar((yaw << 20) - (turn << 20), 20), 3), aside, ease, t, count;
+    put(0xA0, side);
+    if (0x22 < (int32_t)size_of(side)) put(0xA0, (int32_t)side >= 0 ? 0x22 : 0xFFFFFFDEu);
+    aside = get(0xA0);
+    t = sar((0x18Eu << 20) - (here << 20), 20);
+    t = sar(t, 4);
+    put(F_WAY, turn + aside); put(F_LEAN, t);
+    if (0x16 < (int32_t)size_of(t)) put(F_LEAN, (int32_t)t >= 0 ? 0x16 : 0xFFFFFFEAu);
+    ease = here + get(F_LEAN);
+    count = get(0x10C) + 1;
+    put(O_TURN, ease); put(0x10C, count);
+    if (0x16 < (int32_t)count) put(0x10C, 0x16);
+    t = (get(F_WAY_NOW) + get(0x10C)) & 0xFFF;
+    w32(R[S6] + 4, 0x2800); w32(R[S6], 0x12C000);
+    put(F_WAY_NOW, t);
+    stack_moves(2);
+    return 0x1FB4;
+}
+
+/* The fourth copy: how it stands to the owner, from the start of its script */
+void follow_fourth(uint32_t at, uint32_t base)
+{
+    IN_A_SCRIPT;
+    switch (at) {
+    case 0x176C: {
+        uint32_t sum;
+        if (!(get(O_IS) & IS_ASKED)) CONTINUE(third_wait(o, 0x1D50 - 0x89C, 1));
+        w32(OWN(0), get(O_AT)); w32(OWN(1), get(O_AT + 4)); w32(OWN(2), get(O_AT + 8));
+        stack_moves(3);
+        w32(OWN(3), 0);
+        stack_moves(1);
+        sum = get(O_ALONG) + divide(get(F_LAP), 0x1E);
+        w32(OWN(3), sum);
+        if (!((int32_t)sum < (int32_t)get(F_RANGE))) w32(OWN(3), sum - get(F_RANGE));
+        GO(0x1800);
+    }
+    case 0x1810: {
+        const uint32_t third = r32(R[S6] - 0xC), second = r32(R[S6] - 0x10), first = r32(R[S6] - 0x14);
+        put(O_DOES, 0x40010); put(F_LAP, r32(TOP) * 0x1E);
+        put(0x68, third); put(0x64, second); put(0x60, first);
+        put(F_DISTANCE, 0); w32(OWN(0), 0);
+        stack_moves(-4);
+        w32(OWN(0), 0);
+        if (get(F_BAND) == 0) { stack_moves(-1); GO(0x19BC); }
+        put(F_BAND, 0);
+        GO(0x191C);
+    }
+    case 0x1900: {
+        const uint32_t band = r32(OWN(0));
+        put(F_BAND, band);
+        if (band) { stack_moves(-1); GO(0x19BC); }
+        GO(0x191C);
+    }
+    case 0x19A8: stack_moves(-1); GO(0x19BC);
+    case 0x19C4: {
+        const uint32_t v = r32(TOP), g = r32(S_GAME);
+        put(F_DISTANCE, v); put(0x10C, 0); put(0x5C, r32(g + 0x2C));
+        stack_moves(-1);
+        GO(at + 0x30);
+    }
+    case 0x19FC: {
+        const uint32_t v = get(0xD8);
+        w32(OWN(0), v); put(0x148, v); put(0x160, 0);
+        stack_moves(1);
+        if (r32(OWN(0))) GO(held_in_a_band(o, r32(OWN(0))));
+        if (get(0x148)) GO(no_table(o));
+        put(0x5C, r32(r32(S_GAME) + 0x1B8));
+        w32(R[S6], 0);
+        stack_moves(1);
+        GO(0x1A64);
+    }
+    case 0x1A6C: {
+        uint32_t v, bit, count;
+        const uint32_t g = r32(S_GAME);
+        if (r32(get(F_OWNER) + O_STATE) & 0x20) GO(no_table(o));
+        w32(OWN(1), 0);
+        stack_moves(1);
+        w32(OWN(2), sar(r32(r32(S_GAME)), 8));
+        stack_moves(1);
+        v = r32(OWN(2));
+        if ((int32_t)v < 0x20) {
+            count = v;
+            bit = 1u << (count & 31);
+            if ((int32_t)count < 0) bit = sar(1, (0u - count) & 31);
+            put(O_WAIT, r32(g + 0x234) & bit);
+        } else {
+            count = v - 0x20;
+            bit = 1u << (count & 31);
+            if ((int32_t)count < 0) bit = sar(1, (0u - count) & 31);
+            put(O_WAIT, r32(g + 0x238) & bit);
+        }
+        v = get(O_WAIT);
+        w32(OWN(1), v);
+        stack_moves(-1);
+        if (v) { push(0); GO(0x1B64); }
+        {
+            const uint32_t here = r32(r32(S_GAME));
+            if (0xC800 + here == 0) { stack_moves(-1); GO(no_table(o)); }
+            w32(R[S6] + 4, 0); w32(R[S6], 0xC800 + here);
+            stack_moves(2);
+            GO(0x1BB8);
+        }
+    }
+    case 0x1B6C: stack_moves(-1); GO(no_table(o));
+    case 0x1BC0: stack_moves(-1); GO(no_table(o));
+    }
+    DONE;
+}
+
+/* The rest of the fourth copy: a table the object looks up one place after another, the turns it makes, and the waits */
+void follow_tables(uint32_t at, uint32_t base)
+{
+    IN_A_SCRIPT;
+    switch (at) {
+    case 0x1CA0: GO(pop() ? 0x1D0C : 0x1CBC);
+    case 0x1CC4: case 0x1D14: w32(TOP, sar((r32(TOP) + 0x800) * 0x4B, 8)); GO(at + 0x28);
+    case 0x1CFC: case 0x1D4C: CONTINUE(third_wait(o, 0x1D50 - 0x89C, 1));
+    case 0x1DD0: CONTINUE(fourth_wait(o, 0x1D50 - 0x89C, 1));
+    case 0x1E5C: CONTINUE(heading_wait(o));
+    case 0x1FBC: {
+        const uint32_t v = r32(TOP), s = R[S6];
+        w32(s + 4, sar(v * r32(S_STEP), 10)); w32(s, 0); w32(s - 4, 0);
+        put(F_LAP, v);
+        stack_moves(2);
+        GO(at + 0x40);
+    }
+    case 0x2004: case 0x2078: {
+        const uint32_t v = get(O_SINCE) & 0xF;
+        if (at == 0x2004 && v != 8) goto second;
+        if (at == 0x2004) { eight_words(0x500); GO(0x2070); }
+    second:
+        if (v) goto third;
+        eight_words(0x600);
+        GO(0x20DC);
+    }
+    case 0x20E4: third:
+        push(!(0x32000 < (int32_t)get(O_AT + 4)));
+        GO(0x2110);
+    }
+    DONE;
+}
+
+/* The end of the fourth copy: a list of moves the object walks through one place after another, the turn it takes after
+ * each, and what is put in place when the walk has begun and ended */
+void follow_moves(uint32_t at, uint32_t base)
+{
+    IN_A_SCRIPT;
+    switch (at) {
+    case 0x2118: {
+        uint32_t list, step, here, next;
+        if (!get(0x15C)) DONE;
+        if (!((int32_t)(get(O_SINCE) - get(O_WAITED)) >= 0xF)) DONE;
+        w32(OWN(0), 0); put(O_WAITED, get(O_SINCE)); w32(OWN(1), 0);
+        stack_moves(2);
+        step = get(0x160); list = get(0x15C);
+        here = r32(sar(step, 6) + list);
+        w32(OWN(0), here);
+        if ((int32_t)here < 0) { put(0x15C, 0); stack_moves(-2); DONE; }
+        next = step + 0x100;
+        w32(OWN(1), r32(sar(next, 6) + list));
+        w32(OWN(2), get(O_AT));
+        put(0x160, next + 0x100);
+        w32(OWN(3), get(O_AT + 4)); w32(OWN(4), get(O_AT + 8)); w32(OWN(5), get(O_TURN));
+        w32(OWN(6), get(O_TURN + 4)); w32(OWN(7), get(O_TURN + 8));
+        stack_moves(6);
+        GO(0x21F0);
+    }
+    case 0x21F8: {
+        const uint32_t v = pop();
+        if (v) { put(0xD8, 0x500); GO(at + 0x24); }
+        put(0xD8, 0x600);
+        GO(0x2254);
+    }
+    case 0x2224: case 0x225C: {
+        const uint32_t v = r32(TOP), turn = at == 0x2224 ? 0x400 + v : 0xFFFFFC00u - v;
+        if (at == 0x2224) put(O_TURN + 4, turn);
+        stack_moves(-1);
+        put(O_TURN, 0); put(O_TURN + 8, 0); put(O_TURN + 4, turn);
+        GO(0x228C);
+    }
+    case 0x2294: w32(R[S6] + 4, 0); w32(R[S6], 0); stack_moves(2); GO(at + 0x20);
+    case 0x22BC: {
+        const uint32_t dx = get(0x9C) - get(O_AT), dy = get(0xA0) - get(O_AT + 4), dz = get(0xA4) - get(O_AT + 8);
+        const uint32_t s = R[S6];
+        put(0x9C, dx); put(0xA0, dy); put(0xA4, dz);
+        if (!dy) put(0xA0, 1);
+        w32(s + 0x10, dz); w32(s + 0xC, get(0xA0)); w32(s + 8, dx); w32(s + 4, r32(OWN(1))); w32(s, r32(OWN(0)));
+        stack_moves(5);
+        GO(0x2338);
+    }
+    case 0x2340: {
+        const uint32_t s = R[S6];
+        put(O_TURN + 8, r32(s - 4)); put(O_TURN + 4, r32(s - 8)); put(O_TURN, r32(s - 0xC));
+        put(O_AT + 8, r32(s - 0x10)); put(O_AT + 4, r32(s - 0x14)); put(O_AT, r32(s - 0x18));
+        stack_moves(-6);
+        stack_moves(-2);
+        DONE;
+    }
+    case 0x23B0: if (get(O_IS) & IS_ASKED) GO(0x23CC);
+        goto late_wait;
+    case 0x2430: late_wait: {
+        const uint32_t late = (int32_t)(get(O_SINCE) - get(O_WAITED)) >= 0x24, none = get(0x4C) == 0;
+        if (late && none) GO(0x2470);
+        DONE;
+    }
+    case 0x2410: w32(R[S6], 0); stack_moves(1); GO(at + 0x18);
+    case 0x247C: DONE;
+    case 0x26A0:
+        put(0x80, 0xA00); put(0x7C, 0xA00); put(O_SIZE, 0xA00); put(O_TURN, 0); put(O_TURN + 4, 0); put(O_TURN + 8, 0);
+        GO(at + 0x30);
+    case 0x26D8: {
+        const uint32_t v = r32(get(O_FROM) + 0x118);
+        put(0x114, v); w32(OWN(0), 0); w32(OWN(1), 0);
+        stack_moves(2);
+        GO(at + 0x38);
+    }
+    case 0x295C: GO(0x2710);
+    case 0x2718: {
+        const uint32_t g = r32(S_GAME);
+        put(0x9C, r32(g + 0x94)); put(0xA0, r32(g + 0x98)); put(0xA4, r32(g + 0x9C));
+        GO(at + 0x28);
+    }
     }
     DONE;
 }
