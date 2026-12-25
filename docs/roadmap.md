@@ -131,7 +131,7 @@ In this order:
 4. What no test enters: compared with the original only in made-up situations (`tools/fuzz.py`), and marked so.
 5. The code in level files.
 
-Then: which ones nothing reaches. `tools/reach.py` follows calls, addresses built in code, tables and level files from the entry point (24-12-2026): of 1,296 functions 174 are named by nothing that is reached, 2,294 instructions (3%), 148 of them in the manufacturer's libraries. None of the 174 ran in the recorded session or in a sweep of the 42 level files, where 878 did. The other 244 that did not run do have somebody who calls them, and stay. So the N64 build can leave out little: nearly all has to be rewritten. What is left out is left out of the N64 build, not of the project. **An idea for later:** the same C, with the drawing of a PSX, as a faster version for the original console.
+Then: which ones nothing reaches. Done on 25-12-2026: `tools/reach.py` follows from the entry point everything that can name a function, in the program, the level files and the tunes (chapter 11, "Batch 29"). Of 1,223 functions 818 are in use, 156 cannot be reached, 136 only through what the N64 does not have, 99 could be and have not been seen running, and 14 are not known. What is left out is left out of the N64 build, not of the project. **Next there:** play what chapter 11 lists for the 99. **An idea for later:** the same C, with the drawing of a PSX, as a faster version for the original console.
 
 Rules for each function:
 

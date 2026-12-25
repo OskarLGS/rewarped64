@@ -46,7 +46,7 @@ Each line of `runtime/natives.txt` is an address, a sum, a name and perhaps some
 | `parts` | ours calls the game's code ("Functions that call the game", below); the addresses after it are the places where those calls come back |
 | `falls` | after `parts`: the function is a few instructions that fall into the next one, and ours does both |
 | `drops` | the functions after it (the cases of a jump table, for instance) are reached by nothing else, so the N64 goes without them |
-| `spare` | by hand, with lines of their own, and nothing in the game gets to them: the N64 goes without them, and stops with a message if it is wrong ("Batch 28") |
+| `spare` | by hand, with lines of their own, and nothing in the game gets to them, or only through what the N64 has closed: it goes without them, and stops with a message if it is wrong ("Batch 28", "Batch 29") |
 | `pc` | not in the N64 build: it is no faster there |
 | `cd`, `hw` | the disc's and the controllers' libraries, answered without a drive or a serial port (chapters 8 and 6); they have switches of their own |
 | `scenery` | the routine of chapter 9, which has its own way in and its own check |
@@ -1042,3 +1042,68 @@ A function in parts could still say "from here on, the original" (`leave_it`), a
 **Compared.** With `R64_NATIVE=check` over `level1s.rec`, every call and every place of return, 0 different: the turn of the sounds 8,335 times, coming back from the page looked up 45 and 124, from the following sound 31, from letting one go 511; the box 1,718. From the snapshots of levels `0C`, `10` and `1B`, 1,200 frames each, 0 different; the plan of the walls ran there, 1,263 times. The compiler's own count of lines (`gcov`) said which branches no game had entered: a sound that is in the chip's memory already when its page is asked for, a record in another state, a wait of several pictures, and a following sound that is ready at once. Those were entered with made-up registers and memory, 420 situations from the start of the function and from its places of return, 0 different in the 418 that ended (two went on for too long). The endless loop: 40 situations, and 189,937 turns in one picture, as many as the original's two instructions make of its 380,000. The divisions by 0: both stop, ours with its message. The wait: 60 situations, 0 different. The two ways back to the script: 4 situations each, 0 different.
 
 **In the ROM.** From power-on, `level1s.rec` whole (17,000 frames, in ares): the line "the program's own code is interpreted from..." does not appear, and neither does it from the snapshot of `10`. From the one of `play` it still does, once, before the first picture: that snapshot is of 21-12-2026, taken with the original's wait for the picture running, and it begins in the middle of it (`8004B464`), a place where ours never is. From a snapshot of the same frame made again now, nothing. (It is another moment of the game, because ours take no time: its figures are not to be compared with the old one's.) The speed is the same: `play` 1,003 ms of mean and 1,037 the worst second, `10` 1,003 and 1,013, with 1,799 KB left in both.
+## Batch 29: which functions nobody uses (25-12-2026)
+
+With every function by hand there is one question left before tidying up: which of them does the game really use? The recordings answer only half of it. A function that ran is used; one that never ran may be useless, or may be waiting for something no recording has done. So the answer has to come from the code.
+
+**The idea.** Start where the program starts and mark that function. Mark every function it names, and every one that those name, until nothing new comes up. What is left without a mark cannot be reached. (It is what a linker does when it throws away unused code, and a memory cleaner in other languages.) The work is all in the word "names", because a program can name a function in many ways. `tools/reach.py` follows these:
+
+| Way | How it is followed |
+|---|---|
+| A call, a jump, or running on into the next function | It is written in the instruction |
+| An address built in two halves and kept for later | The constants are followed from register to register through the function, also when two ways meet or an index is added |
+| A table of addresses in the program's data | It counts if something reached names the table |
+| A table whose address is itself in a variable (the graphics library keeps one with the chip's functions) | If all that is done with it is reading fixed places, only those places count |
+| The machine code inside the scripts of all 42 level files, and any word there that is a function's address | Every object of every file is read |
+| The extra code file, which has the memory card and the small films | Its functions are followed one by one, like the program's |
+| An instruction of the scripts, or an event in a tune, for which the program has a function | All scripts and all 90 tunes are read, to see which are there at all |
+
+The last one is worth an example. The maker's music player has a function for each controller of a MIDI file: the pan, the pedal, the reverb, a change of tempo... The program names them all, so by the code alone all are used. But the tunes on this disc have only notes, instruments, pitch bends, the volume and the marks of a loop. Nobody will ever call the pedal's.
+
+**Does the tool make mistakes?** It has a test of its own: 892 functions have been seen running (a recorded game, a sweep of the 42 level files, and logs of visits to the objects in them), and none may come out as unreachable. The first version called six of them that. The extra code file had been read 0xB4 bytes away from its place, and a jump table was missed because its address is made whole before adding the index. Now it is 0 of 892. (While this was being written a log showed one more running, the change of tempo. In that run a test had made an object appear where the game never makes it; the run also read 12 times from where there is no memory, and most likely the player of tunes was reading what is no tune. Such runs do not count: the tool passes over them.) That does not prove the rest: a mistake about a function that has never run would not show there. What could still escape is a jump to an address that is worked out. There are 377 jumps and calls through a register in what is reached. In 15 of them the address is a place in the code plus an index: they are unrolled loops of the tree, the lists and the drawing, which land on pieces of their own. The others take the address from memory, and what is in memory comes from the tables and constants above.
+
+**The answer**, for the 1,223 functions that are code:
+
+| Group | Functions | With C of their own |
+|---|---|---|
+| Seen running | 818 | 619 |
+| 1. Nothing gets to them. For 40 of these, because no tune or script asks | 156 | 144 |
+| 2. Only through what is closed on the N64: the disc's and controllers' libraries (119), and the demo of another game | 136 | 67 |
+| 3. Reached, and never seen running | 99 | 29 |
+| 4. Not known | 14 | 12 |
+
+(Those "with no C of their own" are the cases of a jump table, or pieces, that belong to the C of another. Some functions of the libraries in group 2 do run on the PC, which has a drive.)
+
+**What a player would have to do for group 3.** This is what is worth playing before saying that all is tried:
+
+- With sticks, not the plain controller: walk on the squares of a level where the game helps with the way (`eased_step`).
+- Leave the ground without a jump, by an edge or because something throws the hero, and steer in the air (`hero_push_from_pad`, `way_from_camera`; ours is inside `n_movement.c`).
+- Memory card: format one, and erase a file.
+- A small film shown on the whole screen (levels 02 and 3C have the player of films).
+- So many objects at once that there is no free place for a new one, and an old one has to go (`node_removed_for_good`).
+- The options: the sound that `switch_put_to_one` chooses, which we take to be stereo or mono.
+- Music taken back to where it was after another track has taken its turn, with a wait still to go (`track_levels_restored`, `track_wait_stopped`), a sound that slides in pitch (`pitch_gap_rate`), a voice let go while it is held, and a reverb that clears its memory (`sound_block_sent`).
+- Levels 0C and 10: a script there has an instruction whose function does nothing. Two more, 40 and 48, are in the scripts of every level, in branches not taken so far (`script_property_push`, `script_nothing`), and one asks the objects nearby (`script_routine_started`).
+- Nothing a player can do: a read that fails (`number_text`, `slot_made_loading`), a graphics chip that is busy or does not answer (`queue_taken_up`, `wait_given_up`), the program ending with an error.
+
+**Group 4** is named by code that runs, but we have not found what makes that way be taken: a starting place of its own (`play_set_up` and three more), a tempo that changes little by little (its two flags are set nowhere), one tune after another, the player's clock at half speed, an instrument that is noise, a bank of instruments without its size. They stay.
+
+The list by function, with who names each, is made from your own files:
+
+```sh
+python3 -I tools/reach.py extracted/usa/SCUS_942.44 extracted/usa played=<file.cov> logs=<folder> out=build/reach.txt
+python3 -I tools/reach.py extracted/usa/SCUS_942.44 extracted/usa who=80020184      # who names one
+```
+
+`played=` is the `.cov` that `tools/sweep.py` keeps and `logs=` the output of runs with `R64_NATIVE=check`; without them groups 3 and "seen running" are one.
+
+**Left out of the N64.** Of groups 1 and 2, the 72 with C of their own that were still in the ROM went to the line `spare` of `natives.txt`, which had 84 and now has 156. (The libraries of the disc and the controllers were already out, on their own lines. Five that ran on the PC, all called by those libraries, stay: they are one instruction or a door to the kernel.) What this means is as in "Batch 28": the C is not in the ROM, and should the game enter one, the console stops and says which and from where. The PC keeps them all, and no source is gone.
+
+| | Before | After |
+|---|---|---|
+| Program (`.text` and `.rodata`), bytes | 980,112 | 967,272 |
+| Memory left, in `play` and `10` | 1,799 KB | 1,799 KB |
+
+So it is 12.5 KB less in the ROM, and no memory yet: the console's copy of the PSX's memory begins at a multiple of 64 KB, and what is saved before it only counts when it adds up to the next step. The two moments run as before (1,003 ms of mean in both, 1,037 and 1,014 the worst). The gain is small because the unused code is: what is unused is mostly short.
+
+Something else is worth more, and is not done. Many functions are named only by others that ours do in one go (`hero_push_from_pad` above is one), so on the console nobody calls them although they are in use in the original. They cannot go while any function of ours may leave the rest of its work to the original (`leave_it`), because the original does call them.
