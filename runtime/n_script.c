@@ -10,11 +10,12 @@
  *
  * About a third of the handlers call other code: the game's functions (through two small doors, 80038DD8 and
  * 80038DF8, which save the stack and frame in the object first and load them again after), or machine code
- * written right inside the script (0x49). The busiest are called from here (call_out, below), and if one does not
- * come back, everything is left as the original has it and where it went is handed up (native_next). The others
- * are not done here, nor any while checking. Instead, ours runs every other instruction itself and, at the first it does not do, does
+ * written right inside the script (0x49). They are called from here (call_out the busiest, rare the others, below), and if one does not
+ * come back, everything is left as the original has it and where it went is handed up (native_next). While checking,
+ * the comparison ends at the call. At an instruction that is not done (three that call, while checking; one that no
+ * script has; a long run cut short), ours does
  * exactly what the loop head does (a1, s5, a0, a3) and answers 1: the translated code then goes on through a3,
- * into the original handler, as the loop head would have. That is why ours comes in at nine places, each with
+ * into the original handler, as the loop head would have. Ours comes in at nine places, each with
  * a3 as its "return register": the interpreter's start, and the eight places where those handlers' calls come
  * back, from which the original goes back to the loop head. Ours does the rest of that handler (reloading
  * what the call may have changed), and goes on with the following instructions.
@@ -222,6 +223,22 @@ static int finish(void)
     return 0;
 }
 
+/* The way out (80038EAC): the object keeps where its script is, and the caller gets its registers back. The answer is in v0
+ * already. While checking, the comparison ends here and the original goes out. */
+static __attribute__((noinline)) int leave(void)
+{
+    uint32_t *r = cpu.r, sp = r[SP], s0 = r[S0], i;
+#ifndef R64_SMALL
+    if (native_check) { r[A3] = LEAVE; return 1; }
+#endif
+    put(s0 + 0xC0, r[S5]); put(s0 + 0xBC, r[S6]); put(s0 + 0xC4, r[S7]);
+    for (i = 0; i < 8; i++) r[S0 + i] = get(sp + 0x10 + i * 4);
+    r[FP] = get(sp + 0x30);
+    native_next = r[RA] = get(sp + 0x34);
+    r[SP] = sp + 0x3C;
+    return 1;
+}
+
 /* A new frame for a call inside the script (0x3B, 0x47): the flags, where to come back and the old frame,
  * as distances from the stack's start, and `count` words of arguments already pushed. */
 static void enter_frame(uint32_t count)
@@ -247,9 +264,9 @@ static unsigned seen; /* instructions done here whose handler is a block of its 
 #ifdef N64
 #define CALL_GAME(f) ({ extern uint32_t f_##f(uint32_t) __attribute__((weak)); f_##f(0); })
 #else
-uint32_t recomp_call(uint32_t t);
 #define CALL_GAME(f) recomp_call(0x##f##u)
 #endif
+uint32_t recomp_call(uint32_t t);
 /* The handler of a busy instruction that calls the game's code, with that call made in C. 0: done, on with the loop. 1: leave
  * the run, by a3. 2: the call did not come back (an interrupt, a new video frame); native_next is where to go on, and what
  * is left of the handler is done when the game comes in again by one of the ways below. */
@@ -266,7 +283,7 @@ static __attribute__((noinline)) int call_out(uint32_t op)
         kept_countdown = interp_until_tick;
 #endif
         if (p != 0x800398F0u) { native_next = p; return 2; }
-        if (!r[S5] && finish()) { r[A3] = LEAVE; return 1; }
+        if (!r[S5] && finish()) return leave();
         return 0;
     }
     put(s0 + 0xBC, r[S6]); put(s0 + 0xC4, r[S7]);
@@ -293,7 +310,123 @@ static __attribute__((noinline)) int call_out(uint32_t op)
 #endif
     if (p != 0x80038E10u) { native_next = p; return 2; }
     r[S5] = get(s0 + 0xC0); r[S6] = get(s0 + 0xBC); r[S7] = get(s0 + 0xC4);
-    if (r[V0]) { r[A3] = LEAVE; return 1; }
+    if (r[V0]) return leave();
+    return 0;
+}
+
+/* 0x51: a line between two places, with a colour of the object's at each end, half seen through: projected with the camera's
+ * matrix and hooked into the ordering table at the depth of its first end, behind the command that says how to mix. */
+static void line_drawn(uint32_t w)
+{
+    enum { VIEW = 0x80065CB0, CLOCK = 0x80061A78, FARTHEST = 0x1FFC };
+    uint32_t *r = cpu.r, s0 = r[S0], ends[2], cam[3], block, out, slot, i, j;
+
+    ends[1] = r[V1] = place(w >> 12, 0x1C, 0x80039C84u);
+    ends[0] = place(w, 0x18, 0x80039C94u);
+    for (i = 0; i < 5; i++) gte_write(32 + (int)i, get(VIEW + i * 4));
+    for (i = 0; i < 3; i++) { gte_write(37 + (int)i, 0); cam[i] = get(VIEW + 0x14 + i * 4); }
+    for (i = 0; i < 2; i++) {
+        uint32_t v[3];
+        for (j = 0; j < 3; j++) v[j] = (uint32_t)((int32_t)get(ends[i] + j * 4) >> 8) - cam[j];
+        gte_write((int)i * 2, (v[0] & 0xFFFF) | v[1] << 16);
+        gte_write((int)i * 2 + 1, v[2]);
+    }
+    gte_command(0x4A280030);
+#define COLOUR(at) (mem_r8(at) | mem_r8((at) + 2) << 8 | mem_r8((at) + 4) << 16)
+    r[T0] = COLOUR(s0 + 0x28) | 0x52000000;
+    r[T1] = COLOUR(s0 + 0x34);
+    block = get(CLOCK + 12); out = get(block + 8);
+    r[15] = gte_read(18);
+    slot = get(s0 + 0x118) + 0x770 - (gte_read(17) >> 6);
+    slot = (int32_t)slot < 0 ? 0 : slot << 2;
+    if ((int32_t)(slot - FARTHEST) > 0) slot = FARTHEST;
+    slot += block;
+    put(out + 4, r[T0]); put(out + 8, gte_read(12)); put(out + 12, r[T1]); put(out + 16, gte_read(13));
+    r[T1] = get(slot + 0x20) | 0x04000000;
+    put(out, r[T1]);
+    r[T2] = 0x02000000 | (out & 0xFFFFFF);
+    out += 20;
+    put(out + 4, 0xE1000A20); put(out + 8, 0); put(out, r[T2]);
+    r[12] = out & 0xFFFFFF;
+    put(slot + 0x20, r[12]);
+    out += 12;
+    put(block + 8, out);
+    r[AT] = CLOCK; r[11] = block; r[13] = out; r[14] = slot; /* t3, t5, t6 */
+}
+
+/* The instructions that hardly run (one in six of those that call the game, one in thirty of all): kept out of the loop. Most only hand the
+ * object over to a routine of the game's, by one of the two doors: the second (YES_LEAVES) gives it the run's flags and
+ * place for the answer besides, and leaves the run if it answers other than 0. Answers as call_out. While checking, the
+ * check goes as far as the call (stop_at). */
+#ifndef R64_SMALL
+static uint32_t stop_at;
+#endif
+enum { YES_LEAVES = 1 };
+static const struct { uint8_t op, door; uint16_t routine; } doors[] = { /* the most used first */
+    { 0x3A, 0, 0x6B88 }, { 0x42, 0, 0x78F8 }, { 0x3C, 1, 0x7EDC }, { 0x38, 1, 0x7CD8 }, { 0x43, 0, 0x7300 }, { 0x3F, 0, 0x76F8 }, { 0x41, 0, 0x780C },
+    { 0x35, 1, 0x7BEC }, { 0x36, 1, 0x7BEC }, { 0x37, 1, 0x7BEC }, { 0x45, 1, 0x808C }, { 0x44, 1, 0x8248 }, { 0x46, 0, 0x76F8 }, { 0x48, 0, 0x7A00 }, { 0x40, 0, 0x7AE4 },
+    { 0x28, 0, 0x5AC4 }, { 0x29, 0, 0x5BE0 }, { 0x30, 0, 0x5ABC }, { 0x4A, 0, 0x85C0 }, { 0x4B, 0, 0x864C }, { 0x4C, 0, 0x86BC },
+    { 0x4D, 0, 0x87A8 }, { 0x4F, 0, 0x88C8 }, { 0x50, 0, 0x89C8 },
+};
+static __attribute__((noinline)) int rare(uint32_t op, uint32_t w)
+{
+    uint32_t *r = cpu.r, s0 = r[S0], to, back, p, i;
+
+    switch (op) {
+    case 0x1A: /* what buttons are held or just pressed, pushed */
+        r[A0] = w & 0x1FFFFF; r[A1] = 0;
+        to = 0x800356B8u; back = 0x80039338u;
+        break;
+    case 0x1D: /* a wave between 0 and the second operand, by the time given in the first: 0x1000 plus a sine, times it */
+        r[V1] = operand(w >> 12, 0x800393A8u); r[V0] = operand(w, 0x800393B4u) << 11;
+        sdiv(r[V0], r[V1]);
+        i = (0xFFFF < (int32_t)r[V1]) * 2;
+        p = sine(cpu.lo - 0x400, 0x800393D0u) + 0x1000;
+        mul((uint32_t)((int32_t)p >> i), r[V1]); /* a large one loses its last bits before */
+        r[AT] = 13 - i;
+        push(r[A0] = (uint32_t)((int32_t)cpu.lo >> r[AT]));
+        return 0;
+    case 0x2D: /* the way from here to there, as an angle, pushed: across at the second operand's place, ahead the first's value */
+        r[V1] = operand(w >> 12, 0x80039830u);
+        r[A0] = get(place(w, 0x18, 0x80039840u)); r[A1] = r[V1];
+        to = 0x8004F794u; back = 0x8003984Cu;
+        break;
+    case 0x2E: /* a place, turned as the camera is, written to another */
+        r[V1] = place(w >> 12, 0x1C, 0x80039BF8u);
+        r[A1] = destination(w << 21, 0x80039C04u);
+        { /* read first: a number written in the instruction is kept just before */
+            const uint32_t v[3] = { get(r[V1]), get(r[V1] + 4), r[A2] = get(r[V1] + 8) };
+            for (i = 0; i < 3; i++) put(r[FP] + 0x20 + i * 4, v[i]);
+        }
+        r[A0] = r[V1];
+        to = 0x80020184u; back = 0x80039C28u;
+        break;
+    case 0x51:
+        line_drawn(w);
+        return 0;
+    default:
+        put(s0 + 0xBC, r[S6]); put(s0 + 0xC4, r[S7]);
+        r[A0] = s0;
+        if (op == 0x3D || op == 0x3E) { to = 0x800383DCu; back = 0x80039BD0u; }
+        else {
+            for (i = 0; doors[i].op != op; i++) ;
+            to = 0x80030000u | doors[i].routine;
+            back = doors[i].door == YES_LEAVES ? 0x80038E10u : 0x80038DE8u;
+            r[doors[i].door == YES_LEAVES ? V0 : A3] = to;
+        }
+        if (back != 0x80038DE8u) { r[A2] = r[S1]; r[A3] = r[S2]; }
+    }
+    r[RA] = back;
+#ifndef R64_SMALL
+    if (native_check) { stop_at = to; return 1; }
+#endif
+    p = recomp_call(to);
+    if (p != back) { native_next = p; return 2; }
+    if (back == 0x80039338u || back == 0x8003984Cu) push(r[V0]);
+    if (op == 0x1A || op == 0x2D || op == 0x2E) return 0;
+    if (back == 0x80039BD0u) r[S1] = get(r[FP] + 0x48);
+    r[S5] = get(s0 + 0xC0); r[S6] = get(s0 + 0xBC); r[S7] = get(s0 + 0xC4);
+    if (back != 0x80038DE8u && r[V0]) return leave();
     return 0;
 }
 
@@ -462,7 +595,7 @@ again: /* and after a call: nothing kept in C is good any more */
             put16(v1 + 0x20, v0); goto next;
         case 0x31: /* end of a script or of a call inside one */
             COUNT(done_by[op]++); COUNT(seen++);
-            r[A1] = w; r[S5] = s5; if (finish()) { r[A3] = LEAVE; return 1; } s5 = r[S5];
+            r[A1] = w; r[S5] = s5; if (finish()) return leave(); s5 = r[S5];
             continue;
         case 0x32: /* jump, and drop words from the stack */
             s5 += (uint32_t)((int32_t)(w << 22) >> 20); r[A3] = (w >> 8) & 0x3C; r[S6] -= r[A3]; goto next;
@@ -478,9 +611,8 @@ again: /* and after a call: nothing kept in C is good any more */
                 v0 = field((w >> 14) & 0x3F, h + 0xC, 0); r[A0] = get(v0);
                 r[A3] = (w >> 8) & 0x3C; r[S6] -= r[A3]; goto next;
             }
-            COUNT(left_at[op]++);
-            h = HEAD + op_off[op];
-            goto hand_over;
+            field((w >> 14) & 0x3F, h + 0xC, 0);
+            goto seldom;
         case 0x3B: /* a call inside the script, to a place in this object's code or another's */
             a0 = w & 0x3FFF;
             r[S5] = s5; enter_frame((w >> 20) & 0xF);
@@ -510,6 +642,14 @@ again: /* and after a call: nothing kept in C is good any more */
             out = call_out(op);
             if (!out) goto again;
             return 1;
+        case 0x1A: case 0x1D: case 0x28: case 0x29: case 0x2D: case 0x2E: case 0x30: case 0x35: case 0x38: case 0x3A: case 0x3C: case 0x3D: case 0x3E: case 0x3F:
+        case 0x40: case 0x41: case 0x42: case 0x43: case 0x44: case 0x45: case 0x46: case 0x48: case 0x4A: case 0x4B: case 0x4C: case 0x4D: case 0x4F: case 0x50: case 0x51: seldom:
+            r[A1] = w; r[S5] = s5; r[A0] = table; r[A3] = HEAD + op_off[op];
+            COUNT(done_by[op]++);
+            out = rare(op, w);
+            if (out) return 1;
+            COUNT(seen++);
+            goto again;
         default: others:
             COUNT(left_at[op]++);
             h = HEAD + op_off[op];
@@ -546,17 +686,18 @@ static int run(uint32_t at)
         r[S5] = get(r[S0] + 0xC0); r[S6] = get(r[S0] + 0xBC); r[S7] = get(r[S0] + 0xC4);
         r[S3] = get(get(r[S0] + 0x14) + 0x18); r[S4] = get(get(r[S0] + 0x10) + 0x18);
         break;
-    case 0x80038E10u: /* back from a routine of the game: a non-zero answer leaves the run, which the original does */
+    case 0x80038E10u: /* back from a routine of the game: a non-zero answer leaves the run */
     case 0x80039BD0u:
-        if (r[V0]) return 0;
+        if (r[V0] && native_check) return 0;
         if (at == 0x80039BD0u) r[S1] = get(r[FP] + 0x48);
+        if (r[V0]) { r[S5] = get(r[S0] + 0xC0); r[S6] = get(r[S0] + 0xBC); r[S7] = get(r[S0] + 0xC4); return leave(); }
         /* fall through */
     case 0x80038DE8u: /* back from a routine: the stack, place and frame as the routine left them in the object */
         r[S5] = get(r[S0] + 0xC0); r[S6] = get(r[S0] + 0xBC); r[S7] = get(r[S0] + 0xC4);
         break;
     case 0x800398F0u: /* back from machine code inside the script: it leaves s5 at 0 to end the script */
         if (!r[S5]) {
-            if (finish()) { r[A3] = LEAVE; return 1; }
+            if (finish()) return leave();
         }
         break;
     case 0x80039338u: case 0x8003984Cu: /* back from a routine whose answer is pushed */
@@ -612,7 +753,7 @@ static int check(uint32_t at)
     if (!before && (!(before = malloc(RAM_SIZE)) || !(ours_wrote = calloc(RAM_SIZE / 4, 1)))) fatal("no memory for the check");
     mem_dirty_on = 0; /* natives.c would note these pages: they are all put back below */
     memcpy(before, ram, RAM_SIZE); memcpy(s_before, scratch, sizeof scratch);
-    seen = 0; logged = 0; logging = 1;
+    seen = 0; logged = 0; logging = 1; stop_at = 0;
     i = run(at);
     logging = 0;
     if (logged >= 4096) fatal("script native: more than 4,096 words written in one call");
@@ -627,7 +768,7 @@ static int check(uint32_t at)
     for (i = 0; i < n; i++) { mine_val[i] = ram_r32(ram + log_at[i]); ours_wrote[log_at[i] >> 2] = 1; }
     for (i = 0; i < n; i++) memcpy(ram + log_at[i], before + log_at[i], 4);
     leaving = mine.r[A3] == LEAVE;
-    target = mine.r[A3];
+    target = stop_at ? stop_at : mine.r[A3];
     want = seen + !leaving;
 
     /* the original, from the same place, interpreted a block at a time, no time passing, no interrupt */
@@ -739,22 +880,28 @@ int script_back_call(void)
     }
     return loop();
 }
+static int told_to_leave(void)
+{
+    uint32_t *r = cpu.r, s0 = r[S0];
+    r[S5] = get(s0 + 0xC0); r[S6] = get(s0 + 0xBC); r[S7] = get(s0 + 0xC4);
+    return leave();
+}
 int script_back_routine(void)
 {
-    if (!ready() || cpu.r[V0]) return 0;
-    return script_back_call();
+    if (!ready()) return 0;
+    return cpu.r[V0] ? told_to_leave() : script_back_call();
 }
 int script_back_flags(void)
 {
     uint32_t *r = cpu.r;
-    if (!ready() || r[V0]) return 0;
+    if (!ready()) return 0;
     r[S1] = __builtin_expect(r[FP] == 0x1F800000u, 1) ? mem_r32(0x1F800048u) : get(r[FP] + 0x48);
-    return script_back_call();
+    return r[V0] ? told_to_leave() : script_back_call();
 }
 int script_back_code(void)
 {
     if (!ready()) return 0;
-    if (!cpu.r[S5] && finish()) { cpu.r[A3] = LEAVE; return 1; }
+    if (!cpu.r[S5] && finish()) return leave();
     return loop();
 }
 int script_back_push(void)

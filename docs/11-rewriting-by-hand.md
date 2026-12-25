@@ -612,3 +612,36 @@ Functions of the console maker's libraries between `80044000` and `8004F1A4`, wr
 - `n_pad_records.c`, `n_pad_steps.c`: the controller library's records for the two ports (state of the exchange, which bytes of the answer are wanted, how an answer is taken in) and the steps that run in its handler. What they call (the serial port's polling) is left to the original.
 - `n_gpu_library.c`, `n_graphics_calls.c`: the records of a drawing environment, the commands for the drawing area, offset and mode, the packet that puts an environment in force, and the library's calls that go through its table of the chip's functions with a line of debug output first.
 - Skipped, and why: what waits for the drive, the serial port or a timer (the interrupt-time register reader `80045FEC`, `80046574`, `800467F4`, `80046AC0`, `80046F64`, `80047044`, `80047188`, `80047374`, `800474E0`, `800476E8`, `800477C4`, `80047B90`, `80049978`, `80049B08`, `80049B5C`, `80049BEC`, `8004B1E4`, `8004B2A8`, `8004B3F0`); what writes the graphics chip's ports, whose readback is not the value written, so that the check could not see a wrong write (`8004E29C`, `8004E2D4`, `8004E314`, `8004E8C0`, `8004ECC4`, `8004DDE0`, `8004E01C`, `8004E3B0`, `8004EA10`); the sea's cell routines (`8004420C`, `80044674`, `80044878`, cases of `draw_sea` in `n_surface.c`) and the land's middle (`800454D4`); `80044CA0` and `80044F74`, hand-written code that jumps into a tail shared with others at `8004511C`; the interrupt dispatcher and the handlers' setting-up of the graphics library (`8004B634`, `8004B710`, `8004B8F8`, `8004BBEC`, `8004BD14`, `8004BD6C`, `8004BEE8`), the formatted print (`80048120`) and the rest of the graphics library from `8004CE30` on, not reached; and the three-instruction stubs that jump to the kernel's tables.
+
+## The hand-written drawing code, a map (25-12-2026)
+
+Between `80038B40` and `80042ED4` lies what the authors of the game wrote directly in assembly: the script interpreter, the collisions' small helpers and all the drawing of models. The analysis cuts it into a great many "functions", most of them pieces that jump to one another through pointers. This is what the pieces add up to, and who does each now.
+
+| Whole routine | By hand |
+|---|---|
+| `80038B40`-`80039E3C` script interpreter | all its instructions (`n_script.c`); an instruction code that no script has goes to the original |
+| `80039E3C`, `8003A234` changes in the lists of polygons | all |
+| `8003A928` copy of half-words | all (`n_small_loops.c`); the nine-instruction loop after it (`8003AC1C`) is not written: nobody was seen calling it |
+| `8003AC44` order table emptied, `8003AE70` clock step, `8003AE90` and `8003AEEC` sums of squares | all (`n_small_loops.c`) |
+| `8003AF78`, `8003B874`, `8003BBF0`, `8003C2F0`, `8003C364`, `8003C990` walls, plan and boxes | all |
+| `8003BD18`, `8003C04C` walks over the solid boxes | all (`n_solid_boxes.c`) |
+| `8003C3D0` a flat picture's matrix, `8003F520` points moved | all (`n_picture_matrix.c`) |
+| `8003CC88` the loop over an object's triangles | all but a model whose words would have to be read across a word's edge in one pose and not in the other, or with a load still on its way as the loop begins |
+| `8003DC88` cut by the water, `8003EC88` mirrored, `8003FC88` reflected | the same two exceptions, and triangles that glow, shine, fade or are veiled |
+| `8003CB24`, `8003DA9C`, `8003E8C8`, `8003EA9C`, `8003FA9C`, `8003FC18`, `80040A9C`, `80040AB8`, `80040B10` one triangle sent | all; `8003FA9C` inside the loop at `8003CC88` only |
+| `8003CE70`-`8003D0C0`, `8003D3AC`, `8003E67C`, `8003EBE0`, `8003EC34`, `80041EF0`-`80042058` placing an object | all |
+| `8003D0E4`, `8003E040`, `8003E078`, `8003FC40` its light; `8003DEF4`, `8003E000` whether it is seen; `8003E370`, `8003E520`, `8003F518`, `8003FA00`, `8003FA80` what is done besides | all |
+| `8003D2C0`-`8003D954`, `8003DA2C`, `8003E3AC`, `8003E6D0`, `8003F2FC`, `8003F36C`, `8003FC50`, `80040BBC` the ways to draw, and `8003F3AC`, the list that joins them | all (`n_draw_list.c`) |
+| `8003D470`, `8003D9DC`, `8003E754`, `8003F044`, `80040C20`, `80040CD4`, `800422A0` matrices, sizes and angles | all |
+| `80040ED8`-`80042B44` scenery and its effects | all that the game asks for (`world.c`); sets of effects that no level uses go to the original |
+
+What was written this time:
+
+- `n_small_loops.c`: loops that the original unrolls (the half-words' copy is entered in the middle of its unrolled loop) and three formulas.
+- `n_solid_boxes.c`: two walks over a list of boxes with the hero's: one tells a function of the game about each height it finds, the other keeps the floor to stand on.
+- `n_picture_matrix.c`: the matrix of a flat picture, turned and made larger, and a loop of points that no recording has run.
+- `n_draw_list.c`: the ways to place, light and draw that a level uses now and then. The fog has to be asked about after the object is placed, because some of the rare placings change it.
+- `n_script.c`: the instructions that were still the original's, in a function apart (`rare`) so that the usual ones stay together in the cache, and the way out. While checking, three instructions and the way out are still handed over: that is where the comparison ends.
+- `world.c`: a list with no polygons; `objects.c`: faded and veiled triangles.
+
+How it was checked: the recorded session with every call compared; situations made to measure for each function, since what a recording never does is just what was missing; and, for the drawing list, a trace that changes each object's record on its way in, so that every way in the tables is taken in a real level.

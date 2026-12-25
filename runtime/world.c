@@ -1052,6 +1052,20 @@ int first_hand_over(uint32_t list, uint32_t n, uint32_t table, uint32_t bias, ui
 }
 #endif
 
+/* A picture with no scenery in it: the list has only its end, and all there is to do is to empty the table. */
+static RARE int nothing_to_draw(uint32_t list, uint32_t ctx, uint32_t time)
+{
+    int i;
+    for (i = 0; i < 3; i++) gte_write(GTE_TR + i, 0);
+    gte_write(GTE_ZSF3, 0x555);
+    gte_write(GTE_ZSF4, 0x400);
+    mem_w32(PAD + 0x1C, time);
+    mem_w32(PAD + 0x9C, list + 4);
+    for (i = 1; i < SLOTS; i++) PUT(ctx + TABLE + 4 * (uint32_t)(i - 1), (ctx + TABLE + 4 * (uint32_t)i) & 0xFFFFFF);
+    PUT(ctx + TABLE + 4 * (SLOTS - 1), 0x00FFFFFF);
+    return 1;
+}
+
 /* Returns 0, having changed nothing, if this call is not one it knows how to do. */
 static int draw(uint32_t start)
 {
@@ -1070,6 +1084,7 @@ static int draw(uint32_t start)
 #endif
 
     link = SECOND ? LINK_SORTED : mem_r32(par + 0x28) - start;
+    if (n == 1 && !SECOND) return nothing_to_draw(list, ctx, time);
     if (n < 2 || (link != LINK_SORTED && link != LINK_BACKDROP && link != LINK_FREE)) return 0;
     for (effect = 0; ; effect++) {
 #ifdef R64_FIRST_GAMES
