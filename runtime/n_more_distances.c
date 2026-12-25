@@ -20,8 +20,9 @@ int place_inside_box(void)
  * the square root of the sum, times 256 (USA 80031C74). */
 int distance_3d(void)
 {
-    int32_t dx = (int32_t)(r32(R[A0]) - r32(R[A1])) >> 8, dy = (int32_t)(r32(R[A0] + 4) - r32(R[A1] + 4)) >> 8,
-            dz = (int32_t)(r32(R[A0] + 8) - r32(R[A1] + 8)) >> 8;
+    uint32_t p = or_low(R[A0]), q = or_low(R[A1]);
+    int32_t dx = (int32_t)(r32(p) - r32(q)) >> 8, dy = (int32_t)(r32(p + 4) - r32(q + 4)) >> 8,
+            dz = (int32_t)(r32(p + 8) - r32(q + 8)) >> 8;
     SPARE(COMPILED);
     R[V0] = root_of((uint32_t)dx * (uint32_t)dx + (uint32_t)dy * (uint32_t)dy + (uint32_t)dz * (uint32_t)dz) << 8;
     return 1;
@@ -30,7 +31,8 @@ int distance_3d(void)
 /* The same along x and z only, the differences in 65,536ths, the answer times 65,536 (USA 80031D4C). */
 int distance_flat_wide(void)
 {
-    int32_t dx = (int32_t)(r32(R[A0]) - r32(R[A1])) >> 16, dz = (int32_t)(r32(R[A0] + 8) - r32(R[A1] + 8)) >> 16;
+    uint32_t p = or_low(R[A0]), q = or_low(R[A1]);
+    int32_t dx = (int32_t)(r32(p) - r32(q)) >> 16, dz = (int32_t)(r32(p + 8) - r32(q + 8)) >> 16;
     SPARE(COMPILED);
     R[V0] = root_of((uint32_t)dx * (uint32_t)dx + (uint32_t)dz * (uint32_t)dz) << 16;
     return 1;
@@ -39,7 +41,8 @@ int distance_flat_wide(void)
 /* The angle from place a0 to place a1 along x and y (USA 80031DDC). */
 int angle_to_place_xy(void)
 {
+    uint32_t p = or_low(R[A0]), q = or_low(R[A1]);
     SPARE(COMPILED);
-    R[V0] = (uint32_t)angle_of((int32_t)(r32(R[A1]) - r32(R[A0])), (int32_t)(r32(R[A1] + 4) - r32(R[A0] + 4))) & 0xFFF;
+    R[V0] = (uint32_t)angle_of((int32_t)(r32(q) - r32(p)), (int32_t)(r32(q + 4) - r32(p + 4))) & 0xFFF;
     return 1;
 }

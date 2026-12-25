@@ -109,6 +109,10 @@ static inline uint32_t reachable(uint32_t a, uint32_t n) { return PLAIN(a) && !(
 #define i32(a) ((int32_t)mem_r32(a))
 #define i16(a) ((int32_t)(int16_t)mem_r16(a))
 
+/* A place that may be a field of nothing: address 0 and a little. The original reads the first bytes of the memory there; this is
+ * their other address, which the N64 reaches in one instruction. */
+static inline uint32_t or_low(uint32_t a) { return a < 0x10000u ? a | 0x80000000u : a; }
+
 /* The sound chip's registers, the long way (a number of two bytes). The clock is where whoever answers looks for it.
  * While checking, what ours writes is not written but noted: the original writes it, and natives.c reads it back. */
 static inline uint32_t chip_r16(uint32_t a)

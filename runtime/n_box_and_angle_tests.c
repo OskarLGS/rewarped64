@@ -45,7 +45,8 @@ int box_meets_small_box(void)
  * shorter. (The function's second half, 80031B64, starts in the delay slot of the first's branch: one function.) */
 int distance_cheap(void)
 {
-    uint32_t dx = r32(R[A0]) - r32(R[A1]), dz = r32(R[A0] + 8) - r32(R[A1] + 8);
+    uint32_t p = or_low(R[A0]), q = or_low(R[A1]);
+    uint32_t dx = r32(p) - r32(q), dz = r32(p + 8) - r32(q + 8);
     int32_t x = (int32_t)dx < 0 ? -(int32_t)dx : (int32_t)dx, z = (int32_t)dz < 0 ? -(int32_t)dz : (int32_t)dz;
     SPARE(COMPILED);
     R[V0] = x < z ? (uint32_t)(z + (x + (x < 0 ? 3 : 0)) / 4) : (uint32_t)(x + (z + (z < 0 ? 3 : 0)) / 4);
@@ -56,7 +57,8 @@ int distance_cheap(void)
  * 256ths of a unit, so the answer is as well) times 256. */
 int distance_flat(void)
 {
-    int32_t dx = (int32_t)(r32(R[A0]) - r32(R[A1])) >> 8, dz = (int32_t)(r32(R[A0] + 8) - r32(R[A1] + 8)) >> 8;
+    uint32_t p = or_low(R[A0]), q = or_low(R[A1]);
+    int32_t dx = (int32_t)(r32(p) - r32(q)) >> 8, dz = (int32_t)(r32(p + 8) - r32(q + 8)) >> 8;
     SPARE(COMPILED);
     R[V0] = root_of((uint32_t)dx * (uint32_t)dx + (uint32_t)dz * (uint32_t)dz) << 8;
     return 1;
@@ -65,8 +67,9 @@ int distance_flat(void)
 /* The angle from place a0 to place a1, along x and z. */
 int angle_to_place(void)
 {
+    uint32_t p = or_low(R[A0]), q = or_low(R[A1]);
     SPARE(COMPILED);
-    R[V0] = (uint32_t)angle_of((int32_t)(r32(R[A1]) - r32(R[A0])), (int32_t)(r32(R[A1] + 8) - r32(R[A0] + 8))) & 0xFFF;
+    R[V0] = (uint32_t)angle_of((int32_t)(r32(q) - r32(p)), (int32_t)(r32(q + 8) - r32(p + 8))) & 0xFFF;
     return 1;
 }
 

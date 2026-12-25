@@ -6,7 +6,8 @@
  * quarter of the other two added (rounded towards zero). Compiled leaf: v1, hi and lo not compared (USA 80031A54). */
 int distance_cheap_3d(void)
 {
-    uint32_t dx = r32(R[A0]) - r32(R[A1]), dy = r32(R[A0] + 4) - r32(R[A1] + 4), dz = r32(R[A0] + 8) - r32(R[A1] + 8);
+    uint32_t p = or_low(R[A0]), q = or_low(R[A1]);
+    uint32_t dx = r32(p) - r32(q), dy = r32(p + 4) - r32(q + 4), dz = r32(p + 8) - r32(q + 8);
     uint32_t x = (int32_t)dx < 0 ? 0u - dx : dx, y = (int32_t)dy < 0 ? 0u - dy : dy, z = (int32_t)dz < 0 ? 0u - dz : dz, sum, big;
     SPARE(COMPILED);
     if (!((int32_t)x < (int32_t)y) && !((int32_t)x < (int32_t)z)) { big = x; sum = y + z; }
