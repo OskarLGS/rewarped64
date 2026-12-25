@@ -37,7 +37,7 @@ RUNTIME = interp bios hw $(if $(DRIVE),cdrom) pack $(if $(filter usa1,$(REGION))
 ALL_OURS = $(if $(DRIVE)$(HW),,$(filter usa,$(REGION)))
 N64_CFLAGS += $(if $(ALL_OURS),-DR64_ALL_OURS)
 PARTS = $(if $(ALL_OURS),,0 1 2 3 4 5 6 7) # the translated functions, in parts compiled side by side (tools/recomp.py)
-OBJS = $(BUILD_DIR)/main.o $(BUILD_DIR)/splash.o $(BUILD_DIR)/draw.o $(BUILD_DIR)/sound.o $(BUILD_DIR)/rsp_sound.o $(BUILD_DIR)/rsp_scene.o $(BUILD_DIR)/rsp_object.o $(if $(filter usa1 usa2,$(REGION)),,$(BUILD_DIR)/rsp_land.o $(BUILD_DIR)/rsp_sea.o) $(if $(filter usa1,$(REGION)),$(BUILD_DIR)/first_obj.o $(BUILD_DIR)/rsp_first_obj.o) $(BUILD_DIR)/mem.o $(BUILD_DIR)/guest.o $(RUNTIME:%=$(BUILD_DIR)/rt_%.o) $(BUILD_DIR)/recomp.o $(PARTS:%=$(BUILD_DIR)/recomp_p%.o) $(BUILD_DIR)/recomp_module.o $(if $(CARTRIDGE_LEVELS),$(BUILD_DIR)/levels.o)
+OBJS = $(BUILD_DIR)/main.o $(BUILD_DIR)/print.o $(BUILD_DIR)/splash.o $(BUILD_DIR)/draw.o $(BUILD_DIR)/sound.o $(BUILD_DIR)/rsp_sound.o $(BUILD_DIR)/rsp_scene.o $(BUILD_DIR)/rsp_object.o $(if $(filter usa1 usa2,$(REGION)),,$(BUILD_DIR)/rsp_land.o $(BUILD_DIR)/rsp_sea.o) $(if $(filter usa1,$(REGION)),$(BUILD_DIR)/first_obj.o $(BUILD_DIR)/rsp_first_obj.o) $(BUILD_DIR)/mem.o $(BUILD_DIR)/guest.o $(RUNTIME:%=$(BUILD_DIR)/rt_%.o) $(BUILD_DIR)/recomp.o $(PARTS:%=$(BUILD_DIR)/recomp_p%.o) $(BUILD_DIR)/recomp_module.o $(if $(CARTRIDGE_LEVELS),$(BUILD_DIR)/levels.o)
 PYTHON ?= $(firstword $(wildcard /c/Python3*/python.exe) python3)
 # All the level files' code translated and in the cartridge, a level's at a time in memory (below; docs/06, "Code from level
 # files"). The other discs have only the pieces of LEVEL_CODE, always in memory.
@@ -49,10 +49,12 @@ OPT ?= -O2
 R64_CFLAGS = $(N64_CFLAGS) -Wno-error $(OPT) -I../runtime
 
 .DEFAULT_GOAL := all
+# INSPECTOR=1: the SDK's own pages when the program stops by mistake, in place of our one (print.c). 9 KB.
+$(BUILD_DIR)/print.o: CFLAGS += -Os $(if $(INSPECTOR),-DINSPECTOR)
 # Objects are rebuilt when the options change (make only looks at file dates otherwise).
 $(BUILD_DIR)/options: FORCE
 	@mkdir -p $(BUILD_DIR)
-	@[ "$$(cat $@ 2>/dev/null)" = "$(EXTRA) $(OPT) $(if $(SNAPSHOT),snapshots) $(if $(DRIVE),drive) $(if $(HW),hw) $(if $(CHECKS),checks) $(LEVEL_CODE) $(CARTRIDGE_LEVELS) $(if $(SOUND_CART),cart) $(if $(TEXTURE_CART),textures)" ] || echo "$(EXTRA) $(OPT) $(if $(SNAPSHOT),snapshots) $(if $(DRIVE),drive) $(if $(HW),hw) $(if $(CHECKS),checks) $(LEVEL_CODE) $(CARTRIDGE_LEVELS) $(if $(SOUND_CART),cart) $(if $(TEXTURE_CART),textures)" > $@
+	@[ "$$(cat $@ 2>/dev/null)" = "$(EXTRA) $(OPT) $(if $(SNAPSHOT),snapshots) $(if $(DRIVE),drive) $(if $(HW),hw) $(if $(CHECKS),checks) $(LEVEL_CODE) $(CARTRIDGE_LEVELS) $(if $(SOUND_CART),cart) $(if $(TEXTURE_CART),textures) $(if $(INSPECTOR),inspector)" ] || echo "$(EXTRA) $(OPT) $(if $(SNAPSHOT),snapshots) $(if $(DRIVE),drive) $(if $(HW),hw) $(if $(CHECKS),checks) $(LEVEL_CODE) $(CARTRIDGE_LEVELS) $(if $(SOUND_CART),cart) $(if $(TEXTURE_CART),textures) $(if $(INSPECTOR),inspector)" > $@
 FORCE:
 $(OBJS): $(BUILD_DIR)/options Makefile
 $(BUILD_DIR)/rsp_land.o $(BUILD_DIR)/rsp_sea.o: rsp_surface.inc

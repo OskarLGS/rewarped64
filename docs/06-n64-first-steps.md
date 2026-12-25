@@ -1063,6 +1063,23 @@ No level left less than 702 KB of memory, 1,180 on the 24th. (File `3C` was not 
 
 Only pictures beside the original's, level by level, found the last two. That is now part of joining branches: times say nothing of what is on the screen.
 
+## Memory given back
+
+Chapter 14 (a study of the console without its Expansion Pak) lists what could be taken out. What follows is the part of it that costs nothing and serves the 8 MB build too. Times are of `tools/bench.sh`: level 1 from the recording, level file `03`, and `10` from frame 9,000, which is a slow place on purpose.
+
+### Messages, small
+
+The program writes to the emulator's debug channel all the time: how long each second took, what it brought from the cartridge, what went wrong. The words themselves are little. What they bring with them is not: the C library's `printf` was in the ROM three times (to a file, to memory, and one for whole numbers only), with the mathematics that finds the fewest digits that tell a real number from its neighbours. And the SDK, for when the program stops by mistake, brings an inspector of five pages that takes even the machine code apart on the screen.
+
+Nothing has to be taken out of the SDK to be rid of that. **The linker opens a library only for what is still missing**: if a file of ours has a function of the same name, the library's stays in its box, and so does all that only it asked for. `n64/print.c` is that file, some 200 lines: one `printf` for all, with the conversions that our messages and the SDK's use, checked on the PC against the real one, and one page for a program that stops, with what happened and the addresses of the way there. The trap is that the library's file comes in whole for *any* name that is missing: the SDK's exceptions ask the inspector's file for the names of the registers, so ours has to have those too.
+
+| KB, from the linker's map | Before | After |
+|---|---|---|
+| The SDK and the C library | 173 | 115 |
+| Ours (code and constants) | 690 | 688 |
+
+So 58 KB, and **no message was lost**: the ROM that is timed is the ROM that is played. The debug channel still gets everything when the program stops, registers and the way there with the functions' names (`tools/bench.sh` reads them). On a console, where there is no such channel, the page says what to write down, and `mips64-elf-addr2line -f -e build/n64/rewarped64.elf <address>` turns each address into a name. `make -C n64 INSPECTOR=1` brings the SDK's pages back, for 9 KB.
+
 ## How busy each processor is
 
 The N64 has three workers. The main processor (the CPU) runs the game, translated or by hand, and everything that stands in for the PSX's hardware. The second processor (the RSP) mixes the sound and turns, projects and cuts the scenery's and the objects' triangles, from lists the CPU hands it. The drawing chip (the RDP) fills the triangles with texture and colour. They work at the same time, so a picture takes as long as the busiest of them.
