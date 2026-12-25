@@ -30,15 +30,16 @@ void grower_begins(uint32_t at, uint32_t base)
     GO(0xB0);
 }
 
-/* Each answer from the script becomes the size, on every axis; and the next bringing of it goes on, with 0x155 and 0x1000 */
+/* Each answer from the script becomes the size, on every axis; and the next bringing of it goes on, with 0x155 and 0x1000.
+ * The same two stretches are in piece 72121C92EEDC731B, 0x474 further on */
 void grower_sized(uint32_t at, uint32_t base)
 {
     IN_A_SCRIPT;
-    const uint32_t v = r32(TOP);
-    if (at == 0xB8) {
+    const uint32_t v = r32(TOP), further = at > 0x400 ? 0x474 : 0;
+    if (at - further == 0xB8) {
         w32(TOP, 0x1000); push(0x155);
         put(O_SIZE + 8, v); put(O_SIZE + 4, v); put(O_SIZE, v);
-        GO(0xE8);
+        GO(0xE8 + further);
     }
     /* the second answer is the colour; if the size has got to the goal the script goes on, else the run is over */
     {
@@ -47,7 +48,7 @@ void grower_sized(uint32_t at, uint32_t base)
         put(G_LAST, v);
         stack_moves(-1);
         if (!same) DONE;
-        GO(0x12C);
+        GO(0x12C + further);
     }
 }
 
@@ -69,4 +70,22 @@ void grower_follows(uint32_t at, uint32_t base)
     takes_the_games_turn(o);
     put(O_AT, r32(owner + O_AT)); put(O_AT + 4, r32(owner + O_AT + 4)); put(O_AT + 8, r32(owner + O_AT + 8));
     DONE;
+}
+
+/* The same beginning for a grower that is put exactly where its watched one is, turned the other way round, and
+ * asked for its size from 0x1000 (in piece 72121C92EEDC731B) */
+void grower_begins_on_it(uint32_t at, uint32_t base)
+{
+    IN_A_SCRIPT;
+    (void)at;
+    if (get(O_IS) & ON_THE_GROUND) {
+        const uint32_t watched = get(G_WATCHED);
+        put(G_WHEN, G_GROW_TIME);
+        put(O_SIZE, 0); put(O_SIZE + 4, 0); put(O_SIZE + 8, 0);
+        put(G_GOAL, G_START_GOAL); put(G_LAST, 0);
+        put(O_AT, r32(watched + O_AT)); put(O_AT + 4, r32(watched + O_AT + 4)); put(O_AT + 8, r32(watched + O_AT + 8));
+    }
+    push2(get(G_GOAL), 0x1000);
+    put(O_TURN + 8, game(G_TILT)); put(O_TURN + 4, game(G_TILT)); put(O_TURN, 0u - game(G_TURN));
+    GO(0x524);
 }

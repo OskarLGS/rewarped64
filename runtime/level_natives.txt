@@ -340,3 +340,17 @@ F06D2BAD1D62CA98 mirrored_stretch 00000 00030 00098 000A8 000BC 000EC
 7BDD0DFFC4129C6D lifter_asks 00000 000C4
 # Something that swells while it tilts (l_swellers.c), in one level file
 C80C085EC1C6B3EE sweller_each_picture 00000
+# Something that brings its colour towards a number of its own (l_colour_blends.c), in two level files
+A0F065AE8142D682 colour_blend 00000 00030
+# Two ways to take the game's turn: the one of l_in_reach.c, in another piece
+82E30CC43C450280 turn_of_the_game 00000
+# Things that tally flags of the game (l_tallies.c), and the growers of l_growers.c that are put where they watch, in one level file
+72121C92EEDC731B tally_begins 00000
+72121C92EEDC731B tally_asks_again 0018C
+72121C92EEDC731B tally_looks 00204 003C4
+72121C92EEDC731B tally_nothing 00290 00464
+72121C92EEDC731B tally_turns_round 00254 00428
+72121C92EEDC731B tally_waits 00310 00358
+72121C92EEDC731B grower_begins_on_it 0047C
+72121C92EEDC731B grower_sized 0052C 00564
+72121C92EEDC731B grower_is_there 005A8

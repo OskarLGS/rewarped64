@@ -56,7 +56,7 @@ void reach_answers(uint32_t at, uint32_t base)
     GO(0x274);
 }
 
-/* Only the turn is taken, and the run is over (the same at 0x124, 0x2EC and 0x33C) */
+/* Only the turn is taken, and the run is over (the same at 0x124, 0x2EC and 0x33C, and the whole of piece 82E30CC43C450280) */
 void turn_of_the_game(uint32_t at, uint32_t base)
 {
     IN_A_SCRIPT;

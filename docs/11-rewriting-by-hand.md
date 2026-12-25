@@ -749,6 +749,9 @@ The other 38 pieces have less than 1% each. (Piece 57's share counts the functio
 `l_mirrored.c`: things that may be drawn the wrong way round, a size taken as it comes on one axis and without its sign on the next (piece 10, 6 places, 63 instructions); compared in real play (level 03, 5 places)
 `l_lifters.c`: something that lifts the one it watches when that one is within reach and in a band of height (piece 19, 2 places, 51 instructions); only made-up situations
 `l_swellers.c`: something that swells a little each picture while it tilts (piece 56, 1 place, 45 instructions); only made-up situations
+`l_colour_blends.c`: a colour brought towards a number by the script's own step (piece 33, 2 places, 18 instructions); only made-up situations
+`l_tallies.c`: things that count the game's flags at one phase of the clock and answer whether there are enough, with the same growers as `l_growers.c` (piece 2, 14 places, 314 instructions); one place, the beginning, differs in 14 of 200 made-up situations only because the nonsense counter makes the original loop for millions of instructions, cut by the test's budget, while ours finishes; never reached in real play
+Piece 54 (8 instructions) is the game's turn of `l_in_reach.c` again, listed for its sum; only made-up situations
 
 One thing the original does wrong and ours repeats: where a crate changes, the authors' compiler kept a value in one word of the stack and reads it back from the next.
 
