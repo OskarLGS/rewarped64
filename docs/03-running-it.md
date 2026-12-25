@@ -200,6 +200,8 @@ They are environment variables, put in front of the command. The ones that chang
 | `R64_CDLOG=1` | the sectors read, frame by frame |
 | `R64_PADLOG=1` | what the program tells the controller |
 | `R64_WAV=<file>` | the sound, 44,100 samples a second, stereo, 16 bits. It is the game's music: not to be published |
+| `R64_TOUCHED=<from>,<step>` | which 4 KB pieces of the game's memory are read and written, every so many frames (Linux only; `tools/touched.py` adds it up, chapter 14) |
+| `R64_READERS=<first>,<last>` | with the one before: which place of our program touches that stretch of memory |
 | `R64_SUMS=<n>` | a sum of the whole machine and its picture every n frames |
 
 ## What the boot trace shows

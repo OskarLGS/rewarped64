@@ -54,6 +54,7 @@ Just want to play? The [player guide](docs/guide.md) goes from your disc to a PC
 11. [Rewriting by hand](docs/11-rewriting-by-hand.md): how much of the game runs inside a level, how a function is written again by hand and compared with the original at every call, the traps, and the lists of what is done.
 12. [The first two games](docs/12-the-first-two-games.md): the elder two of the series with the same tools: what was missing for them to start on the PC, and whether they would fit in a cartridge.
 13. [Progress videos](docs/13-progress-videos.md): filming the N64 build at the console's own speed, however slow the emulator goes.
+14. [In four megabytes?](docs/14-in-four-megabytes.md): where the console's memory goes, how much of its own the game uses, and whether it could run without the Expansion Pak.
 
 Also: [the roadmap](docs/roadmap.md), what comes next step by step; [decisions and their reasons](docs/decisions.md); and [saving on a Controller Pak](docs/controller-pak.md), a design put off until later.
 
