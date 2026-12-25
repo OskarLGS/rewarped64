@@ -373,7 +373,7 @@ And the rest by their share of the profile: the functions the scripts call most 
 
 ares can be made to write down what every instruction of the console costs. Of the 1,268 ms that 60 frames of level 1 took, the translated functions were 340, and of those only 54 were instructions being run. 210 were waits for the instructions themselves to come from memory: an object's turn walks through more code than the 16 KB the cache holds, so every object finds the cache full of the last one's leftovers. What these functions cost is their size, not their work. Three things follow:
 
-- They are compiled for size (`-Os`, listed by name in `n64/Makefile`), and that is also the fastest: 1,192 ms against 1,197 for the turn and the movement.
+- They are compiled for size (`-Os`, by now all but the ones named in `FAST`, in `n64/Makefile`), and that is also the fastest: 1,192 ms against 1,197 for the turn and the movement.
 - The number that moves a game address to where the memory is (`GUEST_HOME`) is taken from the register where translated code keeps it anyway, not written in the instructions. A record's fields are then reached in one instruction each from one place: 1,217 to 1,197 ms with that and the stack frames written in line.
 - Several functions that run one after another belong in one: that saves the frames, the way in and out, and the address of the object over and over.
 
