@@ -7,7 +7,7 @@
  * Arguments: a0 where he is, a1 where he would be, a2 him, a3 the zone (a counter at 0x1050 of it), and in the caller's
  * frame a flag that says whether to stamp and tell, or only look. In its own frame, as the original keeps them: the box
  * from 0x18 (his box moved by his place), the same widened at 0x30, the corners of the thing at 0x48. */
-#include "parts.h"
+#include "n_plan.h"
 #include "n_object.h"
 
 enum { COUNT = 0x80068EF4, THINGS = 0x80069228, F_TELL = 0xB8 };
@@ -111,40 +111,14 @@ uint32_t things_on_plan(uint32_t pc)
             CALL(8002D990, 5, 8002EA50);
             if (!r32(AT(F_TELL))) goto after_stamp;
             /* the outline of its floor, round the four sides, every 8 cells */
-            if ((int32_t)R[S1] < (int32_t)R[S3]) {
-                do {
-                    R[A0] = R[S1]; R[A1] = R[S0];
-                    DEAD(NO_V0);
-                    CALL(8002D944, 2, 8002EA74);
-                    R[S1] += 8;
-                } while ((int32_t)R[S1] < (int32_t)R[S3]);
-            }
-            R[S1] = R[S3];
-            if ((int32_t)R[S0] < (int32_t)R[S2]) {
-                do {
-                    R[A0] = R[S1]; R[A1] = R[S0];
-                    DEAD(NO_V0);
-                    CALL(8002D944, 2, 8002EA9C);
-                    R[S0] += 8;
-                } while ((int32_t)R[S0] < (int32_t)R[S2]);
-            }
-            R[S0] = R[S2];
-            if ((int32_t)R[S6] < (int32_t)R[S1]) {
-                do {
-                    R[A0] = R[S1]; R[A1] = R[S0];
-                    DEAD(NO_V0);
-                    CALL(8002D944, 2, 8002EAC4);
-                    R[S1] -= 8;
-                } while ((int32_t)R[S6] < (int32_t)R[S1]);
-            }
-            R[S1] = R[S6];
-            if ((int32_t)R[S4] < (int32_t)R[S0]) {
-                do {
-                    R[A0] = R[S1]; R[A1] = R[S0];
-                    DEAD(NO_V0);
-                    CALL(8002D944, 2, 8002EAEC);
-                    R[S0] -= 8;
-                } while ((int32_t)R[S4] < (int32_t)R[S0]);
+            {
+                const int32_t x0 = (int32_t)R[S6], z0 = (int32_t)R[S4], x1 = (int32_t)R[S3], z1 = (int32_t)R[S2];
+                if (x0 < x1) side_stamped(z0, x0, x1, 1);
+                if (z0 < z1) side_stamped(x1, z0, z1, 0);
+                if (x0 < x1) side_stamped(z1, x1, x0, 1);
+                if (z0 < z1) side_stamped(x0, z1, z0, 0);
+                R[S1] = R[S6];
+                R[S0] = z0 < z1 ? R[S2] - (R[S2] - R[S4] + 7) / 8 * 8 : R[S2]; /* where the original's last turn leaves it */
             }
         } else if (R[S8] == 1) {
             R[A0] = R[S5]; R[A1] = AT(0x30); R[A2] = r32(AT(0xA8)); R[A3] = r32(AT(F_TELL));

@@ -2,7 +2,7 @@
 
 Usage:
   python3 -I tools/visit_level.py list <level.NSF> [piece ...]      what is listed, a line for each kind of thing
-  python3 -I tools/visit_level.py run <level.NSF> <snapshot> <log> [native=1|levels|check] [each=3] [frames=500] [jobs=2] [seed=1] [enter=0] [only=0,7,...] [made=1]
+  python3 -I tools/visit_level.py run <level.NSF> <snapshot> <log> [native=1|levels|check] [each=3] [frames=500] [jobs=2] [seed=1] [enter=0] [only=0,7,...] [made=1] [work=60] [snap=<file>:<frame>]
                                        [kinds=3a,14:2...] [piece ...]    visit them; the log is for tools/level_coverage.py
 
 A thing comes to life when the camera goes by the place of its path whose row of numbers names it (properties 0x13C going
@@ -17,12 +17,15 @@ are the numbers that tools/level_coverage.py files prints: only kinds whose scri
 seed=0: no button pressed, so the hero stays where he was put.
 made=1: instead, one visit for each kind and subtype that has the pieces, where the game's own function is asked to make such a thing with
 the hero as its maker: for what no list has, because another thing makes it, maybe far into a scene.
+work=60: how much work each 60 frames are for the console (R64_WORK, make WORK=1), for tools/heavy.py. snap= with only=<one>: that visit stops
+before the frame and writes a snapshot, and its recording beside it (.rec), for tools/bench.sh.
 only= the visits of those numbers, out of a run with the same other options: to compare the ones where something new ran.
 """
 import collections
 import concurrent.futures
 import os
 import re
+import shutil
 import struct
 import subprocess
 import sys
@@ -184,10 +187,18 @@ def visit(t, n, snapshot, native, frames, seed, enter, folder, make=None):
         f.write(autoplay.recording(first + frames, seed * 1000 + n) if seed else b"\xFF\xFF" * (first + frames))
     env = dict(os.environ, R64_NATIVE=native, R64_HW="direct", R64_CD="direct", R64_NODRAW="1", R64_SNAPSHOT_IN=snapshot,
                R64_PUT=f"{ask}{first}:{RECORD:X}={words}/{first}:{RECORD + 0x48:X}=0*{0x300:X}/{first}:!{BACK:X}={RECORD:X}")
+    trace = "build/pc/trace"
+    if "work" in EXTRA:
+        trace = "build/pc-work/trace"
+        env.update(R64_WORK=EXTRA["work"], R64_MUTE="1", R64_NATIVE="objects")
+    if "snap" in EXTRA:
+        to, frame = EXTRA["snap"].rsplit(":", 1)
+        env.update(R64_SNAPSHOT_OUT=os.path.abspath(to), R64_SNAPSHOT_FRAME=frame, R64_NATIVE="objects")
+        shutil.copy(rec, os.path.splitext(to)[0] + ".rec")
     if make:
         env["R64_PUT"] += f"/{first + 60}:!{MAKE:X}=*{HERO:X},{make[0]:X},{make[1]:X},0,0,1"
     lines, astray = [], 0
-    run = subprocess.Popen(["timeout", "1800", "nice", os.path.join(ROOT, "build/pc/trace"), os.path.join(ROOT, "extracted/usa/SCUS_942.44"),
+    run = subprocess.Popen(["timeout", "1800", "nice", os.path.join(ROOT, trace), os.path.join(ROOT, "extracted/usa/SCUS_942.44"),
                             os.path.join(ROOT, "build/usa/nodemo.pack"), "999999", rec], cwd=ROOT, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
     for line in run.stdout:
         line = line.decode("latin-1")
@@ -196,7 +207,7 @@ def visit(t, n, snapshot, native, frames, seed, enter, folder, make=None):
             if astray > 50000:
                 run.kill()
                 break
-        elif re.match(r"native \w+:|script interpreter|.*different$|state after|.*FATAL|.*would stop the N64: [0-9A-F]", line):
+        elif re.match(r"work |snapshot |native \w+:|script interpreter|.*different$|state after|.*FATAL|.*would stop the N64: [0-9A-F]", line):
             lines.append(line)
     run.wait()
     os.remove(rec)
@@ -228,11 +239,13 @@ def made(things, pieces, wanted, sums, options, snapshot, log):
     print(f"{len(todo)} made, log in {log}")
 
 
+EXTRA = {}  # work=, snap=
 SUBTYPES = {}  # kind -> the numbers its script has a beginning for
 
 
 def main():
     options = dict(a.split("=", 1) for a in sys.argv[3:] if "=" in a)
+    EXTRA.update({k: options[k] for k in ("work", "snap") if k in options})
     plain = [a for a in sys.argv[3:] if "=" not in a]
     things, pieces = level(sys.argv[2])
     if sys.argv[1] == "run":

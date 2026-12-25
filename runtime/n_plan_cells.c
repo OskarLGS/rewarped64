@@ -2,10 +2,10 @@
  * 8002EDA8, 800302AC). The plan is 32 rows of 32 bits in the scratchpad (n_plan.c has the stamping of a disc into it);
  * the game's variables at gp + 0x260, 0x264 and 0x268 say where its three parts are. Names are guesses from what the
  * functions do. All of them are small compiled leaves: v1, hi and lo are not compared. */
-#include "parts.h"
+#include "n_plan.h"
 #include "n_object.h"
 
-enum { STAMPED = 0x1F800180u, PLAN = 0x1F800100u, DISC = 0x1F800380u, DISC_SOURCE = 0x8005C884u, GRID = 0x8006C2D8u };
+enum { DISC_SOURCE = 0x8005C884u, GRID = 0x8006C2D8u };
 
 /* The list of boxes things are touched by starts empty (n_object_turn.c does the same inline). */
 int touch_list_cleared(void)
@@ -43,37 +43,16 @@ int plan_closed(void)
  * up to y1 + 16, cut to the plan. The columns are one mask for all rows, bit 31 being column 0. */
 int plan_rectangle(void)
 {
-    int32_t x0 = (int32_t)R[A0], y0 = (int32_t)R[A1], x1 = (int32_t)R[A2], y1 = (int32_t)R[A3];
-    uint32_t set = r32(R[SP] + 0x10), mask = ~0u, at;
-    int32_t from, to;
-
+    rectangle_drawn(r32(R[GP] + 0x264), (int32_t)R[A0], (int32_t)R[A1], (int32_t)R[A2], (int32_t)R[A3], r32(R[SP] + 0x10));
     SPARE(COMPILED | NO_V0);
-    x1 += 16;
-    if (x1 < 32) {
-        if (x1 <= 0) return 1;
-        mask <<= 32 - x1;
-    }
-    x0 += 15;
-    if (x0 >= 32) return 1;
-    if (x0 >= 0) mask &= ~((uint32_t)((int32_t)0x80000000 >> x0));
-    if (!mask) return 1;
-    from = y0 + 16;
-    if (from < 0) from = 0;
-    to = y1 + 16;
-    if (to > 32) to = 32;
-    if (from >= 32) return 1;
-    at = r32(R[GP] + 0x264) + (uint32_t)from * 4;
-    for (; from < to; from++, at += 4) w32(at, set ? r32(at) | mask : r32(at) & ~mask);
     return 1;
 }
 
 /* Is the cell (x, y) of the plan inside it and free? 1 if so, else 0 (out of the plan counts as not free). */
 int plan_cell_free(void)
 {
-    uint32_t x = R[A0], y = R[A1];
+    R[V0] = (uint32_t)cell_is_free(r32(R[GP] + 0x264), R[A0], R[A1]);
     SPARE(COMPILED);
-    R[V0] = 0;
-    if (x < 32 && y < 32 && !(r32(r32(R[GP] + 0x264) + y * 4) & (0x80000000u >> x))) R[V0] = 1;
     return 1;
 }
 

@@ -135,7 +135,7 @@ Because of what happened when a place was needed and none was free. The hardware
 
 Now, in `place` (`n64/draw.c`):
 
-1. the next place, round and round, that neither this picture nor the last one has used, as before;
+1. the next place, round and round, that neither this picture nor the last one has used, as before (since 25-12-2026 one taken by chance: chapter 6, "The heaviest moments");
 2. for a small tile, if there is none, a big place in the same condition. The programs of the second processor find a small tile's palette right after its texels, whatever the place, so nothing else had to change;
 3. if there is none there either, wait once, and take the ones of the last picture that this one has not asked for. No more waits in that picture;
 4. only if one picture needs more than there are, what was done before.

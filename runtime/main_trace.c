@@ -18,6 +18,7 @@
 #include "spu_list.h"
 #include "scene_ref.h"
 #include "trace_pool.h"
+#include "trace_work.h"
 
 static uint32_t fuzz_unit = ~0u, fuzz_home; /* the piece of level-file code under test, and where it was put */
 static uint8_t original[RAM_SIZE]; /* memory as the executable was loaded, to see at the end whether it changed its own code */
@@ -216,6 +217,7 @@ int main(int argc, char **argv)
     if (getenv("R64_LIST")) spu_list_start(list = malloc(sizeof *list)); /* mixed from lists, the way the N64's second processor does it */
     spu_slow = getenv("R64_SPUSLOW") != NULL; /* sound sample by sample always: to compare its output with the quick road's */
     if (getenv("R64_NATIVE") && *getenv("R64_NATIVE")) { native_on = 1; native_check = !strcmp(getenv("R64_NATIVE"), "check"); native_check_levels = !strcmp(getenv("R64_NATIVE"), "levels"); if (!strcmp(getenv("R64_NATIVE"), "scene") || !strcmp(getenv("R64_NATIVE"), "objects")) scene_reference(getenv("R64_NATIVE")[0] == 'o'); } /* our own drawing routines; "check" compares them with the game's at every call, "levels" only those of the level files (much quicker), "scene" takes the scenery as a list, the way the N64 does, "objects" the objects too */
+    if (getenv("R64_WORK")) work_open(); /* R64_WORK=<frames>: how much work each stretch of that many is (trace_work.c, docs/06) */
     interp_skip_wait = !getenv("R64_NOSKIP"); /* R64_NOSKIP: run the wait-for-frame loop turn by turn */
     if (getenv("R64_FUZZ")) { /* R64_FUZZ=function,seed (hex): call one function of the executable in a made-up situation.
         * Nothing sensible happens, and that is the point: whatever happens must happen the same in both engines.
@@ -388,6 +390,7 @@ int main(int argc, char **argv)
                 printf("picture %lu frame %lu: %u%% lit, rows %d to %d of %d, sum %08X\n", shown = gpu_flips, hw_frames, lit * 100 / (unsigned)(w * h | 1), first, last, h, (unsigned)sum);
             }
         }
+        if (getenv("R64_WORK")) work_step();
         if (hw_frames % 600 == 0) printf("frame %lu: the game has swapped buffers %lu times\n", hw_frames, gpu_flips);
     }
     if (getenv("R64_POOL")) pool_report();
@@ -425,7 +428,7 @@ int main(int argc, char **argv)
     if (!getenv("R64_FUZZ")) gpu_dump("build/pc/vram.bin");
     if (interp_idle_turns) printf("controller waits: %llu turns taken at once\n", (unsigned long long)interp_idle_turns);
     printf("state after %lu frames (%s): %016llX\n", hw_frames, interp_compiled ? "translated code" : "interpreter only", (unsigned long long)state_hash());
-    if (interp_pc != RETURN_TO_HOST && !getenv("R64_FUZZ")) {
+    if (interp_pc != RETURN_TO_HOST && !getenv("R64_FUZZ") && !getenv("R64_WORK")) {
         /* Where is it spinning, and what is it asking for? Sample a further stretch. */
         static uint32_t hits[RAM_SIZE / 64]; /* instructions per 64-byte stretch of code */
         uint32_t lo = 0xFFFFFFFF, hi = 0;
