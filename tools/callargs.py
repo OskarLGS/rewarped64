@@ -18,7 +18,7 @@ import sys
 sys.setrecursionlimit(100000)
 ARGS = {4, 5, 6, 7}
 # Read, but the original's caller puts nothing there either: what is left in the register goes nowhere.
-NOBODY_SETS = {"80021B28", "80025114", "8001409C", "80012F08", "80017510"}
+NOBODY_SETS = {"80021B28", "80025114", "8001409C", "80012F08", "80011A20", "80017510"}
 
 
 def step(w):
