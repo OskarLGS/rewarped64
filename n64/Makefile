@@ -81,7 +81,7 @@ $(BUILD_DIR)/main.o $(BUILD_DIR)/draw.o $(BUILD_DIR)/first_obj.o $(BUILD_DIR)/gu
 $(BUILD_DIR)/rt_n_%.o: R64_CFLAGS += -DHAND # functions rewritten by hand: straight to the game's memory (r64.h)
 # Called once a picture for each object, and by then gone from the instruction cache: what they cost is being brought in, so small
 # is fast (docs/11). These stay as the rest of the runtime:
-FAST = cd draw_stars draw_streaks emit_triangle first_object first_object_fade first_scenery hw multiply_matrix open_page property_length property_value read_property scale_to_fit script script_operand script_operand_address sine_cosine wake
+FAST = cd draw_stars draw_streaks emit_triangle first_object first_object_fade first_scenery hw multiply_matrix open_page property_length property_value read_property scale_to_fit script second_script script_operand script_operand_address sine_cosine wake
 $(patsubst ../runtime/n_%.c,$(BUILD_DIR)/rt_n_%.o,$(filter-out $(FAST:%=../runtime/n_%.c),$(wildcard ../runtime/n_*.c))): R64_CFLAGS += -Os
 # The code of the level files by hand (runtime/level_natives.txt): as those, but it goes with its piece, not in the program
 LEVEL_HANDS = $(patsubst ../runtime/%.c,$(BUILD_DIR)/rt_%.o,$(wildcard ../runtime/l_*.c))

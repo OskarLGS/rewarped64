@@ -27,6 +27,11 @@ int entry_address(uint32_t ref, uint32_t flags, uint32_t keep, uint32_t *at) /* 
     return 1;
 }
 
+#ifdef R64_FIRST_GAMES
+/* The second game's (80014260, docs/12) is the same, with the game's functions elsewhere: the usual case is done, the rest left to it. */
+int second_find_entry(void) { SPARE(COMPILED); return entry_address(R[A0], R[A1], R[A2], &R[V0]); }
+#endif
+
 uint32_t find_entry(uint32_t pc)
 {
     uint32_t a;

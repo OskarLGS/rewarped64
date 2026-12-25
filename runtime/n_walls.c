@@ -9,6 +9,18 @@
 #include "parts.h"
 #include "n_object.h"
 
+/* The first two games know fewer kinds of piece, and the first has more that he only collides with at times (docs/12). */
+#ifndef R64_FIRST_GAMES
+#define EDITION 3
+#elif !defined R64_SMALL
+static int edition = 3;
+#define EDITION edition
+#elif defined R64_OLD_PAGES
+#define EDITION 1
+#else
+#define EDITION 2
+#endif
+
 enum { PLAN = 0x1F800100, STAMPED = 0x1F800180, DISC = 0x1F800380, FAR_OUT = 32 };
 
 static void stamp(int32_t x, int32_t y)
@@ -55,9 +67,9 @@ static void walls_drawn(uint32_t pieces, uint32_t zone, uint32_t all, int32_t st
         }
         kind = a >> 3 & 7; what = a >> 6 & 0x3F;
         if (kind == 3 || kind == 4) continue;
-        if (kind == 1 || kind == 5) { if (!(step < to[1] && from[1] < feet)) continue; }
-        else if (kind == 6) { if (!(from[1] < step && head < to[1])) continue; }
-        else if ((what && what < 0x1B && !all) || !(head < to[1] && from[1] < feet)) continue;
+        if (kind == 1 || (EDITION == 3 && kind == 5)) { if (!(step < to[1] && from[1] < feet)) continue; }
+        else if (EDITION == 3 && kind == 6) { if (!(from[1] < step && head < to[1])) continue; }
+        else if ((what && what < (EDITION == 1 ? 0x27u : 0x1Bu) && !all) || !(head < to[1] && from[1] < feet)) continue;
         w32(0x1F8000E0, all); w32(0x1F8000E4, step);
         for (i = 0; i < 3; i += 2) {
             from[i] = (int32_t)((uint32_t)(from[i] - (i ? z : x)) << 2) >> 13;
@@ -80,6 +92,16 @@ int walls_on_plan(void)
     SPARE(COMPILED | NO_V0);
     return 1;
 }
+
+#ifdef R64_FIRST_GAMES
+#ifdef R64_SMALL
+#define AS_IN(which) return walls_on_plan()
+#else
+#define AS_IN(which) edition = which; walls_on_plan(); edition = 3; return 1
+#endif
+int first_walls_on_plan(void) { AS_IN(1); }
+int second_walls_on_plan(void) { AS_IN(2); }
+#endif
 
 /* s0 the hero, s1 where he would be, s2 the list of pieces with the zone at 0x1008. */
 uint32_t walls_around(uint32_t pc)
