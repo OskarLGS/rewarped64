@@ -2,7 +2,7 @@
  * 32 places seen from above, a bit each, that are taken. It is drawn from the list of pieces of the level that touch
  * him (tree_searched, n_tree_search.c): round the outline of each, every 8 places, a disc of his own thickness is
  * stamped. What is left free is where his middle can be. Later the way out of a taken place is looked for there
- * (8002E4F0, still the original's).
+ * (8002E4F0, n_plan_things.c).
  *
  * In the scratchpad: the plan at 0x100, the disc at 0x380, and at 0x180 a bit for each place a disc has been stamped
  * at, two words a row since they can be outside. */
