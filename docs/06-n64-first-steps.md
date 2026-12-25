@@ -1076,9 +1076,26 @@ Nothing has to be taken out of the SDK to be rid of that. **The linker opens a l
 | KB, from the linker's map | Before | After |
 |---|---|---|
 | The SDK and the C library | 173 | 115 |
-| Ours (code and constants) | 690 | 688 |
+| Ours (code and constants) | 690 | 689 |
 
 So 58 KB, and **no message was lost**: the ROM that is timed is the ROM that is played. The debug channel still gets everything when the program stops, registers and the way there with the functions' names (`tools/bench.sh` reads them). On a console, where there is no such channel, the page says what to write down, and `mips64-elf-addr2line -f -e build/n64/rewarped64.elf <address>` turns each address into a name. `make -C n64 INSPECTOR=1` brings the SDK's pages back, for 9 KB.
+
+### Gaps closed
+
+Two kinds of hole nobody was using:
+
+- **Between the functions, 114 KB.** `code_usa.ld` gives each busy function its line of the instruction cache and fills what is left between two with functions that do not run. When code goes away (the 1,228 ways in of chapter 11, now the libraries' printing) its fillers go too, and nothing fills the hole; worse, one function that grew pushes everything a whole turn of the cache farther, 16 KB for nothing. The good remedy is `tools/cachetrace/again.sh`, which looks at everything again. The quick one, new, is `python3 -I tools/cachetrace/layout.py refill build/n64/rewarped64.map`: it writes the same order, every busy function on the same line of the cache, and only shares out the quiet ones again. It takes a second and measures nothing, so it is for when quiet code has changed. What is left is 5 KB.
+- **Before the game's memory, 0 to 61 KB.** That memory has to start at a multiple of 64 KB, so a build that saves 20 KB shows either nothing or 64. Now the gap is used, whatever its size today: the linker says where the program ends (`gap_before_ram`), and as many of the big texture tiles as fit are put there instead of being asked of the heap. They are 96 pieces of 2.5 KB which need not be together, which makes them the ideal filling: at most 2.5 KB are lost. The graphics hardware reads them there as well as anywhere.
+
+The two together and the smaller messages, ms per 60 frames, mean and worst second:
+
+| | Before | After | KB left before | After |
+|---|---|---|---|---|
+| Level 1, recorded game | 1,003, 1,037 | 1,003, 1,037 | 1,799 | 1,979 |
+| Level file `03` | 998, 1,008 | 998, 1,007 | 1,799 | 1,979 |
+| Level file `10`, from 9,000 | 1,253, 2,286 | 1,257, 2,283 | 1,710 | 1,890 |
+
+That is 180 KB: 58 of the messages and 122 of holes. From here on each KB taken out shows as a KB more, not once every 64.
 
 ## How busy each processor is
 

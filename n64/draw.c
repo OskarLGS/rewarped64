@@ -95,7 +95,14 @@ void draw_begin(surface_t *fb)
     if (sh_active) shadow_end();
     picture_done(fb);
     if (!pool) {
-        pool = malloc_uncached(SMALL * SMALL_BYTES + (TILES - SMALL) * BIG_BYTES);
+        /* The game's memory starts at a multiple of 64 KB, and what is left free before it changes with every build: as many
+         * of the big tiles as fit go there (docs/06, "Gaps closed"). It is 0 to 61 KB that nobody else can have. */
+        extern uint8_t gap_before_ram[]; /* (n64/Makefile) */
+        uint8_t *gap = (uint8_t *)(((uintptr_t)gap_before_ram + 63) & ~(uintptr_t)63);
+        int in_gap = (ram - gap) / BIG_BYTES;
+        if (in_gap > TILES - SMALL) in_gap = TILES - SMALL;
+        data_cache_hit_writeback_invalidate(gap, (size_t)in_gap * BIG_BYTES);
+        pool = malloc_uncached(SMALL * SMALL_BYTES + (TILES - SMALL - in_gap) * BIG_BYTES);
         shadow_px = malloc_uncached_aligned(64, 64 * 64);
 #ifdef R64_FIRST_GAMES
         ci8_pool = malloc_uncached(CI8_TEX * 1024 + CI8_PAL * 512);
@@ -109,7 +116,8 @@ void draw_begin(surface_t *fb)
 #endif
         shadow_surf = surface_make(shadow_px, FMT_I8, 64, 64, 64);
         for (i = 0; i < TILES; i++) {
-            tiles[i].texels = pool + (i < SMALL ? i * SMALL_BYTES : SMALL * SMALL_BYTES + (i - SMALL) * BIG_BYTES);
+            tiles[i].texels = i >= TILES - in_gap ? (uint8_t *)UncachedAddr(gap) + (i - (TILES - in_gap)) * BIG_BYTES
+                                                  : pool + (i < SMALL ? i * SMALL_BYTES : SMALL * SMALL_BYTES + (i - SMALL) * BIG_BYTES);
             tiles[i].next = -1;
         }
         memset(first, -1, sizeof first);

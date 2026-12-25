@@ -185,7 +185,7 @@ $(BUILD_DIR)/code.ld: FORCE
 $(BUILD_DIR)/n64.ld: $(N64_LIBDIR)/n64.ld $(BUILD_DIR)/code.ld data.ld Makefile
 	@mkdir -p $(BUILD_DIR)
 	sed -e '/\*(\.boot)/r $(BUILD_DIR)/code.ld' -e '/^ *\.bss : {/r data.ld' -e 's/^ *\.sdata : {/    . = ALIGN(0x2000);\n&/' -e 's/^ *_gp = .*/&\n        *(.sdata.first)/' \
-	  -e '/^ *__bss_end = \.;/d' -e 's/^ *end = \.;/    .guest_ram (NOLOAD) : { *(.guest_ram) } :main\n    __bss_end = .;\n&/' $< > $@
+	  -e '/^ *__bss_end = \.;/d' -e 's/^ *end = \.;/    gap_before_ram = .;\n    .guest_ram (NOLOAD) : { *(.guest_ram) } :main\n    __bss_end = .;\n&/' $< > $@
 $(BUILD_DIR)/rewarped64.elf: $(OBJS) $(BUILD_DIR)/n64.ld
 $(BUILD_DIR)/rewarped64.elf: N64_LDFLAGS += --wrap sbrk  # memory for the start-up screen on a console with 4 MB (splash.c)
 rewarped64.z64: N64_ROM_TITLE = "Rewarped 64"

@@ -2,6 +2,7 @@
 
     python -I tools/cachetrace/layout.py pieces <map> > pieces.txt     what place.cpp asks for
     python -I tools/cachetrace/layout.py order <map> <answer of place> > n64/code_usa.ld
+    python -I tools/cachetrace/layout.py refill <map> > n64/code_usa.ld   the same places, the holes filled again (functions have gone)
     python -I tools/cachetrace/layout.py check <map>                   after building: did they end where that file says?
 
 <map> is the linker's: build/n64/rewarped64.map. It must be of the ROM the lists of runs were made with.
@@ -34,10 +35,15 @@ def name(piece):
     return f"*{lib[1]}:{lib[2]}({piece[2]})" if lib else f"*{piece[3].split('/')[-1]}({piece[2]})"
 
 
-def order(path, answer):
+def order(path, answer, script="n64/code_usa.ld"):
     every = [p for p in pieces(path) if ".boot" not in p[2]]
-    with open(answer) as f:
-        place = {int(a, 16) | 0x80000000: int(line) * LINE for a, line in map(str.split, f)}
+    if answer:
+        with open(answer) as f:
+            place = {int(a, 16) | 0x80000000: int(line) * LINE for a, line in map(str.split, f)}
+    else:  # what the last order said, by name
+        with open(script, encoding="utf-8") as f:
+            asked = {n: (int(a, 16) + START) % CACHE for a, n in re.findall(r"^AT\((\w+)\) (\S.*)$", f.read(), re.M)}
+        place = {p[0]: asked[name(p)] for p in every if name(p) in asked}
     ran = [p for p in every if p[0] in place]
     rest = sorted((p for p in every if p[0] not in place and p[2] != ".text"), key=lambda p: -p[1])
     up = lambda n: -(-n // LINE) * LINE  # noqa: E731
@@ -82,5 +88,7 @@ if __name__ == "__main__":
                 print(f"{int(m[1], 16) & 0x7FFFFF:x} {int(m[2], 16):x} 1")
     elif sys.argv[1] == "order":
         order(sys.argv[2], sys.argv[3])
+    elif sys.argv[1] == "refill":
+        order(sys.argv[2], None)
     else:
         sys.exit("make the order again: docs/06" if check(sys.argv[2], sys.argv[3] if len(sys.argv) > 3 else "n64/code_usa.ld") else 0)
