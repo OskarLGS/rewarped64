@@ -1,9 +1,7 @@
 # N64 build. Needs libdragon and its toolchain; N64_INST says where (see docs/06).
-# From the MSYS2 UCRT64 shell:  make -C n64 IMAGE="<disc image>.bin"   (cut with tools/trimdisc.py: see docs/06)
+# From the MSYS2 UCRT64 shell:  make -C n64 IMAGE=<pack>   (made with tools/pack.py: see docs/08)
 # The ROM contains the game: it is for your own use and must never be published.
 REGION ?= usa
-# How much of the disc goes in. Over about 60 MB of ROM the emulator's debug channel (IS-Viewer) stops working.
-DISC_BYTES ?= 250000000
 BUILD_DIR = ../build/n64
 include $(N64_INST)/include/n64.mk
 # Extra compiler options go in EXTRA (make -C n64 EXTRA="-DPROFILE=900"). Never N64_CFLAGS+=... on the
@@ -159,9 +157,7 @@ $(BUILD_DIR)/rewarped64.dfs: $(EXE) ../assets/logo.png ../tools/splash.py $(BUIL
 	if [ -n "$(SNAPSHOT)" ]; then cp "$(SNAPSHOT)" $(BUILD_DIR)/snap.bin && $(N64_BINDIR)/mkasset -c 1 -o $(N64_MKDFS_ROOT) $(BUILD_DIR)/snap.bin; fi
 	$(PYTHON) -I ../tools/splash.py ../assets/logo.png $(N64_MKDFS_ROOT)/logo.bin 208 144
 	cp "$(EXE)" $(N64_MKDFS_ROOT)/game.exe
-	# ponytail: a file in the ROM's file system cannot pass 256 MB, and the game's own files sit in
-	# the first 250 MB of every disc (the rest is the other game's demo and padding). Pack by file later.
-	head -c $(DISC_BYTES) "$(IMAGE)" > $(N64_MKDFS_ROOT)/disc.bin
+	cp "$(IMAGE)" $(N64_MKDFS_ROOT)/disc.bin
 	# REC=<recording>: a pad recording the ROM plays instead of reading the controller (for looking at a level without hands)
 	if [ -n "$(REC)" ]; then cp "$(REC)" $(N64_MKDFS_ROOT)/pad.rec; else : > $(N64_MKDFS_ROOT)/pad.rec; fi
 	# STICKS=<file>: the controller with sticks for that recording, 5 bytes a frame (tools/padlog.py, or the PC's input.sticks)
