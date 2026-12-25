@@ -6,67 +6,46 @@
  *
  * In the scratchpad: the plan at 0x100, the disc at 0x380, and at 0x180 a bit for each place a disc has been stamped
  * at, two words a row since they can be outside. */
-#include "parts.h"
+#include "n_plan.h"
 #include "n_object.h"
-
-enum { PLAN = 0x1F800100, STAMPED = 0x1F800180, DISC = 0x1F800380, FAR_OUT = 32 };
-
-static void stamp(int32_t x, int32_t y)
-{
-    uint32_t at = STAMPED + (uint32_t)(y + FAR_OUT) * 8 + (x >= 0 ? 4 : 0), bit = 1u << (x & 31), row = y < 0 ? (uint32_t)-y : 0, end = y < 0 ? 32 : 32 - (uint32_t)y;
-    uint32_t to = PLAN + (y < 0 ? 0 : (uint32_t)y) * 4;
-    if (r32(at) & bit) return;
-    w32(at, r32(at) | bit);
-    for (; row < end; row++, to += 4) w32(to, r32(to) | (x < 0 ? r32(DISC + row * 4) << -x : r32(DISC + row * 4) >> x));
-}
-
-/* One side of an outline: from one corner towards the other, every 8 places, in the plan or near it. across: along x. */
-static void side(int32_t fixed, int32_t from, int32_t to, int across)
-{
-    int32_t step = from < to ? 8 : -8;
-    if (fixed <= -FAR_OUT || fixed >= FAR_OUT) return;
-    for (; step > 0 ? from < FAR_OUT && from < to : from > -FAR_OUT && from > to; from += step)
-        if (from > -FAR_OUT && from < FAR_OUT) { if (across) stamp(from, fixed); else stamp(fixed, from); }
-}
 
 /* pieces: the list; zone: the corner its places are counted from. The heights say who stands in his way: feet and head
  * for walls, `roof` for what hangs, `step` for what he can walk up. All: also pieces he only collides with at times. */
 static void walls_drawn(uint32_t pieces, uint32_t zone, uint32_t all, int32_t step, int32_t head, int32_t feet, int32_t x, int32_t z)
 {
-    uint32_t a, b, i, size[3] = { 0, 0, 0 }, cuts[3] = { 0, 0, 0 };
+    const int32_t zone_x = i32(zone) - x, zone_y = i32(zone + 4), zone_z = i32(zone + 8) - z;
+    uint32_t size_x = 0, size_y = 0, size_z = 0, cuts_x = 0, cuts_y = 0, cuts_z = 0;
 
     for (;; pieces += 8) {
-        int32_t from[3], to[3];
-        uint32_t deep, kind, what;
-        a = r32(pieces); b = r32(pieces + 4);
+        const uint32_t a = r32(pieces);
+        uint32_t b, deep, kind, what;
+        int32_t from, to, from_x, from_z, to_x, to_z;
         if ((a & 0xFFFF) == 0xFFFF) return;
+        b = r32(pieces + 4);
         if (!(a & 0xFFFF)) { /* the pieces of another zone: its sides, and how many times each can be cut */
-            size[0] = a >> 16 << 8; size[1] = (b & 0xFFFF) << 8; size[2] = b >> 16 << 8;
+            size_x = a >> 16 << 8; size_y = (b & 0xFFFF) << 8; size_z = b >> 16 << 8;
             pieces += 8;
-            a = r32(pieces); b = r32(pieces + 4);
-            cuts[0] = a >> 16; cuts[1] = b & 0xFFFF; cuts[2] = b >> 16;
+            b = r32(pieces + 4);
+            cuts_x = r32(pieces) >> 16; cuts_y = b & 0xFFFF; cuts_z = b >> 16;
             continue;
-        }
-        deep = a & 7;
-        from[0] = (int32_t)a >> 16; from[1] = (int16_t)b; from[2] = (int32_t)b >> 16;
-        for (i = 0; i < 3; i++) {
-            from[i] = i32(zone + i * 4) + from[i] * 16;
-            to[i] = from[i] + (int32_t)(size[i] >> (cuts[i] < deep ? cuts[i] : deep));
         }
         kind = a >> 3 & 7; what = a >> 6 & 0x3F;
         if (kind == 3 || kind == 4) continue;
-        if (kind == 1 || kind == 5) { if (!(step < to[1] && from[1] < feet)) continue; }
-        else if (kind == 6) { if (!(from[1] < step && head < to[1])) continue; }
-        else if ((what && what < 0x1B && !all) || !(head < to[1] && from[1] < feet)) continue;
+        deep = a & 7;
+        from = zone_y + (int32_t)(int16_t)b * 16;
+        to = from + (int32_t)(size_y >> (cuts_y < deep ? cuts_y : deep));
+        if (kind == 1 || kind == 5) { if (!(step < to && from < feet)) continue; }
+        else if (kind == 6) { if (!(from < step && head < to)) continue; }
+        else if ((what && what < 0x1B && !all) || !(head < to && from < feet)) continue;
         w32(0x1F8000E0, all); w32(0x1F8000E4, step);
-        for (i = 0; i < 3; i += 2) {
-            from[i] = (int32_t)((uint32_t)(from[i] - (i ? z : x)) << 2) >> 13;
-            to[i] = (int32_t)((uint32_t)(to[i] - (i ? z : x)) << 2) >> 13;
-        }
-        side(from[2], from[0], to[0], 1);
-        side(to[0], from[2], to[2], 0);
-        side(to[2], to[0], from[0], 1);
-        side(from[0], to[2], from[2], 0);
+        from_x = zone_x + ((int32_t)a >> 16) * 16; from_z = zone_z + ((int32_t)b >> 16) * 16;
+        to_x = from_x + (int32_t)(size_x >> (cuts_x < deep ? cuts_x : deep)); to_z = from_z + (int32_t)(size_z >> (cuts_z < deep ? cuts_z : deep));
+        from_x = (int32_t)((uint32_t)from_x << 2) >> 13; to_x = (int32_t)((uint32_t)to_x << 2) >> 13;
+        from_z = (int32_t)((uint32_t)from_z << 2) >> 13; to_z = (int32_t)((uint32_t)to_z << 2) >> 13;
+        side_stamped(from_z, from_x, to_x, 1);
+        side_stamped(to_x, from_z, to_z, 0);
+        side_stamped(to_z, to_x, from_x, 1);
+        side_stamped(from_x, to_z, from_z, 0);
     }
 }
 
