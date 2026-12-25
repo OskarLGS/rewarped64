@@ -89,6 +89,9 @@ void spu_report(void)
 static SoundList *list;
 int spu_list_n, spu_list_room; /* room: set by spu_list_start (kept next to spu_list_n: flush() reads it every stretch) */
 static int env_held[24] BY_VOICE;       /* idle envelope step interval per voice (0: not idle); outside voice[] so each voice stays 112 bytes */
+#ifdef N64
+int spu_list_end;
+#endif
 unsigned long spu_list_lost;
 static int resync; /* the mixer knows nothing of the voices that are playing: after a snapshot, or a list after none */
 
@@ -114,7 +117,12 @@ void spu_list_start(SoundList *l)
 /* Written in one go: on the N64 the list is memory the cache does not cover, where every write counts. */
 static void list_add(const Stretch *s, int keep) /* keep: entries to leave free */
 {
-    if (spu_list_n < spu_list_room - keep) list->stretch[spu_list_n++] = *s;
+    if (spu_list_n < spu_list_room - keep) {
+        list->stretch[spu_list_n++] = *s;
+#ifdef N64
+        if (spu_list_n == spu_list_end) list = (SoundList *)(void *)(list->stretch - spu_list_back);
+#endif
+    }
     else spu_list_lost++;
 }
 

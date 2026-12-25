@@ -554,7 +554,7 @@ The cut has to come out the same in the packer and in the console, so it goes on
 
 **The RSP did not change.** It reads blocks one after another from an address, and there was already an entry in the lists to say "the next block is at this other place" (a recording that loops). The end of a line is one more of those.
 
-**Hardly anybody waits for the cartridge.** A line takes a tenth of a millisecond to arrive, by DMA, while the game goes on. Requests go into a queue, and the interrupt that says "the cartridge has finished" starts the next one. Lists carry the number of the last request they need. At the end of the frame a list goes to the RSP if its lines are here; if not, it goes with the next frame's: there are three lists precisely because the sound is made ahead. (Only if the oldest of the three were still not ready would the program stand and wait.) With the ends of the lines among them the lists are a little longer, and in one level the ring they share could not hold three of 550 entries: it is half as long again now (40 KB more). A place is not given to another line until the lists that use it are mixed. In all that was measured no list was ever late, thanks to the line asked for ahead; the late road was tried by lying to the program about when lines arrive, and played the same.
+**Hardly anybody waits for the cartridge.** A line takes a tenth of a millisecond to arrive, by DMA, while the game goes on. Requests go into a queue, and the interrupt that says "the cartridge has finished" starts the next one. Lists carry the number of the last request they need. At the end of the frame a list goes to the RSP if its lines are here; if not, it goes with the next frame's: there are three lists precisely because the sound is made ahead. (Only if the oldest of the three were still not ready would the program stand and wait.) With the ends of the lines among them the lists are a little longer, and in one level the ring they share could not hold three of 550 entries: it was made half as long again (40 KB more; no longer needed: "A ring that goes round"). A place is not given to another line until the lists that use it are mixed. In all that was measured no list was ever late, thanks to the line asked for ahead; the late road was tried by lying to the program about when lines arrive, and played the same.
 
 **The sound is the same, and once better.** Compared bit by bit on the PC, where a build made with `make SOUND_CART=1` runs the same code with a file for a cartridge: the reference recording from power-on (17,000 frames) and the 42 level files (12,000 frames each, with the opening, the music's changes and the loads), all equal to the mixing done on the spot. The old way was *not* always equal to it: a list is mixed at the end of the frame, and if a new level's sounds are uploaded in that same frame, the last notes of the old one were played from the new data. It happened in a few frames, a few dozen values each, and nobody would have heard it; now the pieces a list uses are still the ones it was written with.
 
@@ -1096,6 +1096,24 @@ The two together and the smaller messages, ms per 60 frames, mean and worst seco
 | Level file `10`, from 9,000 | 1,253, 2,286 | 1,257, 2,283 | 1,710 | 1,890 |
 
 That is 180 KB: 58 of the messages and 122 of holes. From here on each KB taken out shows as a KB more, not once every 64.
+
+### A ring that goes round
+
+The sound's lists share a ring of entries ("One ring of entries for the three lists", above), but it was a ring in name only: a list had to lie in one piece, so the end was wasted whenever the next list did not fit in it. That is why it had grown to three of the longest lists. Now a list that gets to the end goes on at the start. The main processor compares once per entry it writes; the second processor, which brings the entries eight at a time, counts how many eights are left before the end, and so every list starts at a multiple of eight. All of the ring serves whatever the lengths, and two of the longest lists' worth is enough: three lists of 850 entries at once.
+
+How many are there in practice? In eight moments of seven level files, 420 frames each: 106 to 187 entries in the longest list and 269 to 437 on their way at once, but in level file `13` 559 and 1,539. The ring holds 2,560 and held 3,840: **40 KB**. The European version, which had 2,560 already, now gets all the use of them.
+
+The check is `-DSOUND_CHECK`, over the busiest of those moments: 617,400 values from the second processor equal to the C reference, none different, and their sum is the one of the ring before.
+
+| | Before | After | KB left before | After |
+|---|---|---|---|---|
+| Level 1, recorded game | 1,003, 1,037 | 1,003, 1,037 | 1,979 | 2,011 |
+| Level file `03` | 998, 1,007 | 998, 1,008 | 1,979 | 2,011 |
+| Level file `10`, from 9,000 | 1,257, 2,283 | 1,259, 2,283 | 1,890 | 1,922 |
+
+32 KB more left and not 40: the room for the level code has to start at a multiple of 16 KB, and 8 KB more are lost before it now. Tiles could go there too.
+
+**Not taken: smaller buffers for the drawing commands.** The SDK writes what it sends to the RDP in two buffers of 64 KB, in turns, and waits when both are full. Halving them would give 64 KB. But their size is written in the SDK's own program for the second processor, and a console whose graphics chip is busy painting would wait sooner: ares does not count that time, so no measurement here could say how much is lost.
 
 ## How busy each processor is
 

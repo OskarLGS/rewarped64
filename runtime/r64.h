@@ -627,6 +627,10 @@ extern uint32_t spu_dirty_lo FAR_AREA, spu_dirty_hi FAR_AREA; /* written since t
 void spu_list_start(SoundList *list); /* a new, empty list from now on; NULL: mix here again */
 extern int spu_list_n;                  /* what is in it so far */
 extern int spu_list_room;                      /* how much it can hold: LIST_STRETCHES unless the platform says less after spu_list_start */
+#ifdef N64 /* there the lists share a ring (n64/sound.c): after spu_list_end entries this one goes on spu_list_back entries before */
+extern int spu_list_end;
+enum { spu_list_back = 2 * LIST_STRETCHES };
+#endif
 extern unsigned long spu_list_lost;     /* stretches there was no room for: not heard */
 void pad_report(void);
 void card_open(const char *path);                           /* the memory card file; 0 = a fresh card, never saved */
