@@ -283,6 +283,9 @@ int run_slow(unsigned k, uint32_t pc);                       /* the same for a r
 /* Hardware registers. */
 uint32_t hw_read(uint32_t addr, int size);
 void hw_write(uint32_t addr, uint32_t v, int size);
+#ifndef R64_SMALL
+extern void (*hw_write_seen)(uint32_t addr, uint32_t v, int size); /* called with every write while set (natives.c) */
+#endif
 void hw_tick(int cycles);  /* advances time: video frames, CD drive */
 int hw_idle(void);         /* cycles that can pass with nothing happening; */
 void hw_pass(int cycles);  /* and letting them pass, in one go */

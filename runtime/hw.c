@@ -298,10 +298,16 @@ uint32_t hw_read(uint32_t addr, int size)
     return v;
 }
 
+#ifndef R64_SMALL
+void (*hw_write_seen)(uint32_t addr, uint32_t v, int size); /* natives.c, while the original runs to be compared */
+#endif
 void hw_write(uint32_t addr, uint32_t v, int size)
 {
     uint32_t p = addr & 0x1FFFFFFF;
     int i;
+#ifndef R64_SMALL
+    if (hw_write_seen) hw_write_seen(addr, v, size);
+#endif
 
     interp_give_back(); settle(); quiet = 0; /* whatever this sets going counts from now: the next tick looks at everything again */
     COUNT(n_writes, p);

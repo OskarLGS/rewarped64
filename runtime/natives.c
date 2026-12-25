@@ -33,11 +33,75 @@ uint32_t native_spare; /* set by a native function (parts.h): registers not to c
 #define SPARED(i) ((native_spare & 2) && ((i) < 32 || (i) == 63))
 int native_stopped;
 static int busy;
+/* Ports that cannot be read back (the graphics chip's two, the interrupt status, the DMA channels, the sound chip): what is written is not what a
+ * read gives. For those the original's writes are caught as they happen (hw_write_seen, hw.c) and compared with the ones
+ * ours noted: the same address, size and value, in the same order. */
+typedef struct { uint32_t at, v; int bytes; } PortWrite;
+static PortWrite port_ours[4096], port_orig[4096];
+static int n_port_ours, n_port_orig;
+static char port_told[200];
+static int port_unreadable(uint32_t a)
+{
+    a &= 0x1FFFFFFF;
+    return a == 0x1F801070 || (a >= 0x1F801080 && a < 0x1F801100) || a == 0x1F801810 || a == 0x1F801814 || (a >= 0x1F801C00 && a < 0x1F801E00); /* the last: the sound chip keeps answering for itself (envelope levels) */
+}
+static void port_note(uint32_t a, uint32_t v, int bytes, int ours_not_original)
+{
+    int *n = ours_not_original ? &n_port_ours : &n_port_orig;
+    if (ours_not_original && a == 0x1F801814 && (v >> 24) == 0x10) gpu_gp1(v); /* a question to the graphics chip: only what it answers to the read that follows changes, and the original asks the same */
+    if (*n == 4096) fatal("too many writes to the ports in one native function");
+    (ours_not_original ? port_ours : port_orig)[*n].at = a & 0x1FFFFFFF;
+    (ours_not_original ? port_ours : port_orig)[*n].v = bytes == 4 ? v : v & (bytes == 2 ? 0xFFFF : 0xFF);
+    (ours_not_original ? port_ours : port_orig)[*n].bytes = bytes;
+    ++*n;
+}
+static void port_seen(uint32_t a, uint32_t v, int bytes) { if (port_unreadable(a)) port_note(a, v, bytes, 0); }
+/* -1 when the same, else a number to tell the first difference by (and port_told says it) */
+static int port_sound(uint32_t a) { return a >= 0x1F801C00u && a < 0x1F801E00u; }
+static int port_differs(void)
+{
+    /* the chip's registers are independent of each other: only the last value written to each counts, not the order;
+       every other port is compared write by write, in order */
+    static PortWrite a[4096], b[4096];
+    int i, j, na = 0, nb = 0;
+    for (i = 0; i < n_port_ours; i++) if (!port_sound(port_ours[i].at)) a[na++] = port_ours[i];
+    for (i = 0; i < n_port_orig; i++) if (!port_sound(port_orig[i].at)) b[nb++] = port_orig[i];
+    {
+        int n = na < nb ? na : nb;
+        for (i = 0; i < n && !memcmp(&a[i], &b[i], sizeof a[i]); i++) ;
+        if (i < na || i < nb) {
+            if (i < na && i < nb)
+                sprintf(port_told, "write %d to a port: ours %08X (%d bytes) = %X, the original %08X (%d bytes) = %X", i, (unsigned)a[i].at, a[i].bytes, (unsigned)a[i].v,
+                        (unsigned)b[i].at, b[i].bytes, (unsigned)b[i].v);
+            else sprintf(port_told, "writes to the ports: ours %d, the original %d (the first that differs, %d)", na, nb, i);
+            return i;
+        }
+    }
+    for (i = 0; i < n_port_ours; i++) {
+        uint32_t at = port_ours[i].at;
+        int last_o, last_g = -1, k;
+        if (!port_sound(at)) continue;
+        for (last_o = i; ; last_o = k) { for (k = last_o + 1; k < n_port_ours && port_ours[k].at != at; k++) ; if (k >= n_port_ours) break; }
+        for (j = 0; j < n_port_orig; j++) if (port_orig[j].at == at) last_g = j;
+        if (last_g < 0 || port_orig[last_g].v != port_ours[last_o].v || port_orig[last_g].bytes != port_ours[last_o].bytes) {
+            sprintf(port_told, "last write to the sound chip at %08X: ours %X, the original %s%X", (unsigned)at, (unsigned)port_ours[last_o].v, last_g < 0 ? "none " : "", last_g < 0 ? 0u : (unsigned)port_orig[last_g].v);
+            return 1000000 + i;
+        }
+    }
+    for (j = 0; j < n_port_orig; j++) {
+        uint32_t at = port_orig[j].at;
+        if (!port_sound(at)) continue;
+        for (i = 0; i < n_port_ours && port_ours[i].at != at; i++) ;
+        if (i >= n_port_ours) { sprintf(port_told, "the original wrote the sound chip at %08X, ours did not", (unsigned)at); return 2000000 + j; }
+    }
+    return -1;
+}
 static struct { uint32_t at, v; int bytes; } chip[256];
 static int n_chip;
 static void chip_noted(uint32_t a, uint32_t v, int bytes)
 {
     int i;
+    if (port_unreadable(a)) { port_note(a, v, bytes, 1); return; }
     for (i = 0; i < n_chip && chip[i].at != a; i++) ;
     if (i == 256) fatal("too many writes to the sound chip in one native function");
     chip[i].at = a; chip[i].v = bytes == 4 ? v : v & 0xFFFF; chip[i].bytes = bytes;
@@ -106,7 +170,7 @@ int native_call(int (*fn)(void), uint32_t start, int link)
     memcpy(scratch_before, scratch, sizeof scratch);
     memcpy(gte_before, gte_reg, sizeof gte_before);
     was = cpu;
-    busy = 1; native_also = 0; native_spare = 0; n_chip = 0;
+    busy = 1; native_also = 0; native_spare = 0; n_chip = 0; n_port_ours = n_port_orig = 0;
     n_dirty = 0; mem_dirty_on = 1; /* every write to main memory saves its page first: see MEM_NOTE in r64.h */
     if (!fn()) {
         busy = 0; mem_dirty_on = 0;
@@ -131,7 +195,9 @@ int native_call(int (*fn)(void), uint32_t start, int link)
     cpu.r[link] = RETURN_TO_HOST; /* where it returns to: ra, or another register for hand-written code */
     cpu.cop0[12] &= ~1u; /* no interrupt in the middle: what its handler did would count as the function's */
     since = clock_held();
+    hw_write_seen = port_seen;
     interp_run(start, ~0ull);
+    hw_write_seen = 0;
     clock_goes_on(since);
     interp_flush_load();
     cpu.r[link] = was.r[link];
@@ -154,6 +220,7 @@ int native_call(int (*fn)(void), uint32_t start, int link)
     for (i = 0; !bad && i < 32; i++) if ((native_also >> i & 1) && mine.r[i] != cpu.r[i]) { what = "register"; bad = i; }
     if (!bad && !(native_spare & 1) && (mine.hi != cpu.hi || mine.lo != cpu.lo)) { what = "hi or lo"; bad = 1; }
     if (!bad && (i = (uint32_t)chip_differs()) != ~0u) { what = "a register of the sound chip, number"; bad = chip[i].at & 0xFFF; }
+    if (!bad && (i = (uint32_t)port_differs()) != ~0u) { what = port_told; bad = i + 1; }
     if (bad && tally[k].wrong++ < 10) {
         if (bad >= 0x80000000u) printf("native %08X differs in memory at %08X: %08X, the original says %08X (frame %lu, a0-a3 %08X %08X %08X %08X)\n", (unsigned)called, (unsigned)bad,
                                        (unsigned)ram_r32(ours + (bad & (RAM_SIZE - 1))), (unsigned)mem_r32(bad), hw_frames, (unsigned)was.r[4], (unsigned)was.r[5], (unsigned)was.r[6], (unsigned)was.r[7]);
@@ -196,7 +263,7 @@ int native_part(uint32_t (*fn)(uint32_t pc), uint32_t at, int start, uint32_t *n
     if (!backup || !ours) fatal("no memory for the check");
     memcpy(scratch_before, scratch, sizeof scratch);
     memcpy(gte_before, gte_reg, sizeof gte_before);
-    busy = 1; n_chip = 0; native_also = 0; native_spare = 1u << 3 | 3u; /* COMPILED, parts.h */ native_stopped = -1;
+    busy = 1; n_chip = 0; n_port_ours = n_port_orig = 0; native_also = 0; native_spare = 1u << 3 | 3u; /* COMPILED, parts.h */ native_stopped = -1;
     n_dirty = 0; mem_dirty_on = 1;
     t = fn(start ? 0 : at);
     args = native_stopped;
@@ -222,6 +289,7 @@ int native_part(uint32_t (*fn)(uint32_t pc), uint32_t at, int start, uint32_t *n
     cpu.cop0[12] &= ~1u;
     interp_compiled = 0;
     since = clock_held();
+    hw_write_seen = port_seen;
     for (step = 0; step < 400000; step++) {
         interp_run(pc, 1);
         pc = interp_pc;
@@ -235,6 +303,7 @@ int native_part(uint32_t (*fn)(uint32_t pc), uint32_t at, int start, uint32_t *n
         if ((int)i >= args) break;
         if (!near++) tell(bad, "argument", i, mine.r[4 + i], cpu.r[4 + i]);
     }
+    hw_write_seen = 0;
     if (step < 400000) bad[0] = 0;
     else if (!near) sprintf(bad, "where it goes: the original never got to %08X with sp %08X, ra %08X", (unsigned)t, (unsigned)mine.r[29], (unsigned)mine.r[31]);
     else goto out;
@@ -251,6 +320,7 @@ int native_part(uint32_t (*fn)(uint32_t pc), uint32_t at, int start, uint32_t *n
             if (ram_r32(ours + a) != ram_r32(ram + a) && sp - a - 1 >= 0x1000) tell(bad, "memory at", 0x80000000u + a, ram_r32(ours + a), ram_r32(ram + a));
     }
     for (a = 0; !bad[0] && a < sizeof scratch; a += 4) if (ram_r32(scratch_ours + a) != ram_r32(scratch + a)) tell(bad, "the scratchpad at", a, ram_r32(scratch_ours + a), ram_r32(scratch + a));
+    if (!bad[0] && port_differs() >= 0) strcpy(bad, port_told);
     if (!bad[0] && (j = chip_differs()) >= 0) tell(bad, "the sound chip at", chip[j].at, chip[j].v, chip[j].bytes == 4 ? mem_r32(chip[j].at) : mem_r16(chip[j].at));
     for (i = 0; !bad[0] && i < 64; i++) if (gte_mine[i] != gte_read((int)i) && !SPARED(i)) tell(bad, "the 3D coprocessor, register", i, gte_mine[i], gte_read((int)i));
 out:

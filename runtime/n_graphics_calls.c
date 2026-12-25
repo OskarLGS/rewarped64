@@ -262,3 +262,90 @@ uint32_t draw_env_put(uint32_t pc)
         return leave_it(pc);
     }
 }
+
+/* The display environment a0 put in force (USA 8004CE30): the start of the shown area is sent at once; when the screen
+ * rectangle (+8 to +0xE, the first two numbers taken as ten per pixel) is not the one the library kept, the horizontal and
+ * vertical ranges are worked out, kept inside what a television shows, and sent; when the rectangle (+0 to +6) or the
+ * flags (+0x10 to +0x12) are not those it kept, the mode word is sent (bits for the width, interlace, colour depth,
+ * the kind of television the kernel says it is, and the height); and then the 0x14 bytes are copied over the library's own.
+ * Answers a0. */
+uint32_t display_env_put(uint32_t pc)
+{
+    enum { KEPT = 0x8005F474, KEPT_SCREEN = 0x8005F47C, KEPT_WORD = 0x8005F484 };
+    uint32_t env, a2, a3;
+    int32_t v;
+    switch (pc) {
+    case 0:
+        frame_in(0x28, 0x10, 4);
+        R[S0] = R[A0];
+        R[S1] = LEVEL;
+        R[S3] = 0x08000000;
+        if (mem_r8(LEVEL) >= 2) {
+            R[A0] = 0x80010E9C; R[A1] = R[S0];
+            CALL_AT(r32(PRINT), 2, 8004CE84);
+        }
+        env = R[S0];
+        R[A0] = 0x05000000u | (mem_r16(env) & 0x3FF) | ((mem_r16(env + 2) & 0x3FF) << 10);
+        CALL_AT(r32(r32(TABLE) + 0x10), 1, 8004CEB8);
+        env = R[S0];
+        if (mem_r16(KEPT_SCREEN) != mem_r16(env + 8) || mem_r16(KEPT_SCREEN + 2) != mem_r16(env + 10)
+            || mem_r16(KEPT_SCREEN + 4) != mem_r16(env + 12) || mem_r16(KEPT_SCREEN + 6) != mem_r16(env + 14)) {
+            CALL(8004BFD4, 0, 8004CF24);
+            env = R[S0];
+            mem_w8(env + 0x12, R[V0]);
+            a2 = (uint32_t)i16(env + 8) * 10 + 0x260;
+            R[S1] = (R[V0] & 0xFF) ? (uint32_t)i16(env + 10) + 0x13 : (uint32_t)i16(env + 10) + 0x10;
+            v = i16(env + 12);
+            a3 = v ? a2 + (uint32_t)v * 10 : a2 + 0xA00;
+            v = i16(env + 14);
+            R[S2] = v ? R[S1] + (uint32_t)v : R[S1] + 0xF0;
+            { /* the horizontal range, from 0x1F4 to 0xCDA and at least 0x50 wide */
+                uint32_t a1;
+                a1 = 0x1F4;
+                if ((int32_t)a2 >= 0x1F4) { a1 = 0xCDA; if ((int32_t)a2 < 0xCDB) a1 = a2; }
+                a2 = a1;
+                a1 = a2 + 0x50;
+                if (!((int32_t)a3 < (int32_t)a1)) { uint32_t b = 0xCDA; if ((int32_t)a3 < 0xCDB) b = a3; a1 = b; }
+                a3 = a1;
+            }
+            if ((int32_t)R[S1] < 0x10) R[S1] = 0x10;
+            else if (mem_r8(env + 0x12)) { if ((int32_t)R[S1] >= 0x137) R[S1] = 0x136; }
+            else if ((int32_t)R[S1] >= 0x101) R[S1] = 0x100;
+            if ((int32_t)R[S2] < (int32_t)R[S1] + 2) R[S2] = R[S1] + 2;
+            else if (mem_r8(env + 0x12)) { if ((int32_t)R[S2] >= 0x139) R[S2] = 0x138; }
+            else if ((int32_t)R[S2] >= 0x103) R[S2] = 0x102;
+            R[A0] = 0x06000000u | (a2 & 0xFFF) | ((a3 & 0xFFF) << 12);
+            CALL_AT(r32(r32(TABLE) + 0x10), 1, 8004D0A4);
+            R[A0] = 0x07000000u | (R[S1] & 0x3FF) | ((R[S2] & 0x3FF) << 10);
+            CALL_AT(r32(r32(TABLE) + 0x10), 1, 8004D0D0);
+        }
+        env = R[S0];
+        if (r32(KEPT_WORD) != r32(env + 0x10) || mem_r16(KEPT) != mem_r16(env) || mem_r16(KEPT + 2) != mem_r16(env + 2)
+            || mem_r16(KEPT + 4) != mem_r16(env + 4) || mem_r16(KEPT + 6) != mem_r16(env + 6)) {
+            CALL(8004BFD4, 0, 8004D154);
+            env = R[S0];
+            mem_w8(env + 0x12, R[V0]);
+            if ((R[V0] & 0xFF) == 1) R[S3] |= 8;
+            if (mem_r8(env + 0x11)) R[S3] |= 0x10;
+            if (mem_r8(env + 0x10)) R[S3] |= 0x20;
+            if (mem_r8(LEVEL + 1)) R[S3] |= 0x80;
+            v = i16(env + 4);
+            if (v >= 0x119) {
+                if (v < 0x161) R[S3] |= 1;
+                else if (v < 0x191) R[S3] |= 0x40;
+                else if (v < 0x231) R[S3] |= 2;
+                else R[S3] |= 3;
+            }
+            v = i16(env + 6);
+            if (!(mem_r8(env + 0x12) ? v < 0x121 : v < 0x101)) R[S3] |= 0x24;
+            R[A0] = R[S3];
+            CALL_AT(r32(r32(TABLE) + 0x10), 1, 8004D230);
+        }
+        R[A0] = KEPT; R[A1] = R[S0]; R[A2] = 0x14;
+        CALL(800480F0, 3, 8004D244);
+        R[V0] = R[S0];
+        return frame_out(0x28, 0x10, 4);
+    default:
+        return leave_it(pc);
+    }
+}
