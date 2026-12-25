@@ -88,7 +88,7 @@ Expected: `GTE checks passed`, `reverb/extras/quick road/chance checks passed`, 
    # Europe, keeping one language (en, es, fr, de or it; also closes the hidden demo entry):
    python3 -I tools/pack.py "<image>.bin" build/eur/es.pack only=es
    ```
-   - **Expected result:** `tools/pack.py` finishes only after rebuilding every sector and verifying it matches the source image (USA: about 59.0 MB; Europe single language: about 55.4 MB in Spanish).
+   - **Expected result:** `tools/pack.py` finishes only after rebuilding every sector and verifying it matches the source image (USA: 61.4 MB, or 59.0 without `quick`, which only makes loads shorter; Europe single language: about 55.4 MB in Spanish).
    - *(The USA ROM needs `sounds` and `textures`: it reads both from the cartridge when they are wanted, and `make` stops with a message if the pack was made without it. The other discs do not have it yet.)*
 
 2. **Build the ROM:**
@@ -96,15 +96,15 @@ Expected: `GTE checks passed`, `reverb/extras/quick road/chance checks passed`, 
    export N64_INST="$HOME/n64/toolchain"   # Windows MSYS2: /c/n64/toolchain
    make -C n64 IMAGE=../build/usa/quick.pack
    ```
-   - **Expected result:** `n64/rewarped64.z64` (~62 MB for USA; Europe single language stays under the 67,108,864-byte cartridge limit).
+   - **Expected result:** `n64/rewarped64.z64` (64.5 million bytes for USA; Europe single language stays under the 67,108,864-byte cartridge limit).
    - For SummerCart64 / flashcarts with 128 KB SRAM saving enabled, the ROM must not exceed **66,977,792 bytes** (the last 128 KB of the 64 MB SDRAM hold the save memory).
 
 3. **Run in ares:**
    ```sh
    # Linux:
-   ~/n64/ares/squashfs-root/AppRun n64/rewarped64.z64
+   ~/n64/ares/squashfs-root/AppRun --setting Input/Defocus=Block n64/rewarped64.z64
    # Windows:
-   /c/n64/ares/ares-v148/ares.exe n64/rewarped64.z64
+   /c/n64/ares/ares-v148/ares.exe --setting Input/Defocus=Block n64/rewarped64.z64
    ```
    - **Expected result:** a 3-second start-up screen shows the logo, build version, disc, options, `Expansion Pak: found (8 MB)`, and detected controller accessory. Press **A** to skip or **B** to pause reading it.
    - To check the ROM saves, close `ares`'s window normally (killing it forcefully discards the `.ram` save file).
@@ -145,16 +145,16 @@ A plugged-in SDL game controller works too, with its sticks and vibration mapped
 | `make -C n64` prints no warnings but ROM is 10–15% slower | You passed `N64_CFLAGS+=...` on the command line, which overrides libdragon's flags. Always use `EXTRA="-D..."`. |
 | `display_init` assertion / stops right at boot on N64 | Out of RAM (8 MB limit exceeded). Make sure you did not compile all translated code at `-O2` or enable extra big buffers. |
 | Start-up screen says `Expansion Pak: NOT FOUND (4 MB)` | Enable the Expansion Pak in your emulator (`ares` enables it by default; `--setting Nintendo64/ExpansionPak=false` disables it) or plug one into your console. |
-| `ares` freezes silently during a long run | Known `ares` v148 issue under heavy load (not a loop in our code). Close and run it again. |
+| `ares` freezes silently during a long run | It pauses, saying nothing, when its window loses the focus. Start it with `--setting Input/Defocus=Block`. |
 | `ares` does not write the save (`.ram`) file | `ares` flushes saves when its window closes cleanly, not when killed forcefully. |
-| Build fails on N64 after changing `REC=` | `n64/Makefile` does not track changes to `REC=`; delete `build/n64/rewarped64.dfs` and rebuild. |
+| The ROM still plays the old recording, or has the old pack | `n64/Makefile` notices another name in `IMAGE=`, `REC=` or `SNAPSHOT=`, but not a file with new contents, nor `STICKS=`: delete `build/n64/rewarped64.dfs` and rebuild. |
 | `libdragon/tools` fails to build on GCC 16 | Remove `-Werror` from `libdragon/tools/Makefile` and cast `memchr` in `tools/common/polyfill.h` (line 236). |
 
 ## Known limitations
 
-- **N64 speed (in `ares`):** opening runs at full speed (28–30 FPS), the self-playing demo at 10–15 FPS, and **inside level 1 around 12 FPS** (about 2.5 s per 60 video frames, 20-12-2026). 30 FPS is the goal; work is ongoing.
+- **N64 speed (in `ares`, USA disc, 25-12-2026):** practically the original's: 60 video frames, a second of the game, take 1.00 to 1.05 seconds in fifteen moments of the levels, and up to 1.4 in the second in which a level is left. `ares` does not count the time the graphics chip takes to paint, so a console may be slower in some scenes.
 - **Not yet tested on real hardware or Project64:** the N64 port (including its TLB memory mapping and RSP microcode) has only been run in `ares`.
-- **Not yet tried by a person:** playing a full level on N64, listening to N64 sound, or feeling gamepad / Rumble Pak vibration.
-- **Graphics gaps on N64:** bright modulation and texture windows are missing; semi-transparency is approximated.
+- **Hardly tried by a person:** the author has played several levels of an older version in `ares`. Nobody has judged the sound since it is read from the cartridge, nor felt the vibration of a gamepad or a Rumble Pak.
+- **Graphics gaps on N64:** texture windows are missing, and light that adds to the picture (glows, explosions) is paler than the original's.
 - **Disc size:** Europe (full 5 languages) and Japan do not yet fit inside a 64 MB cartridge. Europe fits with one language (`only=`).
 - **Save memory:** PC supports slot 1 (`card1.mcd`); N64 stores that same 128 KB card in cartridge SRAM (`sram1m`). Controller Pak saving is not implemented yet.

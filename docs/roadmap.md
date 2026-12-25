@@ -1,16 +1,16 @@
 # Roadmap
 
-What is left, in the order it should be done, written so that someone (or an agent) who was not here can pick any step and know when it is finished. State on 20-12-2026. `AGENTS.md` has the measurements and the traps; `docs/decisions.md` has the reasons; this file has the plan.
-
+What is left, in the order it should be done, written so that someone (or an agent) who was not here can pick any step and know when it is finished. `AGENTS.md` has how to build and check, and the traps; `docs/decisions.md` has the reasons; this file has the plan.
 
 **The order, since 24-12-2026 (the author):** 1. a steady 30 pictures a second; 2. all the code by hand ("Long term", below) and the project cleaned of what it no longer needs; 3. the build for 4 MB, and better pictures.
 
 ## Where we are
 
 - **PC:** playable with sound. All code translated to C and checked against the interpreter on four discs (recorded sessions, a sweep of every level, a test of every function).
-- **N64 (ares):** boots, draws with the console's graphics chip, plays sound, reads the controller. Opening at full speed; self-playing demo 10 to 15 pictures a second; **inside level 1 about 13** (2.27 s per 60 video frames; 15.4 at first). Picture inside level 1 correct by eye. Saves and loads games.
-- **Cartridge:** the whole USA game in a ROM of 54.5 million bytes (`tools/pack.py`).
-- **Nobody has yet:** played a level on the N64, heard its sound, used a real gamepad.
+- **N64 (ares), USA disc, 25-12-2026:** practically at the original's speed. Fifteen moments of the levels take 998 to 1,049 ms per 60 video frames; the second in which a level is left, up to 1,364. (On 20-12-2026 level 1 took 2.27 s, and 15.4 at first.) Scenery, objects, land, sea and sound by the second processor; saves and loads games.
+- **By hand:** all of the executable's code that the ROM carries (95% of its instructions; the rest are libraries it does without) and all the code of the level files ("Long term", below, keeps the count).
+- **Cartridge:** the whole USA game in a ROM of 62.1 or 64.5 million bytes (chapter 8; 54.5 before recordings and textures were left uncompressed for the console to read them from there).
+- **Nobody has yet:** run it on a real console or on Project64, judged its sound, used a real gamepad. A person has played several levels in ares, with an older version.
 
 ## One disc first
 
@@ -77,7 +77,7 @@ Done when: level 1 of `build/level1b.rec` runs at 30 pictures a second in ares.
 ## Phase 2: N64 complete
 
 1. The author plays it: picture, sound, controller. Fix what is reported.
-2. Drawing features missing: bright modulation, texture window; transparency exact where the approximation shows (two-pass drawing).
+2. Drawing features missing: texture window (colours that brighten a texture are in: `overbright`, `n64/draw.c`); transparency exact where the approximation shows (two-pass drawing).
 3. ~~Saving~~: the whole memory card lives in the cartridge's 128 KB save memory (chapter 6). Left: Project64 and hardware.
 4. ~~The other game's bundled demo~~: the hidden way into it is closed by `pack.py ... nodemo` (chapter 8).
 5. Project64 runs the ROM. Then real hardware with a flashcart. A ROM that saves in the cartridge should stay under 66,977,792 bytes (chapter 6, "On a flashcart").
@@ -104,8 +104,12 @@ Done when: level 1 of `build/level1b.rec` runs at 30 pictures a second in ares.
 2. macOS and Linux builds. Linux: the Makefile builds there since 20-12-2026, with the tests that need no disc passing; nobody has run the game on it. macOS: not tried.
 3. Coverage: a better automatic player for the functions never entered.
 4. "Enhanced" flavour on PC: resolution, perspective, sub-pixel precision, in the graphics layer only.
-5. Optional, last: a browser build; Windows 98; a web interface for the recompilation; the other game's demo as a second recompilation.
-6. Ideas only: other consoles of the time (see `AGENTS.md`).
+5. Optional, last:
+   - A browser build: the runtime is C and SDL2, so Emscripten should build it; the disc image is picked from the user's own machine, never hosted.
+   - Windows 98 (asked 19-12-2026). It needs a compiler whose programs start there (classic MinGW, Open Watcom or Visual C++ 6; the UCRT64 one's do not), SDL 1.2 or DirectDraw and DirectSound instead of SDL2 (which needs Windows XP), and speed: an unmeasured guess of under 5 frames a second on a Pentium II and about 20 on a late Pentium 4.
+   - A web interface for the recompilation: drop your own disc image, get the result. How much of it can run in the browser is an open question.
+   - The other game's demo as an easter egg. It is another engine, so a second recompilation.
+6. Ideas only (19-12-2026, nothing measured): other consoles of the time, with the same rule as the N64, by hand where it pays. Saturn looks hard: quads instead of triangles, weak transparency, 2 MB (6 with its RAM cartridge), each processor slower than the original's. Dreamcast would be the easiest port and adds little.
 
 ## Long term: all of the game's code written by hand
 
@@ -138,17 +142,18 @@ Rules for each function:
 
 | Of the executable (USA), 25-12-2026 | Functions | Instructions |
 |---|---|---|
-| Rewritten, by `runtime/natives.txt`: a line of their own, or part of one that has it (`parts`, `drops`, `falls`) | 959 (74%) | 68,776 (89%) |
-| Left | 337 | 8,431 |
+| Rewritten, by `runtime/natives.txt`: a line of their own, or part of one that has it (`parts`, `drops`, `falls`) | 1,144 (88%) | 72,977 (95%) |
+| The disc's and the controllers' libraries: not needed on the N64, `n_cd.c` and `n_hw.c` answer in their place | 84 | 3,840 |
+| Left: data taken for code, and pieces of one or two instructions that nothing reaches | 68 | 390 |
 | All | 1,296 | 77,207 |
 
-(Until that day only the lines' own functions were counted here, 688 and 56,241; the same way they are 689 and 56,629. Not counted: the disc's and the controllers' libraries, 84 functions and 3,840 instructions, which on the N64 are not needed: `n_cd.c` and `n_hw.c` answer in their place.) Of the code in level files, 38,450 instructions are by hand and 7 are not (`runtime/level_natives.txt`, chapter 11).
+(Until that day only the lines' own functions were counted here, 688 and 56,241; the same way they are 689 and 56,629.) Of the code in level files, 38,450 instructions are by hand and 7 are not (`runtime/level_natives.txt`, chapter 11).
 
 **The interpreter stays, for tests only**: in the PC's test program it is the reference that says what the original does. The translator stays with it as a tool.
 
 ## For whoever continues
 
-- Read `AGENTS.md` first: build commands, traps (never `N64_CFLAGS+=` on make's command line; make from MSYS2's own shell), and every measurement.
+- Read `AGENTS.md` first: build commands and traps (never `N64_CFLAGS+=` on make's command line; on Windows, make from MSYS2's own shell). The measurements are in the chapters.
 - Phase 1 steps 2 and 3 need reading the game's machine code: `tools/dis.py`, `build/usa/functions.txt`, `build/usa/map.md` (`tools/funcmap.py`). They are judgement work, not mechanical.
 - Mechanical and safe to do in any order: 3.1, 4.2, 4.3, the checks of rule 1.
 - One step at a time, measured before and after, committed when its check passes.

@@ -44,7 +44,6 @@ Just want to play? The [player guide](docs/guide.md) goes from your disc to a PC
 1. [The disc](docs/01-the-disc.md): how a PSX disc image is laid out, what is on it and how big it is.
 2. [The executable](docs/02-the-executable.md): the program format, how functions are found, and what cannot be known ahead of time.
 3. [Running it](docs/03-running-it.md): the interpreter, the BIOS and hardware replacements, and what the boot trace shows.
-
 4. [Translating to C](docs/04-translating-to-c.md): the static recompilation itself, how it copes with code that will not sit still, and how it is checked.
 5. [Testing every level without playing](docs/05-testing-every-level.md): how to get into any level from a cold start, a player that does not look, what each level file holds, and what the test found.
 6. [N64: first steps](docs/06-n64-first-steps.md): the tools, installing them, the smallest possible ROM, and how to check it from a script.
@@ -52,11 +51,11 @@ Just want to play? The [player guide](docs/guide.md) goes from your disc to a PC
 8. [Fitting the cartridge](docs/08-fitting-the-cartridge.md): what the disc is made of, and how the whole game goes into a 64 MB ROM without changing what it reads.
 9. [Drawing with our own code](docs/09-drawing-natively.md): how the game turns a level into a picture, our replacement for the scenery routine, and how both are run side by side to prove it equal.
 10. [Two consoles](docs/10-two-consoles.md): how the two machines differ, what made the game slow on the N64 and what cured it, what a cartridge allows, where the space went, and how much is still translated.
-11. [Rewriting by hand](docs/11-rewriting-by-hand.md): how much of the game runs inside a level, and the one way in for every function written again by hand, compared with the original at every call.
+11. [Rewriting by hand](docs/11-rewriting-by-hand.md): how much of the game runs inside a level, how a function is written again by hand and compared with the original at every call, the traps, and the lists of what is done.
 12. [The first two games](docs/12-the-first-two-games.md): the elder two of the series with the same tools: what was missing for them to start on the PC, and whether they would fit in a cartridge.
 13. [Progress videos](docs/13-progress-videos.md): filming the N64 build at the console's own speed, however slow the emulator goes.
 
-Also: [the roadmap](docs/roadmap.md), what comes next step by step, and [decisions and their reasons](docs/decisions.md).
+Also: [the roadmap](docs/roadmap.md), what comes next step by step; [decisions and their reasons](docs/decisions.md); and [saving on a Controller Pak](docs/controller-pak.md), a design put off until later.
 
 ## Status
 
@@ -66,7 +65,7 @@ The translated code is checked against the interpreter: after minutes of recorde
 
 The PC version is close to complete; what is left is playing more of the game to find what breaks.
 
-The N64 version runs in the emulator, with sound, controller, Rumble Pak and saving, and practically at the original's speed (25-12-2026, USA disc). Fifteen moments of the levels measured with the automatic player: 60 video frames, a second of the game, take from 1.00 to 1.05 seconds; only the second in which a level is left, while the next is loaded, goes up to 1.4. The emulator does not count the time the graphics chip takes to paint, and nobody has tried it on a real console yet. More than half of the executable's instructions are by now functions rewritten by hand, each compared with the original ([chapter 11](docs/11-rewriting-by-hand.md)), and scenery, objects, land and sea are worked out by the console's second processor ([chapter 9](docs/09-drawing-natively.md)). There is no imitation of the CD drive, the controller port or the clock interrupts, and no copy of the original's sound and video memory: recordings and textures are read from the cartridge when they are wanted ([chapter 6](docs/06-n64-first-steps.md)). It needs the Expansion Pak. What still looks different is mostly light: glows and explosions are paler than the original's. A person has played several levels on the emulator with an older version. The first two games of the series run too, slower ([chapter 12](docs/12-the-first-two-games.md)).
+The N64 version runs in the emulator, with sound, controller, Rumble Pak and saving, and practically at the original's speed (25-12-2026, USA disc). Fifteen moments of the levels measured with the automatic player: 60 video frames, a second of the game, take from 1.00 to 1.05 seconds; only the second in which a level is left, while the next is loaded, goes up to 1.4. The emulator does not count the time the graphics chip takes to paint, and nobody has tried it on a real console yet. Nine tenths of the executable's instructions (959 of its 1,296 functions) and all the code inside the level files are by now rewritten by hand, each function compared with the original ([chapter 11](docs/11-rewriting-by-hand.md)), and scenery, objects, land and sea are worked out by the console's second processor ([chapter 9](docs/09-drawing-natively.md)). There is no imitation of the CD drive, the controller port or the clock interrupts, and no copy of the original's sound and video memory: recordings and textures are read from the cartridge when they are wanted ([chapter 6](docs/06-n64-first-steps.md)). It needs the Expansion Pak. What still looks different is mostly light: glows and explosions are paler than the original's. A person has played several levels on the emulator with an older version. The first two games of the series run too, slower ([chapter 12](docs/12-the-first-two-games.md)).
 
 No pictures of the game are included here: they are the game's artwork.
 
@@ -76,7 +75,7 @@ The plan is one code base with two ways of running it. **Vanilla** behaves like 
 
 ## Usage
 
-Requires Python 3 for the tools, and GCC, Make and SDL2 for the runtime (on Windows: MSYS2, UCRT64 shell). Put the disc image in the repository root (git ignores it).
+Requires Python 3 for the tools, and GCC, Make and SDL2 for the runtime (on Windows: MSYS2, UCRT64 shell). Put the disc image in the repository root (git ignores it). On Linux the commands are the same with `python3` for `python` and without `.exe`.
 
 ```sh
 python -I tools/unecm.py "<image>.bin.ecm" "<image>.bin"     # only if it comes as .ecm
@@ -86,8 +85,8 @@ python -I tools/entrystat.py extracted/usa                    # size by entry ty
 python -I tools/analyze.py extracted/usa/<executable>         # functions and hardware usage
 python -I tools/dis.py extracted/usa/<executable> <address>   # disassemble
 
-make                                                          # build everything (make REGION=eur for files extracted to extracted/eur)
-make test                                                     # check the 3D coprocessor and the sound chip
+make                                                          # build everything for the PC (make REGION=eur for files extracted to extracted/eur)
+make test                                                     # check the imitated hardware, no disc needed
 make check IMAGE="<image>.bin" REC=<recording>                # translated code against interpreter over a recorded session
 build/pc/rewarped.exe extracted/usa/<executable> "<image>.bin"    # the game in a window
 build/pc/trace.exe extracted/usa/<executable> "<image>.bin" 600   # boot trace, no window
@@ -99,8 +98,8 @@ python -I tools/vram2png.py build/pc/vram.bin build/pc/vram.png   # look at vide
 1. Analysis of the disc and the executable. *(done)*
 2. Runtime: interpreter, BIOS, interrupts, CD drive, 3D coprocessor, graphics chip. *(playable on PC with sound)*
 3. Recompilation of the code to C, checked against the interpreter. *(done: executable, level files and the extra code file)*
-4. Hardware layer for N64 with [libdragon](https://libdragon.dev), tested in [ares](https://ares-emu.net).
+4. Hardware layer for N64 with [libdragon](https://libdragon.dev), tested in [ares](https://ares-emu.net). *(USA disc: running at nearly full speed, most of it by hand; what is left is in the [roadmap](docs/roadmap.md))*
 5. Real console.
 
-Optional goal, reached for the USA disc on 19-12-2026: the N64 ROM fits a 64 MB cartridge, the size of the largest games actually released for the console (62.1 million bytes since recordings and textures are left uncompressed, nothing of the game left out; chapter 8).
+Optional goal, reached for the USA disc on 19-12-2026: the N64 ROM fits a 64 MB cartridge, the size of the largest games actually released for the console (62.1 million bytes since recordings and textures are left uncompressed, or 64.5 with the pack that loads faster; nothing of the game left out; chapter 8).
 

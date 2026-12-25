@@ -270,7 +270,7 @@ How it was checked:
 - Every level file of the USA disc, played by the automatic player: at the last picture at most 0.61% of the pixels differ. This is the check that found the one serious mistake. Lists were matched with the game's tables by turn, and entering some levels the game fills a table that it never draws; from then on all the scenery was missing. The recorded session never does that. Now each list is found by its table.
 - The same picture from inside level 1 out of two ROMs, with and without: 1.3% of the pixels differ by more than 6 steps of 31, at the edges. The author looked at both and saw no difference.
 
-Inside level 1, 60 video frames take 3.3 seconds instead of 3.75; the stretch of the session where it pays most, 0.95 instead of 1.66. (`EXTRA=-DNO_SCENES` goes back to the old way.)
+Inside level 1, 60 video frames take 3.3 seconds instead of 3.75; the stretch of the session where it pays most, 0.95 instead of 1.66. (Measured with an option, `NO_SCENES`, that went back to the old way; taken out on 25-12-2026.)
 
 **What it cost elsewhere.** The first ROM was 8% *slower* wherever there is no scenery at all, and the first explanation, one function that had fallen outside its place in the instruction cache, was wrong: with that corrected nothing changed. Comparing a profile of two ROMs function by function found the real ones. Making room for the new code had put `draw_prepare` on top of the objects, which call it all the time; the sound mixer had moved on top of its own unpacker; the busiest translated function had landed, by chance, on the start of every block; and the walk over the table looked for scenery at each of its 2,048 places. The first three are now placed by hand in `n64/code.ld`, and the search is made once per place that holds something. What is left is between 1% and 7%, depending on the scene.
 
@@ -411,7 +411,7 @@ How it was checked:
 
 Two mistakes are worth telling. **The sky went black** in seven level files, up to 40% of the picture. The obvious suspect was a colour that changes by itself, and the sum of the colours was added for that; the picture stayed black (the sum stays, as a safeguard). The sky is an object in the farthest place of the table, the same place where the order to clear the screen travels: ours was drawn first and then wiped. And **a crate with a question mark lost it** in the ROM only: two crates of one picture share the model and not the texture, and the second was written over the first before the RSP had read it. The PC's version draws at once, so it could not show it.
 
-Time for 60 video frames, the same code with and without (`EXTRA=-DNO_OBJECTS`), in milliseconds:
+Time for 60 video frames, the same code with and without (an option of then, `NO_OBJECTS`), in milliseconds:
 
 | Stretch of the session | Without | With | |
 |---|---|---|---|
@@ -691,7 +691,7 @@ On 22-12-2026 every level file of the USA disc was compared visually against the
 
 **Why `add_to_ground` was reverted.** Bringing the first two games' `add_to_ground()` directly to the third game caused a positive feedback loop on persistent additive layers: on level `02`'s underwater surface, reading `shown[1]` (which already contained the previous frame's additive water glow) and adding the light again with `a` near `255` snowballed to solid white (`gt80` rose from `16.3%` to `23.9%`, `gt150` from `0.5%` to `16.8%`). It stays under `R64_FIRST_GAMES`.
 
-**Checked:** `make test` passes (GTE, SPU, GPU, pad). Level 1 (`level1s.rec`, seven lines `14,940–15,300`) averaged `1,099.7 ms` per 60 frames (`+0.7%` against `1,092 ms` in `AGENTS.md`, `320 KB` free vs `384 KB` before: the small `.bss` and code additions crossed a 64 KB alignment boundary). The first two games' reference pictures are unchanged to the pixel (`0/122,880` different on `usa1` `3,151`, `usa1` `9,800`, and `usa2` `8,701`). Not checked: `levels.sh` across all 42 levels after the fixes, and `tools/sweep.py` (no file in `runtime/` changed).
+**Checked:** `make test` passes (GTE, SPU, GPU, pad). Level 1 (`level1s.rec`, seven lines `14,940–15,300`) averaged `1,099.7 ms` per 60 frames (`+0.7%` against the `1,092 ms` of the evening of 22-12-2026, `320 KB` free vs `384 KB` before: the small `.bss` and code additions crossed a 64 KB alignment boundary). The first two games' reference pictures are unchanged to the pixel (`0/122,880` different on `usa1` `3,151`, `usa1` `9,800`, and `usa2` `8,701`). Not checked: `levels.sh` across all 42 levels after the fixes, and `tools/sweep.py` (no file in `runtime/` changed).
 
 **Left open in the third game:** additive lights dimmer/paler without `add_to_ground`, the PC trace corruption on `2A` (unimplemented GPU commands `FF/06/0A/E0` in `gpu.c`; the N64 side renders the cutscene), and `3A` (zero primitives at frame 6,000).
 
@@ -707,7 +707,7 @@ Three further fixes went into `n64/draw.c`, one commit each:
 
 **Additive light experiment (`WHITER=0`, not applied).** Removing the `25%` whiteness term (`WHITER=0`, without reading `back`) improved four of five tested scenes: `27 f=6,161` (`gt80 17.85% -> 5.27%`), `0D f=9,261` (`34.88% -> 27.34%`), `02 f=9,060` (`15.56% -> 14.00%`) and `04 f=9,061` (`4.30% -> 3.37%`). However, on `05 f=9,061` it worsened the stacked explosion beam (`gt80 45.17% -> 52.84%`, `mae 28.89 -> 36.28`), turning the salmon glow into opaque dark red without a bright yellow-white core because `back` is never added. Following the rule that a change must improve every level, `WHITER=1` was left untouched. Side-by-side comparisons (`original | WHITER=1 | WHITER=0`) are kept in `build/fixes/additive/cmp-w0-*.png`. Probing the sunset ocean palette `clut=40E0` (`27`, `21`) also showed why its colours collapse: it holds `113` red/orange entries alongside `78` blue/purple entries, so `light_of()` locks onto whichever narrow strip is seen first.
 
-**Checked:** `make test` passes. Level 1 (`level1s.rec`, seven lines `14,940–15,300`) averaged `1,113.1 ms` per 60 frames (`+1.9%` vs `1,092 ms` in `AGENTS.md`, `+1.2%` vs `1,099.7 ms` before this batch; `286 KB` free). `usa1` `3,151` (`513 KB` free) and `usa2` `8,701` (`194 KB` free) match `in9-*` to the pixel (`0/122,880` different). `levels.sh` (`agy5 6000`, all 42 levels, `n=7` lines each) ran cleanly with `254–323 KB` free; as a trend against `speed2b.table` (a different branch with its own `code.ld`), mean delta is `+12.6%`, with `05-6000` dropping from `2,167` to `1,791 ms` (`-17.4%`) after eliminating `SMALL=192` wraps, while `13`/`17`/`1F` are `2,969`/`2,372`/`2,499 ms` on this branch (`tiles converted 0–2`, not `place()` stalls). Not checked: `usa1` `9,800` (exceeded 600 s in `ares` from `frame3000.snap`), frame `9,000` levels `10..3C`, and `tools/sweep.py` (no `runtime/` file changed).
+**Checked:** `make test` passes. Level 1 (`level1s.rec`, seven lines `14,940–15,300`) averaged `1,113.1 ms` per 60 frames (`+1.9%` vs the `1,092 ms` of the evening of 22-12-2026, `+1.2%` vs `1,099.7 ms` before this batch; `286 KB` free). `usa1` `3,151` (`513 KB` free) and `usa2` `8,701` (`194 KB` free) match `in9-*` to the pixel (`0/122,880` different). `levels.sh` (`agy5 6000`, all 42 levels, `n=7` lines each) ran cleanly with `254–323 KB` free; as a trend against `speed2b.table` (a different branch with its own `code.ld`), mean delta is `+12.6%`, with `05-6000` dropping from `2,167` to `1,791 ms` (`-17.4%`) after eliminating `SMALL=192` wraps, while `13`/`17`/`1F` are `2,969`/`2,372`/`2,499 ms` on this branch (`tiles converted 0–2`, not `place()` stalls). Not checked: `usa1` `9,800` (exceeded 600 s in `ares` from `frame3000.snap`), frame `9,000` levels `10..3C`, and `tools/sweep.py` (no `runtime/` file changed).
 
 ## The land and the sea
 
@@ -917,7 +917,7 @@ The second processor already turns that same model, in that same pose, to draw t
 - **A table of its own, of one place.** A white silhouette has no order, so all its triangles hang from one chain. Each shadow of a picture has a number, and that is its place in a short table (`shadow_heads` in `n64/draw.c`), apart from the one of the scenery.
 - **A mark in the game's table** where its commands would have been (`GPU_SHADOW_LIST`): on arriving there, with the drawing place already set to the shadow's small picture, the chain is drawn.
 
-The first shadow after a change of drawing box still goes the old way, because only its commands tell where that small picture is. `EXTRA=-DNO_SHADOW_LIST` is the old way for all.
+The first shadow after a change of drawing box still goes the old way, because only its commands tell where that small picture is. (`NO_SHADOW_LIST`, the option it was measured against, is no more.)
 
 Of six pictures out of the console, before and after, three are the same to the last pixel and three differ in 39 to 76, all on the shadow's edge: the second processor keeps a quarter of a pixel where the old way had whole ones.
 

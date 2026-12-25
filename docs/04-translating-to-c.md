@@ -126,7 +126,7 @@ Finding them is easy: the marker is a fixed word that can never be a valid instr
 
 Identical pieces are translated once: 149 object files with machine code boil down to 57 distinct ones, about 35,000 instructions.
 
-**A small code file of its own.** One 14 KB file on the disc is plain machine code that the game loads above the executable; the memory card screens live there. It is built for one fixed address, which the file does not state. Its own calls give it away: of all possible addresses, exactly one makes nearly every internal call land right behind the end of another function. From there it is translated with the same machinery as the level code (recognised by content, one instruction per block), since it too is not there until the game loads it.
+**A small code file of its own.** One 14 KB file on the disc is plain machine code that the game loads above the executable; the memory card screens live there. It is built for one fixed address, which the file does not state (`8006EA78` on the USA disc, `8006EC28` on the European one). Its own calls give it away: of all possible addresses, exactly one makes nearly every internal call land right behind the end of another function. From there it is translated with the same machinery as the level code (recognised by content, one instruction per block), since it too is not there until the game loads it.
 
 **Leftovers in the executable.** The last 0.002% were a few tiny hand-written routines that the function finder of chapter 2 had missed: they are reached only through computed jumps, and sit behind a few zero words of padding instead of right behind the previous routine. The "sweep" rule now skips such padding, which found 28 more functions.
 

@@ -45,7 +45,7 @@ This reaches 448 functions. The rest are never called directly, so more passes a
 
 The last two find routines with no prologue, which is how hand-written assembly looks. They are guesses, so every guess is tested: the tool explores it on a copy of its state and **throws it away if it hits an invalid instruction or runs off the end of the code**. That check removed about 160 false functions that were really data.
 
-Result: **1,296 functions, 77,207 instructions**. About 7 KB before the end of the code is still unreached: half of it is data (text, tables of pointers), and at least one block of valid code is not reached yet.
+Result: **1,296 functions, 77,207 instructions**. 752 of the functions are guesses (a beginning that nothing names, an address built in code, or whatever starts right after another function ends); the ones that run into an instruction that does not exist are dropped, but nobody has checked them one by one. About 7 KB before the end of the code is still unreached: half of it is data (text, tables of pointers), and at least one block of valid code is not reached yet.
 
 ### Jump tables
 

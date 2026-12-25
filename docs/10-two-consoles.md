@@ -127,7 +127,7 @@ Two ideas were studied and dropped: storing sound at a lower rate (it would save
 
 ## How much is still translated
 
-The aim for the long run is a program where all of the game's code has been written by hand, with nothing translated or interpreted ([roadmap](roadmap.md)). This is where it stands on the N64:
+The aim for the long run is a program where all of the game's code has been written by hand, with nothing translated or interpreted ([roadmap](roadmap.md)). This is where it stood on the N64 on 20-12-2026. (Five days later nine tenths of the program and all the code of the level files were by hand: the roadmap keeps the count, and [chapter 11](11-rewriting-by-hand.md) tells how.)
 
 | Part | How it runs today |
 |---|---|
