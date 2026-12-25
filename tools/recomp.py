@@ -317,7 +317,13 @@ class Function:
         hand = NATIVES.get(self.start) if self.start in HAND_OK else None  # a function rewritten by hand: runtime/n_<name>.c
         if self.start in DROPPED:
             # Reached only through a whole native's own table of jumps: on the N64 the interpreter takes it, if ever.
-            out.append(f"#ifdef R64_SMALL\nuint32_t {name}(uint32_t pc) {{ interp_force = 1; return pc ? pc : 0x{self.start:08X}u; }}\n#else")
+            # But a call made by ours may return into it: that goes back to ours.
+            ways = {}
+            for a in sorted(self.leaders):
+                if a in PART_PLACES and not PART_PLACES[a][1]:
+                    ways.setdefault(PART_PLACES[a][0], []).append(a)
+            back = "".join("".join(f" case 0x{a:08X}u:" for a in w) + f" return block_enter(pc) ? interp_leave : {fn}(pc);" for fn, w in ways.items())
+            out.append(f"#ifdef R64_SMALL\nuint32_t {name}(uint32_t pc)\n{{\n" + (f"    switch (pc) {{{back} }}\n" if back else "") + f"    interp_force = 1; return pc > 1 ? pc : 0x{self.start:08X}u;\n}}\n#else")
         parts = IN_PARTS_AT.get(self.start)
         if parts and not parts[2]:
             # One that calls the game's functions and comes in again where they return (runtime/parts.h): on the N64
@@ -510,11 +516,14 @@ def natives():
     the controller library, done without the serial port when hw_direct is on (runtime/n_hw.c); "parts" is one that calls
     the game's own functions, and the addresses after it are where it comes in again when they return (runtime/parts.h); those
     places may lie in other functions than its own (the analysis makes each case of a jump table a function); "falls" is
-    one that begins with a few instructions and falls into the next function, the sum then being of the whole run."""
+    one that begins with a few instructions and falls into the next function, the sum then being of the whole run; "drops", last on a
+    "parts" line, is followed by the functions that only its own jump table reaches: left out of the N64 build, and in the sum too."""
     path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "runtime", "natives.txt")
     lines = [l.split() for l in open(path) if l.strip() and not l.startswith("#")]
+    drops = {int(p[0], 16): [int(x, 16) for x in p[p.index("drops") + 1:]] for p in lines if "drops" in p}
+    lines = [p[:p.index("drops")] if "drops" in p else p for p in lines]
     return {int(p[0], 16): (p[1], p[2], next((int(x) for x in p[3:] if x.isdigit() and len(x) <= 2), 31), "pc" in p[3:], "whole" in p[3:],
-                               [int(x, 16) for x in p[3:] if len(x) == 8], "cd" in p[3:], "hw" in p[3:], "parts" in p[3:], "falls" in p[3:]) for p in lines}
+                               [int(x, 16) for x in p[3:] if len(x) == 8], "cd" in p[3:], "hw" in p[3:], "parts" in p[3:], "falls" in p[3:], drops.get(int(p[0], 16), [])) for p in lines}
 
 
 NATIVES = natives()
@@ -547,6 +556,9 @@ def native_words(f, native, by_start, owner_of):
         for a in native[5]:
             if a in owner_of:
                 addrs |= set(owner_of[a].addrs)
+        for a in native[10]:
+            if a in by_start:
+                addrs |= set(by_start[a].addrs)
     return sorted(addrs)
 
 
@@ -581,6 +593,10 @@ def hand_ok(good):
                 if pc != f.start or not all(a in owner_of for a in places):
                     raise SystemExit(f"runtime/natives.txt: {pc:08X} ({fn}) is that function, but is not hooked: it must be at the start of a function, and every place after \"parts\" the start of a block")
                 IN_PARTS_AT[pc] = (fn, [a for a in places if owner_of[a] is f], pc_only)
+                for a in NATIVES[pc][10]:
+                    if a not in by_start or a in NATIVES or pc_only:
+                        raise SystemExit(f"runtime/natives.txt: {pc:08X} ({fn}) cannot drop {a:08X}: not the start of a function, or one with a line of its own, or ours is not on the N64")
+                    DROPPED.add(a)
                 for a in places:
                     if owner_of[a] is not f:  # the analysis put it in another function (a case of a jump table): that one asks ours there
                         PART_PLACES[a] = (fn, pc_only)
