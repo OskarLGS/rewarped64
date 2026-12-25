@@ -743,6 +743,9 @@ The other 38 pieces have less than 1% each. (Piece 57's share counts the functio
 `l_carriers.c`: things that carry another object: a picture counter running backwards round a cycle, a wait for the load to be gone, a limit on the carried one's pace (piece 23, 9 places, 120 instructions)
 `l_growers.c`: things that grow up to a size they hold, at the place of the one they watch (piece 18, 5 places, 95 instructions)
 `l_flat_shadow.c`: the shadow that only follows its owner over the ground, the same walk as `l_shadow.c` with its fields elsewhere (piece 42, 3 places, 119 instructions); only made-up situations
+`l_keepers.c`: things that keep to a stretch of depth beside the one they watch, taking a new mark when they leave it (piece 39, 12 places, 90 instructions); compared in real play (level 14, 7 places) and with made-up situations
+`l_copies.c`: things that copy the look of the one that made them and are put where it is, moved aside by how far a counter has gone (piece 11, 5 places, 92 instructions); compared in real play (level 03, 5 places)
+`l_cycle_runs.c`: things that follow a cycle of the clock of their own length and start, taking a share of a limit (piece 28, 3 places, 86 instructions); only made-up situations
 
 One thing the original does wrong and ours repeats: where a crate changes, the authors' compiler kept a value in one word of the stack and reads it back from the next.
 

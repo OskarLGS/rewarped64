@@ -321,3 +321,16 @@ D91C568554F53F51 grower_is_there 00134
 D91C568554F53F51 grower_follows 001CC
 # The shadow that only follows its owner over the ground (l_flat_shadow.c), in two level files
 DCEDC5A21F92B6A0 flat_shadow_each_picture 00000 00070 00120
+# Things that keep to a stretch of depth beside the one they watch (l_keepers.c), in one level file
+82C3E3D98DAEC1CF keeper_checks 00000 000B4 0008C
+82C3E3D98DAEC1CF keeper_bends 00060 00128 00170
+82C3E3D98DAEC1CF keeper_goes_on 000C8 001C0 000DC 00100 00154 001A4
+# Things that copy the look of the one that made them (l_copies.c), in one level file
+A5AB2D7EACBAB8B3 copy_begins 00000
+A5AB2D7EACBAB8B3 copy_follows 00058 000E8
+A5AB2D7EACBAB8B3 copy_steps 0012C
+A5AB2D7EACBAB8B3 copy_counts 00154
+# Things that follow a cycle of the clock of their own length and start (l_cycle_runs.c), in two level files
+21E67C6FC2894553 cycle_run_begins 00000
+21E67C6FC2894553 cycle_run_ends 00118
+21E67C6FC2894553 cycle_run_height 00140
