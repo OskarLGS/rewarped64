@@ -8,6 +8,9 @@
  *   +0x408  what the manager keeps at +0x10   +0x520  the entries' records, of 8 bytes, and after them the level's own
  *           settings, whose first word counts the squares it can begin at, 24 bytes each */
 #include "parts.h"
+#ifndef R64_SMALL
+int pages_even; /* the trace's R64_EVEN: the pages start at a multiple of 4 KB (trace_pool.c, docs/14) */
+#endif
 #include "n_object.h"
 
 enum {
@@ -92,11 +95,27 @@ uint32_t level_entered(uint32_t pc) /* s3 the manager, s4 and s2 the level */
         R[S1] = 0x15;
         do {
             R[A0] = R[S1] << 16;
+#ifndef R64_SMALL
+            if (pages_even == 1) R[A0] += 0x1000;
+#endif
             CALL(800112F8, 1, 80014E30);
+#ifndef R64_SMALL
+            if (pages_even == 1 && R[V0]) { /* what is before the first multiple of 4 KB, and what is left after, go back as free blocks (n_heap.c) */
+                uint32_t p = R[V0], pad = (0u - p) & 0xFFF, size = r32(p - 4) - pad, want = R[S1] << 16;
+                if (pad) { w32(p - 4, (pad - 4) | 1); w32(p + pad - 4, size); R[V0] = p + pad; }
+                if (size >= want + 4) { w32(p + pad - 4, want); w32(p + pad + want, (size - want - 4) | 1); }
+            }
+#endif
             w32(R[S3] + M_MEMORY, R[V0]);
             if (R[V0]) break;
+#ifndef R64_SMALL
+            if (pages_even && (pages_even ^= 3) == 2) continue; /* as many as without this, or it is not done */
+#endif
             R[S1]--;
         } while ((int32_t)R[S1] >= 0);
+#ifndef R64_SMALL
+        if (pages_even) pages_even = 1;
+#endif
         m = R[S3];
         w32(m + M_SLOTS, R[S1]);
         for (i = 0; (int32_t)i < i32(m + M_SLOTS); i++) {

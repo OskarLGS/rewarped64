@@ -17,6 +17,7 @@
 #include <string.h>
 #include "spu_list.h"
 #include "scene_ref.h"
+#include "trace_pool.h"
 
 static uint32_t fuzz_unit = ~0u, fuzz_home; /* the piece of level-file code under test, and where it was put */
 static uint8_t original[RAM_SIZE]; /* memory as the executable was loaded, to see at the end whether it changed its own code */
@@ -254,6 +255,8 @@ int main(int argc, char **argv)
         if (sticks) fseek(sticks, 5L * (long)hw_frames, SEEK_SET);
         printf("started from %s at frame %lu\n", getenv("R64_SNAPSHOT_IN"), hw_frames);
     }
+    pages_even = getenv("R64_EVEN") != NULL;
+    if (getenv("R64_POOL")) pool_open(getenv("R64_POOL"), argv[2]); /* R64_POOL=<KB>: the level pages in a pool of pieces (trace_pool.c, docs/14) */
     while (n < budget && interp_pc != RETURN_TO_HOST) { /* same stepping as the window, frame by frame */
         unsigned long frame = hw_frames;
         if (check_from && hw_frames >= check_from) native_check = 1, check_from = 0;
@@ -278,6 +281,7 @@ int main(int argc, char **argv)
 #if defined __linux__ && defined __x86_64__
         if (getenv("R64_TOUCHED")) touch_step();
 #endif
+        if (getenv("R64_POOL")) pool_step();
         pad_buttons = 0xFFFF;
         if (rec) {
             if (fread(b, 1, 2, rec) != 2) break; /* the recorded session ends here */
@@ -317,7 +321,7 @@ int main(int argc, char **argv)
         }
         if (wav) fwrite(spu_out, 2, (size_t)spu_out_n, wav);
         spu_out_n = 0;
-        if (getenv("R64_SUMS") && hw_frames % strtoul(getenv("R64_SUMS"), 0, 10) == 0) printf("sum %lu %016llX\n", hw_frames, (unsigned long long)state_hash()); /* R64_SUMS=<n>: the state every n frames, pictures in video memory included */
+        if (getenv("R64_SUMS") && hw_frames % strtoul(getenv("R64_SUMS"), 0, 10) == 0) { if (getenv("R64_POOL")) pool_whole(); printf("sum %lu %016llX\n", hw_frames, (unsigned long long)state_hash()); if (getenv("R64_POOL")) pool_go_on(); } /* R64_SUMS=<n>: the state every n frames, pictures in video memory included */
         if (getenv("R64_PICTURES")) { /* R64_PICTURES=1: each picture shown: when, how much of it is not black, and a sum to tell it from the one before */
             static unsigned long shown;
             if (gpu_flips != shown) {
@@ -331,6 +335,7 @@ int main(int argc, char **argv)
         }
         if (hw_frames % 600 == 0) printf("frame %lu: the game has swapped buffers %lu times\n", hw_frames, gpu_flips);
     }
+    if (getenv("R64_POOL")) pool_report();
 #if defined __linux__ && defined __x86_64__
     mprotect(ram, RAM_SIZE, PROT_READ | PROT_WRITE);
 #endif

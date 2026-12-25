@@ -201,6 +201,7 @@ They are environment variables, put in front of the command. The ones that chang
 | `R64_PADLOG=1` | what the program tells the controller |
 | `R64_WAV=<file>` | the sound, 44,100 samples a second, stereo, 16 bits. It is the game's music: not to be published |
 | `R64_TOUCHED=<from>,<step>` | which 4 KB pieces of the game's memory are read and written, every so many frames (Linux only; `tools/touched.py` adds it up, chapter 14) |
+| `R64_POOL=<KB>[,<ahead>[,<spoil>]]`, `R64_POOL_LOG=<file>` | the level pages in a pool of 4 KB pieces, brought when touched; what each frame brought (Linux, a raw disc image, `R64_CD=direct`; `tools/pool.py` runs it over the level files, chapter 14). `R64_EVEN=1`: the pages start at a multiple of 4 KB |
 | `R64_READERS=<first>,<last>` | with the one before: which place of our program touches that stretch of memory |
 | `R64_SUMS=<n>` | a sum of the whole machine and its picture every n frames |
 
