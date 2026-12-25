@@ -12,6 +12,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # the tools run with python -I
 from analyze import Exe, discover, reads, simm  # noqa: E402
+from recomp_ways import write_ways  # noqa: E402
 
 MAX_BLOCK = 200  # instructions; the map stores a block's length in one byte
 NEAR = 2500      # instructions; in a function shorter than this, two places are never 32 KB apart on the N64
@@ -568,12 +569,13 @@ def natives():
     how it begins (is_scenery) and compared there: the line says that on this disc it is never left to the original, so that
     the N64 build does without it and without the functions after the word, which only it reaches (they are in the sum too);
     "doors" are the pieces that enter the kernel (runtime/n_kernel_doors.c), all in one line and all in its sum, each told its own
-    address; "data", in the same way, is what the analysis took for code and is not: the N64 goes without it."""
+    address; "data", in the same way, is what the analysis took for code and is not: the N64 goes without it; "spare", what is by
+    hand (each has a line of its own too) and nothing in the game gets to (tools/reach.py): the N64 stops, saying so, if it does."""
     path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "runtime", "natives.txt")
     lines = [l.split() for l in open(path) if l.strip() and not l.startswith("#")]
     SCENERY.update({int(p[0], 16): (p[1], [int(x, 16) for x in p[4:]]) for p in lines if p[3:4] == ["scenery"]})
-    GROUPS.update({int(p[0], 16): (p[1], p[2], p[3], [int(x, 16) for x in p[4:]]) for p in lines if p[3:4] in (["doors"], ["data"])})
-    lines = [p for p in lines if p[3:4] not in (["scenery"], ["doors"], ["data"])]
+    GROUPS.update({int(p[0], 16): (p[1], p[2], p[3], [int(x, 16) for x in p[4:]]) for p in lines if p[3:4] in (["doors"], ["data"], ["spare"])})
+    lines = [p for p in lines if p[3:4] not in (["scenery"], ["doors"], ["data"], ["spare"])]
     drops = {int(p[0], 16): [int(x, 16) for x in p[p.index("drops") + 1:]] for p in lines if "drops" in p}
     lines = [p[:p.index("drops")] if "drops" in p else p for p in lines]
     return {int(p[0], 16): (p[1], p[2], next((int(x) for x in p[3:] if x.isdigit() and len(x) <= 2), 31), "pc" in p[3:], "whole" in p[3:],
@@ -582,7 +584,8 @@ def natives():
 
 SCENERY = {}  # the line marked "scenery": address -> (sum, the functions only it reaches)
 SCENERY_WHOLE = set()  # its address, if it is that routine on this disc: filled in main()
-GROUPS = {}  # the lines marked "doors" and "data": address -> (sum, name, which of the two, the other addresses)
+GROUPS = {}  # the lines marked "doors", "data" and "spare": address -> (sum, name, which of the three, the other addresses)
+SPARE = set()  # functions by hand that nothing in the game gets to: filled in main()
 DOORS = {}  # address -> name, for those of this disc: filled in main()
 NATIVES = natives()
 IN_PARTS_AT = {}  # address -> (name, the places it comes in again, PC only), for the lines marked "parts": filled in main() too
@@ -644,6 +647,8 @@ def hand_ok(good):
             sum_ = hashlib.md5(b"".join(by_start[a].exe.word(x).to_bytes(4, "little") for a in group for x in sorted(by_start[a].addrs))).hexdigest()
             if sum_ != want:
                 print(f"runtime/natives.txt: {pc:08X} and the others in its line are not those here (their sum is {sum_})")
+            elif kind == "spare":
+                SPARE.update(group)
             elif any(a in NATIVES for a in group):
                 raise SystemExit(f"runtime/natives.txt: one of those in the line of {pc:08X} has a line of its own")
             elif kind == "doors":
@@ -925,6 +930,31 @@ static inline uint32_t recomp_jump(uint32_t t)
 """
 
 
+def ways(good, by_start):
+    """Where ours can be entered in a build with nothing translated, for write_ways: address -> (kind, name, register it returns
+    through). None if some function of this disc is still translated there."""
+    places = {}
+    for f in good:
+        if f.start in DOORS:
+            places[f.start] = ("door", DOORS[f.start], 31)
+        elif f.start in SCENERY_WHOLE:
+            places[f.start] = ("whole", "scenery_or_stop", 31)
+        elif f.start in ABSENT and ABSENT[f.start][1]:
+            places[f.start] = ("asked", ABSENT[f.start][1], 31)
+        elif not (f.start in DROPPED or f.start in WAYS_ONLY or f.start in ABSENT or f.start in IN_PARTS_AT and not IN_PARTS_AT[f.start][2]
+                  or f.start in HAND_OK and HAND_OK[f.start][3] and not HAND_OK[f.start][2]):
+            return None
+    for a, (name, _, _) in IN_PARTS_AT.items():
+        for place in [a, *NATIVES[a][5]]:
+            if places.setdefault(place, ("parts", name, 31)) != ("parts", name, 31):
+                raise SystemExit(f"runtime/natives.txt: two of ours at {place:08X}")
+    for a, (name, link, _, whole) in HAND_OK.items():
+        if places.setdefault(a, ("whole" if whole else "asked", name, link))[1] != name:
+            raise SystemExit(f"runtime/natives.txt: two of ours at {a:08X}")
+    left_out = SPARE | {a for s in SPARE & set(IN_PARTS_AT) for a in NATIVES[s][5]}
+    return {a: v for a, v in places.items() if a not in left_out}
+
+
 def main():
     exe = Exe(sys.argv[1])
     owner, starts, stats, code_end, _ = discover(exe)
@@ -1027,6 +1057,10 @@ uint32_t door_opened(uint32_t pc, uint32_t at) /* every door to the kernel, on t
     out.append("int hw_hook(uint32_t pc) { switch (pc) {" + "".join(f" case 0x{a:08X}u: {{ int {n}(void); return {n}(); }}" for a, n in sorted(HW_HOOKS.items())) + " default: return 0; } }")
     with open(sys.argv[2], "w", newline="\n") as f:
         f.write("\n".join(out) + "\n")
+    places = ways(good, by_start)
+    if places:
+        write_ways(stem, (exe.base, words), sum(exe.words) & 0xFFFFFFFF, {f.start for f in good}, places, SPARE,
+                   [("cd_hook", CD_HOOKS), ("hw_hook", HW_HOOKS)], returns, lambda a: codes[(a - exe.base) // 4])
     n_instr = sum(len(f.addrs) for f in good)
     print(f"{len(good)} of {len(funcs)} functions translated: {n_instr} instructions in {len(compiled)} blocks ({sum(len(f.quick) for f in good)} quick, {sum(len(f.closed) for f in good)} closed), {len(entries) - len(compiled)} entries inside blocks")
     left = [f for f in funcs if not f.ok]

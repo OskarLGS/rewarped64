@@ -292,7 +292,7 @@ static __attribute__((noinline)) int call_out(uint32_t op)
     if (op == 0x1C) {
         r[RA] = 0x80039388u;
 #ifdef R64_SMALL
-        p = script_question() ? 0x80039388u : ({ extern uint32_t f_80035D08(uint32_t) __attribute__((weak)); f_80035D08(1); }); /* 1: ours has been asked */
+        p = script_question() ? 0x80039388u : ({ extern uint32_t f_80035D08(uint32_t) __attribute__((weak)); f_80035D08(0); });
 #else
         p = CALL_GAME(80035D08);
 #endif

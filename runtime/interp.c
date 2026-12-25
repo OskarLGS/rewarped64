@@ -532,6 +532,7 @@ static uint32_t wait_head, wait_counter; /* address of the loop, and of the fram
  * nothing and call nothing else; the turn is measured, not known in advance. They run inside the frame
  * interrupt's handler, with other interrupts waiting and the frame's stop flagged: neither can act there.
  * ponytail: up to the next tick only (the timer moves at every one); four loops at most. */
+#ifndef R64_ALL_OURS /* there the driver's work is done by hand a level higher (n_hw.c) and nobody waits */
 static uint32_t idle_head[4], idle_lo, idle_span;
 uint64_t interp_idle_turns FAR_AREA; /* taken at once, for the trace's report */
 
@@ -597,19 +598,24 @@ int interp_is_idle(uint32_t pc)
 {
     return pc - idle_lo < idle_span && (pc == idle_head[0] || pc == idle_head[1] || pc == idle_head[2] || pc == idle_head[3]);
 }
+#endif
 
 void interp_find_wait(void)
 {
     static const uint32_t head[8] = { 0x8FA20010, 0, 0x2442FFFF, 0xAFA20010, 0x8FA20010, 0, 0x1443000C, 0 };
     uint32_t a, i;
+#ifndef R64_ALL_OURS
     find_idle();
+#endif
     wait_head = 0;
     for (a = recomp_base; a < recomp_base + recomp_words * 4; a += 4) {
         for (i = 0; i < 8 && mem_r32(a + i * 4) == head[i]; i++) {}
         if (i < 8) continue;
         if (mem_r32(a + 0x4C) >> 16 != 0x3C02 || mem_r32(a + 0x50) >> 16 != 0x8C42 || mem_r32(a + 0x54) != 0 ||
             mem_r32(a + 0x58) != 0x0044102A || mem_r32(a + 0x5C) != 0x1440FFE8 || mem_r32(a + 0x60) != 0) continue;
+#ifndef R64_ALL_OURS
         if (recomp_code(a) != 8 || recomp_code(a + 0x4C) != 6) continue; /* the blocks both engines charge by */
+#endif
         wait_head = a;
         wait_counter = (mem_r32(a + 0x4C) << 16) + (uint32_t)(int16_t)mem_r32(a + 0x50);
         return;
@@ -702,6 +708,16 @@ uint64_t interp_run(uint32_t pc, uint64_t budget)
                 continue;
             }
             interp_force = 0;
+#ifdef R64_ALL_OURS
+            /* No function of the program is translated, and hardly anything leaves its rest to the original (leave_it, parts.h).
+             * It is run here all the same, right but slow, and said once for each place where such a stretch begins. */
+            if (!code && pc - recomp_base < recomp_words * 4) {
+                static uint32_t goes_on;
+                static int told;
+                if (pc != goes_on && told < 30) { told++; log_once(pc, "the program's own code is interpreted from %08X (from %08X)", (unsigned)pc, (unsigned)r[RA]); }
+                goes_on = pc + 4;
+            }
+#endif
             /* charged below, with the countdown */
             if (!code) interp_slow[pc < recomp_base ? 0 : (pc - recomp_base) >> 2 < recomp_words ? 1 : 2]++;
             if (interp_profile && (!code || !interp_compiled)) { uint32_t i = (pc & 0x1FFFFF) >> 2; interp_profile[i] += n; /* interpreting everything: a whole block, counted at its start */ interp_profile[0x80000 + i] = mem_r32(pc); }
@@ -713,7 +729,9 @@ uint64_t interp_run(uint32_t pc, uint64_t budget)
                 loaded = 0;
                 continue;
             }
+#ifndef R64_ALL_OURS
             if (interp_is_idle(pc)) interp_idle_turn(pc, budget - (interp_count - start));
+#endif
             if (cd_direct && code && cd_hook(pc)) { pc = r[RA]; npc = pc + 4; continue; } /* the CD library done by hand (n_cd.c), here too: both engines run the same game */
             if (hw_direct && code && hw_hook(pc)) { pc = r[RA]; npc = pc + 4; continue; } /* the pad library done by hand (n_hw.c) */
         }

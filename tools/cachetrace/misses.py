@@ -15,6 +15,7 @@ import sys
 def main():
     with open(sys.argv[2]) as f:
         symbols = sorted((int(p[0][-8:], 16) & 0x7FFFFF, p[1], p[2]) for p in map(str.split, f) if len(p) == 3 and p[2] != "guest_code")
+        symbols.sort(key=lambda s: (s[0], not s[2].startswith("f_")))  # of two names for one place (tools/recomp_ways.py), ours: the last counts
     code = [(a, n) for a, kind, n in symbols if kind in "tT"]
     data = [(a, n) for a, kind, n in symbols if kind not in "tTaA"]
     starts = [a for a, _ in code], [a for a, _ in data]

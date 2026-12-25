@@ -32,7 +32,11 @@ N64_CFLAGS += -DR64_NEVER_ISOLATED -DR64_SMALL $(EXTRA) $(if $(SNAPSHOT),-DR64_S
 EXE := $(firstword $(wildcard ../extracted/$(REGION)/S[CL][UEP][SM]_*.* ../extracted/$(REGION)/PAPX_*.*))
 # No CD drive: the CD library's calls are done by hand (runtime/n_cd.c, docs/08). DRIVE=1 puts the drive back, to compare.
 RUNTIME = interp bios hw $(if $(DRIVE),cdrom) pack $(if $(filter usa1,$(REGION)),pack_old) gte gpu pad cardfs spu $(if $(SOUND_CART),spu_cart) $(if $(TEXTURE_CART),gpu_cart) world objects log natives snapshot $(patsubst ../runtime/%.c,%,$(wildcard ../runtime/n_*.c))
-PARTS = 0 1 2 3 4 5 6 7 # the translated functions, in parts compiled side by side (tools/recomp.py)
+# Every function of the USA disc's program is written by hand: nothing translated is linked, only the table of the ways in to
+# ours (tools/recomp_ways.py, docs/11, "Batch 28"). With the drive or the controllers' port back, their libraries are the original's.
+ALL_OURS = $(if $(DRIVE)$(HW),,$(filter usa,$(REGION)))
+N64_CFLAGS += $(if $(ALL_OURS),-DR64_ALL_OURS)
+PARTS = $(if $(ALL_OURS),,0 1 2 3 4 5 6 7) # the translated functions, in parts compiled side by side (tools/recomp.py)
 OBJS = $(BUILD_DIR)/main.o $(BUILD_DIR)/splash.o $(BUILD_DIR)/draw.o $(BUILD_DIR)/sound.o $(BUILD_DIR)/rsp_sound.o $(BUILD_DIR)/rsp_scene.o $(BUILD_DIR)/rsp_object.o $(if $(filter usa1 usa2,$(REGION)),,$(BUILD_DIR)/rsp_land.o $(BUILD_DIR)/rsp_sea.o) $(if $(filter usa1,$(REGION)),$(BUILD_DIR)/first_obj.o $(BUILD_DIR)/rsp_first_obj.o) $(BUILD_DIR)/mem.o $(BUILD_DIR)/guest.o $(RUNTIME:%=$(BUILD_DIR)/rt_%.o) $(BUILD_DIR)/recomp.o $(PARTS:%=$(BUILD_DIR)/recomp_p%.o) $(BUILD_DIR)/recomp_module.o $(if $(CARTRIDGE_LEVELS),$(BUILD_DIR)/levels.o)
 PYTHON ?= $(firstword $(wildcard /c/Python3*/python.exe) python3)
 # All the level files' code translated and in the cartridge, a level's at a time in memory (below; docs/06, "Code from level
@@ -84,12 +88,17 @@ $(BUILD_DIR)/rt_%.o: ../runtime/%.c $(wildcard ../runtime/*.h)
 	@mkdir -p $(BUILD_DIR)
 	$(CC) -c $(R64_CFLAGS) -o $@ $<
 # The PC's Makefile makes this file too. Without this rule a ROM built right after changing the translator kept the old code
-../build/$(REGION)/recomp.c $(PARTS:%=../build/$(REGION)/recomp_p%.c) &: ../tools/recomp.py ../tools/analyze.py ../runtime/natives.txt
+RECOMP = ../build/$(REGION)/recomp
+$(RECOMP).c $(PARTS:%=$(RECOMP)_p%.c) $(if $(ALL_OURS),$(RECOMP)_ways.c $(RECOMP)_ways.ld) &: ../tools/recomp.py ../tools/recomp_ways.py ../tools/analyze.py ../runtime/natives.txt
 	@mkdir -p ../build/$(REGION)
-	$(PYTHON) -I ../tools/recomp.py $(EXE) $@
-$(BUILD_DIR)/recomp.o: ../build/$(REGION)/recomp.c ../runtime/r64.h
+	$(PYTHON) -I ../tools/recomp.py $(EXE) $(RECOMP).c
+$(BUILD_DIR)/recomp.o: $(RECOMP)$(if $(ALL_OURS),_ways).c ../runtime/r64.h
 	@mkdir -p $(BUILD_DIR)
 	$(CC) -c $(R64_CFLAGS) -Os -Wno-unused-label -o $@ $<
+ifneq (,$(ALL_OURS))
+$(BUILD_DIR)/rewarped64.elf $(BUILD_DIR)/test_memory.elf: N64_LDFLAGS += $(RECOMP)_ways.ld
+$(BUILD_DIR)/rewarped64.elf $(BUILD_DIR)/test_memory.elf: $(RECOMP)_ways.ld
+endif
 $(BUILD_DIR)/recomp_p%.o: ../build/$(REGION)/recomp_p%.c ../runtime/r64.h $(BUILD_DIR)/options
 	@mkdir -p $(BUILD_DIR)
 	$(CC) -c $(R64_CFLAGS) -Os -Wno-unused-label -o $@ $<

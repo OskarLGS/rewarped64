@@ -17,7 +17,7 @@ def main():
         p = line.split()
         if len(p) == 3 and p[1] in "tT" and p[2] != "guest_code":  # a label (n64/code.ld) that shares its address with a function
             syms.append((int(p[0][-8:], 16), p[2]))
-    syms.sort()
+    syms.sort(key=lambda s: (s[0], not s[1].startswith("f_")))  # of two names for one place (tools/recomp_ways.py), ours: the last counts
     addrs = [a for a, _ in syms]
     per, total = collections.Counter(), 0
     for line in open(sys.argv[1], errors="replace"):

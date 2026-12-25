@@ -745,6 +745,10 @@ enum { RECOMP_MIDDLE = 254 };
 extern const uint16_t recomp_index[];       /* per block start: which function, and RECOMP_START if it is the function's first */
 enum { RECOMP_START = 0x8000, RECOMP_QUICK = 0x4000, RECOMP_RETURN = 0x2000 }; /* QUICK: under R64_FEW that block only charges its time; RETURN: a call comes back there */
 extern const RecompFn recomp_fns[];
+#ifdef R64_ALL_OURS /* the N64 when every function is by hand: a smaller table in place of those three (tools/recomp_ways.py) */
+unsigned recomp_code(uint32_t pc);          /* what recomp_map says, for a place where ours can be entered; 0 anywhere else */
+uint32_t way_run(uint32_t pc);              /* enters ours there */
+#endif
 /* The same for the machine code inside level files (tools/recomp_levels.py). It has no fixed
  * address, so each piece carries its own words and is recognised in memory by them. */
 typedef uint32_t (*LevelFn)(uint32_t pc, uint32_t base);
@@ -833,13 +837,15 @@ void interp_snap(void), kernel_snap(void), hw_snap(void), cd_snap(void), pad_sna
 void scene_forget(void), objects_forget(void); /* what world.c and objects.c keep to go faster: gone */
 uint32_t recomp_bad(uint32_t pc);           /* translated code entered where no block starts: stops the program */
 
+#ifndef R64_ALL_OURS
 static inline unsigned recomp_code(uint32_t pc)
 {
     uint32_t i = (pc - recomp_base) >> 2;
     return (i < recomp_words && !(pc & 3)) ? recomp_map[i] : 0;
 }
+#endif
 
-#ifdef R64_FEW /* does this block start only charge its time? (Function.few_checks, tools/recomp.py) pc: a block start */
+#if defined R64_FEW && !defined R64_ALL_OURS /* does this block start only charge its time? (Function.few_checks, tools/recomp.py) pc: a block start */
 #define recomp_quick(pc) (recomp_index[((pc) - recomp_base) >> 2] & RECOMP_QUICK)
 #else
 #define recomp_quick(pc) 0
@@ -886,8 +892,12 @@ uint32_t enter_translated(uint32_t pc, uint32_t base, void *fn);
 /* Runs the translated code at pc, where recomp_code says there is a way in. */
 static inline uint32_t recomp_run(uint32_t pc)
 {
+#ifdef R64_ALL_OURS
+    return ENTER_HERE(way_run, pc);
+#else
     unsigned i = recomp_index[(pc - recomp_base) >> 2];
     return ENTER_HERE(recomp_fns[i & (RECOMP_RETURN - 1)], i & RECOMP_START ? 0 : pc);
+#endif
 } /* loads a PS-X EXE, sets up the registers, returns the entry point */
 
 #endif

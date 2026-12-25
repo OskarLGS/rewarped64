@@ -11,7 +11,8 @@
 # lines of their own; on a "cd" or "hw" line, that only that library gets to those: the N64, which has no such hardware,
 # goes without them, ours or not.
 # "doors" are the pieces that enter the console's kernel (runtime/n_kernel_doors.c), a line for all of them, with the sum of all; and
-# "data", in the same way, is not code, and the N64 goes without it.
+# "data", in the same way, is not code, and the N64 goes without it; "spare" are functions by hand, with lines of their own, that
+# nothing in the game gets to.
 # "scenery" is the routine that runtime/world.c does, which has a hook and a check of its own (chapter 9): the line only says
 # that on this disc nothing is ever left to the original, so the N64 goes without it and the functions after the word.
 80040ED8 971744e881396663a3e169e9c45e39f8 native_world scenery 80041550 80041598 800415E0 8004160C 8004163C 80041768 800418C4 80041A3C 80041B7C 80041C64 80041E58 80041E88 80042648
@@ -887,3 +888,5 @@
 8005B894 6d18e3b3f431590d48a0a17f2eb63abd pads_begun parts 8005B8A4 8005B8AC 8005B8B4
 8005B8C4 9030322b6dec0ed6b9b285bf2594d86d pads_ended parts 8005B8D4 8005B8DC 8005B8E4
 8002DA74 cc0a87999bc5ea0c010b12589d143ac8 turned_box_on_plan parts 8002DABC 8002DB74 8002DC0C 8002DF98 8002DFCC 8002E11C 8002E354 8002E3DC
+# By hand too, each with its line above, and nothing in the game gets to them (tools/reach.py): the N64 goes without them, and stops saying so if it is wrong.
+80011FC8 d91237df8dde87b751710c83d858dc52 not_reached spare 80011FD0 8001223C 80012294 8001235C 80014268 80017AC8 80017F98 80017FB8 80017FF8 800182DC 80019180 8002A950 8002F42C 8002F4DC 8002F648 800307EC 8003205C 80032064 80032240 8003314C 80038B2C 8003A904 8003AC1C 8003AEEC 80048B10 80048D74 8004B560 8004B5C0 8004B600 8004BFE4 8004C0CC 8004C130 8004C454 8004C4F8 8004C508 8004C784 8004C814 8004CA24 8004CAEC 8004CD24 8004CDFC 8004D264 8004D298 8004D2C8 8004D300 8004D380 8004D3C0 8004D3E8 8004EE50 8004EF3C 8004F080 8004F224 8004FF10 800502BC 80050408 80050444 800507B4 80051DF4 80052554 80052DB0 800531B4 80054F48 80054F9C 800550A8 80056928 80056CC0 80056D4C 80056E38 80058530 8005861C 80058650 80059B38 80059B8C 80059C00 8005A1F4 8005A23C 8005AEDC 8005AF0C 8005B758 8005B774 8005B8C4 8005B974 8005BAAC

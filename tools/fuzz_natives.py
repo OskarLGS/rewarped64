@@ -66,7 +66,7 @@ def main():
     trace, exe, image = (os.path.abspath(a) for a in sys.argv[1:4])
     with open(os.path.join(HERE, "..", "runtime", "natives.txt"), encoding="utf-8") as f:
         lines = [l.split() for l in f if re.match(r"8[0-9A-F]{7} ", l)]
-    lines = [[a, *l[1:4]] for l in lines for a in ([l[0], *l[4:]] if "doors" in l[3:4] else [l[0]]) if "data" not in l[3:4]]
+    lines = [[a, *l[1:4]] for l in lines for a in ([l[0], *l[4:]] if "doors" in l[3:4] else [l[0]]) if l[3:4] not in (["data"], ["spare"])]
     addresses = [l[0] for l in lines if (l[0] in only if only else not {"cd", "hw", "scenery"} & set(l))]
     if "levels" in options:
         with open(options["levels"], encoding="utf-8") as f:
