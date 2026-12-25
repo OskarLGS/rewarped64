@@ -29,7 +29,8 @@ env["PATH"] = env["N64_INST"] + "/bin:" + env["PATH"]
 def names(moment):
     level, _, start = moment.partition(":")
     name = f"{level}-{start or (14820 if level == 'play' else 6000)}"
-    return BENCH + name + ".snap", ROOT + "/build/level1s.rec" if level == "play" else BENCH + "auto.rec"
+    own = BENCH + name + ".rec"  # of a moment made by tools/heavy.py
+    return BENCH + name + ".snap", ROOT + "/build/level1s.rec" if level == "play" else own if os.path.exists(own) else BENCH + "auto.rec"
 
 
 def rom(moment, frame, to):

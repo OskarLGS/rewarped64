@@ -63,7 +63,7 @@ static int ref_cut(uint32_t place[4], uint32_t colors[4], uint32_t st[4], const 
 }
 static int ref_object(Scene *s, const ObjectCall *o)
 {
-    static uint32_t xy[OBJECT_CORNERS], z[OBJECT_CORNERS];
+    static uint32_t xy[OBJECT_CORNERS], z[OBJECT_CORNERS], fog[OBJECT_CORNERS];
     static int32_t high[OBJECT_CORNERS];
     const ObjectFace *f = (const ObjectFace *)(void *)(object_hooks.memory + o->faces);
     int k, i, j, which = (int)(s->turn & 1);
@@ -75,6 +75,8 @@ static int ref_object(Scene *s, const ObjectCall *o)
         int units = o->small ? 2 : 16;
         uint32_t x = (uint32_t)((a[0] + b[0]) * units + o->origin[0]), y = (uint32_t)((a[8] + b[8]) * units + o->origin[1]), deep = (uint32_t)((a[16] + b[16]) * units + o->origin[2]);
         gte_point((x & 0xFFFF) | y << 16, deep, &xy[k], &z[k]);
+        i = DARK_FROM + FADES_IN - (int32_t)z[k];
+        fog[k] = !o->fade ? o->fog : i < 0 ? 0 : i > FADES_IN ? 4096 : (uint32_t)i * 4096 / FADES_IN;
         z[k] = z[k] * (uint32_t)o->average >> 11;
         high[k] = (((int16_t)x * o->up[0] + (int16_t)y * o->up[1] + (int16_t)deep * o->up[2]) >> 12) - o->level;
     }
@@ -92,6 +94,7 @@ static int ref_object(Scene *s, const ObjectCall *o)
         all = place[0] & place[1] & place[2];
         some = (place[0] - o->screen) | (place[1] - o->screen) | (place[2] - o->screen);
         if ((all | ~some) & 0x80008000u) continue;
+        if (o->fade && fog[f->corner[0] / 4] + fog[f->corner[1] / 4] + fog[f->corner[2] / 4] == 3 * 4096) continue;
         slot = o->base[f->how & FACE_BASE_2 ? 1 : 0] - (int32_t)((c[0] + c[1] + c[2]) >> (o->small ? 4 : 6));
         if (o->small && (!c[0] || !c[1] || !c[2])) continue;
         slot = slot < 0 ? 0 : slot > 0x7FF ? 0x7FF : slot;
@@ -105,9 +108,9 @@ static int ref_object(Scene *s, const ObjectCall *o)
             ref_heads[which][slot] = j;
             continue;
         }
-        if (o->fog && !(f->how & FACE_NO_FOG)) for (k = 0; k < 3; k++) for (j = 0; j < 24; j += 8) {
+        if ((o->fog || o->fade) && !(f->how & FACE_NO_FOG)) for (k = 0; k < 3; k++) for (j = 0; j < 24; j += 8) {
             int32_t v = (int32_t)(colors[k] >> j & 255), far = (int32_t)(t->far >> j & 255);
-            v += (far - v) * (int32_t)o->fog >> 12;
+            v += (far - v) * (int32_t)fog[f->corner[k] / 4] >> 12;
             colors[k] = (colors[k] & ~(255u << j)) | (uint32_t)(v < 0 ? 0 : v > 255 ? 255 : v) << j;
         }
         for (k = 0; k < 3; k++) st[k] = t->st[k];
