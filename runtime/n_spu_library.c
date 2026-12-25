@@ -1,8 +1,7 @@
 /* The sound library's calls that set the chip up: its transfer list, a register by number, the reverb, the voices'
  * volumes and flags, and what a voice is doing now (USA 8004F9B4, 50320, 50364, 5049C, 504C4, 504EC, 50554, 50784, 50834,
- * 508C4, 50DA4, 51274, 512A4, 50238, 502BC, 518D4, 51934, 51994, 51A74, 52844, 52C34, 52DD4). Not here: the ones that
- * wait for the chip or its transfers to finish (8004FA14, 8004FC94, 8004FE5C, 8004FFB8, 80051564's loop, 800519C4) and
- * the ones that talk to the kernel's events.
+ * 508C4, 50DA4, 51274, 512A4, 50238, 502BC, 518D4, 51934, 51994, 51A74, 52844, 52C34, 52DD4). The ones that
+ * wait for the chip or its transfers to finish and the library's start are in n_spu_transfers.c.
  *
  * The library keeps the chip's registers' address in a word (0x8005FEBC), and every register write goes the long way
  * (chip_w16), as in n_sound_voices.c. A chip address is a byte address of the sound memory shifted down by 3. Names and
