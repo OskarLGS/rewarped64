@@ -26,8 +26,8 @@ for n in $names; do
 done
 [ -z "$PROF" ] || mips64-elf-nm -n build/n64/rewarped64.elf > "$b/syms"
 for n in $names; do echo "$n"; done | xargs -P "$jobs" -I{} sh -c '
-  n={}; f=${n#*-}; b='"$b"'; timeout 400 "$CT" $b/$n.z64 - $((f + 60)) $((f + 480)) > $b/$n.log 2>&1
-  [ -z "$PROF" ] || { timeout 400 "$CT" $b/$n.z64 $b/$n.report $((f + ${PROF_AT:-240})) $((f + ${PROF_AT:-240} + 60)) > /dev/null 2>&1; python3 -I tools/cachetrace/misses.py $b/$n.report $b/syms 60 > $b/$n.prof; rm -f $b/$n.report; }
+  n={}; f=${n#*-}; b='"$b"'; timeout 1500 "$CT" $b/$n.z64 - $((f + 60)) $((f + 480)) > $b/$n.log 2>&1
+  [ -z "$PROF" ] || { timeout 1500 "$CT" $b/$n.z64 $b/$n.report $((f + ${PROF_AT:-240})) $((f + ${PROF_AT:-240} + 60)) > /dev/null 2>&1; python3 -I tools/cachetrace/misses.py $b/$n.report $b/syms 60 > $b/$n.prof; rm -f $b/$n.report; }
   rm -f $b/$n.z64'
 for n in $names; do
   if grep -aq '^FATAL' "$b/$n.log"; then echo "BAD  $n: $(grep -a '^FATAL' "$b/$n.log" | head -1)"; continue; fi
