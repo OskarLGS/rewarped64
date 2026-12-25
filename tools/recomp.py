@@ -1029,8 +1029,6 @@ uint32_t door_opened(uint32_t pc, uint32_t at) /* every door to the kernel, on t
         f.write("\n".join(out) + "\n")
     n_instr = sum(len(f.addrs) for f in good)
     print(f"{len(good)} of {len(funcs)} functions translated: {n_instr} instructions in {len(compiled)} blocks ({sum(len(f.quick) for f in good)} quick, {sum(len(f.closed) for f in good)} closed), {len(entries) - len(compiled)} entries inside blocks")
-    if os.environ.get("RECOMP_LIST"):
-        print("special:", ",".join(f"{f.start:08X}" for f in good if f.foreign or f.leaders & f.slots))
     left = [f for f in funcs if not f.ok]
     print(f"left to the interpreter: {sum(len(f.addrs) for f in left)} instructions in {len(left)} functions, the largest at "
           + ", ".join(f"{f.start:08X} ({len(f.addrs)})" for f in sorted(left, key=lambda f: -len(f.addrs))[:5]))

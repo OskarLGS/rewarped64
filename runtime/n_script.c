@@ -678,7 +678,7 @@ again: /* and after a call: nothing kept in C is good any more */
             if (out) return 1;
             COUNT(seen++);
             goto again;
-        default: others:
+        default: others: __attribute__((unused)); /* the N64 never goes there */
             COUNT(left_at[op]++);
             h = HEAD + op_off[op];
             goto hand_over;

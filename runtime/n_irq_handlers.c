@@ -22,7 +22,7 @@ enum {
 #ifndef R64_SMALL
 #define VIEW(x, acked) (native_check ? (x) & ~(acked) : (x))
 #else
-#define VIEW(x, acked) (x)
+#define VIEW(x, acked) ((void)(acked), (x))
 #endif
 
 /* The bits of the status that are on, wanted by the library and not masked; while checking, not the ones ours has

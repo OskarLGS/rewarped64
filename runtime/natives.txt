@@ -380,7 +380,7 @@
 80025C54 fb1bd689c9628e8a8e60327a300cbb08 camera_roll_share parts 80025CD0
 800256D4 3b9ee98c4681e14a15c871a8a8405c83 camera_tilts parts
 800233DC c977c4bfb0efbd550b031a4c0143d8eb camera_step parts 80023474 800234A0 80023530 80023544 80023558 80023614 80023640 80023668 8002367C 80023740 80023758 80023774 800237B8 80023898 800238AC 8002391C 80023930 8002393C 80023958 800239D4
-# Script instructions (docs/11, "Script instructions and what they ask of the game").
+# Script instructions (docs/11, "Script instructions, starting a sound and the disc's directory").
 80035538 c36bf069471f164c012055d65d6428cb operand_pushed whole
 80035ABC ed6a5fb642531d287ee94f43ef2396ac script_nothing whole
 800356B8 211017ad06c3168f394d7b94c0c7c8e6 pad_asked whole

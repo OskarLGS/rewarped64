@@ -14,8 +14,8 @@
 #include <stdlib.h>
 #include "r64.h"
 
-#if defined R64_NO_DRIVE || defined CD_DIRECT
-int cd_direct = 1; /* the N64 without cdrom.c: there is nothing else (CD_DIRECT: with the drive linked but unused, to tell a change of speed from a change of where code sits) */
+#if defined R64_NO_DRIVE
+int cd_direct = 1; /* the N64 without cdrom.c: there is nothing else */
 #else
 int cd_direct;     /* R64_CD=direct in the trace and the window */
 #endif
