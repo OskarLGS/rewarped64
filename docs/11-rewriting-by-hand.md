@@ -2,6 +2,14 @@
 
 Chapter 4 turned every function of the game into C automatically, and chapter 9 replaced two big drawing routines with our own. This chapter is about the road between the two: taking the game's functions one by one, understanding what each does, and writing it again by hand, so that in the end nothing translated is left (the long-term goal in `docs/roadmap.md`).
 
+The chapter goes in this order:
+
+1. **What it is about**: how much code there is, and the one way in that every rewritten function has.
+2. **How to write one**: from the smallest function to the ones that call the game, each kind with a new trick. These sections were written as the work went on, and each builds on the one before; read them in order.
+3. **How it is checked, and the traps**: what the comparison sees, what it cannot see, and the mistakes made.
+4. **Reference**: which function is in which file, by area. Nobody needs to read it from top to bottom.
+5. **The code of the level files**, **what is never left to the original**, and **what was left at the end**, the last work done.
+
 ## How much there is, inside level 1
 
 The test program can count, for every instruction of the game, how many times it ran (`R64_PROFILE` with the interpreter). Taking two counts, at frames 4,800 and 5,400 of the recorded session, and subtracting, gives what ten seconds of level 1 run:
@@ -27,11 +35,30 @@ Two rules make the comparison possible:
 
 `R64_NATIVE=check` in the test program runs both at every call, from the same state, and prints the first ten differences of each function. At first each call copied and compared all 2 MB of the game's memory, and the check took five times as long as the game; now every write to memory notes its 4 KB page first, and only the pages one of the two wrote are copied and compared (600 frames of level 1: 21 s instead of 73, 15 without checking). A rewritten function must therefore write the game's memory through `mem_w8`, `mem_w16` and `mem_w32`. Interrupts are held off while the original runs for the comparison: the first try counted the work of an interrupt handler as the function's (a counter of the game one higher in the original), and blamed ours.
 
-## The first one
+### The words of the list
+
+Each line of `runtime/natives.txt` is an address, a sum, a name and perhaps some marks. The top of that file explains them; in short:
+
+| Mark | Meaning |
+|---|---|
+| a number | the register the function returns through, when it is not `ra` |
+| `whole` | ours never leaves a call to the original, so the N64 carries no translated body; the addresses after it are functions that only the original's own jumps reach, which go too |
+| `parts` | ours calls the game's code ("Functions that call the game", below); the addresses after it are the places where those calls come back |
+| `falls` | after `parts`: the function is a few instructions that fall into the next one, and ours does both |
+| `drops` | the functions after it (the cases of a jump table, for instance) are reached by nothing else, so the N64 goes without them |
+| `pc` | not in the N64 build: it is no faster there |
+| `cd`, `hw` | the disc's and the controllers' libraries, answered without a drive or a serial port (chapters 8 and 6); they have switches of their own |
+| `scenery` | the routine of chapter 9, which has its own way in and its own check |
+
+The level files' code has a list of its own, `runtime/level_natives.txt` ("The code of the level files", near the end).
+
+## How to write one
+
+### The first one
 
 The pilot is the game's sine and cosine (`sine_cosine`, at `800422A0`): an angle of 4,096 to the turn goes in, both come out, from a table of a quarter of a turn read forwards, backwards, or with the sign changed. Small, but called 54,000 times in those ten seconds, and with a peculiarity worth copying: a negated value is cut to 16 bits and a positive one is not, and a caller may notice. 0 differences in 53,647 calls of the recorded session and in 4.2 million over the 42 level files played by the automatic player; breaking one value in 256 on purpose gives 11.
 
-## The busiest game logic on the N64
+### The busiest game logic on the N64
 
 A profile on the console inside level 1 (frame 5,160 of the recorded session) put five translated functions of the game's logic at the top: `8001D67C` (2.5% of the time), `8001B7A0` (1.4%), `8001E78C` (1.3%), `80040CD4` (1.1%) and `8001CA68` (0.8%). The plan was to take them in that order. Looking at what each calls changed it:
 
@@ -39,7 +66,7 @@ A profile on the console inside level 1 (frame 5,160 of the recorded session) pu
 - **`8001E78C` is the object's movement and collisions**: 1,231 instructions that call some twenty other functions, which call more. Left too.
 - The other three are done: what they call is either small enough to rewrite inside them, or, in one case, left to the original.
 
-### Putting an object in the drawing lists (`queue_for_drawing`, `8001B7A0`)
+#### Putting an object in the drawing lists (`queue_for_drawing`, `8001B7A0`)
 
 Once an object has had its turn, this function adds it to the lists the drawing code reads later. Every picture starts with an empty pool of memory; each object takes a record from it, fills it in and links it at the head of a list. What the record holds depends on what the object is drawn as:
 
@@ -51,7 +78,7 @@ When the pool is nearly full the object is not drawn, except the hero.
 
 Two things are worth copying exactly even though nobody would notice them on screen. A compiled function leaves in `v0`, `v1`, `hi` and `lo` whatever its last instructions put there, and the check compares those registers, so ours sets them as the original leaves them: the last multiplication or division decides `hi` and `lo`. And the original has a slip: when it adds two directions it adds the third coordinate to the second one. Ours does the same, since the result is what the game has always drawn.
 
-### Making an object's numbers fit (`scale_to_fit`, `80040CD4`)
+#### Making an object's numbers fit (`scale_to_fit`, `80040CD4`)
 
 This is part of the hand-written drawing code, not compiled C: it is reached from the middle of the objects' drawing with its inputs in odd registers (the object in `v1`) and in its caller's stack, and its last part is a jump into another routine. Before an object is drawn, the 3D coprocessor holds where it is relative to the camera. The coprocessor works with 16-bit numbers, so a far object would overflow. The function estimates the distance cheaply (the largest of the three coordinates plus a quarter of each other one), counts how many halvings bring it under 15 bits, and a few more if the object's scale needs them; then it halves the position, the scale and a depth by that count, and also the rotation matrix, which it does by asking the coprocessor itself to multiply the matrix by a diagonal one. Finally it sets three depth biases used to sort the object among the scenery.
 
@@ -59,11 +86,11 @@ Since it is hand-written, the code that runs after it might read any register it
 
 This one found a hole in the check itself: the check did not put the 3D coprocessor back before running the original, so the original started from what ours had already halved, computed a different count, and the two disagreed (362,075 times over the 42 level files). Now the coprocessor is saved before ours runs and put back before the original does.
 
-### The object's timers and drawn rotation (`pose_for_drawing`, `8001CA68`)
+#### The object's timers and drawn rotation (`pose_for_drawing`, `8001CA68`)
 
 Called for every object before it is drawn. Objects can be in one of a few short timed states (flashing after a hit, for instance): each started at a known frame and ends by itself after 16, 61, 451 or 601 frames, some sooner when a flag is set; some of those states also set a fixed size and a turn that steps a quarter at a time. Then the rotation the object will be drawn with is copied from one of three sets the game keeps, the later ones winning when they are not zero. It has a call to another function on one path, but that path can only be reached if the state changes between two reads of it, and nothing in between writes it; ours leaves that path out.
 
-### How they were checked
+#### How they were checked
 
 All three with `R64_NATIVE=check`: over ten seconds of level 1 (frames 4,800-5,400), over the whole recorded session, and over the 42 level files played by the automatic player (12,000 frames each, seed 1). Each was also broken on purpose once, to see the check bite: a wrong word in a row of sprites (714 differences in the ten seconds), a wrong `hi` after the square root's division (shown at once, in the lit models), a wrong angle copied (30,510), a wrong rotation matrix after halving (none in the ten seconds of level 1, where no object is far enough to need halving; 362,078 over the 42 level files).
 
@@ -75,7 +102,7 @@ All three with `R64_NATIVE=check`: over ten seconds of level 1 (frames 4,800-5,4
 
 With the rewritten functions off the recorded session ends in the usual state, `D7EDB7AB1F403068`.
 
-### Speed on the N64
+#### Speed on the N64
 
 Built into the ROM with the recorded session inside (`make -C n64 IMAGE=build/run/packs/usa.pack REC=build/level1b.rec`) and run in ares, seconds per 60 frames:
 
@@ -92,7 +119,7 @@ So the three are marked `pc` in `runtime/natives.txt`: the translator puts their
 
 A last mark, `cd`, is for the seven calls of the game's CD library done without a drive (`runtime/n_cd.c`): they go by a switch of their own and are not compared call by call, because the original waits for a drive and ours does not ([chapter 8](08-fitting-the-cartridge.md), "No drive").
 
-### The same road to memory as the translated code
+#### The same road to memory as the translated code
 
 That was put right the same day (21-12-2026), and with less than "a host pointer to the object". On the N64 the game's memory is already where the translated code finds it: at the game's own address moved by a fixed amount (`GUEST_HOME`), mapped by the processor's address translation. So the functions rewritten by hand are now built with `HAND` (`n64/Makefile`), and in them `mem_r32` and its brothers become a single load or store at that place, with no test (`r64.h`). Nothing else changes in the functions: on the PC they still go through the checking calls, so `R64_NATIVE=check` compares them as before.
 
@@ -100,11 +127,11 @@ The limit: only main memory and the scratchpad are behind that address. A hardwa
 
 With that the three are on in the N64 build too (`pc` removed). Same recorded session, level 1, frames 4,800-5,400, seconds per 60 frames: 2.54 without them, 2.40 with them, 5.5% faster. The code is smaller as well (6 KB for the four, against 7.5 KB for three before), and the game's memory stays where it was: 104 KB left.
 
-## Outside the drawing code
+### Outside the drawing code
 
 Another agent rewrites the hand-written drawing code (`80038E28` to `80042ED4`) for the second processor; this part of the chapter is about the rest. A profile on the console inside level 1 (frame 5,100 of the recorded session), and counts of what the interpreter runs there on the PC, gave the list to work down. At its top are the object's turn and its movement (`8001D67C`, `8001E78C`), which call the game's script interpreter (in the drawing code's range) and some twenty other functions, so they come last. Below them, the functions that call nothing come first.
 
-### Reading a property (`read_property`, `80032710`)
+#### Reading a property (`read_property`, `80032710`)
 
 The things in a level file (an object's path, its colours, a list of numbers) carry their data as *properties*: a set of 8-byte headers sorted by the property's number, each saying where its values are, what kind they are (bytes, halves or words, signed or not, alone or in threes), how many rows there are and whether each row has its own length. Sets can be chained. Some properties have one row per *key*, each key placed along a scale (time, or distance along a path).
 
@@ -116,13 +143,13 @@ Checked as the others: 396,149 calls in the recorded session and 6,358,283 over 
 
 On the console (profile at frame 5,100, the same ROM with and without it): the translated function took 0.80% of the time, ours 0.22%. The whole ROM was not faster: 2.256 s per 60 frames against 2.247, frames 4,920-5,400 from the snapshot. As chapter 6 explains, moving code by a few kilobytes changes which functions share places in the instruction cache, by more than this gains; the profile shows it (some unrelated functions, `gte_point`, the division helper, twice as slow in one build and not the other). Gains this small can only be seen function by function.
 
-### Leaving the translated body out
+#### Leaving the translated body out
 
 A rewritten function that always does the whole job (never answers 0) does not need its translated code on the console. `whole` after its line in `runtime/natives.txt` makes the translator write, for the N64 (`R64_SMALL`), only its first block: charge it, call ours, return. Coming in anywhere else would be a jump into its middle, which nothing does; if it ever happened, the interpreter would take it (`interp_force`). The addresses that follow `whole` are functions only its own jumps reach (the jump table of `read_property` lands in five pieces the analysis took for functions of their own): on the N64 they become a call to the interpreter too. The PC keeps everything, so `R64_NATIVE=check` works as before. This holds also with `-DNATIVE=0`: a whole function's native is the only code there is.
 
 `pose_for_drawing` and `read_property` are marked so. Together the ROM's code and data are 2.7 KB smaller (6,094,256 bytes against 6,091,552 by `size`), but the memory left does not move yet: the small data starts at a multiple of 8 KB, and the code and data before it must shrink by about 1 KB more before it, the large variables and the game's memory (at a multiple of 64 KB) all come down a step, giving 64 KB back. Speed is again the placement lottery: the same session ran at 2.391 s per 60 frames with the bodies left out, 6% slower than with them kept, while the profiles of the two builds show the time lost in functions that have nothing to do with these two.
 
-### Five small ones, and what a call costs
+#### Five small ones, and what a call costs
 
 Then five short functions called very often, all "whole":
 
@@ -134,7 +161,7 @@ Then five short functions called very often, all "whole":
 
 On the console they gain nothing yet. In the profile their own code takes a fifth of what the translated code took, but the translated function is still entered first, charges its first block and calls ours, and for a function of a dozen instructions that call is most of the cost: `80038C94` went from 0.73% of the time to 0.61% plus 0.17% in ours. Functions this small pay only when the caller calls ours directly, which the translator did not do yet (it does now: "Calling ours straight", below); meanwhile they count for the goal of having everything written by hand, and leave their translated bodies out of the ROM.
 
-### Finding an entry, and an object's frame
+#### Finding an entry, and an object's frame
 
 The first that pays on the console is a group of three, around the way the game finds things in its level files:
 
@@ -144,7 +171,7 @@ The first that pays on the console is a group of three, around the way the game 
 
 None of them was "whole" then, so the translated bodies stayed (batch 27 does the rest of the cases). 0 differences over the recorded session (219,000, 287,000 and 256 calls) and the 42 level files (3.7 million, 5.9 million and 3,097), each broken on purpose once. On the console, profile at frame 5,100 of level 1: the three took 1.9% of the time translated, 0.8% written by hand (most of it `object_frame`, 0.5%), so about 1% gained. The timing from the snapshot moved the other way (2.349 to 2.370 s per 60 frames), within the noise that placement alone makes.
 
-## Calling ours straight
+### Calling ours straight
 
 Until now a rewritten function was reached through the translated one: the caller called the translated function, which charged its first block, asked whether rewritten functions were on, and called `native_call`, which on the console did nothing more than call ours through a pointer. For a function of a dozen instructions that road cost as much as the function.
 
@@ -168,11 +195,11 @@ On the console, snapshots of the recorded session, the same ROM built before and
 
 The profile at frame 5,100 says where: the first blocks of `sine_cosine`, `script_operand`, `script_operand_address` and `push_frame` (0.3-0.4% each before) are gone from the list of busiest translated functions. The code is 3.9 KB bigger (the question and the way back at each of the 314 places that call one), which did not move the game's memory: 68 KB left in the ROM for playing, as before.
 
-## The objects' scripts
+### The objects' scripts
 
 Most of what makes an object behave (a crate that breaks, an enemy that walks up and down, a fruit that spins) is not in the executable at all. Each kind of object carries, in the level files, a small program of the game's own, and every picture the object's turn (`8001D67C`) asks the game's *script interpreter* to run a stretch of it. The interpreter is hand-written assembly at `80038E28` (USA), with its helpers just before it and some eighty handlers after it.
 
-### How the interpreter works
+#### How the interpreter works
 
 A script is a list of 32-bit words, one instruction each. The top 8 bits pick a handler; 82 numbers are in use. Most instructions carry two operands of 12 bits each; jumps carry a distance instead, and some a count of words to drop from the stack.
 
@@ -193,7 +220,7 @@ The handlers, by what they do:
 
 Ten seconds of level 1 (frames 4,800 to 5,400 of the recorded session) run about 126,000 script instructions, some 210 a picture. The most frequent: moving a value (14%), machine code inside the script (12%), adding (10%), ending a script or a call (8%), jumping if 0 (5%), "and" (4%), a call to one of the game's functions (3%). The interpreter's own code is 2.6% of the instructions really run there (not counting the functions it calls).
 
-### Rewritten without calling the game
+#### Rewritten without calling the game
 
 A function rewritten by hand may not call the game's code: it takes no time and is never interrupted, which cannot hold for code that runs translated. A third of the handlers do call it, and about one instruction in five that runs is one of those; a run of a script that meets none is the exception. Doing the whole run or nothing, as the functions before, would mean doing almost nothing.
 
@@ -209,7 +236,7 @@ Ours leaves every register as the original does, not only those a compiled funct
 
 The interpreter's code is summed (the 1,215 words from its helpers to its last handler) the first time ours is asked; another disc, or anything else at those addresses, and ours stays out.
 
-### Checking something that does not return
+#### Checking something that does not return
 
 `R64_NATIVE=check` runs the original after ours from the same state and compares, but it waits for the original to return, and from the middle of the interpreter's loop it never does: it goes on to the next handler. So ours checks itself. In check mode it runs, keeps what it left, puts everything back, and then runs the original in the interpreter one block at a time, with no time passing and no interrupt, counting the handlers it jumps to, until it has reached the same handler (or the way out) after the same number of instructions. Then the two are compared: every register, `hi` and `lo`, the scratchpad, and all of the game's memory (one copy before; the words ours writes are listed as it writes them; what the original changed must be among them, with the same values). Then everything is put back again and ours answers "not mine", so that the translated code does it for real: in check mode the game runs exactly the original.
 
@@ -223,11 +250,11 @@ What stays: the object's turn (`8001D67C`) calls the interpreter twice and five 
 
 Broken on purpose to see it bite: an addition one too high when one operand is 256 (142 differences in ten seconds of level 1, the first one in register `v1`); a register no later instruction reads, `a2` at the end of a call inside the script (2 differences: only when it is the last thing done before handing over).
 
-### On the N64
+#### On the N64
 
 The first ROM stopped at once with a read from an address the console's memory does not have. Scripts point at objects through links, and a link that is not there gives an address of 0 or a little above: the original reads and writes there too (the PSX's memory repeats itself at address 0), and translated code is stopped by the processor and does it the long way (chapter 6). A function rewritten by hand reaches memory in one instruction with no way back (`HAND`), so ours looks at every address it did not make itself: main memory and the scratchpad go straight, anything else through the slow calls. In the first 6,000 frames of the recorded session that happens 52 times.
 
-### Cheaper dispatch on the N64
+#### Cheaper dispatch on the N64
 
 On 22-12-2026 a profile of level 1 (`level1s.rec` after the sound work) showed `runtime/n_script.c` taking 5.33% of the main processor (`run` 4.47%, `finish` 0.27%, `script_operand` 0.27%, `script_operand_address` 0.17%, `place` 0.10%, `towards_start` 0.02%, `script_run` 0.02%). Over half of `run`'s samples were not script instructions at all, but four overheads around them:
 
@@ -250,7 +277,7 @@ Level 1 from the snapshot (`level1s.rec`, frames 14,940 to 15,300), four placeme
 
 Memory left stays 384 KB in level 1, all 36 picture sums across the four placements match the baseline, and the profile (`+0x0000`, 4,067 samples) matches the measured gain almost exactly: `n_script.c` fell from 5.33% to 4.40% (`loop.isra.0` 2.19%, `script_run` 0.98%, `ready` 0.32%, `finish` 0.30%, `script_operand` 0.30%). Compiling `rt_n_script.o` with `-Os` was also tried (4,784 bytes for `loop.isra.0`, 1,330.3 ms vs 1,322.4 ms at `-O2` on `+0x0000` with the previous revision) and not used. Notice how `R64_NATIVE=check` caught one missing `r[A1] = w` before `finish()` when leaving a script via `op 0x31` (13,171 differences before the fix, 0 after).
 
-## Emitting a shaded triangle (`8003CB24` and `80040B10`)
+### Emitting a shaded triangle (`8003CB24` and `80040B10`)
 
 A second profile on the console, inside the scripted recording of level 1 (`build/level1s.rec`, frame 15,000, 6,473 samples; the second processor running in 25.3% of them, the drawing chip in 75.7%, and the main processor waiting for the queue in 2.2%), gave this order for the translated code (24.6% in all):
 
@@ -298,7 +325,7 @@ On the console (ares, built from `frame14820-n64.snap` and `build/level1s.rec`, 
 
 Every window from 14,940 to 15,480 was faster (by 5 to 38 ms; frames 15,360–15,480 dropped from 1,374, 1,537 and 2,515 to 1,368, 1,532 and 2,493), matching the 0.9% share of the profile closely. All eleven picture sums printed before frame 15,480 matched bit for bit, with 0 long-way memory accesses. The program grew by 1,160 bytes (`text` +1,152, `data` +8; `emit_triangle` is 356 bytes, `emit_fog_triangle` 696), and free memory stayed at 616 KB. Not tested: Europe and Japan discs, Project64, real hardware, or a profile taken after the change.
 
-## Functions that call the game
+### Functions that call the game
 
 Up to here a function written by hand had to do everything itself. That left out the two busiest pieces of the game's logic, the object's turn and its movement, because they call the script interpreter, the collisions and some twenty others. The script interpreter had already shown a way out (answer with the address to go on at, and come in again at the place where the call returns), but written each time by hand, with a native for every way in, and going out through a jump that undid all the C calls under way.
 
@@ -328,7 +355,7 @@ In `runtime/natives.txt` such a function is marked `parts`, with the places it c
 
 **What is no longer copied.** The rule used to be to leave what the original leaves in `v1`, `hi` and `lo` too. In compiled C that is chance: the last thing the compiler happened to put there, which no caller can read, since the caller is compiled too. The same for the vectors and answers of the 3D coprocessor, which everybody fills before using. A function now says which of these it does not copy (`SPARE`), and only those are left out of the comparison. The functions called from hand-written code still copy everything.
 
-### What was written this way (22-12-2026)
+#### What was written this way (22-12-2026)
 
 The objects, once a picture for each:
 
@@ -341,7 +368,7 @@ The drawing list (`n_draw_list.c`). Every object that is drawn went through some
 
 And the rest by their share of the profile: the functions the scripts call most (`n_script_steps.c`), the sounds of the level and what the music library tells the sound chip (`n_sound_voices.c`), the boxes a level is made of for the collisions, a tree of boxes cut in halves that the original walks with its way back kept in registers and jumps through tables and ours by calling itself (`n_tree_search.c`), and the changes between the lists of what can be seen from one place and from the next (`n_list_changes.c`).
 
-### Small is fast
+#### Small is fast
 
 ares can be made to write down what every instruction of the console costs. Of the 1,268 ms that 60 frames of level 1 took, the translated functions were 340, and of those only 54 were instructions being run. 210 were waits for the instructions themselves to come from memory: an object's turn walks through more code than the 16 KB the cache holds, so every object finds the cache full of the last one's leftovers. What these functions cost is their size, not their work. Three things follow:
 
@@ -380,19 +407,19 @@ Per 60 frames, in milliseconds, the translated functions replaced and what repla
 
 It is not only level 1. Six other levels played by the automatic player, 60 frames, mean of six lines each: file `03` 1,525 to 1,351, `0A` 1,442 to 1,303, `11` 1,192 to 1,061, `1C` 2,225 to 2,043, `20` 1,205 to 1,061; `16` was at full speed already.
 
-### What the check could not see
+#### What the check could not see
 
 The first version of `drawn_list` drew garbage on the PC with `R64_NATIVE=1`, and every check was green. The routines that prepare a model copy its colours to the scratchpad, where the loop that draws its triangles takes some of them from. An object handed over to the second processor does not need the copy, so ours left it out, and made it when `native_objects` answered that it had not drawn the object. But that routine has two ways of drawing: when it cannot hand an object over it writes the commands itself, with whatever colours were in the scratchpad, and the top byte of the first colour is where the command's number goes. `R64_NATIVE=check` stops ours at the call and lets the original go on, copy included; the pictures of `R64_NATIVE=objects` hand nearly everything over. Now ours says how many colours are still to be copied (`object_colours`) and the loop copies them if it needs them.
 
 So there is a check of the whole road: `python -I tools/samepicture.py <trace> <exe> <image> <load function> way=1 against=0` enters every level file with the game's own routines, takes a snapshot, and from there draws the next pictures with the game's routines and with ours, which must come out the same. They have to start from the same moment because ours take no time, and after a few thousand frames the two games are a step apart. The graphics chip also counts the commands it does not know, and that tool fails if there is one. With the mistake put back: 85% of the pixels in file `0B`, unknown commands in `13`. Without it, 41 of the 42 files give exactly the same pictures; in `1B` the game's own was late with one, and fruit that turns by a finer clock than the pictures leaves 1.5%.
 
-### What was not worth it
+#### What was not worth it
 
 - **The plan of the walls round the hero** (`n_walls.c`): right, but the four placements gave 1,070 with it and 1,064 without. It stays `pc` (which now also works with `parts`: the N64 keeps the translated function).
 - The functions written before that only read properties (`read_property` and its two doors) and `scale_to_fit`, built like the new ones: 0.9 ms, nothing that can be told from chance. Left as they were.
 - What is left is very flat: 116 ms in some 198 functions of 0.1 ms or more. The most are the script's handlers that call the game (21), the hero's collisions with the level (some 35 functions that run once a picture each, 33 ms between them), code from level files (18) and the library (22).
 
-### How they were checked
+#### How they were checked
 
 - `R64_NATIVE=check` over the whole of `level1s.rec` and over the 42 level files with the automatic player (12,000 frames each): 0 different, and no address that would stop the console (on the PC the functions built with `parts.h` count those too). On the level files the script interpreter's own comparison was left out, because it is slow and that function has not changed.
 - The first round over the level files, with level 1 already clean, found four mistakes that level 1 never shows: which box an object without a model is touched by; a sound sliding with no object behind it; objects with two of their three scales at 0, whose matrix the original leaves unscaled (a test of its own that is true too often); and one of the check itself: a word that happens to look like its fake return address. It also showed that the sound chip went on while the original was run to be compared, so now the clock is held (`clock_held`).
@@ -401,7 +428,63 @@ So there is a check of the whole road: `python -I tools/samepicture.py <trace> <
 
 Not checked: Europe and Japan (the functions stay out where the words do not match), a real console, Project64, and nobody has listened to the sounds.
 
-## Wall plans, camera placement, events and pitch (24-12-2026)
+### Functions with a jump table, and functions that begin in the one before (24-12-2026)
+
+The analysis makes each case of a jump table a function of its own, and a function that begins with one or two instructions hoisted out of the next (a load that the next one needs) is two functions, the first falling into the second. In both, the places where a call of the game returns are blocks of *another* function than the one `natives.txt` names, and the translator used to drop the line without a message. Two changes, none of which touches how functions are found (the translated code is the same, byte for byte, without the new lines):
+
+- A `parts` line may now list places in other functions. The translator finds the function that owns each one (it must be the start of a block there) and makes that block ask ours, exactly as it does for the places in the function itself. The sum of such a line is of the function and of the owners of those places, so that another disc, where the same addresses hold something else, does not hook it. `falls` after the name says the function falls into the next and the sum is of the whole run (the two instructions in front and the function they fall into).
+- A line whose sum is right and which is still not hooked (a place that is not the start of a block, or the function left to the interpreter) now stops the translation with a message. Lines for other discs, where the sum is another or there is no function at that address, say what they said before.
+
+Six functions were written this way: the sound command with its fifteen properties (`80033C54`, `n_sound_commands.c`), the music tracks' command (`800352FC`) and the one that puts the two tracks into a mix (`80034C1C`, which begins in the instruction before it), a setting the level's script asks for (`800281F8`, `n_setting_applied.c`), what a point stands on (`80029C1C`, with its hoisted load, in `n_object_helpers.c`) and the freeing of a module's two buffers (`8002A9DC`, in `n_game_setup.c`). Each was checked call by call against the original on the recorded session of level 1 (every one is called there, none left to the original, 0 different) and on the two snapshots. In the sound command a division by the number of pictures a change takes is done as the processor does it except for a divisor of 0, where the original stops the program and ours does not; the game never has one.
+
+When such a function is `parts`, its cases were still carried by the console as translated code that nothing reached any more: some 2,300 instructions in all. The word `drops` at the end of its line names them. On the N64 each becomes a few instructions: if a call of ours comes back into it, back to ours; anything else, the interpreter. The sum of the line then covers those pieces too.
+
+## How it is checked, and the traps
+
+The comparison itself is described above ("One way in for all of them", and for functions that call the game, "Functions that call the game"). In short, from the quickest to the one that sees most:
+
+| Check | What it compares | What it misses |
+|---|---|---|
+| `R64_NATIVE=check` over a recording | every call of every function, ours against the original from the same state | branches that the recording never takes |
+| the same over the 42 level files with the automatic player, or from snapshots of other levels | the same, in many more situations | what random buttons do not reach |
+| `tools/fuzz_natives.py` | each function from registers and memory full of plausible nonsense | long functions give up at their first question; differences must be read one by one |
+| `tools/callargs.py` | the arguments our calls declare against those the called function reads | everything else |
+| `tools/samepicture.py` | the pictures, with ours and without | what is not drawn |
+| breaking ours on purpose | whether the check bites at all | |
+| the console | what only happens there | |
+
+### The traps
+
+Each of these was fallen into at least once; the section named tells the story.
+
+- **A branch's delay slot that sets a register** is easy to lose, also on the way out of a loop ("Functions that jump through tables, and the nodes"; "Floors, lines of a plan, voices and distances").
+- **Division by a constant** is a multiplication and a shift in the original, and undoing it by hand can give a neighbour of the right number (next section).
+- **An argument not declared in a `CALL`** is missing for the check too (next section).
+- **`CALL` is only for functions of the program**; code that a file of the disc brings to memory needs `CALL_AT` (next section).
+- **A hardware register read with the plain accessors** works on the PC and stops the N64: use `chip_r16`, `chip_w16` or the `_slow` ways ("Batch 13: the music player").
+- **An address that is 0 or nearly** is harmless on the PSX and stops the N64 ("The objects' scripts", "On the N64").
+- **Data that travels outside the arguments**, as colours left in the scratchpad for the next routine, is right for the check and wrong on the screen ("What the check could not see").
+- **Signed or unsigned**: a comparison read the wrong way only shows with values that play does not give ("Batch 14").
+- **What the check itself does wrong** looks like a mistake of ours, or hides one: interrupt lines not put back ("Batch 15"), returns that nobody asked about ("The code of the level files").
+
+### Right in every game played, and wrong (24-12-2026)
+
+`R64_NATIVE=check` only compares the branches that a recorded game goes through. Some of the new functions had never run at all, so `tools/fuzz_natives.py` calls every function rewritten by hand from registers and memory full of plausible nonsense, and compares it with the original. Over all of them, 206 with 16 situations each, it takes some six minutes and found two mistakes in functions that had passed every other check:
+
+- **A divisor.** Compilers divide by a constant by multiplying by another one and shifting. Undoing that by hand, `buffers_lay_out` got 65,028 where the original divides by 65,424 (0xFF90). In the game played both give the same number of buffers. To undo it well: 2 to the power of 32 plus the shift, divided by the multiplier.
+- **A filler.** `entry_id_from_name` packs five letters into a number and fills up names that are shorter. Ours put one filler less. All the names the game looks up while playing have five letters.
+
+Most of what else it reports is not a mistake: nonsense makes a function write over the program, or walk memory for ever, and the script interpreter cannot start from it. It has to be read, function by function; what tells is a short one that differs in a plain value, always in the same way.
+
+A third mistake that day could only be seen on the console. `systems_stop`, which runs when a level is left, calls code that is not in the program: a file of the disc brings it to memory above. On the PC a call goes by address and finds it; on the N64 `CALL` is a plain C call to the translated function, declared weak because the other games lack some, and a weak function that does not exist is address 0: no word from the linker, and the console stopped at the first portal taken. Such calls are for `CALL_AT`, and now `CALL` does not compile with an address outside the program.
+
+A fourth one stopped the console in one level: `object_placing` calls a function that takes three arguments, and declared two. `R64_NATIVE=check` stops ours at each call and compares the arguments that the `CALL` declares, so the one that was missing was missing for the check too, and what the called function got was whatever was in the register. `tools/callargs.py` walks the original of every function called, notes which of `a0` to `a3` it may read before writing them, and lists the calls that declare fewer: 8 of 629. Five are the original's own doing (nobody puts anything there, and what is read goes nowhere), one was only badly declared, and two were wrong; the second passed 0x13B where the original passes a word of its own, and only one bit of it is looked at, the same in both. `verify.sh` runs it now.
+
+## Reference: the game's logic
+
+From here on, the lists: what was written in each batch of work, in which file, what was found on the way and what was left out **at that moment**. Much of what one batch left was done by a later one; what is left today is at the end of the chapter. The names are guesses from what each function reads and writes. Within each area the batches are in the order they were done.
+
+### Wall plans, camera placement, events and pitch (24-12-2026)
 
 A pass over the remaining busiest translated functions in level 1, level file `10` and level file `03` rewrote seven functions (eight entries in `runtime/natives.txt`, four new files in `runtime/`):
 
@@ -441,7 +524,7 @@ A pass over the remaining busiest translated functions in level 1, level file `1
 
 In `10-6000.prof`, translated game code fell from 163.8 ms to 122.9 ms (-40.9 ms): `8003BBF0` (10.3), `8002F678` (10.2) and `8002D944` (9.8) collapsed into `grid_walls_on_plan` (7.3 ms, -23.0 ms), and `80052718` (5.9 ms) left the top 60. In `03-9000.prof`, `camera_place_at` (0.6 ms running vs 0.9), `script_event` (0.5 vs 0.7) and `place_lit_object` (0.4 running) all ran fewer CPU instructions, while their instruction-cache miss time (`code`) rose to 2.4–3.7 ms because new `runtime/n_*.c` files are not yet listed for `-Os` in `n64/Makefile` and have not been placed by `tools/cachetrace/again.sh`. Free memory dropped one 64 KB alignment step (`.sdata` boundary).
 
-## A batch of small ones around the sound, the plan and the objects (24-12-2026)
+### A batch of small ones around the sound, the plan and the objects (24-12-2026)
 
 Forty small functions, each written by hand in the same way as the earlier ones and checked call by call against the original. The names are guesses from what each reads and writes; the files group neighbours that share data.
 
@@ -451,59 +534,7 @@ Forty small functions, each written by hand in the same way as the earlier ones 
 - `n_game_setup.c`: the options as a new game has them, the game's variables for a new game, a module's two buffers, the seed of the random numbers, and a read of sectors from the disc.
 - `n_object_helpers.c`: moving a position along a track, a queue of items run one by one, the scale an object's name asks for, a few of the object code's smaller helpers, and the unpacking of a list record of a level.
 
-Some neighbours could not be done this way: a function with a jump table whose cases the analysis took for functions of their own (the music command, the order that sets a level up, the sound order with its fifteen cases, and the function that frees a module's buffers) has places where a call returns that are not blocks of the function itself, and `natives.txt` refuses such a `parts` line without a word. The translator would have to own the cases first.
-
-## Page pools, entry kinds, the memory pool and start-up (24-12-2026)
-
-Another batch of small functions, each compared call by call with the original over `level1s.rec` (`R64_NATIVE=check`, 0 different). Names are guesses from what each one reads and writes.
-
-- `n_entry_names.c`, `n_vector_mul.c`: the packing of an entry's five-letter name into one word, the alphabet lookup, chunk sizes, the turning of offsets into pointers, a checksum over words, and a product of three matrices.
-- `n_page_slots.c`: the pools of page records: taking, holding and letting go of a page with its reference count and pin count, the lookup of a record by handle, the pool of sixteen buffers (choosing one, giving one back), the ten of another kind, and a count of what is not in use. The functions that may have to wait for the game's pager are in parts; the others are whole and call each other in C.
-- `n_sprite_entry.c`: the one-time lookup of a sprite's picture, spreading the finder's answer over the sprite's record. In parts, because the finder may leave a case to the original.
-- `n_entry_kinds.c`: the kind of an entry from the last letter of its name, and the count of entries of a kind. The letter table is a jump table in the original, so its targets are listed after `whole`.
-- `n_heap.c`: setting the memory pool up, giving a block back, resizing and clearing blocks (the game's own allocator is still called), and four tiny table and no-op functions.
-- `n_page_wait.c`: the loop that runs the loader until nothing is left to load, a message to the sound library, a question to the disc library, and a window test.
-- `n_start_and_stop.c`, `n_small_helpers.c`: starting the controllers, setting the video areas, shutting systems down, a small ring of words, and three one-line functions.
-
-What stayed out: `80011628` runs once at start and calls a function that never returns, so the check cannot follow it; `80012764`, `800133A4`, `80013438`, `8001507C`, `80015084`, `80015090` and `800164D0` are pieces from the middle of larger functions that end by jumping into them, and `8001D674` is two instructions that belong to the object turn (already handled there). `800115D0` is the multiply that falls into `800115D4`; ours reads its result from `lo`.
-Some neighbours could not be done this way: a function with a jump table whose cases the analysis took for functions of their own (the music command, the order that sets a level up, the sound order with its fifteen cases, and the function that frees a module's buffers) has places where a call returns that are not blocks of the function itself, and `natives.txt` refused such a `parts` line without a word (the next section says how that was mended).
-
-## Functions with a jump table, and functions that begin in the one before (24-12-2026)
-
-The analysis makes each case of a jump table a function of its own, and a function that begins with one or two instructions hoisted out of the next (a load that the next one needs) is two functions, the first falling into the second. In both, the places where a call of the game returns are blocks of *another* function than the one `natives.txt` names, and the translator used to drop the line without a message. Two changes, none of which touches how functions are found (the translated code is the same, byte for byte, without the new lines):
-
-- A `parts` line may now list places in other functions. The translator finds the function that owns each one (it must be the start of a block there) and makes that block ask ours, exactly as it does for the places in the function itself. The sum of such a line is of the function and of the owners of those places, so that another disc, where the same addresses hold something else, does not hook it. `falls` after the name says the function falls into the next and the sum is of the whole run (the two instructions in front and the function they fall into).
-- A line whose sum is right and which is still not hooked (a place that is not the start of a block, or the function left to the interpreter) now stops the translation with a message. Lines for other discs, where the sum is another or there is no function at that address, say what they said before.
-
-Six functions were written this way: the sound command with its fifteen properties (`80033C54`, `n_sound_commands.c`), the music tracks' command (`800352FC`) and the one that puts the two tracks into a mix (`80034C1C`, which begins in the instruction before it), a setting the level's script asks for (`800281F8`, `n_setting_applied.c`), what a point stands on (`80029C1C`, with its hoisted load, in `n_object_helpers.c`) and the freeing of a module's two buffers (`8002A9DC`, in `n_game_setup.c`). Each was checked call by call against the original on the recorded session of level 1 (every one is called there, none left to the original, 0 different) and on the two snapshots. In the sound command a division by the number of pictures a change takes is done as the processor does it except for a divisor of 0, where the original stops the program and ours does not; the game never has one.
-
-When such a function is `parts`, its cases were still carried by the console as translated code that nothing reached any more: some 2,300 instructions in all. The word `drops` at the end of its line names them. On the N64 each becomes a few instructions: if a call of ours comes back into it, back to ours; anything else, the interpreter. The sum of the line then covers those pieces too.
-
-## The pool, the pager's settling, and screen commands (24-12-2026)
-
-A further batch, compared call by call with the original (`R64_NATIVE=check`, 0 different) over `level1s.rec` and, for a few, over saved snapshots. Names are guesses.
-
-- `n_heap.c`: growing the pool's chain, growing a block in place and taking a new block (first fit, splitting the free block). Whole natives.
-- `n_page_wait.c`: reading a file from the disc by sector, requesting sectors, and the settling of a finished run of pages (the original's branches on a loop counter that stays zero are dead and are not copied). In parts.
-- `n_page_slots.c`: letting go of every pin, a bitmap of held pages, letting go of the unmarked ones, a count of pages not held, unloading a page, finding a run of free slots, moving slots into a run, making room, and laying out the buffers. The ones that call the pager's callback or the game are in parts.
-- `n_start_and_stop.c`: stopping the page manager, starting systems and the video lists, loading the first files and setting up the pool, opening kernel events, and the per-frame counter tick.
-- `n_small_helpers.c`: two lookups that pass the first or second record of a table to the same finder.
-- `n_screen_commands.c` (new): the rectangle command, the cover of the screen with a diamond or full pattern, clearing and covering, and a fading band, all writing words into the draw list.
-
-Left out: the functions whose switch is a jump table that calls the game (`800126D0` with its pieces `80012848` and `8001295C`, `800132F8`, `800163F8`, `80017CA8`), because `parts` cannot handle them yet. `80017CF0`, `80017D10`, `80017D30`, `80017D50`, `80017D98`, `80017DA8`, `80017DB8`, `80017DC8`, `80017EBC` are cases of that last switch, `800164C4` is a case of `800163F8`, `80015098` is the middle of a function and `80012F7C` is one instruction that falls into a function already done.
-
-## Right in every game played, and wrong (24-12-2026)
-
-`R64_NATIVE=check` only compares the branches that a recorded game goes through. Some of the new functions had never run at all, so `tools/fuzz_natives.py` calls every function rewritten by hand from registers and memory full of plausible nonsense, and compares it with the original. Over all of them, 206 with 16 situations each, it takes some six minutes and found two mistakes in functions that had passed every other check:
-
-- **A divisor.** Compilers divide by a constant by multiplying by another one and shifting. Undoing that by hand, `buffers_lay_out` got 65,028 where the original divides by 65,424 (0xFF90). In the game played both give the same number of buffers. To undo it well: 2 to the power of 32 plus the shift, divided by the multiplier.
-- **A filler.** `entry_id_from_name` packs five letters into a number and fills up names that are shorter. Ours put one filler less. All the names the game looks up while playing have five letters.
-
-Most of what else it reports is not a mistake: nonsense makes a function write over the program, or walk memory for ever, and the script interpreter cannot start from it. It has to be read, function by function; what tells is a short one that differs in a plain value, always in the same way.
-
-A third mistake that day could only be seen on the console. `systems_stop`, which runs when a level is left, calls code that is not in the program: a file of the disc brings it to memory above. On the PC a call goes by address and finds it; on the N64 `CALL` is a plain C call to the translated function, declared weak because the other games lack some, and a weak function that does not exist is address 0: no word from the linker, and the console stopped at the first portal taken. Such calls are for `CALL_AT`, and now `CALL` does not compile with an address outside the program.
-
-## Functions that jump through tables, and the nodes (24-12-2026)
+### Functions that jump through tables, and the nodes (24-12-2026)
 
 Functions whose `switch` is a jump table into code that calls the game are written as `parts` too: every place a case can return to is listed in `natives.txt`, and an inner C `switch` must not hold a call (its labels would bind to the inner one), so those became `if` blocks.
 
@@ -513,13 +544,14 @@ Functions whose `switch` is a jump table into code that calls the game are writt
 - `n_node_make.c`: making a node (`node_made`, `node_set_up`), removing one (`node_removed`, `node_removed_if`, and the walker's two callers) and two small lists. `n_object_made.c`: the long function that makes an object under another, which asks the entry's properties a good dozen times; each of those asks is one macro so the many return places stay readable. `n_primitive_quad.c`: hand-written drawing code that makes one four-cornered primitive with the 3D coprocessor, leaving every register and hi/lo as the original does.
 - A branch delay slot that sets a register is easy to lose: three of the first mistakes of the day were that (a `v0` set in the slot of a branch not taken, an `s0` the original holds at a call, a `v0` that the original leaves at 0).
 
-## Floors, lines of a plan, voices and distances (24-12-2026)
+### Floors, lines of a plan, voices and distances (24-12-2026)
 
 - `n_floor_probe.c`: finding the floor under a thing (the step of a probe, the ground under a place, whether it has settled or just landed) and the per-picture level step that calls them. `n_plan_lines.c`: cutting a plan's walls into segments and finding the cell nearest to a place.
 - `n_level_vars_reset.c`: setting and clearing the variables a level keeps (start place, pictures, checkpoint taken and restored). `n_random_pick.c`: the small random generator and picking which variant of the music plays.
 - `n_distance_angle.c`, `n_more_distances.c`: cheap and exact distances between two places and the angle from one to another; plain functions that touch no game code. They use unsigned arithmetic, as the original wraps around.
 - `n_voice_calls_misc.c`, `n_sound_bank_step.c`: raising, stopping, setting up and clearing a voice, and the step that brings a sound bank in page by page. A branch delay slot that adds to a register ran on the way out of a loop too: one of this batch's mistakes, found by the call-by-call check.
-## Batch 6: the lists, the camera and the text (24-12-2026)
+
+### Batch 6: the lists, the camera and the text (24-12-2026)
 
 - `n_angle_steps.c`: three ways of turning a value a little towards a target, each by a share of a speed that depends on how much of a tick has passed (a division by 1,020, worked out from the multiplier and shift of the original).
 - `n_type_records.c`: the records of object kinds: marking them in use or not, linking them, and the release that follows.
@@ -534,19 +566,13 @@ Functions whose `switch` is a jump table into code that calls the game are writt
 Second round of the same batch (24-12-2026):
 - `n_object_placing.c`: puts one object's record together for the library that draws it: three pieces taken from the frame's scratch heap, two turn matrices from fixed and from the object's angles, then the library calls that make the draw record.
 - `n_level_begin.c`: what runs when a level starts: clears counters, picks the start square from a small table of pairs, clears the work areas and gives the square's entry to the camera. One state ends in an endless loop in the original; ours hands that road back to the original with `leave_it` instead of looping itself.
-- `n_camera_enter.c`: the camera changing square or entry: works out in a bit set what changed (object, entry, place, row, key), moves the pair of row lists a step at a time, hands over and drops the records of the types in the old and new rows, writes the new state and asks for the angles again. The largest function done by hand so far in this chapter; its saved registers (including some set in branch delay slots) had to be matched, because the check compares them at every call.
+- `n_camera_enter.c`: the camera changing square or entry: works out in a bit set what changed (object, entry, place, row, key), moves the pair of row lists a step at a time, hands over and drops the records of the types in the old and new rows, writes the new state and asks for the angles again. The largest function done by hand up to then; its saved registers (including some set in branch delay slots) had to be matched, because the check compares them at every call.
 - `n_camera_settle.c`, `n_camera_nudge.c`: the camera settling at the followed object's square, being nudged towards a point, walking from square to square over several pictures, and the small steps around those. Three of the nudge functions are the same code at three addresses; one macro holds the body and each gives its own return places.
 - `n_camera_angles.c`: the camera's three angles from where it is and what it looks at, smoothed and limited by the square's rows; the ease of a value between two ends; the two tilts from the pad.
 - `n_camera_step.c`: the camera's step towards the point it looks at, 430 instructions: the vector to the point becomes an angle and a distance, a "near" mode is switched by how far it is, the roll and distance blend with the state kept, and the camera's place is moved by a share of the distance beyond what is allowed. The quotient by 0x64000 was a multiplier and a shift in the original.
 - Not done, with reasons: `80021E94` (898 instructions) and the three dispatch fragments `8001DDF4`, `8001DE58`, `8001DF80` (their jumps go through tables set by other code; `parts` with `falls` would fit only after the function that fills the tables is ours).
 
-A fourth one stopped the console in one level: `object_placing` calls a function that takes three arguments, and declared two. `R64_NATIVE=check` stops ours at each call and compares the arguments that the `CALL` declares, so the one that was missing was missing for the check too, and what the called function got was whatever was in the register. `tools/callargs.py` walks the original of every function called, notes which of `a0` to `a3` it may read before writing them, and lists the calls that declare fewer: 8 of 629. Five are the original's own doing (nobody puts anything there, and what is read goes nowhere), one was only badly declared, and two were wrong; the second passed 0x13B where the original passes a word of its own, and only one bit of it is looked at, the same in both. `verify.sh` runs it now.
-
-## Script instructions, starting a sound and the disc's directory (25-12-2026)
-
-- `n_script_take.h`, `n_script_operands.c`: the shared way an object's script instruction reads an operand (the top of the object's own stack, a slot in its frame, or a lookup through the property code) and the small instructions that only push, drop or show one. `n_script_calls.c`: the script instructions that call out to other game code, to the sound code or to routines of the level file (`CALL_AT`): making a thing, starting and setting a sound, running a routine, waiting for a condition, asking the level, and the placing rule. All of them follow the handler convention (object, instruction word, flags; "go on" is a fixed negative value).
-- `n_sound_play.c`: resetting the usual record, choosing a free voice and starting a sound with its volume and pitch. `n_disc_directory.c`: reading the disc's directory (the volume mark, then each record) into the file table. The first check of the sound functions found a `v0` left by the original that the rewrite had dropped, which is why the whole check is run again after the last fix.
-## Batch 6, third round: the camera's squares, its orders and its walls (25-12-2026)
+### Batch 6, third round: the camera's squares, its orders and its walls (25-12-2026)
 
 Names are guesses, as always; the numbers are the address range `800259A0` to `8002A7A8`.
 
@@ -555,7 +581,7 @@ Names are guesses, as always; the numbers are the address range `800259A0` to `8
 - Checked as before. Two mistakes found by the check or the fuzz test: a result left in `v0` by a comparison instead of the value one would guess, and a search that subtracted before comparing, which overflows on nonsense where the original compares. The first leg after a call that is never taken in a recorded game was caught on a snapshot (a register that the original had loaded for the next call).
 - Not done: `80021E94`, the 898-instruction function that sets up a level's settings (some twenty reads of rows, thirty small tables of function addresses and a dozen calls to the game, with registers carried from block to block): it needs a session of its own.
 
-## Batch 6, fourth round: moving, sweeping and putting down (25-12-2026)
+### Batch 6, fourth round: moving, sweeping and putting down (25-12-2026)
 
 Names are guesses, as always; the range is `80028ED8` to `8002BFF8`, plus the camera's reset.
 
@@ -568,7 +594,7 @@ Names are guesses, as always; the range is `80028ED8` to `8002BFF8`, plus the ca
 - `n_level_settings.c`: the 898-instruction set-up of a level's settings record: function-pointer sets chosen by flag bits, many property reads copied into the record, entries found by name and their records looked up. Written block by block with the saved registers carried as in the original.
 - Checked: the recording gives 0 differences for the functions it calls; the others by snapshots of other levels or only by made-up situations (see the report of the batch). The made-up situations still show differences in two functions that were already ours (`walls_around`, `property_value`) when reached through these.
 
-## Batch 6, fifth round: what everything hangs from (25-12-2026)
+### Batch 6, fifth round: what everything hangs from (25-12-2026)
 
 Names are guesses, as always.
 
@@ -580,40 +606,60 @@ Names are guesses, as always.
 - `n_objects_meet.c`: whether something that happens to one object is told to another: six ways of choosing, from "its box touches mine" to "I am going to run into it within sixteen steps". It was left out before because its cases are a jump table.
 - Of the pieces that the analysis lists as functions, `8001CB24` and its neighbours are cases of `pose_for_drawing`, `8001C068` and `8001C1CC` of `queue_for_drawing`, `800282C0` and `8002828C` of `setting_applied`, `80015098` and its neighbours of `level_entered`; `8001FE98` is only called by `place_turned`, which does its work.
 - Checked over the recorded session, on snapshots of other levels, and with **situations made to measure**: nonsense in all of memory never gets past the first question of a function like the pads' one, so a small program apart fills the records that each function reads with values out of a short list (the few that its own comparisons ask for, chosen at random), starts at each of its places in turn, and compares one stretch.
-## Batch 12: the graphics and sound libraries (25-12-2026)
 
-Forty-two small functions of the console maker's libraries, linked into the program, written from the disassembly alone.
-
-- `n_gpu_commands.c`: the library's small pieces that fill in and link the commands for the graphics chip in main memory: a byte fill, the words for a texture page and a palette, linking one command after another, ending a list, switching blending, the two quad kinds, and the rectangle copy.
-- `n_gte_library.c`: the 3D coprocessor's calls: start-up (in parts: it calls another library function first and keeps its return address in a word of memory), loading rotation and translation, reading depths and offsets, scaling a matrix by a vector, and two single projections. One catch the fuzz test found: the matrix's last number is written as a whole word, not a half.
-- `n_spu_library.c`: the sound chip's register by number, the chip addresses, the list of used areas, the reverb (switching, the registers, and the long set-up in parts), the paired flag registers with their copy in memory, the main volumes and switches, what a voice is doing, and the block-sending wrappers. Everything the chip sees goes through `chip_w16`; the two 32-bit control words go through the `_slow` accessors.
-- Skipped: the three-instruction stubs that only jump to the kernel; the library's start-up and kernel-event functions (they enter the kernel through its tables); and every function that waits for the chip or for a transfer (the polls with a timeout in 8004FA14, 8004FC94, 8004FE5C, 8004FFB8, 80051564 and 800519C4).
-
-## The things round the hero, and the instruction that stands for fifteen (25-12-2026)
+### The things round the hero, and the instruction that stands for fifteen (25-12-2026)
 
 - `n_plan_things.c` (`8002E4F0`): after the walls are on the plan (`n_walls.c`), the level's other touchable things are looked at, each by its box against the box the hero would fill. Those he can stand on or be pushed by empty his cell of the plan; those that are walls are stamped as outlines (it calls the same stamping function as the walls, four sides, every 8 cells) and the game is told what he touches. The box it builds clamps its x and z extents against the hero's place, and the upper x edge is compared with the far depth edge, as the original does (kept, since the game's own result depends on it). In parts: nine places where a call comes back.
 - `n_script_kinds.c` (`80035D08`): one script instruction whose bits 20 to 23 choose among fifteen kinds: sums of two vectors, fetching from and storing into a table the object points to, making a vector a given length, looking up and flagging the game's entries (four bits kept for each), and a table of twenty-four small commands (sound, the clock, an angle from two places, the level's own routines). Every call out keeps the original's saved registers and frame words, so the call-by-call check compares them. The original's way for a vector that is being made longer than 0x1000 while its size is under 0x11 cannot be reached and is left out. Divisions by 0 and by -1 do not stop the program here as they would in the original.
-## Batch 13: the music player (25-12-2026)
 
-Forty-three functions of the console maker's music player, written from the disassembly alone.
+### Batch 17: the ride on the sea, its wake, and functions done only in part (25-12-2026)
 
-- `n_music_player.c`: set-up and tear-down of the player's timer and of the chip's voice registers, taking in a song, the time to the next event as the files write it, and the handlers a track calls for each kind of event (note, program, controller with its own loop markers and volume).
-- `n_music_tracks.c`: whole-track calls: start, pause, rewind, advance by a number of ticks, reset, a track's range, and the library's small flags and the voice level read from the chip.
-- `n_music_banks.c`: choosing an instrument of a bank, the tones a note falls in, giving voices and banks back, the sound memory's list entry freed, and the small kernel wrappers.
-- Skipped: the timer set-up (80055218) and the two timer callbacks (800554C0, 800554C8: an interrupt callback entered with a value in v0); the kernel stubs (8005B618 and the like: they only jump to the kernel); the big event reader and note code (800562A4, 80056060, 80057E60, 80059C54, 8005A3D4 and neighbours), not reached in this batch.
-- Also: `voice_read` read the chip's registers with `h16`, which stops the N64; now `chip_r16`.
+- `n_wake.c`: what rides on the sea. Its height at a place and the way it faces (`800450D4`, moved here from `n_floats.c`), the ride's step kept off the coast (`80044CA0`: a map with a bit for each of eight walls of a cell), a new piece of the wake at every step (`8005D968`) and its drawing (`8005D370`). They pass one another values in `t` and `s` registers and count with `sp`, but only among themselves: with all of them in one file that is a C function with arguments (`level`), and what a caller sees is an ordinary function. So the piece the two of the wake share (`8005D898`) needs no line of its own; the heights at a cell's corners (`80044F74`) have one, because batch 15 wrote them as a function in `n_land_cells.c`.
+- Three slips of the original's are kept, since what it leaves is compared: the first projection of a point spoils the number that says how far the waves are between their two tables, so all but three points of the wake have another height; one side of the wake counts a corner twice for its depth; and the wake's step ends by writing its caller's `s7` where its caller's `s8` points, as if it had drawn something.
+- The pieces of the land and the sea (`800437A4`, `80043BE4`, `80043D6C`; `8004420C`, `80044674`, `80044878`) were done already by `n_surface.c`, which leaves nothing to the original: now they are on the lines of `draw_land` and `draw_sea`, and the N64 build leaves them out. `800454D4` is `one` of `n_floats.c`, which stays off the N64 until it is measured there again: it now looks at how far a picture is before anything else.
+- `n_script_steps.c`: `script_move` does its eight kinds, not two (a place on the screen, a corner of another object's model, a place ahead of another object, a vector from the stack). `n_queue_for_drawing.c`: a sprite whose picture was never looked up. Both left those cases to the original, which therefore had to stay in the N64 build with all the cases of its table.
+- A function that falls into the next one (`falls`) can also have that one after `drops`.
 
-## Batch 13: the libraries linked into the game (25-12-2026)
+## Reference: pages, memory and start-up
 
-Functions of the console maker's libraries between `80044000` and `8004F1A4`, written from the disassembly alone.
+### Page pools, entry kinds, the memory pool and start-up (24-12-2026)
 
-- `n_cd_library.c`: the disc library's calls that do not touch the drive's registers: wrappers of the kernel's events, the words that keep the last status and the three callbacks, the command call that retries up to four times, and the two conversions between a count of frames and the minutes, seconds and frames of a position.
-- `n_irq_library.c`: the C library's block copy that may overlap, the timers' mode and target, the interrupt mask bits of a timer, the library's table of callbacks and the calls through its table. The registers are reached by pointers kept in words of memory and go through the slow ways (reads) and `chip_w16`/`chip_w32` of `parts.h`. `chip_w32` is new: the same as `chip_w16` for the 32-bit registers (while checking it notes the write and the original writes it, once); natives.c keeps the size of each noted write.
-- `n_pad_records.c`, `n_pad_steps.c`: the controller library's records for the two ports (state of the exchange, which bytes of the answer are wanted, how an answer is taken in) and the steps that run in its handler. What they call (the serial port's polling) is left to the original.
-- `n_gpu_library.c`, `n_graphics_calls.c`: the records of a drawing environment, the commands for the drawing area, offset and mode, the packet that puts an environment in force, and the library's calls that go through its table of the chip's functions with a line of debug output first.
-- Skipped, and why: what waits for the drive, the serial port or a timer (the interrupt-time register reader `80045FEC`, `80046574`, `800467F4`, `80046AC0`, `80046F64`, `80047044`, `80047188`, `80047374`, `800474E0`, `800476E8`, `800477C4`, `80047B90`, `80049978`, `80049B08`, `80049B5C`, `80049BEC`, `8004B1E4`, `8004B2A8`, `8004B3F0`); what writes the graphics chip's ports, whose readback is not the value written, so that the check could not see a wrong write (`8004E29C`, `8004E2D4`, `8004E314`, `8004E8C0`, `8004ECC4`, `8004DDE0`, `8004E01C`, `8004E3B0`, `8004EA10`); the sea's cell routines (`8004420C`, `80044674`, `80044878`, cases of `draw_sea` in `n_surface.c`) and the land's middle (`800454D4`); `80044CA0` and `80044F74`, hand-written code that jumps into a tail shared with others at `8004511C`; the interrupt dispatcher and the handlers' setting-up of the graphics library (`8004B634`, `8004B710`, `8004B8F8`, `8004BBEC`, `8004BD14`, `8004BD6C`, `8004BEE8`), the formatted print (`80048120`) and the rest of the graphics library from `8004CE30` on, not reached; and the three-instruction stubs that jump to the kernel's tables.
+Another batch of small functions, each compared call by call with the original over `level1s.rec` (`R64_NATIVE=check`, 0 different). Names are guesses from what each one reads and writes.
 
-## The hand-written drawing code, a map (25-12-2026)
+- `n_entry_names.c`, `n_vector_mul.c`: the packing of an entry's five-letter name into one word, the alphabet lookup, chunk sizes, the turning of offsets into pointers, a checksum over words, and a product of three matrices.
+- `n_page_slots.c`: the pools of page records: taking, holding and letting go of a page with its reference count and pin count, the lookup of a record by handle, the pool of sixteen buffers (choosing one, giving one back), the ten of another kind, and a count of what is not in use. The functions that may have to wait for the game's pager are in parts; the others are whole and call each other in C.
+- `n_sprite_entry.c`: the one-time lookup of a sprite's picture, spreading the finder's answer over the sprite's record. In parts, because the finder may leave a case to the original.
+- `n_entry_kinds.c`: the kind of an entry from the last letter of its name, and the count of entries of a kind. The letter table is a jump table in the original, so its targets are listed after `whole`.
+- `n_heap.c`: setting the memory pool up, giving a block back, resizing and clearing blocks (the game's own allocator is still called), and four tiny table and no-op functions.
+- `n_page_wait.c`: the loop that runs the loader until nothing is left to load, a message to the sound library, a question to the disc library, and a window test.
+- `n_start_and_stop.c`, `n_small_helpers.c`: starting the controllers, setting the video areas, shutting systems down, a small ring of words, and three one-line functions.
+
+What stayed out: `80011628` runs once at start and calls a function that never returns, so the check cannot follow it; `80012764`, `800133A4`, `80013438`, `8001507C`, `80015084`, `80015090` and `800164D0` are pieces from the middle of larger functions that end by jumping into them, and `8001D674` is two instructions that belong to the object turn (already handled there). `800115D0` is the multiply that falls into `800115D4`; ours reads its result from `lo`.
+Some neighbours could not be done this way: a function with a jump table whose cases the analysis took for functions of their own (the music command, the order that sets a level up, the sound order with its fifteen cases, and the function that frees a module's buffers) has places where a call returns that are not blocks of the function itself, and `natives.txt` refused such a `parts` line without a word ("Functions with a jump table, and functions that begin in the one before" says how that was mended).
+
+### The pool, the pager's settling, and screen commands (24-12-2026)
+
+A further batch, compared call by call with the original (`R64_NATIVE=check`, 0 different) over `level1s.rec` and, for a few, over saved snapshots. Names are guesses.
+
+- `n_heap.c`: growing the pool's chain, growing a block in place and taking a new block (first fit, splitting the free block). Whole natives.
+- `n_page_wait.c`: reading a file from the disc by sector, requesting sectors, and the settling of a finished run of pages (the original's branches on a loop counter that stays zero are dead and are not copied). In parts.
+- `n_page_slots.c`: letting go of every pin, a bitmap of held pages, letting go of the unmarked ones, a count of pages not held, unloading a page, finding a run of free slots, moving slots into a run, making room, and laying out the buffers. The ones that call the pager's callback or the game are in parts.
+- `n_start_and_stop.c`: stopping the page manager, starting systems and the video lists, loading the first files and setting up the pool, opening kernel events, and the per-frame counter tick.
+- `n_small_helpers.c`: two lookups that pass the first or second record of a table to the same finder.
+- `n_screen_commands.c` (new): the rectangle command, the cover of the screen with a diamond or full pattern, clearing and covering, and a fading band, all writing words into the draw list.
+
+Left out: the functions whose switch is a jump table that calls the game (`800126D0` with its pieces `80012848` and `8001295C`, `800132F8`, `800163F8`, `80017CA8`), because `parts` cannot handle them yet. `80017CF0`, `80017D10`, `80017D30`, `80017D50`, `80017D98`, `80017DA8`, `80017DB8`, `80017DC8`, `80017EBC` are cases of that last switch, `800164C4` is a case of `800163F8`, `80015098` is the middle of a function and `80012F7C` is one instruction that falls into a function already done.
+
+## Reference: scripts, sounds and the disc's directory
+
+### Script instructions, starting a sound and the disc's directory (25-12-2026)
+
+- `n_script_take.h`, `n_script_operands.c`: the shared way an object's script instruction reads an operand (the top of the object's own stack, a slot in its frame, or a lookup through the property code) and the small instructions that only push, drop or show one. `n_script_calls.c`: the script instructions that call out to other game code, to the sound code or to routines of the level file (`CALL_AT`): making a thing, starting and setting a sound, running a routine, waiting for a condition, asking the level, and the placing rule. All of them follow the handler convention (object, instruction word, flags; "go on" is a fixed negative value).
+- `n_sound_play.c`: resetting the usual record, choosing a free voice and starting a sound with its volume and pitch. `n_disc_directory.c`: reading the disc's directory (the volume mark, then each record) into the file table. The first check of the sound functions found a `v0` left by the original that the rewrite had dropped, which is why the whole check is run again after the last fix.
+
+## Reference: the drawing code
+
+### The hand-written drawing code, a map (25-12-2026)
 
 Between `80038B40` and `80042ED4` lies what the authors of the game wrote directly in assembly: the script interpreter, the collisions' small helpers and all the drawing of models. The analysis cuts it into a great many "functions", most of them pieces that jump to one another through pointers. This is what the pieces add up to, and who does each now.
 
@@ -645,7 +691,39 @@ What was written this time:
 - `world.c`: a list with no polygons; `objects.c`: faded and veiled triangles.
 
 How it was checked: the recorded session with every call compared; situations made to measure for each function, since what a recording never does is just what was missing; and, for the drawing list, a trace that changes each object's record on its way in, so that every way in the tables is taken in a real level.
-## Batch 14: the music player's big functions (25-12-2026)
+
+## Reference: the libraries
+
+### Batch 12: the graphics and sound libraries (25-12-2026)
+
+Forty-two small functions of the console maker's libraries, linked into the program, written from the disassembly alone.
+
+- `n_gpu_commands.c`: the library's small pieces that fill in and link the commands for the graphics chip in main memory: a byte fill, the words for a texture page and a palette, linking one command after another, ending a list, switching blending, the two quad kinds, and the rectangle copy.
+- `n_gte_library.c`: the 3D coprocessor's calls: start-up (in parts: it calls another library function first and keeps its return address in a word of memory), loading rotation and translation, reading depths and offsets, scaling a matrix by a vector, and two single projections. One catch the fuzz test found: the matrix's last number is written as a whole word, not a half.
+- `n_spu_library.c`: the sound chip's register by number, the chip addresses, the list of used areas, the reverb (switching, the registers, and the long set-up in parts), the paired flag registers with their copy in memory, the main volumes and switches, what a voice is doing, and the block-sending wrappers. Everything the chip sees goes through `chip_w16`; the two 32-bit control words go through the `_slow` accessors.
+- Skipped: the three-instruction stubs that only jump to the kernel; the library's start-up and kernel-event functions (they enter the kernel through its tables); and every function that waits for the chip or for a transfer (the polls with a timeout in 8004FA14, 8004FC94, 8004FE5C, 8004FFB8, 80051564 and 800519C4).
+
+### Batch 13: the music player (25-12-2026)
+
+Forty-three functions of the console maker's music player, written from the disassembly alone.
+
+- `n_music_player.c`: set-up and tear-down of the player's timer and of the chip's voice registers, taking in a song, the time to the next event as the files write it, and the handlers a track calls for each kind of event (note, program, controller with its own loop markers and volume).
+- `n_music_tracks.c`: whole-track calls: start, pause, rewind, advance by a number of ticks, reset, a track's range, and the library's small flags and the voice level read from the chip.
+- `n_music_banks.c`: choosing an instrument of a bank, the tones a note falls in, giving voices and banks back, the sound memory's list entry freed, and the small kernel wrappers.
+- Skipped: the timer set-up (80055218) and the two timer callbacks (800554C0, 800554C8: an interrupt callback entered with a value in v0); the kernel stubs (8005B618 and the like: they only jump to the kernel); the big event reader and note code (800562A4, 80056060, 80057E60, 80059C54, 8005A3D4 and neighbours), not reached in this batch.
+- Also: `voice_read` read the chip's registers with `h16`, which stops the N64; now `chip_r16`.
+
+### Batch 13: the libraries linked into the game (25-12-2026)
+
+Functions of the console maker's libraries between `80044000` and `8004F1A4`, written from the disassembly alone.
+
+- `n_cd_library.c`: the disc library's calls that do not touch the drive's registers: wrappers of the kernel's events, the words that keep the last status and the three callbacks, the command call that retries up to four times, and the two conversions between a count of frames and the minutes, seconds and frames of a position.
+- `n_irq_library.c`: the C library's block copy that may overlap, the timers' mode and target, the interrupt mask bits of a timer, the library's table of callbacks and the calls through its table. The registers are reached by pointers kept in words of memory and go through the slow ways (reads) and `chip_w16`/`chip_w32` of `parts.h`. `chip_w32` is new: the same as `chip_w16` for the 32-bit registers (while checking it notes the write and the original writes it, once); natives.c keeps the size of each noted write.
+- `n_pad_records.c`, `n_pad_steps.c`: the controller library's records for the two ports (state of the exchange, which bytes of the answer are wanted, how an answer is taken in) and the steps that run in its handler. What they call (the serial port's polling) is left to the original.
+- `n_gpu_library.c`, `n_graphics_calls.c`: the records of a drawing environment, the commands for the drawing area, offset and mode, the packet that puts an environment in force, and the library's calls that go through its table of the chip's functions with a line of debug output first.
+- Skipped, and why: what waits for the drive, the serial port or a timer (the interrupt-time register reader `80045FEC`, `80046574`, `800467F4`, `80046AC0`, `80046F64`, `80047044`, `80047188`, `80047374`, `800474E0`, `800476E8`, `800477C4`, `80047B90`, `80049978`, `80049B08`, `80049B5C`, `80049BEC`, `8004B1E4`, `8004B2A8`, `8004B3F0`); what writes the graphics chip's ports, whose readback is not the value written, so that the check could not see a wrong write (`8004E29C`, `8004E2D4`, `8004E314`, `8004E8C0`, `8004ECC4`, `8004DDE0`, `8004E01C`, `8004E3B0`, `8004EA10`); the sea's cell routines (`8004420C`, `80044674`, `80044878`, cases of `draw_sea` in `n_surface.c`) and the land's middle (`800454D4`); `80044CA0` and `80044F74`, hand-written code that jumps into a tail shared with others at `8004511C`; the interrupt dispatcher and the handlers' setting-up of the graphics library (`8004B634`, `8004B710`, `8004B8F8`, `8004BBEC`, `8004BD14`, `8004BD6C`, `8004BEE8`), the formatted print (`80048120`) and the rest of the graphics library from `8004CE30` on, not reached; and the three-instruction stubs that jump to the kernel's tables.
+
+### Batch 14: the music player's big functions (25-12-2026)
 
 Twenty more functions of the player and the sound library, the long ones that batch 13 left, written from the disassembly alone.
 
@@ -655,7 +733,22 @@ Twenty more functions of the player and the sound library, the long ones that ba
 - One catch found by the made-up situations: a voice number is a signed half and `slti` is a signed compare.
 - Skipped: the timer set-up (80055218, with a busy wait and kernel calls) and the three hand-written GTE drawing routines (8005D370, 8005D898, 8005D968): they pass values between each other in the t, s and scratchpad registers and use `sp` as an index, so their register state at every exit would have to be copied by hand.
 
-## Batch 16: functions no recording ever reaches
+### Batch 15: interrupt handlers, formatted print, the graphics chip's ports (25-12-2026)
+
+Functions of the libraries between `80044000` and `8004F1A4` that an earlier pass had not reached, written from the disassembly alone.
+
+- `n_irq_handlers.c`: the library's start-up check, the pass that runs the interrupt callbacks, and the calls that set the interrupt, timer and DMA callbacks. The status and mask registers are reached through pointers kept in memory, so they use the slow ways; a local mask of acknowledged bits stands in for the acknowledge that the check only notes.
+- `n_formatted_print.c`: the library's `printf` engine (flags, width, precision with `*`, size modifiers, the integer, character and string conversions). State lives in the frame, as in the original, because the engine calls the kernel's string and memory calls between pieces.
+- `n_graphics_ports.c`: the calls that write the graphics chip's data and control ports, the command queue, the reset and the waits for drawing; `display_env_put` is in `n_graphics_calls.c`. The word-reading function at `8004E01C` came later (batch 26): it reads the data port, which pops the chip's read-back queue, so ours would eat the words the original needs.
+- `n_land_cells.c`: the hand-written three-corner height sampling for a land cell (the clipping piece before it, 80044CA0, was left out: it ends by jumping into a tail shared with other callers and the made-up-situations test never agreed on where it goes).
+- The check (`natives.c`, `hw.c`, `r64.h`): writes to ports that cannot be read back (interrupt status, DMA registers, the graphics chip's two ports, the sound chip) are no longer written and read back. Ours notes each write in order, the original's real writes are noted too (`hw_write_seen`), and the two sequences are compared by address, size and value. This also covers the sound chip's registers, whose envelope levels the chip answers for itself.
+- Skipped then, done in batch 26: the timer set-up (80055218, with a busy wait and kernel calls).
+
+The pass over the pending interrupts (`8004B710`, `interrupt_pass`) seemed impossible to compare: the interrupt was never over and it was called for ever. And with this batch in, the recorded game compared from the start stopped at a black screen, waiting for the end of a sound transfer, though without comparing it played well and 0 differences were printed. Both were one mistake of the check. For a function that calls the game's code the original runs twice, once to be compared and once for good, and in between memory is put back; but the interrupt lines were not. The trial run answered the interrupt, and the real one found nothing to answer. Now they are kept and put back too (`hw_lines`, `hw.c`). It was found because fewer functions were compared than the time before, not because anything failed: `verify.sh` now asks how many were compared.
+
+## Reference: functions no recording reaches
+
+### Batch 16: functions no recording ever reaches
 
 Only made-up situations (the fuzz, 60 each) can compare these, so the disassembly was read branch by branch.
 
@@ -776,27 +869,6 @@ One thing the original does wrong and ours repeats: where a crate changes, the a
 - The *memory card*: nobody saves in the recordings. A copy of the trace called the functions itself, every picture, over made-up cards: empty, full, not formatted, with other games' files, with one of ours spoiled in several ways, with files that end too soon. So 241 of the extra code file's 258 places were compared, none different (between those cards and play, 245). Ten copies broken on purpose, all noticed.
 - A trap: the check was not asking about the places where a call *comes back*. After comparing, the translated original does the work, and it goes on by itself after each call. Now, while checking, the original is interpreted in pieces that have functions (`in_parts`, `interp.c`), and all those places are asked about.
 - The other 13 places have only been run with made-up situations. There, 30 of the 258 places differ, and it says little: a function in parts trusts that a saved register still holds the constant it put there, and nonsense puts something else. With the true registers, from a real call, 29 of the 30 gave no difference; the last is one of the 13, and it differs only with a count that never gets there.
-
-## Batch 15: interrupt handlers, formatted print, the graphics chip's ports (25-12-2026)
-
-Functions of the libraries between `80044000` and `8004F1A4` that an earlier pass had not reached, written from the disassembly alone.
-
-- `n_irq_handlers.c`: the library's start-up check, the pass that runs the interrupt callbacks, and the calls that set the interrupt, timer and DMA callbacks. The status and mask registers are reached through pointers kept in memory, so they use the slow ways; a local mask of acknowledged bits stands in for the acknowledge that the check only notes.
-- `n_formatted_print.c`: the library's `printf` engine (flags, width, precision with `*`, size modifiers, the integer, character and string conversions). State lives in the frame, as in the original, because the engine calls the kernel's string and memory calls between pieces.
-- `n_graphics_ports.c`: the calls that write the graphics chip's data and control ports, the command queue, the reset and the waits for drawing; `display_env_put` is in `n_graphics_calls.c`. The word-reading function at `8004E01C` came later (batch 26): it reads the data port, which pops the chip's read-back queue, so ours would eat the words the original needs.
-- `n_land_cells.c`: the hand-written three-corner height sampling for a land cell (the clipping piece before it, 80044CA0, was left out: it ends by jumping into a tail shared with other callers and the made-up-situations test never agreed on where it goes).
-- The check (`natives.c`, `hw.c`, `r64.h`): writes to ports that cannot be read back (interrupt status, DMA registers, the graphics chip's two ports, the sound chip) are no longer written and read back. Ours notes each write in order, the original's real writes are noted too (`hw_write_seen`), and the two sequences are compared by address, size and value. This also covers the sound chip's registers, whose envelope levels the chip answers for itself.
-- Skipped then, done in batch 26: the timer set-up (80055218, with a busy wait and kernel calls).
-
-The pass over the pending interrupts (`8004B710`, `interrupt_pass`) seemed impossible to compare: the interrupt was never over and it was called for ever. And with this batch in, the recorded game compared from the start stopped at a black screen, waiting for the end of a sound transfer, though without comparing it played well and 0 differences were printed. Both were one mistake of the check. For a function that calls the game's code the original runs twice, once to be compared and once for good, and in between memory is put back; but the interrupt lines were not. The trial run answered the interrupt, and the real one found nothing to answer. Now they are kept and put back too (`hw_lines`, `hw.c`). It was found because fewer functions were compared than the time before, not because anything failed: `verify.sh` now asks how many were compared.
-
-## Batch 17: the ride on the sea, its wake, and functions done only in part (25-12-2026)
-
-- `n_wake.c`: what rides on the sea. Its height at a place and the way it faces (`800450D4`, moved here from `n_floats.c`), the ride's step kept off the coast (`80044CA0`: a map with a bit for each of eight walls of a cell), a new piece of the wake at every step (`8005D968`) and its drawing (`8005D370`). They pass one another values in `t` and `s` registers and count with `sp`, but only among themselves: with all of them in one file that is a C function with arguments (`level`), and what a caller sees is an ordinary function. So the piece the two of the wake share (`8005D898`) needs no line of its own; the heights at a cell's corners (`80044F74`) have one, because batch 15 wrote them as a function in `n_land_cells.c`.
-- Three slips of the original's are kept, since what it leaves is compared: the first projection of a point spoils the number that says how far the waves are between their two tables, so all but three points of the wake have another height; one side of the wake counts a corner twice for its depth; and the wake's step ends by writing its caller's `s7` where its caller's `s8` points, as if it had drawn something.
-- The pieces of the land and the sea (`800437A4`, `80043BE4`, `80043D6C`; `8004420C`, `80044674`, `80044878`) were done already by `n_surface.c`, which leaves nothing to the original: now they are on the lines of `draw_land` and `draw_sea`, and the N64 build leaves them out. `800454D4` is `one` of `n_floats.c`, which stays off the N64 until it is measured there again: it now looks at how far a picture is before anything else.
-- `n_script_steps.c`: `script_move` does its eight kinds, not two (a place on the screen, a corner of another object's model, a place ahead of another object, a vector from the stack). `n_queue_for_drawing.c`: a sprite whose picture was never looked up. Both left those cases to the original, which therefore had to stay in the N64 build with all the cases of its table.
-- A function that falls into the next one (`falls`) can also have that one after `drops`.
 
 ## Never left to the original: the scenery and the objects (25-12-2026)
 
