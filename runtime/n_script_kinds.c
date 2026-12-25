@@ -23,12 +23,17 @@ static uint32_t flags_of(uint32_t operand) { return ENTRY_FLAGS + (r32(operand) 
 /* the word of the object that a field (the instruction's bits 10 to 12, times four) of the object points to, plus 0x40 */
 #define FIELD(o, w) r32((o) + ((w) >> 10 & 0x1C) + 0x40)
 
+int script_question(void); /* n_script_steps.c: the questions asked most, in one go */
+
 uint32_t script_kind_commands(uint32_t pc)
 {
     uint32_t w, o, type, top, p, len, a, b;
     int32_t sel;
     switch (pc) {
     case 0:
+#ifndef R64_SMALL /* on the N64 the script interpreter has asked it already (n_script.c); here, so that it is checked too */
+        if (script_question()) return R[RA];
+#endif
         frame_in(0x70, 0x50, 6);
         R[S3] = R[A0]; R[S2] = R[A1];
         R[S1] = take_operand(R[S3], R[S2] & 0xFFF);
