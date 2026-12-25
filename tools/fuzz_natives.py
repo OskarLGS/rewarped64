@@ -1,6 +1,6 @@
 """Call every function rewritten by hand in made-up situations and compare it with the original.
 
-Usage: python -I tools/fuzz_natives.py <trace> <exe> <disc image or pack> [seeds=24] [jobs=8] [address ...]
+Usage: python -I tools/fuzz_natives.py <trace> <exe> <disc image or pack> [seeds=24] [jobs=8] [fix=<register>+<offset>:<value>[,<value>...][/...]] [address ...]
 
 Playing compares only the branches that the player reaches. Here each function of runtime/natives.txt is
 called with registers and memory full of plausible nonsense (R64_FUZZ, as in tools/fuzz.py) and R64_NATIVE=check
@@ -8,6 +8,10 @@ compares it with the original. A line per function that differed, with how many 
 
 With levels=build/<disc>/recomp_levels_hands.c, instead, the places of the level files' code (runtime/level_natives.txt):
 an address is then the piece's number and the place in it, as R64_NATIVE=check writes them (000C0694).
+
+With fix=16+1C0:100,200 (levels= only; register in decimal, offset and values in hex) a word of memory at that register plus
+that offset is set in each of the 200 situations of a run, taking the values in turn: it reaches the branch of a comparison with
+one exact value, which nonsense hardly ever gives. Up to four words, separated by /: fix=16+198:5/16+194:5,6 sets two. Register 16 (s0) is the object of a script's stretch.
 
 A difference has to be read, not counted: nonsense makes some functions write over the program or walk
 memory for ever, a register that no caller reads may differ, functions that count on gp being the game's give
@@ -26,6 +30,7 @@ import tempfile
 HERE = os.path.dirname(os.path.abspath(__file__))
 
 
+FIX = ""  # R64_FIX for every run (fix=)
 HOMES = {}  # place of level code -> where its piece is put
 
 
@@ -36,6 +41,8 @@ def run(trace, exe, image, address, seed):
     else:
         where = f"{address},{seed:X}"
     env = dict(os.environ, R64_NATIVE="check", R64_FUZZ=where)
+    if FIX:
+        env["R64_FIX"] = FIX
     env.pop("R64_INTERPRET", None)
     with tempfile.TemporaryDirectory() as tmp:
         os.makedirs(os.path.join(tmp, "build", "pc"))
@@ -65,6 +72,9 @@ def main():
         for where in re.findall(r"\{0x(\w+),\w+,\w+,\d\}", text):
             HOMES[f"{int(where, 16):08X}"] = homes[int(where, 16) >> 16]
         addresses = [a for a in HOMES if not only or a in only]
+    if "fix" in options:
+        global FIX
+        FIX = "/".join(f"{int(r.split('+')[0])},{r.split('+')[1]},{v}" for r, v in (f.split(":", 1) for f in options["fix"].split("/")))
     seeds = range(1, int(options.get("seeds", 24)) + 1)
     seeds = [s for s in seeds if not s & 4]  # those with 4 point registers at the interrupt mask
     bad, late = collections.defaultdict(list), collections.Counter()
