@@ -1063,6 +1063,40 @@ No level left less than 702 KB of memory, 1,180 on the 24th. (File `3C` was not 
 
 Only pictures beside the original's, level by level, found the last two. That is now part of joining branches: times say nothing of what is on the screen.
 
+## Memory given back
+
+Chapter 14 (a study of the console without its Expansion Pak) lists what could be taken out. What follows is the part of it that costs nothing and serves the 8 MB build too. Times are of `tools/bench.sh`: level 1 from the recording, level file `03`, and `10` from frame 9,000, which is a slow place on purpose.
+
+### Messages, small
+
+The program writes to the emulator's debug channel all the time: how long each second took, what it brought from the cartridge, what went wrong. The words themselves are little. What they bring with them is not: the C library's `printf` was in the ROM three times (to a file, to memory, and one for whole numbers only), with the mathematics that finds the fewest digits that tell a real number from its neighbours. And the SDK, for when the program stops by mistake, brings an inspector of five pages that takes even the machine code apart on the screen.
+
+Nothing has to be taken out of the SDK to be rid of that. **The linker opens a library only for what is still missing**: if a file of ours has a function of the same name, the library's stays in its box, and so does all that only it asked for. `n64/print.c` is that file, some 200 lines: one `printf` for all, with the conversions that our messages and the SDK's use, checked on the PC against the real one, and one page for a program that stops, with what happened and the addresses of the way there. The trap is that the library's file comes in whole for *any* name that is missing: the SDK's exceptions ask the inspector's file for the names of the registers, so ours has to have those too.
+
+| KB, from the linker's map | Before | After |
+|---|---|---|
+| The SDK and the C library | 173 | 115 |
+| Ours (code and constants) | 690 | 689 |
+
+So 58 KB, and **no message was lost**: the ROM that is timed is the ROM that is played. The debug channel still gets everything when the program stops, registers and the way there with the functions' names (`tools/bench.sh` reads them). On a console, where there is no such channel, the page says what to write down, and `mips64-elf-addr2line -f -e build/n64/rewarped64.elf <address>` turns each address into a name. `make -C n64 INSPECTOR=1` brings the SDK's pages back, for 9 KB.
+
+### Gaps closed
+
+Two kinds of hole nobody was using:
+
+- **Between the functions, 114 KB.** `code_usa.ld` gives each busy function its line of the instruction cache and fills what is left between two with functions that do not run. When code goes away (the 1,228 ways in of chapter 11, now the libraries' printing) its fillers go too, and nothing fills the hole; worse, one function that grew pushes everything a whole turn of the cache farther, 16 KB for nothing. The good remedy is `tools/cachetrace/again.sh`, which looks at everything again. The quick one, new, is `python3 -I tools/cachetrace/layout.py refill build/n64/rewarped64.map`: it writes the same order, every busy function on the same line of the cache, and only shares out the quiet ones again. It takes a second and measures nothing, so it is for when quiet code has changed. What is left is 5 KB.
+- **Before the game's memory, 0 to 61 KB.** That memory has to start at a multiple of 64 KB, so a build that saves 20 KB shows either nothing or 64. Now the gap is used, whatever its size today: the linker says where the program ends (`gap_before_ram`), and as many of the big texture tiles as fit are put there instead of being asked of the heap. They are 96 pieces of 2.5 KB which need not be together, which makes them the ideal filling: at most 2.5 KB are lost. The graphics hardware reads them there as well as anywhere.
+
+The two together and the smaller messages, ms per 60 frames, mean and worst second:
+
+| | Before | After | KB left before | After |
+|---|---|---|---|---|
+| Level 1, recorded game | 1,003, 1,037 | 1,003, 1,037 | 1,799 | 1,979 |
+| Level file `03` | 998, 1,008 | 998, 1,007 | 1,799 | 1,979 |
+| Level file `10`, from 9,000 | 1,253, 2,286 | 1,257, 2,283 | 1,710 | 1,890 |
+
+That is 180 KB: 58 of the messages and 122 of holes. From here on each KB taken out shows as a KB more, not once every 64.
+
 ## How busy each processor is
 
 The N64 has three workers. The main processor (the CPU) runs the game, translated or by hand, and everything that stands in for the PSX's hardware. The second processor (the RSP) mixes the sound and turns, projects and cuts the scenery's and the objects' triangles, from lists the CPU hands it. The drawing chip (the RDP) fills the triangles with texture and colour. They work at the same time, so a picture takes as long as the busiest of them.
