@@ -142,7 +142,9 @@ snapshot: $(OUT)/trace$(EXE_EXT)
 	@test -n "$(IMAGE)" -a -n "$(REC)" -a -n "$(FRAME)" || { echo 'usage: make snapshot IMAGE=<disc image> REC=<recording> FRAME=<n> [N64=1] [SNAPSHOT=<file>]'; exit 2; }
 	$(if $(N64),R64_NATIVE=objects R64_NODRAW=1 R64_CD=direct R64_HW=direct) R64_SNAPSHOT_OUT="$(SNAPSHOT)" R64_SNAPSHOT_FRAME=$(FRAME) $(OUT)/trace$(EXE_EXT) $(EXE) "$(IMAGE)" 999999 "$(REC)" | grep -a -e '^snapshot' -e '^state'
 
+# Everything compiled, of every disc and with every option, for the PC and for the N64, and the generated C (in build/pc the last
+# session played goes too: input.rec). Packs, snapshots and other recordings stay. make -C n64 clean: one N64 build alone.
 clean:
-	rm -rf build/pc build/pc-eur
+	rm -rf $(wildcard build/pc/ build/pc-*/ build/n64*/ build/test/ build/*/recomp*.c build/*/recomp*.ld n64/*.z64)
 
 .PHONY: explore all check clean test packcheck snapshot
