@@ -477,6 +477,8 @@ The analysis makes each case of a jump table a function of its own, and a functi
 
 Six functions were written this way: the sound command with its fifteen properties (`80033C54`, `n_sound_commands.c`), the music tracks' command (`800352FC`) and the one that puts the two tracks into a mix (`80034C1C`, which begins in the instruction before it), a setting the level's script asks for (`800281F8`, `n_setting_applied.c`), what a point stands on (`80029C1C`, with its hoisted load, in `n_object_helpers.c`) and the freeing of a module's two buffers (`8002A9DC`, in `n_game_setup.c`). Each was checked call by call against the original on the recorded session of level 1 (every one is called there, none left to the original, 0 different) and on the two snapshots. In the sound command a division by the number of pictures a change takes is done as the processor does it except for a divisor of 0, where the original stops the program and ours does not; the game never has one.
 
+When such a function is `parts`, its cases were still carried by the console as translated code that nothing reached any more: some 2,300 instructions in all. The word `drops` at the end of its line names them. On the N64 each becomes a few instructions: if a call of ours comes back into it, back to ours; anything else, the interpreter. The sum of the line then covers those pieces too.
+
 ## The pool, the pager's settling, and screen commands (24-12-2026)
 
 A further batch, compared call by call with the original (`R64_NATIVE=check`, 0 different) over `level1s.rec` and, for a few, over saved snapshots. Names are guesses.

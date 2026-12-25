@@ -5,7 +5,8 @@
 # the memory it takes costs more: chapter 11); "whole" for one that never leaves a call to the original, whose
 # translated body the N64 build then leaves out, with the functions after it, which only its own jumps reach.
 # "parts" is a function that calls the game's own code (runtime/parts.h); the addresses after it are where it comes in
-# again when what it called returns. The N64 has no translated body for these either.
+# again when what it called returns. The N64 has no translated body for these either, nor for the functions after "drops",
+# the last word of such a line: the cases of its jump table, which nothing else reaches.
 800422A0 791dd6b7d0f0f7ae79ce426b31e7cfcb sine_cosine
 8001B7A0 6260a53193f81272f9f992e4aea9a9f1 queue_for_drawing
 80040CD4 d87101e0c9ec99bd4a677473107dfcd2 scale_to_fit
