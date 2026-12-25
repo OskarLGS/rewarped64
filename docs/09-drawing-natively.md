@@ -841,8 +841,12 @@ The combiner is not free of the fault either: it goes round when a result reache
 | Moment | Before | Layer | Chip before, mean and worst | With the layer |
 |---|---|---|---|---|
 | `05`, 6,190 | 2.78 | 1.41 | 512, 671 ms | 570, 807 ms |
+| `05`, 6,200 | 2.44 | 1.31 | | |
 | `05`, 6,205 | 2.73 | 1.22 | | |
 | `1B`, 6,200 | 1.70 | 1.12 | 488, 648 ms | 663, 943 ms |
+| `18`, 6,250 | 1.86 | 1.47 | 463, 594 ms | 635, 799 ms |
+| `10`, 6,200 (small smoke) | 0.71 | 0.75 | | |
+| `13`, 6,200 (right already) | 0.39 | 0.37 | | |
 
 Steps from the original, and the estimate of what the drawing chip takes per 60 frames. The main processor: means of 998, 1,005 and 1,010 ms (`05`, `1B`, `18`) become 1,003, 1,021 and 1,017, and the worst second goes from 1,003, 1,037 and 1,042 to 1,098, 1,086 and 1,099. Memory: 185 KB less.
 
