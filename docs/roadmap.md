@@ -138,11 +138,11 @@ Rules for each function:
 
 | Of the executable (USA), 25-12-2026 | Functions | Instructions |
 |---|---|---|
-| Rewritten, by `runtime/natives.txt` (some of its lines are ways into the middle of one) | 479 (37%) | 43,150 (56%) |
-| Left | 817 | 34,057 |
+| Rewritten, by `runtime/natives.txt` (some of its lines are ways into the middle of one) | 665 (51%) | 53,628 (69%) |
+| Left | 631 | 23,579 |
 | All | 1,296 | 77,207 |
 
-(Not counted: the loops of the scenery, the objects and the reflections, and the calls to the CD's and the controller's libraries, which are ours by another way in.) The code in level files, about 35,000 instructions, is all still translated.
+(Not counted: the loops of the scenery, the objects and the reflections, and the calls to the CD's and the controller's libraries, which are ours by another way in.) Of the code in level files, about 35,000 instructions, 3,546 are by hand (`runtime/level_natives.txt`, chapter 11).
 
 **The interpreter stays, for tests only**: in the PC's test program it is the reference that says what the original does. The translator stays with it as a tool.
 
