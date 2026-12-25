@@ -49,7 +49,7 @@ uint32_t saves_freed(uint32_t pc)
     switch (pc) {
     case 0:
         frame_in(0x18, 0x10, 1);
-        w32(0x8006090C, flags() >> 4 & 1);
+        w32(0x8006090C, r32(or_low(saves() + C_FLAGS)) >> 4 & 1); /* there may be no record */
         if (saves()) {
             R[S0] = 0x80060000; R[A0] = saves();
             CALL(8001152C, 1, 80071740);

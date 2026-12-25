@@ -715,17 +715,26 @@ The objects' scripts were compiled by a program of the authors that wrote part o
 
 The other 38 pieces have less than 1% each. (Piece 57's share counts the functions of the game it calls, about an eighth of it.)
 
-**What is written**, 3,546 instructions:
+**What is written**, 8,895 instructions:
 
 - `l_effects.c`: piece 0 whole. Short-lived things: puffs, rings, bits thrown about, what grows, fades or falls.
 - `l_crate.c`: piece 9 whole. How one is made and begins, which picture it shows, the ones that change.
 - `l_shadow.c`: piece 1 whole. The shadow's place and size under its owner.
 - `l_fruit.c`: pieces 12, 4 and 17 whole, the same code three times.
-- `l_moving_picture.c`: of piece 57, only what unpacks a small film: 310 of its 3,503 instructions, which are nearly all that it spends (one loop, that copies bytes seen before, was 99% where it was measured). The rest is not written.
+- Piece 57, the extra code file, whole (3,503), in five files. `l_moving_picture.c` unpacks a small film, which is nearly all that the piece spends (one loop, that copies bytes seen before, was 99% where it was measured), and `l_film_player.c` has the players: four at most, sharing one stretch of memory. The rest is the memory card. `l_card_errands.c` does what has been asked for a step each picture, so that the game never stops: is there a card, is it formatted, what files does it have. `l_card_files.c` reads and writes them, everything tried three times. `l_saves.c` has the four games kept and their sum, and answers the scripts. `saves.h` says how the record of all this is laid out.
+- `l_flyers.c`: piece 40 whole (2,156). What flies about, turns to the hero and shoots, and what rides on it.
 
 One thing the original does wrong and ours repeats: where a crate changes, the authors' compiler kept a value in one word of the stack and reads it back from the next.
 
-**How it was checked.** Every call compared in `level1s.rec` and in the 42 moments of the table: 990,091 calls, none different, and 145 of the 243 places seen. The other 98 have only been run with made-up situations, 1,600 for each stretch, without differences (that found the one mistake there was, a question read the wrong way round). Of the extra code file's functions one place still differs with nonsense in its registers, which the game never puts there. The check bites: forty copies with one number changed, all forty noticed. On the N64 only that five moments run at full speed; its states were not compared with the PC's.
+**How it was checked.** Every call compared in `level1s.rec` and in the 42 moments of the table: 990,091 calls, none different, and 145 of the 243 places seen. The other 98 have only been run with made-up situations, 1,600 for each stretch, without differences (that found the one mistake there was, a question read the wrong way round). The check bites: forty copies with one number changed, all forty noticed. On the N64 only that five moments run at full speed; its states were not compared with the PC's.
+
+**Checking what play does not reach.** The extra code file and the flyers came later, and random buttons hardly get to them.
+
+- The *flyers*: 487,070 calls compared in their four level files with three different sets of buttons, none different, but only 41 of the 109 places. The other 68 have only been run with made-up situations, 12 for each. That found one mistake (a comparison that left out the equal case).
+- The *memory card*: nobody saves in the recordings. A copy of the trace called the functions itself, every picture, over made-up cards: empty, full, not formatted, with other games' files, with one of ours spoiled in several ways, with files that end too soon. So 241 of the extra code file's 258 places were compared, none different (between those cards and play, 245). Ten copies broken on purpose, all noticed.
+- A trap: the check was not asking about the places where a call *comes back*. After comparing, the translated original does the work, and it goes on by itself after each call. Now, while checking, the original is interpreted in pieces that have functions (`in_parts`, `interp.c`), and all those places are asked about.
+- The other 13 places have only been run with made-up situations. There, 30 of the 258 places differ, and it says little: a function in parts trusts that a saved register still holds the constant it put there, and nonsense puts something else. With the true registers, from a real call, 29 of the 30 gave no difference; the last is one of the 13, and it differs only with a count that never gets there.
+
 ## Batch 15: interrupt handlers, formatted print, the graphics chip's ports (25-12-2026)
 
 Functions of the libraries between `80044000` and `8004F1A4` that an earlier pass had not reached, written from the disassembly alone.
@@ -735,9 +744,9 @@ Functions of the libraries between `80044000` and `8004F1A4` that an earlier pas
 - `n_graphics_ports.c`: the calls that write the graphics chip's data and control ports, the command queue, the reset and the waits for drawing; `display_env_put` is in `n_graphics_calls.c`. The word-reading function at `8004E01C` is left out: it reads the data port, which pops the chip's read-back queue, so ours would eat the words the original needs.
 - `n_land_cells.c`: the hand-written three-corner height sampling for a land cell (the clipping piece before it, 80044CA0, was left out: it ends by jumping into a tail shared with other callers and the made-up-situations test never agreed on where it goes).
 - The check (`natives.c`, `hw.c`, `r64.h`): writes to ports that cannot be read back (interrupt status, DMA registers, the graphics chip's two ports, the sound chip) are no longer written and read back. Ours notes each write in order, the original's real writes are noted too (`hw_write_seen`), and the two sequences are compared by address, size and value. This also covers the sound chip's registers, whose envelope levels the chip answers for itself.
+- Skipped: the timer set-up (80055218, with a busy wait and kernel calls).
 
 One of these handlers, the pass over the pending interrupts (`8004B710`, `interrupt_pass`), is written but not in `natives.txt`: the game runs with it, but while comparing (`R64_NATIVE=check`) the interrupt never seems to be over and the function is called again for ever. Until the reason is known the translated one stays.
-- Skipped: the timer set-up (80055218, with a busy wait and kernel calls).
 
 ## Batch 17: the ride on the sea, its wake, and functions done only in part (25-12-2026)
 

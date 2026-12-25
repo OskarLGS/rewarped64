@@ -225,6 +225,7 @@ uint32_t card_file_read(uint32_t pc)
         } else for (i = 0; i < 13; i++) mem_w8(k + S_TITLE + i, mem_r8(NO_TITLE + i));
         R[S0] = R[S3] * SLOT; R[S1] = 0x80060000;
         in_capitals(slot(R[S3]) + S_TITLE);
+        if (r32(slot(R[S3]) + S_OURS) && R[S6]) R[S2] = saves() + C_GAMES; /* nobody uses it: only to leave what the original leaves */
         if (r32(slot(R[S3]) + S_OURS) && !R[S6]) {
             if (i32(slot(R[S3]) + S_ICONS) > 0) {
                 R[S4] = R[SP] + ICONS; R[S5] = BLOCK_; /* they are read only to go past them */

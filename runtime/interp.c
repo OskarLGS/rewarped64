@@ -419,6 +419,8 @@ static const struct level_unit *level_find(uint32_t pc, uint32_t *base)
  * the original's: 0, it has to do it itself. On the N64 ours are inside the pieces (STRETCH, tools/recomp_levels.py). */
 extern uint32_t native_as;
 static struct { const struct level_hand *h; uint32_t at, base; } hand;
+static uint8_t in_parts[1024]; /* pieces with functions that call the game (parts.h). Checked, the original is interpreted there: the
+                                * translation goes on by itself after a call, and ours was never asked where the call comes back */
 static int hand_stretch(void) { hand.h->stretch(hand.at, hand.base); return 1; }
 static int level_hand(const struct level_unit *u, uint32_t *pc, uint32_t base)
 {
@@ -429,7 +431,7 @@ static int level_hand(const struct level_unit *u, uint32_t *pc, uint32_t base)
         if (level_hands[mid].where < where) lo = mid + 1; else hi = mid;
     }
     if (lo == level_nhands || level_hands[lo].where != where) return 0;
-    if (level_hands[lo].part) return native_part(level_hands[lo].part, *pc, level_hands[lo].start, pc);
+    if (level_hands[lo].part) { in_parts[u - level_units] = 1; return native_part(level_hands[lo].part, *pc, level_hands[lo].start, pc); }
     hand.h = &level_hands[lo]; hand.at = *pc - base; hand.base = base;
     native_as = where;
     if (!native_call(hand_stretch, *pc, 31)) return 0;
@@ -449,6 +451,7 @@ static inline __attribute__((always_inline)) int level_enter(uint32_t *pc)
     uint64_t before = interp_count;
     int counted = hw_frames >= units_from && hw_frames < units_to;
     if (native_on && level_hand(u, pc, base)) return 1;
+    if (native_check && in_parts[u - level_units]) return 0;
     LEVEL_RUNS(u, 1);
     *pc = ENTER(u->fn, *pc, base);
     LEVEL_RUNS(u, -1);
