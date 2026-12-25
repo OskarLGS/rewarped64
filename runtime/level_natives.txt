@@ -196,3 +196,12 @@ A35F61ECB2B721B5 pulse_shoves 00594 005CC 00838 00880 00A28 00A60 00CC0 00D08 00
 259BC2AFDCFE8AB6 swayer_waits 020B8 020FC 02144 0215C 0218C 021B8 02248 02284 022B0 022E0 0230C
 # Something that keeps its height from its owner (l_height_from_owner.c), in two level files
 C40934788171902B height_from_owner 00000 0007C
+# Things that go round on a cycle of the clock (l_cycles.c), in four level files
+7167359D2C9AB569 cycle_turns 00000
+7167359D2C9AB569 height_from_the_stack 00098 00298
+7167359D2C9AB569 cycle_wave 00184 0024C
+7167359D2C9AB569 tilt_by_the_hero 005AC
+7167359D2C9AB569 floor_is_given 00680
+7167359D2C9AB569 height_is_judged 006F4
+7167359D2C9AB569 number_is_scaled 00740
+7167359D2C9AB569 place_is_pushed 00770

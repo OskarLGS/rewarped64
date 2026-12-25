@@ -728,6 +728,7 @@ The other 38 pieces have less than 1% each. (Piece 57's share counts the functio
 - `l_pulsing_pushers.c`: piece 50 (1,160 instructions). Things that go through a cycle taken from the picture count, swell in three steps as it goes and shove aside the one that follows them when it is near; the same stretch of script is there four times, so its helpers are shared.
 - `l_lane_swayers.c`: piece 52 (2,038 instructions, 92 places). All 92 places (0x000 to 0x230C): the things that sway about their place in a lane, one of the level's two slots at a time, the sums on the numbers they keep in the frame, how they are pulled to the one they follow and the settings they start with.
 - `l_height_from_owner.c`: piece 55 whole (33). Something that keeps its height from the one that made it, less an offset of its own.
+- `l_cycles.c`: piece 29 whole (252), with `stretch_divide.h` (the processor's division, for the pieces that divide by what an object holds). Things that go round on a cycle of the clock: a turn once round in it, a wave of the same length, a tilt that follows the hero.
 
 One thing the original does wrong and ours repeats: where a crate changes, the authors' compiler kept a value in one word of the stack and reads it back from the next.
 
