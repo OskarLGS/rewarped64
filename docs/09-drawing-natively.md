@@ -535,6 +535,8 @@ Milliseconds per 60 frames on the console, in the slowest stretch of the robot's
 
 ("Placement": chapter 6, "Placed from what really happens". The program had changed under it with the last merge, and the old order left holes: making it again also gave back 128 KB.) Of the 1,521 ms left in the worst second, 300 are pages being unpacked while playing and 145 the choice of the scenery's polygons; nothing else passes 41.
 
+**The missing corner of a beach (25-12-2026).** In a level on the sea the sand went black at the bottom of the screen, nearest the camera. The PSX's graphics chip draws no triangle over 1,023 pixels wide or 511 tall, and `rsp_object.S` keeps that rule. But it asked before cutting at the water, and the original's chip only ever sees what is left after the cut: a triangle of beach that goes on far under the sea was 686 lines tall, and a small part of it was over the water. Now one that crosses the water is not asked. (What is left of it is not measured again: something the original leaves out for its size could show here. Not seen.) Reading that code showed another mistake: the note "this one is being cut" was written for every object, and in one that is not cut its place in memory is the depth of corners 340 and 341, so a big model could have a triangle in the wrong order.
+
 ### The third loop: a flat mirror (`8003EC88`)
 
 A third copy of the object loop sits `0x1000` bytes before the water reflection (`8003EC88` on the USA disc), reached from `8003F360` when the mirror plane lies above its far threshold (both two-pose models and one-pose models jumping in at `8003F354`). Unlike the water reflection, it does not cut triangles along the surface. For every triangle it draws two passes:

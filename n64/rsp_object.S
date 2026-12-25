@@ -81,6 +81,7 @@ OUTPUT_END:
 #define VERT        DEPTH + CUT_CORNERS * 2   /* the triangle to cut and the two new corners, 16 bytes each: colour, place, texture, height */
 #define ALONE       VERT + 80                 /* which corner is alone on its side (0, 16, 32), and whether that is the side seen */
 #define ALONE_SEEN  VERT + 84
+#define TOO_BIG     VERT + 92                 /* the triangle at hand is bigger than the original's hardware draws */
 #define CUTTING     VERT + 88                 /* the triangle at hand crosses it: 1, or the corner for its second one, plus 1 */
 
 	.text
@@ -423,9 +424,13 @@ Next:
 	vge v_ab, v_ab, v_ac
 	vge v_ab, v_ab, v_ba
 	vge v__, v_ab, v_hi
+	lhu t1, %lo(CUT)
 	cfc2 t0, COP2_CTRL_VCC
+	beqz t1, 1f
 	andi t0, 3
-	bnez t0, Drop
+	sw t0, %lo(TOO_BIG)             # one that crosses the water may be: the original cuts it first (a beach goes on under the sea)
+	li t0, 0
+1:	bnez t0, Drop
 #endif
 	andi t0, how, 1                 # FACE_ONE_SIDED
 	beqz t0, Seen
@@ -457,7 +462,7 @@ Seen:
 	lhu t0, %lo(MOST)
 	beq number, t0, Drop
 	lhu t0, %lo(CUT)
-	beqz t0, Whole
+	beqz t0, Placed                 # and nothing written: without CUT the depths of a big model's corners are there
 	li v0, 0                        # with CUT: not one to be cut, for now
 
 	srl t0, t4, 1
@@ -476,8 +481,16 @@ Seen:
 	addu t3, t2                     # how many are over it
 	beqz t3, Drop
 	li a0, 3
-	beq t3, a0, Whole
-	andi t3, 1                      # one: it is alone. Two: the other is
+	bne t3, a0, 1f
+	nop
+#ifndef R64_FIRST_GAMES
+	lw t0, %lo(TOO_BIG)
+	bnez t0, Drop
+	nop
+#endif
+	j Whole
+	nop
+1:	andi t3, 1                      # one: it is alone. Two: the other is
 	sw t3, %lo(ALONE_SEEN)
 	li v0, 32
 	beq t2, t3, 1f                  # the third is the one unlike the rest, if it is as the one alone has to be
@@ -490,6 +503,7 @@ Seen:
 	li v0, 1
 Whole:
 	sw v0, %lo(CUTTING)
+Placed:
 
 	# its place in the table
 	srl t4, 1
