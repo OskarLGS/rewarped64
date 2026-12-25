@@ -149,7 +149,6 @@ void light_stages(uint32_t at, uint32_t base)
     case 0x914: case 0xD10: grown(0xE66, 0x4B); GO(at == 0x914 ? 0x93C : 0xD38);
     case 0x94C: case 0xD48: w32(TOP, 0x1999 + r32(TOP)); GO(at == 0x94C ? 0x964 : 0xD60);
     case 0x96C: case 0xD68:
-    bright:
         takes_way(o, 0, without_way(o) | 0x1A00);
         GO(at == 0x96C ? 0x99C : 0xD98);
     }

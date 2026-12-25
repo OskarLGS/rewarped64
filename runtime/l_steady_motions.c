@@ -25,6 +25,7 @@ void picture_cycles(uint32_t at, uint32_t base)
 /* It turns with the clock at a steady rate */
 void turns_with_the_clock(uint32_t at, uint32_t base)
 {
+    (void)base;
     IN_A_SCRIPT;
     (void)at;
     put(O_TURN + 4, in_a_picture(0x200) + get(O_TURN + 4));
@@ -55,6 +56,7 @@ void speeds_for_the_picture(uint32_t at, uint32_t base)
 /* Its size is held near a wanted one: too large by the margin and it shrinks, too small and it grows, a tenth each time */
 void size_kept_near(uint32_t at, uint32_t base)
 {
+    (void)base;
     IN_A_SCRIPT;
     (void)at;
     const uint32_t wanted = get(0xA4), x = get(O_SIZE), v = r32(TOP);
