@@ -8,9 +8,10 @@
  *   4, a 0x48-byte record linked at +0x209C;
  *   2, one sprite, and 5, a row of them: 0x2C and 0x30-byte records linked at +0x2090. Each sprite's texture
  *      is first looked up by a function of the game (80019090) that, once it has found it, marks it with
- *      bit 0x200 and from then on does nothing; a sprite not yet marked leaves the whole call to the original.
- * The registers it leaves (v0, v1, hi, lo) are copied too: a caller is compared on them. */
+ *      bit 0x200 and from then on does nothing.
+ * `queue_now` is for those that need no looking up, nearly all: 0 when one does, nothing done. queue_for_drawing does them all. */
 #include "parts.h"
+#include "n_object.h"
 
 static int32_t s16(uint32_t a) { return (int16_t)mem_r16(a); }
 
@@ -65,7 +66,7 @@ static void unit(int32_t *x, int32_t *y, int32_t *z)
     *z = quot((int32_t)((uint32_t)*z << 12), r);
 }
 
-enum { BLOCK = 0x80061A84, HERO = 0x80060A90 };
+enum { BLOCK = 0x80061A84 };
 
 static int model(uint32_t o, uint32_t pair, uint32_t rec)
 {
@@ -204,13 +205,9 @@ static uint32_t take(uint32_t n)
     return rec;
 }
 
-static int sprite(uint32_t o, uint32_t pair, uint32_t what)
+static void sprite(uint32_t o, uint32_t pair, uint32_t what, uint32_t at, uint32_t place)
 {
-    uint32_t at = r32(o + 0xEC) >> 8, kind, rec, word;
-
-    if (!marked(what + at * 16 + 12)) return 0;
-    rec = take(0x2C);
-    word = r32(o + 0x120);
+    uint32_t rec = take(0x2C), word = r32(o + 0x120), kind;
     kind = word >> 8 & 0xFF;
     if (!kind) kind = (word & 0xFF) == 6 || (word & 0xFF) == 13 ? 4 : r32(0x80067A2C);
     w32(rec + 0x14, r32(o + 8));
@@ -220,19 +217,12 @@ static int sprite(uint32_t o, uint32_t pair, uint32_t what)
     w32(rec + 0x24, what + at * 16 + 8);
     w32(rec + 0xC, r32(0x8005C270 + kind * 4));
     pose(o, rec, r32(0x8005C270 + kind * 4));
-    w32(rec + 0x28, r32(pair + 4));
-    return 1;
+    w32(rec + 0x28, place);
 }
 
-static int sprites(uint32_t o, uint32_t pair, uint32_t what)
+static void sprites(uint32_t o, uint32_t pair, uint32_t what, uint32_t at, uint32_t place)
 {
-    uint32_t at = r32(o + 0xEC) >> 8, rec, piece;
-    int32_t n = (int32_t)r32(what + 8), i;
-
-    for (i = 0, piece = what + at * n * 24 + 16; i < n; i++, piece += 24)
-        if (!marked(piece)) return 0;
-    mul((int32_t)at, n);
-    rec = take(0x30);
+    uint32_t rec = take(0x30);
     w32(rec + 0x14, r32(o + 8));
     w32(rec + 4, r32(pair));
     w32(rec + 8, r32(0x8005C300));
@@ -240,14 +230,13 @@ static int sprites(uint32_t o, uint32_t pair, uint32_t what)
     w32(rec + 0x24, what);
     w32(rec + 0xC, r32(0x8005C278));
     pose(o, rec, 0x80061A78);
-    w32(rec + 0x28, r32(pair + 4));
+    w32(rec + 0x28, place);
     w32(rec + 0x2C, at);
-    return 1;
 }
 
-int queue_for_drawing(void)
+int queue_now(void)
 {
-    uint32_t o = cpu.r[A0], p = r32(BLOCK), what = r32(o + 0xE8), next = r32(p + 0x2098), kind;
+    uint32_t pair = cpu.r[A1], at, piece, i, n, o = cpu.r[A0], p = r32(BLOCK), what = r32(o + 0xE8), next = r32(p + 0x2098), kind;
 
     if (next - r32(p + 0x2094) + 0xE0 >= 0x1A41 && o != r32(HERO)) { cpu.r[V0] = r32(HERO); cpu.r[V1] = r32(o + 0xEC); return 1; }
     kind = mem_r8(what);
@@ -262,8 +251,51 @@ int queue_for_drawing(void)
         cpu.r[V0] = r32(r32(BLOCK) + 0x209C); cpu.r[V1] = r32(BLOCK);
         return 1;
     }
-    if (kind == 2) return sprite(o, cpu.r[A1], what);
-    if (kind == 5) return sprites(o, cpu.r[A1], what);
+    at = r32(o + 0xEC) >> 8;
+    if (kind == 2) {
+        if (!marked(what + at * 16 + 12)) return 0;
+        sprite(o, pair, what, at, r32(pair + 4));
+        return 1;
+    }
+    if (kind == 5) {
+        n = r32(what + 8);
+        for (i = 0, piece = what + at * n * 24 + 16; (int32_t)i < (int32_t)n; i++, piece += 24)
+            if (!marked(piece)) return 0;
+        sprites(o, pair, what, at, r32(pair + 4));
+        return 1;
+    }
     cpu.r[V0] = kind < 3 ? 1 : 5; cpu.r[V1] = kind;
     return 1;
+}
+
+/* a0: the object; a1: two words more for its record. */
+uint32_t queue_for_drawing(uint32_t pc)
+{
+    uint32_t o, what;
+    switch (pc) {
+    case 0:
+        SPARE(COMPILED);
+        if (queue_now()) return R[RA];
+        o = R[A0]; what = r32(o + 0xE8);
+        frame_in(0x68, 0x40, 9);
+        R[S3] = r32(o + 0xEC) >> 8; R[S4] = o; R[S5] = R[A1];
+        if (mem_r8(what) == 2) {
+            R[S0] = BLOCK - 12; R[S1] = what; R[S2] = r32(R[S5] + 4);
+            R[A0] = what + R[S3] * 16 + 12; R[A1] = what + 4;
+            CALL(80019090, 2, 8001B880);
+            sprite(R[S4], R[S5], R[S1], R[S3], R[S2]);
+        } else {
+            R[S0] = 0; R[S1] = what + R[S3] * r32(what + 8) * 24 + 12; R[S2] = what; R[S6] = r32(R[S5] + 4);
+            do {
+                R[A0] = R[S1] + 4; R[A1] = R[S2] + 4;
+                CALL(80019090, 2, 8001B9E0);
+                R[S1] += 24;
+            } while ((int32_t)++R[S0] < i32(R[S2] + 8));
+            sprites(R[S4], R[S5], R[S2], R[S3], R[S6]);
+        }
+        SPARE(COMPILED);
+        return frame_out(0x68, 0x40, 9);
+    default:
+        return leave_it(pc);
+    }
 }

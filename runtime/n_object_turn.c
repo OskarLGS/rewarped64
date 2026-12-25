@@ -12,7 +12,7 @@
 #include "parts.h"
 #include "n_object.h"
 
-int pose_for_drawing(void), queue_for_drawing(void), push_frame(void);
+int pose_for_drawing(void), queue_now(void), push_frame(void);
 uint32_t object_movement(uint32_t pc), object_turn(uint32_t pc);
 void scripts_ready(void);
 
@@ -211,7 +211,7 @@ uint32_t object_turn(uint32_t pc)
         }
         if (drawn(o, R[S1])) {
             R[A0] = o; R[A1] = R[SP] + 0x10;
-            if (!queue_for_drawing()) {
+            if (!queue_now()) {
                 CALL(8001B7A0, 2, 8001DB18);
             }
         }

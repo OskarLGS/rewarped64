@@ -1,64 +1,29 @@
-/* Two more of the sea's (n_surface.c explains its waves and its coast): how high it is at a place, which the game asks for
- * whatever rides on it (USA 800450D4), and the small flat pictures that float on it, marking the way and the prizes'
- * places (800452A0). Hand-written code of the game's, called from compiled code. */
+/* The small flat pictures that float on the sea (n_surface.c), marking the way and the prizes' places (USA 800452A0, with
+ * 800454D4, one of them). Hand-written code of the game's, called from compiled code. */
 #include "parts.h"
-#include "n_math.h"
+#include "n_sea.h"
 
 enum { V = 0x1F800000 };
 
-/* The sea at one of its corners, eight times what its tables say, by the height of the waves there. */
-static int32_t wave(uint32_t block, uint32_t x, uint32_t z, uint32_t *high)
-{
-    uint32_t k = ((z & 31) * 32 + (x & 31)) * 4, coast = r32(block + 0xAC);
-    int32_t a = i32(r32(block + 0xA4) + k) >> 24, b = i32(r32(block + 0xA8) + k) >> 24;
-    *high = mem_r8(coast + (x & 0xFF) + ((z & 0xFF) == 0xFF ? 0 : (z & 0xFF) * 256)) & 31;
-    return a * 8 + (b - a) * (int32_t)r32(block + 0xA0); /* this one an eighth at a time */
-}
-
-/* a0: where to put which way the water faces there (three numbers, 4,096 being one), or 0; a1: the place; a2: the game's
- * block. A cell is two triangles: which one the place is in, and how far along each of its two sides. */
-int sea_height(void)
-{
-    uint32_t out = R[A0], block = R[A2], high;
-    int32_t x = i32(R[A1]) >> 8, z = i32(R[A1] + 8) >> 8, fx = x & 0x3FF, fz = z & 0x3FF, far = fx + fz >= 0x400, h[3], dx, dz, i;
-    uint32_t cx = ((uint32_t)x >> 10) + (uint32_t)far, cz = ((uint32_t)z >> 10) + (uint32_t)far;
-    for (i = 0; i < 3; i++) { /* the corner with the right angle, the next along x, the next along z */
-        int32_t w = wave(block, cx + (i == 1 ? 1u - 2u * (uint32_t)far : 0), cz + (i == 2 ? 1u - 2u * (uint32_t)far : 0), &high);
-        h[i] = (w < -0x8000 ? -0x8000 : w > 0x7FFF ? 0x7FFF : w) * (int32_t)(high * 16);
-    }
-    if (far) { fx = 0x400 - fx; fz = 0x400 - fz; }
-    dx = h[1] - h[0]; dz = h[2] - h[0];
-    R[V0] = (uint32_t)((dx * fx >> 10) + h[0] + (dz * fz >> 10));
-    if (out) {
-        int32_t length;
-        dx = (far ? dx : -dx) >> 5; dz = (far ? dz : -dz) >> 5;
-        length = (int32_t)root_of((uint32_t)(dx * dx + dz * dz + 0x1000000));
-        w32(out, (uint32_t)((dx * 4096) / length)); w32(out + 4, (uint32_t)(0x1000000 / length)); w32(out + 8, (uint32_t)((dz * 4096) / length));
-    }
-    w32(V, R[SP] - 0x40); w32(V + 0x384, R[RA]);
-    SPARE(COMPILED);
-    return 1;
-}
-
-static struct { uint32_t state, next, pictures, block; int32_t cell_x, cell_z, from_x, from_z, up; uint32_t step; } at;
+static struct { uint32_t state, next, pictures; Sea sea; int32_t cell_x, cell_z, from_x, from_z, up; uint32_t step; } at;
 
 /* One of them: its picture is one of sixteen, by its place and the time, so that rows of them glitter; far away one more,
  * always the same, fading to nothing. Two kinds, that is colours. It always faces the camera: only its middle is projected. */
 static void one(int32_t column, int32_t row, uint32_t kind)
 {
     int32_t x = (column - at.cell_x) * 256 + at.from_x, z = (row - at.cell_z) * 256 + at.from_z, y, far, size = 0x5460, wide, tall, slot;
+    const int32_t across = x < 0 ? -x : x, along = z < 0 ? -z : z;
     uint32_t high, xy, depth, colour = kind == 1 ? 0x288080 : 0x282880, picture = at.pictures + (((uint32_t)(row * 2 + column) + at.step) & 15) * 16, w[3], place, i;
-    y = wave(at.block, (uint32_t)column, (uint32_t)row, &high);
+    far = (across >= along ? across + (along >> 2) : along + (across >> 2)) - 0x1000;
+    if (far >= 0x2000) return; /* first of all: a good part of them */
+    y = sea_wave(&at.sea, (uint32_t)column, (uint32_t)row, &high);
     y = ((int32_t)high * y >> 7) + at.up;
     gte_point((uint32_t)x % 0x10000 | (uint32_t)y << 17, (uint32_t)z, &xy, &depth);
-    {   /* behind, or too far: the original asks the coprocessor's flags */
+    if (depth - 1 >= 0xFFFE) { /* behind, or too far, or just at the limit: the original asks the coprocessor's flags */
         int64_t ahead = ((int64_t)(int16_t)gte_read(32 + 3) * (int16_t)x + (int64_t)((int32_t)gte_read(32 + 3) >> 16) * (int16_t)(y * 2) + (int64_t)(int16_t)gte_read(32 + 4) * (int16_t)z) >> 12;
         if (ahead < 0 || ahead > 0xFFFF) return;
     }
-    x = x < 0 ? -x : x; z = z < 0 ? -z : z;
-    far = (x >= z ? x + (z >> 2) : z + (x >> 2)) - 0x1000;
     if (far >= 0) {
-        if (far >= 0x2000) return;
         far >>= 1;
         gte_write(6, colour); gte_write(8, (uint32_t)far);
         gte_command(0x0780010);
@@ -88,7 +53,7 @@ int draw_floats(void)
 {
     uint32_t block = R[A2], camera = r32(block + 12), x = r32(camera + 0x14) - 0xC000, z = r32(camera + 0x1C) - 0xC000, rows = r32(block + 0x130);
     int32_t left, row, right, last;
-    at.block = block; at.state = R[A1]; at.next = r32(at.state + 8); at.pictures = r32(block + 0x134); at.step = R[A0] >> 1;
+    at.sea = sea_now(block); at.state = R[A1]; at.next = r32(at.state + 8); at.pictures = r32(block + 0x134); at.step = R[A0] >> 1;
     left = at.cell_x = (int32_t)x >> 10; row = at.cell_z = (int32_t)z >> 10;
     right = left + 0x60; last = row + 0x60;
     w32(V, R[SP] - 0x40); w32(V + 0x74, R[RA]); w32(V + 0x68, at.step);

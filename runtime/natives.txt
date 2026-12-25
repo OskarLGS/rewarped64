@@ -8,7 +8,7 @@
 # again when what it called returns. The N64 has no translated body for these either, nor for the functions after "drops",
 # the last word of such a line: the cases of its jump table, which nothing else reaches.
 800422A0 791dd6b7d0f0f7ae79ce426b31e7cfcb sine_cosine
-8001B7A0 6260a53193f81272f9f992e4aea9a9f1 queue_for_drawing
+8001B7A0 0a52a1d2d12fc7073e8465512b5ecd11 queue_for_drawing parts 8001B880 8001B9E0 drops 8001C068 8001C1CC
 80040CD4 d87101e0c9ec99bd4a677473107dfcd2 scale_to_fit
 8001CA68 7407f3872ba36fb5eea9cdc9d673e47e pose_for_drawing whole 8001CAB4 8001CADC 8001CB24 8001CB4C
 80032710 f8b9439860b19bfca77eab946262ff03 read_property whole 80032A38 80032AAC 80032B20 80032B78 80032C40
@@ -83,7 +83,7 @@
 8003F3AC 9cab5a2d5e8c5340cc7b984124c0c11a drawn_list parts 8003F4A0 8003F4B8 8003F4C0
 80035410 fee7b1eb738ef551f60f6912862453e7 operand_place whole
 80037DAC 2c90c0cb52e359000fa6612e75df0d4e script_show_frame whole
-80036B88 93fc56f7c6a76e9c5258fc246f999d9a script_move
+80036B88 63db056568174ed383bb6f82ad0c0a50 script_move parts 800371AC drops 80036C58 80036CB8 80036D4C 80036E94 80037184
 80037EDC 18f87736df01c31c95a113612a0b1fc6 script_jump_to
 80031868 b89a63478fc9d9a95255aa1c07299b52 box_touched whole
 800317C0 7eb0f5a35167322ec56399770cda3216 inside_box whole
@@ -108,9 +108,9 @@
 8003CE70 dcbce8742f5d99bc7d00630bdf65b82c place_lit_object whole
 8001DB38 a6a7a8acee3a4f0666f16feb72658993 script_event parts 8001DC08 8001DCE4 8001DDB0
 80052718 be959e976a9e7eb25df6b4e6892338e1 spu_pitch whole
-800435DC e87bef2ab20a6efb8027c2246c52d299 draw_land whole
-80043FFC 64ac65a6942b7524fbbc8888996e8328 draw_sea whole
-800450D4 4f38137be0b9c786d8da0fc155003213 sea_height pc
+800435DC e87bef2ab20a6efb8027c2246c52d299 draw_land whole 800437A4 80043BE4 80043D6C
+80043FFC 64ac65a6942b7524fbbc8888996e8328 draw_sea whole 8004420C 80044674 80044878
+800450D4 4f38137be0b9c786d8da0fc155003213 sea_height whole 80044F74
 800452A0 a0cf82e0c885bdbc3b80756d8f44aaf8 draw_floats pc
 # The first game (SCUS-94900, docs/12).
 80035438 278ddf5122f9d1a5f43845a567027b71 first_scenery
@@ -216,12 +216,12 @@
 8001CA60 3757d727d4dc713aa1ddaad1035d70c3 clear_object_halfword whole
 # Parts functions with a jump table, or that begin with an instruction or two hoisted out of the next one: the places where a call
 # returns may lie in other functions of the analysis (the cases), and "falls" says the sum is of the whole run of functions it falls into.
-8002A9DC 2fdce57ce09560832cab9e2ae9a54f38 buffers_freed parts falls 8002A9F4 8002AA04
-80029C1C 8c930513840e9f31cd69e5aa0ab6cf4f surface_under parts falls 80029CAC 80029CBC 80029D04 80029DB8
+8002A9DC 2fdce57ce09560832cab9e2ae9a54f38 buffers_freed parts falls 8002A9F4 8002AA04 drops 8002A9E4
+80029C1C 8c930513840e9f31cd69e5aa0ab6cf4f surface_under parts falls 80029CAC 80029CBC 80029D04 80029DB8 drops 80029C24
 800281F8 14676b7fab370082fc369019b2eecda8 setting_applied parts 8002827C 80028284 80028320 80028358 800283C0 8002843C drops 8002825C 8002828C 800282B0 800282C0 800282D0 80028444
 80033C54 7b51406f778a29c9ffee06bbd4a7f35b sound_command parts 80033EF4 80033FF4 80034074 800340C4 800341BC 80034260 drops 80033CC8 80033CE0 80033E1C 80033F10 80033FCC 80034090 8003409C 800340A8 80034144 8003416C 8003418C 800341A4 800341F4 80034210 80034234
 800352FC 9e764f9037016798c1879d162e1fea73 track_command parts 80035360 8003537C 80035394 800353B0 800353E8 drops 80035340 80035368 80035384 8003539C 800353B8
-80034C1C c36270bbdf5142a9801bc79a79d0aa2c music_tracks_set parts falls 80034C74 80034C84 80034CDC 80034CEC 80034D04
+80034C1C c36270bbdf5142a9801bc79a79d0aa2c music_tracks_set parts falls 80034C74 80034C84 80034CDC 80034CEC 80034D04 drops 80034C20
 # Memory pool chain, disc reads and page pools (runtime/n_heap.c, n_page_wait.c, n_page_slots.c).
 8001101C 4e3028bdf51a95913d8cc459b1b960a3 pool_extend whole
 80011110 3b80a84af3b7f896cdc4d7f3ff0858d6 block_grow whole
@@ -424,7 +424,7 @@
 8002B4E8 8399e41cce318bba5cee049e48e9caf5 object_floor_found parts 8002B66C 8002B804
 8002B838 50e5e76f48aca5f4adfaf6da1c339cc9 object_meets_pieces parts 8002B960
 8002B9A4 1b39986ec78b9943633f4f5cc151d9ef piece_top_found parts 8002BD70 8002BF48 8002BFF8
-800296F8 05286b2d454520d8189ccea6a0c4b694 point_moved_in_level parts falls 80029988 80029A1C
+800296F8 05286b2d454520d8189ccea6a0c4b694 point_moved_in_level parts falls 80029988 80029A1C drops 80029700
 80028ED8 172f864eb8dcc34468b68c6ea9d98b75 box_swept parts 80029660
 80029E40 fdd977a879de2c27bb12db64ac159fbd floor_for_point parts 80029F14 80029FC8 8002A1F8
 8002A22C 0ff1a8c230b755f00182ddef421e93f1 put_down_on_piece parts 8002A340 8002A3F4 8002A6C8 8002A6F4
@@ -736,3 +736,7 @@
 8004E38C 15a39f15fc4509fceeaa1b8e02780315 command_queued_plain parts 8004E3A0
 8004DDE0 de26ac6dbba52f66ec924a7fbdf47928 image_loaded parts 8004DE0C 8004DEF4
 80044F74 b769320cdc4b58b28e06596dac29ade7 cell_heights whole
+# Riding on the sea and the wake left on it. Their pieces, which only they jump to: 8005D898 (and 80044F74, on sea_height's line).
+80044CA0 bfc2104ea57675bdb8d4d4dc9512135b sea_ridden whole
+8005D370 be90d9b5fd969ae10fd3de9b433c8f9f draw_wake whole 8005D898
+8005D968 fc984bfab5a45e9000a9371f39a764c3 wake_step whole 8005D898

@@ -5,8 +5,8 @@
  *
  *   operand_place       where such an operand is
  *   script_show_frame   (80037DAC) show this frame of the animation and wait so many pictures, maybe mirrored
- *   script_move         (80036B88) the instruction for movement: along the path, or a speed along the heading (another
- *                       six things it can do are left to the original)
+ *   script_move         (80036B88) the instruction for movement: along the path, a speed along the heading, and
+ *                       other ways of making a place out of another: one of the screen, one of another object
  *   script_jump_to      (80037EDC) go to another state if a condition holds; ours does it when it does not
  *   script_question     (80035D08) how far or in what direction something is, or a field of a linked object, on the stack
  *                       (the busiest four of its fifteen kinds)
@@ -16,6 +16,8 @@
 #include "n_math.h"
 
 int32_t follow_path(uint32_t o, int32_t along, uint32_t out);
+void turned_place(int32_t v[3], uint32_t place, uint32_t angles, uint32_t scales); /* n_matrix.c */
+int point_by_object_matrix(void), place_for_camera(void); /* n_script_entries.c, n_sound_voices.c */
 
 enum { GO_ON = -0xFF, POP = 0xE1F, PLACES = 0x1F800040, HERO_AT = 0x8005C1A4 };
 
@@ -107,29 +109,112 @@ int script_show_frame(void)
     return 1;
 }
 
-int script_move(void)
+/* The corner number n of a model as this frame of it has it, before any turning: they are kept in bytes, by 32, from the corner
+ * of the frame's box, after its table of pieces. */
+static void corner_of_frame(int32_t v[3], uint32_t frame, uint32_t n)
 {
-    uint32_t o = R[A0], w = R[A1], what = w >> 18 & 7, to = o + O_AT + (w >> 12 & 7) * 12, at, i;
+    uint32_t at = frame + 0x1C + r32(frame + 0x14) * 40 + n * 3;
+    v[0] = (int32_t)((uint32_t)i16(frame) + mem_r8(at) * 32) << 8;
+    v[1] = (int32_t)((uint32_t)i16(frame + 2) + mem_r8(at + 2) * 32) << 8;
+    v[2] = (int32_t)(r32(frame + 4) + mem_r8(at + 1) * 32) << 8;
+}
 
-    if (what != 0 && what != 2) return 0;
-    at = operand(o, w);
-    if (what == 0) { /* a place of the path, and what the ground is there */
-        uint32_t out = R[SP] - 0x90 + 0x18; /* where the original has it: as it was, when there is nothing to write */
-        if (at && r32(o + O_PATH)) {
-            for (i = 0; i < 12; i += 4) w32(out + i, r32(to + i));
-            follow_path(o, (int32_t)word_at(at), out);
-            for (i = 0; i < 12; i += 4) w32(to + i, r32(out + i));
-            w32(o + O_FLOOR, r32(to + 4));
-        }
-    } else { /* a pace along the heading, over the ground or, for what is seen from the side, up and down */
-        int32_t pace = (int32_t)word_at(at);
-        uint32_t heading = r32(o + O_HEADING), kind = mem_r8(o + O_KIND);
-        w32(to, (int32_t)((uint32_t)(sine_of(heading) >> 4) * (uint32_t)pace) >> 8);
-        w32(to + (kind == 6 || kind == 7 ? 4 : 8), (int32_t)((uint32_t)(cosine_of(heading) >> 4) * (uint32_t)pace) >> 8);
-        w32(o + O_PACE, pace);
+/* A corner of the model of another object, l, as a place of the world: halfway between the two frames it shows. With its own turn
+ * and scales (the object's matrix), or, `plain`, only the model's scales. */
+static void corner_of_model(uint32_t l, uint32_t n, uint32_t to, int plain)
+{
+    enum { ROOM = 0x90 }; /* two vectors under the stack, where the original has them */
+    uint32_t record = r32(l + O_RECORD), one = r32(record + 0x20), two = r32(record + 0x24), scales = r32(r32(record + 0x28) + 0x10), v = R[SP] - ROOM + 0x28, i;
+    int32_t a[3], b[3];
+
+    corner_of_frame(a, one, n);
+    if (one != two) { corner_of_frame(b, two, n); for (i = 0; i < 3; i++) a[i] = (int32_t)((uint32_t)a[i] + (uint32_t)b[i]) >> 1; }
+    if (plain) {
+        uint32_t none = R[SP] - ROOM + 0x48;
+        for (i = 0; i < 12; i += 4) w32(none + i, 0);
+        turned_place(a, l + O_AT, none, scales);
+        for (i = 0; i < 3; i++) w32(to + i * 4, (uint32_t)a[i]);
+        return;
     }
-    SPARE(COMPILED | NO_V0);
-    return 1;
+    for (i = 0; i < 3; i++) w32(v + i * 4, (uint32_t)a[i]);
+    R[A0] = l; R[A1] = 0; R[A2] = v; R[A3] = to;
+    point_by_object_matrix();
+    for (i = 0; i < 3; i++) { /* and the frame's own shift, scaled twice */
+        int32_t scale = (int32_t)(r32(scales + i * 4) * r32(l + O_SIZE + i * 4)) >> 12;
+        uint32_t shift = i < 2 ? (uint32_t)i16(one + 8 + i * 2) : r32(one + 12);
+        if (one != two) shift += i < 2 ? (uint32_t)i16(two + 8 + i * 2) : r32(two + 12);
+        w32(to + i * 4, r32(to + i * 4) + (uint32_t)((int32_t)(shift * (uint32_t)scale) >> (one != two ? 5 : 4)));
+    }
+}
+
+/* A place at some distance straight ahead of another object, l, by the way it is turned, up or down too. */
+static void ahead_of(uint32_t l, int32_t distance, uint32_t to)
+{
+    int32_t level = (int32_t)((uint32_t)(distance >> 2) * (uint32_t)cosine_of(0 - r32(l + O_TURN))) >> 12;
+    w32(to + 4, (uint32_t)((int32_t)((uint32_t)(distance >> 2) * (uint32_t)sine_of(0 - r32(l + O_TURN))) >> 10) + r32(l + O_AT + 4));
+    w32(to, (uint32_t)((int32_t)((uint32_t)level * (uint32_t)sine_of(r32(l + O_TURN + 4))) >> 10) + r32(l + O_AT));
+    w32(to + 8, (uint32_t)((int32_t)((uint32_t)level * (uint32_t)cosine_of(r32(l + O_TURN + 4))) >> 10) + r32(l + O_AT + 8));
+}
+
+static uint32_t popped(uint32_t o) { uint32_t top = r32(o + O_TOP) - 4; w32(o + O_TOP, top); return r32(top); }
+
+uint32_t script_move(uint32_t pc)
+{
+    uint32_t o, w, what, to, other, at, i;
+    switch (pc) {
+    case 0:
+        o = R[A0]; w = R[A1]; what = w >> 18 & 7;
+        to = o + O_AT + (w >> 12 & 7) * 12; other = o + O_AT + (w >> 15 & 7) * 12; /* two of the object's places */
+        at = operand(o, w);
+        if (what == 0) { /* a place of the path, and what the ground is there */
+            uint32_t out = R[SP] - 0x90 + 0x18; /* where the original has it: as it was, when there is nothing to write */
+            if (at && r32(o + O_PATH)) {
+                for (i = 0; i < 12; i += 4) w32(out + i, r32(to + i));
+                follow_path(o, (int32_t)word_at(at), out);
+                for (i = 0; i < 12; i += 4) w32(to + i, r32(out + i));
+                w32(o + O_FLOOR, r32(to + 4));
+            }
+        } else if (what == 2) { /* a pace along the heading, over the ground or, for what is seen from the side, up and down */
+            int32_t pace = (int32_t)word_at(at);
+            uint32_t heading = r32(o + O_HEADING), kind = mem_r8(o + O_KIND);
+            w32(to, (int32_t)((uint32_t)(sine_of(heading) >> 4) * (uint32_t)pace) >> 8);
+            w32(to + (kind == 6 || kind == 7 ? 4 : 8), (int32_t)((uint32_t)(cosine_of(heading) >> 4) * (uint32_t)pace) >> 8);
+            w32(o + O_PACE, pace);
+        } else if (what == 1) { /* where a place is on the screen, and how long there what measures this much in the world */
+            frame_in(0x90, 0x68, 8);
+            R[S0] = at; R[S1] = other; R[S2] = to; R[S6] = w;
+            R[A0] = to; R[A1] = other;
+            CALL(800203A4, 2, 800371AC);
+            at = PLAIN(R[S0]) ? R[S0] : 0x80000000u | (R[S0] & 0x1FFFFC);
+            if (r32(at)) {
+                int32_t far = i32(R[S1] + 8) >> 8, v[3];
+                if (far) {
+                    for (i = 0; i < 3; i++) { v[i] = (int32_t)(r32(at + i * 4) * 280); v[i] = far == -1 ? (int32_t)(0 - (uint32_t)v[i]) : v[i] / far; }
+                    for (i = 0; i < 3; i++) w32(at + i * 4, (uint32_t)v[i]);
+                }
+            }
+            SPARE(COMPILED | NO_V0);
+            return frame_out(0x90, 0x68, 8);
+        } else if (what == 4 || what == 5) { /* a vector, its last number the operand, the others on the stack: from another object, only the last; or from the first place */
+            int32_t v[3];
+            v[2] = (int32_t)word_at(at); v[1] = (int32_t)popped(o); v[0] = (int32_t)popped(o);
+            if (what == 4) ahead_of(r32(o + 0x40 + (w >> 19 & 0x1C)), v[2], other);
+            else {
+                turned_place(v, to, o + O_TURNING, 0);
+                for (i = 0; i < 3; i++) w32(other + i * 4, (uint32_t)v[i]);
+            }
+        } else if (what == 7) { /* the place as the camera sees it */
+            R[A0] = to; R[A1] = other; R[A2] = 0;
+            place_for_camera();
+        } else {
+            uint32_t l = r32(o + 0x40 + (w >> 19 & 0x1C)), shown = r32(l + O_ANIM);
+            if (shown && mem_r8(shown) == 1) corner_of_model(l, word_at(at) >> 8, to, what == 3);
+        }
+        SPARE(COMPILED | NO_V0);
+        return R[RA];
+    default:
+        return leave_it(pc);
+    }
 }
 
 int script_jump_to(void)
