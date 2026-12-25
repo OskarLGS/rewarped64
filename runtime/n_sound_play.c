@@ -161,7 +161,7 @@ uint32_t sound_started(uint32_t pc)
         w32(R[S0] + 4, (r32(R[S0] + 4) & 0xFE07FFFFu) | (R[S2] & 0x3F) << 19);
         w32(R[SP] + 0x14, 0xFF93);
         w32(R[SP] + 0x10, R[S1] << (R[S2] & 31));
-        t = mem_r8(r32(R[S0] + 0xC) + 0x120) - 6;
+        t = mem_r8(or_low(r32(R[S0] + 0xC) + 0x120)) - 6; /* a sound may belong to no object */
         if (t < 2 || ((r32(R[S0] + 4) >> 9) & 0xF) == 0) {
             int32_t a = i16(R[S0] + 0x1E);
             v = a >= 0x3FFF ? 0x3FFF : a >= 0 ? (uint32_t)a : 0;
