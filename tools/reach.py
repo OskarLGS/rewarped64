@@ -4,7 +4,7 @@ Usage: python3 -I tools/reach.py <PS-X EXE> <dir with extracted files> [played=<
        python3 -I tools/reach.py <PS-X EXE> <dir with extracted files> who=<address>
 
 tools/analyze.py finds functions generously, also those nothing seems to use. This tool starts from the entry point and
-follows every way one piece of the game can name another (docs/11, "Batch 29"):
+follows every way one piece of the game can name another (docs/11, "Batch 30"):
 
   code    a call, a jump, a branch, falling through to the next one, an address worked out in registers (the constants are
           followed through each function, also when an index is added to them), and, in a row of little pieces 32 bytes
