@@ -757,6 +757,7 @@ The other 38 pieces have less than 1% each. (Piece 57's share counts the functio
 - `l_lane_wanderers.c`: piece 30 whole (804). Things that wander along a lane inside a box, turn about at its edges, wait out timed phases and keep their height near what they follow; 41 of its 43 places compared in 47,642 real calls, the other two (`0598`, `0E54`) only with made-up situations
 - `l_scattered_bits.c`: piece 16 whole (930). Small things flung out from the one they follow, eased in three directions in three copies of the script, counted in the game's tally while they live; 10 of its 26 places compared in 15,394 real calls, the rest only with made-up situations
 - `l_gliders.c`: piece 32 whole. Things that glide towards a place while keeping to what they follow, pulled along it and kept inside a box; 24 of its 25 places compared in 126,762 real calls (one level file), the other (`0D28`) only with made-up situations
+- `l_phased_easers.c`: piece 46 whole. Things that live on a cycle of pictures: from where they are in it they ease a half-word between nothing and 0x1000 in bands, keep a flag for whether what they follow is near and free, move by their pace to a floor, fling puffs and measure how far the followed one has gone; 24 of its 27 places compared in 3,603 real calls (one level file), the other three (`09C8`, `0B38`, `0C9C`) only with made-up situations
 
 One thing the original does wrong and ours repeats: where a crate changes, the authors' compiler kept a value in one word of the stack and reads it back from the next.
 
