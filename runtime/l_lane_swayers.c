@@ -335,3 +335,160 @@ void pushed_ring(uint32_t at, uint32_t base)
     }
     DONE;
 }
+
+/* ---- Third part: where it is pulled to, and the settings it is given at the start ---- */
+
+static inline uint32_t divide(uint32_t a, uint32_t b)
+{
+    if (!b) return (int32_t)a < 0 ? 1u : 0xFFFFFFFFu;
+    if (a == 0x80000000u && b == 0xFFFFFFFFu) return a;
+    return (uint32_t)((int32_t)a / (int32_t)b);
+}
+static inline int32_t gap_of(uint32_t a) { return magnitude(a); }
+
+/* Pulled towards the one it follows or, at a distance, back to where it was: what the sums are made from is kept in the frame */
+void ringed_pull(uint32_t at, uint32_t base)
+{
+    IN_A_SCRIPT;
+    uint32_t v, a, b, c, d, e, who, hold, dx, dz;
+    switch (at) {
+    case 0x0DE8:
+        if (get(O_IS_NOW) & 0x20) GO(0xE04);
+        goto frame_start;
+    case 0x0E0C:
+        if (!get(0xD4)) {
+            who = get(O_FOLLOWED); put(0x16C, r32(who + 0x64));
+        } else {
+            v = get(0xA0); who = get(O_FOLLOWED); a = r32(who + 0x64);
+            b = v - a;
+            put(0x16C, v); put(O_NEAR, b);
+            if ((int32_t)b > 0) { if (0x64000 < (int32_t)b) put(0x16C, a); }
+            else if ((int32_t)b < -0x32000) put(0x16C, a);
+        }
+        put(0x170, get(0x64) - get(0x16C));
+        put(0x180, 0x8555);
+        hold = get(0x144);
+        if (hold) {
+            if (get(0x158)) { if ((int32_t)get(0x148) < (int32_t)get(0x60)) hold = 0; }
+            else {
+                if ((int32_t)get(0x68) < (int32_t)get(0x150)) hold = 0;
+                if (0x5DC000 < (int32_t)(get(0x68) - get(0x150))) hold = 0;
+            }
+        }
+        put(0x144, hold);
+        if (get(0x158)) {
+            if (!hold) {
+                who = get(O_FOLLOWED);
+                a = r32(who + 0x60) + 0x1F4000; b = r32(who + 0x64); c = r32(who + 0x68) + 0x177000;
+                put(0x148, a); put(0x14C, b); put(0x150, c);
+            }
+        } else if (!hold) {
+            who = get(O_FOLLOWED);
+            a = r32(who + 0x60); b = r32(who + 0x64); c = r32(who + 0x68) - 0x1F4000;
+            put(0x148, a); put(0x14C, b); put(0x150, c);
+        }
+    frame_start:
+        w32(OWN(0), 0); w32(OWN(1), 0); w32(OWN(2), 0);
+        stack_moves(3);
+        d = get(0x148) - get(0x60); e = get(0x150) - get(0x68);
+        a = gap_of(d) + gap_of(e);
+        w32(R[S6], !((int32_t)(get(0x180) << 1) < (int32_t)a));
+        w32(OWN(0), d); w32(OWN(1), e);
+        stack_moves(1);
+        GO(0x1074);
+    case 0x107C:
+        goto shrink;
+    case 0x1184:
+        v = r32(TOP);
+        put(0x170, v);
+        w32(OWN(0), get(0x16C));
+        GO(0x11A0);
+    case 0x11A8:
+        if (!get(0xD4)) put(0x16C, r32(OWN(0)));
+        else {
+            v = get(0xA0); a = r32(OWN(0)); b = v - a;
+            put(0x16C, v); put(O_NEAR, b);
+            if ((int32_t)b > 0) { if (0x64000 < (int32_t)b) put(0x16C, a + 0x2800); }
+            else if ((int32_t)b < -0x4B000) put(0x16C, a - 0x2800);
+        }
+        a = get(0x16C) + get(0x170);
+        b = get(0x64);
+        c = sar(a - b, 3);
+        dx = get(0x60) + get(0x84); dz = get(0x68) + get(0x8C);
+        put(0x88, c); put(0x64, b + c); put(0x60, dx); put(0x68, dz);
+        stack_moves(-1);
+        GO(0x1298);
+    }
+    DONE;
+shrink:
+    /* both parts of the pull are brought under 0x8000 by dropping 6 bits at a time, then it is made a direction scaled by a size */
+    for (;;) {
+        v = r32(OWN(0)); a = r32(OWN(1));
+        if (!(gap_of(v) >= 0x8000 || gap_of(a) >= 0x8000)) break;
+        w32(OWN(0), sar(v, 6)); w32(OWN(1), sar(a, 6));
+    }
+    v = r32(OWN(0)); a = r32(OWN(1));
+    b = gap_of(v) + gap_of(a);
+    c = get(0x180);
+    d = divide(sar(c, 8) * v, b) << 8;
+    e = divide(sar(c, 8) * a, b) << 8;
+    w32(R[S6] - 8, 0x3555); w32(R[S6] - 12, 0x19000);
+    put(0x84, d); put(0x8C, e);
+    stack_moves(-1);
+    GO(0x117C);
+}
+
+/* The settings it is given at the start, and the sweep through its pictures three times over (a third of the way each) */
+void ringed_setup(uint32_t at, uint32_t base)
+{
+    IN_A_SCRIPT;
+    uint32_t v;
+    switch (at) {
+    case 0x12A0: push2(0x14D55, 0xB1C); GO(0x12C4);
+    case 0x12CC: put(0x180, r32(TOP)); stack_moves(-1); DONE;
+    case 0x12EC: push(0); put(0xAC, 0x40); GO(0x130C);
+    case 0x1314:
+        put(O_SHOWN_AT, 0xFFFFFF00u);
+        push(get(O_SHOWN_AT) + 0x100); GO(0x133C);
+    case 0x1344:
+        v = get(O_SHOWN_AT) + 0x100;
+        if ((int32_t)v < 0xB01) { push(v); GO(0x133C); }
+        v = r32(OWN(0)) + 0x100;
+        w32(OWN(0), v);
+        if ((int32_t)v < 0x300) GO(0x130C);
+        stack_moves(-1);
+        GO(0x1388);
+    case 0x1390: put(0xE8, 0); GO(0x13A0);
+    }
+    DONE;
+}
+
+/* The slide it is given, sideways or forwards, and its turning round from what the script answers */
+void ringed_slide(uint32_t at, uint32_t base)
+{
+    IN_A_SCRIPT;
+    uint32_t v;
+    switch (at) {
+    case 0x13AC:
+        if (!(get(O_IS_NOW) & 0x20)) GO(0x14DC);
+        if (get(0x158)) { put(0x88, 0x64000); put(0x84, 0x271000); GO(0x13F0); }
+        put(0x88, 0x64000); put(0x8C, 0xFFD8F000u); GO(0x1474);
+    case 0x13F8:
+        v = 0x64000 + r32(TOP);
+        put(0x8C, 0u - v); stack_moves(-1);
+        GO(0x1420);
+    case 0x1428:
+        v = r32(TOP); stack_moves(-1);
+        if (v) put(0x8C, 0u - get(0x8C));
+        GO(0x14DC);
+    case 0x147C:
+        v = 0x64000 + r32(TOP);
+        put(0x84, v); stack_moves(-1);
+        GO(0x14A0);
+    case 0x14A8:
+        v = r32(TOP); stack_moves(-1);
+        if (v) put(0x84, 0u - get(0x84));
+        GO(0x14DC);
+    }
+    DONE;
+}
