@@ -804,7 +804,7 @@ extern int native_on;                       /* 0 = the game's own code everywher
 #ifdef R64_SMALL /* the N64: no memory to spare for the checks */
 #define native_check 0
 #else
-extern int native_check;
+extern int native_check, native_check_levels;
 #endif
                                            /* run both and compare what they leave */
 int native_world(uint32_t start);           /* the scenery; 1 = done */

@@ -427,6 +427,7 @@ extern uint32_t native_as, native_place;
 static struct { const struct level_hand *h; uint32_t at, base; } hand;
 static uint8_t in_parts[1024]; /* pieces with functions that call the game (parts.h). Checked, the original is interpreted there: the
                                 * translation goes on by itself after a call, and ours was never asked where the call comes back */
+int native_check_levels; /* R64_NATIVE=levels: ours everywhere, and compared only here */
 static int hand_stretch(void) { hand.h->stretch(hand.at, hand.base); return 1; }
 static int level_hand(const struct level_unit *u, uint32_t *pc, uint32_t base)
 {
@@ -438,10 +439,15 @@ static int level_hand(const struct level_unit *u, uint32_t *pc, uint32_t base)
     }
     if (lo == level_nhands || level_hands[lo].where != where) return 0;
     native_place = 1u << 31 | where;
-    if (level_hands[lo].part) { in_parts[u - level_units] = 1; return native_part(level_hands[lo].part, *pc, level_hands[lo].start, pc); }
+    const int all = native_check;
+    int done;
+    native_check |= native_check_levels;
+    if (level_hands[lo].part) { in_parts[u - level_units] = 1; done = native_part(level_hands[lo].part, *pc, level_hands[lo].start, pc); native_check = all; return done; }
     hand.h = &level_hands[lo]; hand.at = *pc - base; hand.base = base;
     native_as = where;
-    if (!native_call(hand_stretch, *pc, 31)) { native_place = 0; return 0; }
+    done = native_call(hand_stretch, *pc, 31);
+    native_check = all;
+    if (!done) { native_place = 0; return 0; }
     *pc = cpu.r[31];
     return 1;
 }
@@ -458,7 +464,7 @@ static inline __attribute__((always_inline)) int level_enter(uint32_t *pc)
     uint64_t before = interp_count;
     int counted = hw_frames >= units_from && hw_frames < units_to;
     if (native_on && level_hand(u, pc, base)) return 1;
-    if (native_check && in_parts[u - level_units]) return 0;
+    if ((native_check || native_check_levels) && in_parts[u - level_units]) return 0;
     LEVEL_RUNS(u, 1);
     *pc = ENTER(u->fn, *pc, base);
     LEVEL_RUNS(u, -1);
