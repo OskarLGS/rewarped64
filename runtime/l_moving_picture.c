@@ -2,18 +2,7 @@
  * (docs/11, "The code of the level files"). What this file spends is spent here: 99% of its instructions.
  * A film is a list of pieces. Some are the colours, some a whole picture, some only what changes from the picture
  * before: a mask with a bit for each point, and the new points. Each may be packed in one of two ways, or not. */
-#include "parts.h"
-#include "n_object.h"
-
-static inline uint32_t sar(uint32_t v, int by) { return (uint32_t)((int32_t)v >> by); }
-
-enum { /* the player's record */
-    P_CLOCK = 0x00, P_NEXT = 0x14, P_WIDTH = 0x18, P_HEIGHT = 0x1C,
-    P_PICTURE = 0x34, P_COLOURS = 0x38, P_MASK = 0x3C, P_POINTS = 0x40, P_LAST_4K = 0x44, /* places to unpack to */
-    P_FILM = 0x50, /* 0xC: how many pieces; 0x10: their addresses */
-};
-enum { COLOURS = 1, PICTURE = 2 }; /* what a piece is: the top two bits of its first byte */
-enum { CAME_COLOURS = 0x200, CAME_PICTURE = 0x100 };
+#include "film.h"
 
 /* As many pieces as it takes for so many pictures. Answers what came, a bit each. 8006EE04 */
 uint32_t film_goes_on(uint32_t pc)
