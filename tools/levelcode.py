@@ -22,7 +22,10 @@ GRAIN, SPARE = 256, 512  # places are multiples of the first; the second is for 
 
 
 def tool(name, *args):
-    return subprocess.run([f"mips64-elf-{name}", *args], capture_output=True, text=True, check=True).stdout
+    done = subprocess.run([f"mips64-elf-{name}", *args], capture_output=True, text=True)
+    if done.returncode:
+        raise SystemExit(f"levelcode.py: {name} {' '.join(args)}\n{done.stderr[-2000:]}")
+    return done.stdout
 
 
 def read_pieces(path):
