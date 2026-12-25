@@ -7,6 +7,9 @@
 # "parts" is a function that calls the game's own code (runtime/parts.h); the addresses after it are where it comes in
 # again when what it called returns. The N64 has no translated body for these either, nor for the functions after "drops",
 # the last word of such a line: the cases of its jump table, which nothing else reaches.
+# "scenery" is the routine that runtime/world.c does, which has a hook and a check of its own (chapter 9): the line only says
+# that on this disc nothing is ever left to the original, so the N64 goes without it and the functions after the word.
+80040ED8 971744e881396663a3e169e9c45e39f8 native_world scenery 80041550 80041598 800415E0 8004160C 8004163C 80041768 800418C4 80041A3C 80041B7C 80041C64 80041E58 80041E88 80042648
 800422A0 791dd6b7d0f0f7ae79ce426b31e7cfcb sine_cosine
 8001B7A0 0a52a1d2d12fc7073e8465512b5ecd11 queue_for_drawing parts 8001B880 8001B9E0 drops 8001C068 8001C1CC
 80040CD4 d87101e0c9ec99bd4a677473107dfcd2 scale_to_fit

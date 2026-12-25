@@ -346,6 +346,13 @@ class Function:
             out.append("    if (block_enter(pc)) return interp_leave;\n    goto B;")
             out.append(f"slow: if (block_slow(0x{self.start:08X}u)) return interp_leave;\n    goto B;")
             out.append(f"L: BLOCK(0, {self.block_length(self.start)}); B: {fn}();\n    return R[{link}];\n}}\n#else")
+        if self.start in SCENERY_WHOLE:
+            # The scenery's routine, which runtime/world.c does to the end every time on this disc (chapter 9): the N64
+            # carries nothing of it. Should ours ever not know what to do, that is said, and not a picture with a hole in it.
+            out.append(f"#ifdef R64_SMALL\nuint32_t {name}(uint32_t pc)\n{{\n    if (pc > 1 && pc != 0x{self.start:08X}u) {{ interp_force = 1; return pc; }}")
+            out.append(f"    if (pc > 1) {{ if (block_enter(pc)) return interp_leave; goto B; }}\n    goto L;")
+            out.append(f"slow: if (block_slow(0x{self.start:08X}u)) return interp_leave;\n    goto B;")
+            out.append(f"L: BLOCK(0, {self.block_length(self.start)}); B:\n    if (!native_world(0x{self.start:08X}u)) fatal(\"the scenery asks for a way of drawing that world.c does not have\");\n    return R[31];\n}}\n#else")
         out.append(f"uint32_t {name}(uint32_t pc)\n{{")  # not static: the functions are spread over PARTS files
         if len(doors) > 1:
             kind = "NEAR_LABEL" if len(self.addrs) < NEAR else "int"
@@ -454,7 +461,7 @@ class Function:
         if falls:
             out.append("    " + go(prev + 4))
         out.extend(hooks.values())
-        out.append("}\n#endif\n" if hand and hand[4] or parts and not parts[2] or self.start in DROPPED else "}\n")
+        out.append("}\n#endif\n" if hand and hand[4] or parts and not parts[2] or self.start in DROPPED or self.start in SCENERY_WHOLE else "}\n")
 
 
 WAIT_HEAD = (0x8FA20010, 0, 0x2442FFFF, 0xAFA20010, 0x8FA20010, 0, 0x1443000C, 0)
@@ -517,15 +524,21 @@ def natives():
     the game's own functions, and the addresses after it are where it comes in again when they return (runtime/parts.h); those
     places may lie in other functions than its own (the analysis makes each case of a jump table a function); "falls" is
     one that begins with a few instructions and falls into the next function, the sum then being of the whole run; "drops", last on a
-    "parts" line, is followed by the functions that only its own jump table reaches: left out of the N64 build, and in the sum too."""
+    "parts" line, is followed by the functions that only its own jump table reaches: left out of the N64 build, and in the sum too; "scenery" is the routine that world.c does itself, found by
+    how it begins (is_scenery) and compared there: the line says that on this disc it is never left to the original, so that
+    the N64 build does without it and without the functions after the word, which only it reaches (they are in the sum too)."""
     path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "runtime", "natives.txt")
     lines = [l.split() for l in open(path) if l.strip() and not l.startswith("#")]
+    SCENERY.update({int(p[0], 16): (p[1], [int(x, 16) for x in p[4:]]) for p in lines if p[3:4] == ["scenery"]})
+    lines = [p for p in lines if p[3:4] != ["scenery"]]
     drops = {int(p[0], 16): [int(x, 16) for x in p[p.index("drops") + 1:]] for p in lines if "drops" in p}
     lines = [p[:p.index("drops")] if "drops" in p else p for p in lines]
     return {int(p[0], 16): (p[1], p[2], next((int(x) for x in p[3:] if x.isdigit() and len(x) <= 2), 31), "pc" in p[3:], "whole" in p[3:],
                                [int(x, 16) for x in p[3:] if len(x) == 8], "cd" in p[3:], "hw" in p[3:], "parts" in p[3:], "falls" in p[3:], drops.get(int(p[0], 16), [])) for p in lines}
 
 
+SCENERY = {}  # the line marked "scenery": address -> (sum, the functions only it reaches)
+SCENERY_WHOLE = set()  # its address, if it is that routine on this disc: filled in main()
 NATIVES = natives()
 IN_PARTS_AT = {}  # address -> (name, the places it comes in again, PC only), for the lines marked "parts": filled in main() too
 HAND_OK = {}  # address -> (name, link register, pc only, whole), for the lines of natives.txt whose sum matches: filled in main()
@@ -569,6 +582,17 @@ def hand_ok(good):
     owner_of = {a: f for f in good for a in f.leaders}
     by_start = {f.start: f for f in good}
     seen = set()
+    for pc, (want, others) in SCENERY.items():
+        if pc in by_start and all(a in by_start for a in others):
+            words = sorted({x for a in [pc, *others] for x in by_start[a].addrs})
+            sum_ = hashlib.md5(b"".join(by_start[pc].exe.word(x).to_bytes(4, "little") for x in words)).hexdigest()
+            if sum_ != want:
+                print(f"runtime/natives.txt: {pc:08X} is not that function here (its sum is {sum_})")
+            elif not is_scenery(by_start[pc].exe, pc) or any(a in NATIVES for a in others):
+                raise SystemExit(f"runtime/natives.txt: {pc:08X} is that function, but is not the scenery's, or one after it has a line of its own")
+            else:
+                SCENERY_WHOLE.add(pc)
+                DROPPED.update(others)
     for f in good:
         for pc in sorted(f.leaders | f.middles):
             if pc not in NATIVES:

@@ -64,7 +64,7 @@ def main():
     trace, exe, image = (os.path.abspath(a) for a in sys.argv[1:4])
     with open(os.path.join(HERE, "..", "runtime", "natives.txt"), encoding="utf-8") as f:
         lines = [l.split() for l in f if re.match(r"8[0-9A-F]{7} ", l)]
-    addresses = [l[0] for l in lines if (l[0] in only if only else not {"cd", "hw"} & set(l))]
+    addresses = [l[0] for l in lines if (l[0] in only if only else not {"cd", "hw", "scenery"} & set(l))]
     if "levels" in options:
         with open(options["levels"], encoding="utf-8") as f:
             text = f.read()
