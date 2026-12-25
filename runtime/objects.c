@@ -900,7 +900,7 @@ done:
 
 /* Two commands of places where hardly anything can be seen. Each corner in its own colour up to a distance (8003FA9C),
  * and from there on less and less of it, to none; a triangle with nothing left is not drawn. Always textured. */
-static RARE SMALL uint32_t faded(uint32_t *words, const uint32_t *col, const uint32_t *xy, const uint32_t *z, uint32_t t)
+static RARE SMALL uint32_t faded(uint32_t *words, const uint32_t *col, const uint32_t *xy, const uint32_t *z, const uint32_t *t)
 {
     enum { DARK_FROM = 0xC00, FADES_IN = 0x800, P_FADED = 0x124 };
     uint32_t c[3], i;
@@ -914,7 +914,7 @@ static RARE SMALL uint32_t faded(uint32_t *words, const uint32_t *col, const uin
             c[i] = gte_read(22);
         }
         ram_w32(PAD(P_FADED + 4 * i), c[i]);
-        words[i * 3] = c[i]; words[i * 3 + 1] = xy[i]; words[i * 3 + 2] = mem_r32(t + 4 * i);
+        words[i * 3] = c[i]; words[i * 3 + 1] = xy[i]; words[i * 3 + 2] = t[i];
     }
     words[0] = (c[0] & 0xFFFFFF) | 0x36000000;
     return c[0] | c[1] | c[2] ? 9 : 0;
@@ -922,7 +922,7 @@ static RARE SMALL uint32_t faded(uint32_t *words, const uint32_t *col, const uin
 
 /* In fog that takes from what is behind too (8003CB24): first the triangle in a grey that is subtracted, more the less
  * fog there is, and then the usual one, in the fog's colour, added. All in one packet. */
-static RARE SMALL uint32_t veiled(uint32_t *words, const uint32_t *col, const uint32_t *xy, uint32_t fog, uint32_t t)
+static RARE SMALL uint32_t veiled(uint32_t *words, const uint32_t *col, const uint32_t *xy, uint32_t fog, const uint32_t *t)
 {
     uint32_t *w = words, i, grey = (0x1000 - fog) >> 5;
     for (i = 0; i < 3; i++) gte_write(20 + (int)i, col[i]);
@@ -935,7 +935,7 @@ static RARE SMALL uint32_t veiled(uint32_t *words, const uint32_t *col, const ui
     for (i = 0; i < 3; i++) {
         *w++ = gte_read(20 + (int)i) | (i ? 0 : t ? 0x36000000 : 0x32000000);
         *w++ = xy[i];
-        if (t) { uint32_t uv = mem_r32(t + 4 * i); *w++ = i == 1 ? (uv & ~0x600000u) | 0x200000 : uv; }
+        if (t) *w++ = i == 1 ? (t[i] & ~0x600000u) | 0x200000 : t[i];
     }
     return (uint32_t)(w - words);
 }
@@ -1028,9 +1028,10 @@ static int draw(uint32_t start)
             slot = table + 4 * ((int32_t)depth < 0 ? 0 : depth >= SLOTS ? SLOTS - 1 : depth);
             if (emit == FADING || (emit == VEILED && fog)) {
                 const uint32_t col[3] = { c1, c2, c3 }, xy[3] = { a.xy, b.xy, c.xy }, z[3] = { a.z, b.z, c.z };
-                uint32_t many[15];
+                uint32_t many[15], uv[3];
                 tex = texture(word, r[S0], time);
-                len = emit == FADING ? faded(many, col, xy, z, r[S1] + 12 * tex - 12) : veiled(many, col, xy, fog, tex ? r[S1] + 12 * tex - 12 : 0);
+                for (k = 0; k < 3; k++) uv[k] = mem_r32(r[S1] + 12 * tex - 12 + 4 * k); /* with no texture, what is before the first: the fading ones read it all the same */
+                len = emit == FADING ? faded(many, col, xy, z, uv) : veiled(many, col, xy, fog, tex ? uv : 0);
                 if (len) out = put_command(out, slot, many, len);
                 goto next;
             }
@@ -1106,9 +1107,10 @@ static int draw(uint32_t start)
 enum { R_ONE_POSE = -0x2B8C, R_TWO_POSES = -0x1B8C, R_ONE_TURNED = -0xB8C, R_TWO_TURNED = 0x474,   /* fetch a corner */
        R_WHITE = 0xB94, R_BLEND = 0xBB8,                                                         /* colour where it is cut */
        R_DARK = 0xD00, R_UNDER = 0xD2C, R_SIDE = 0xD40, R_DIM = 0xD5C,                            /* before each piece */
-       R_NORMAL = 0xE30, R_TWO_BASES = 0xE14 };                                                    /* the command */
+       R_NORMAL = 0xE30, R_TWO_BASES = 0xE14,                                                      /* the command */
+       R_SILHOUETTE = SILHOUETTE - 0x3000, R_GLOWING = GLOWING - 0x3000, R_FADING = FADING - 0x3000, R_VEILED = -0x3164 }; /* no level has these in water: a script could ask for them */
 enum { P_DARK = 0x6C, P_SHIFT = 0x128, P_MASK = 0x12C, P_CUT = 0x130, P_PIECE = 0x134, P_LEVEL = 0x124, P_LEVEL_2 = 0x138 };
-typedef struct { uint32_t xy, z, col, uv, under, sxy; } Rec; /* a corner: as the model has it, colour, texture place, how far under the water, on the screen */
+typedef struct { uint32_t xy, z, col, uv, under, sxy, far; } Rec; /* a corner: as the model has it, colour, texture place, how far under the water, on the screen, and its distance there */
 
 static struct {
     uint32_t word, dark, edge, out, fp, flags, f0, p4, p8, mac, tex[3], w[3], fs[3], fz[3], level, cut, piece, emit, shift, mask, textured, words;
@@ -1117,15 +1119,43 @@ static unsigned long n_rcalls, n_rwrong, n_ccalls, n_cwrong, n_rleft, n_mcalls, 
 static Rec rec[5]; /* A, B, C, and the two points where the edges cross the water */
 enum { A, B, C, X, Y };
 
+static int r_known(int32_t emit) { return emit == R_NORMAL || emit == R_TWO_BASES || emit == R_SILHOUETTE || emit == R_GLOWING || emit == R_FADING || emit == R_VEILED; }
+
+/* The ways to write a command that are not the usual one. 1: written, or nothing to write. */
+static RARE SMALL int r_rare_command(const uint32_t *col, uint32_t slot, const uint32_t *t)
+{
+    uint32_t words[15], len, i, uv[3];
+    switch ((int32_t)rf.emit) {
+    case R_SILHOUETTE:
+        words[0] = 0x20204088; memcpy(words + 1, rf.fs, 12);
+        rf.out = put_command(rf.out, rf.fp + 0x20, words, 4);
+        return 1;
+    case R_FADING: /* it notes the colours where the height of the water and how to darken are, and the next piece finds them there */
+        if (!rf.textured) { for (i = 0; i < 3; i++) uv[i] = mem_r32(cpu.r[S1] - 12 + 4 * i); t = uv; }
+        len = faded(words, col, rf.fs, rf.fz, t);
+        rf.level = ram_r32(PAD(P_LEVEL)); rf.shift = ram_r32(PAD(P_SHIFT)); rf.mask = ram_r32(PAD(P_MASK));
+        break;
+    case R_VEILED:
+        if (!(rf.flags & 0xFFFF)) return 0;
+        len = veiled(words, col, rf.fs, rf.flags & 0xFFFF, rf.textured ? t : 0);
+        break;
+    default:
+        return 0;
+    }
+    if (len) rf.out = put_command(rf.out, slot, words, len);
+    return 1;
+}
+
 static SMALL void r_command(const uint32_t *col)
 {
-    uint32_t c1 = col[0], c2 = col[1], c3 = col[2], fog = rf.flags & 0xFFFF, words[9], len, v, slot;
+    uint32_t c1 = col[0], c2 = col[1], c3 = col[2], fog = rf.flags & 0xFFFF, words[9], len, v, slot, look;
     const uint32_t *t = rf.words ? rf.w : rf.tex;
     if (rf.emit == R_TWO_BASES) rf.f0 = (int32_t)(rf.word << 6) > 0 ? rf.p4 : rf.p8;
     v = rf.f0 - (rf.mac >> 17);
     if ((int32_t)v < 0) v = 0;
     v <<= 2;
     slot = rf.fp + ((int32_t)(v - 0x1FFC) > 0 ? 0x1FFC : v) + 0x20;
+    if (rf.emit != R_NORMAL && rf.emit != R_TWO_BASES && r_rare_command(col, slot, t)) return;
     if (fog && !(rf.word & 0x01000000)) {
         gte_write(20, c1); gte_write(21, c2); gte_write(22, c3);
         gte_write(8, fog);
@@ -1135,9 +1165,16 @@ static SMALL void r_command(const uint32_t *col)
     if (!rf.textured) {
         words[0] = c1 | 0x30000000; words[1] = rf.fs[0]; words[2] = c2; words[3] = rf.fs[1]; words[4] = c3; words[5] = rf.fs[2];
         len = 6;
+        if ((int32_t)rf.emit == R_GLOWING) {
+            words[0] = c1 | 0x32000000;
+            rf.out = put_command(rf.out, slot, words, 6);
+            words[0] = 0xE1000A20; words[1] = 0;
+            len = 2;
+        }
     } else {
-        words[0] = c1 | ((t[1] & 0x600000) == 0x600000 ? 0x34000000 : 0x36000000); words[1] = rf.fs[0]; words[2] = t[0];
-        words[3] = c2; words[4] = rf.fs[1]; words[5] = t[1];
+        look = (int32_t)rf.emit == R_GLOWING ? (t[1] & ~0x600000u) | 0x200000 : t[1];
+        words[0] = c1 | ((look & 0x600000) == 0x600000 ? 0x34000000 : 0x36000000); words[1] = rf.fs[0]; words[2] = t[0];
+        words[3] = c2; words[4] = rf.fs[1]; words[5] = look;
         words[6] = c3; words[7] = rf.fs[2]; words[8] = t[2];
         gpu_ready(words, 3);
         len = 9;
@@ -1198,7 +1235,7 @@ static SMALL void r_clip(uint32_t c1, uint32_t c2, uint32_t c3)
     const uint8_t *q;
     int a = (int32_t)rec[A].under >= 0, b = (int32_t)rec[B].under >= 0, c = (int32_t)rec[C].under >= 0, kind, i, p;
     int most = a + b + c >= 2; /* pieces above the water (under >= 0) get the depth base at 0xF8, those below the one at 0xF4 */
-    uint32_t a1 = most ? rf.p8 : rf.p4, at = most ? rf.p4 : rf.p8, z;
+    uint32_t a1 = most ? rf.p8 : rf.p4, at = most ? rf.p4 : rf.p8;
     /* kind: 0 whole, 1 A alone, 2 B alone, 3 C alone */
     if (a == b && b == c) kind = 0;
     else if (b == c) kind = 1;
@@ -1207,27 +1244,27 @@ static SMALL void r_clip(uint32_t c1, uint32_t c2, uint32_t c3)
     rf.f0 = a1;
     if (!kind) { rf.words = 0; r_piece(rec[A].under, c1, c2, c3); return; }
 
-    for (i = 0; i < 3; i++) rec[i].sxy = rf.fs[i];
+    for (i = 0; i < 3; i++) { rec[i].sxy = rf.fs[i]; rec[i].far = rf.fz[i]; }
     rec[A].col = c1; rec[B].col = c2; rec[C].col = c3;
     if (rf.textured) for (i = 0; i < 3; i++) { rf.w[i] = rf.tex[i]; rec[i].uv = rf.tex[i] & 0xFFFF; }
     rf.words = rf.textured;
     q = cuts[kind - 1];
     r_cross(&rec[q[0]], &rec[q[1]], &rec[X]);
     r_cross(&rec[q[2]], &rec[q[3]], &rec[Y]);
-    gte_point(rec[Y].xy, rec[Y].z, &rec[Y].sxy, &z);
-    gte_point(rec[X].xy, rec[X].z, &rec[X].sxy, &z);
-    rf.fs[2] = rec[X].sxy;
+    gte_point(rec[Y].xy, rec[Y].z, &rec[Y].sxy, &rec[Y].far);
+    gte_point(rec[X].xy, rec[X].z, &rec[X].sxy, &rec[X].far);
+    rf.fs[2] = rec[X].sxy; rf.fz[2] = rec[X].far;
     if (rf.textured) rf.w[2] = (rf.w[2] & 0xFFFF0000) | (rec[X].uv & 0xFFFF);
     for (p = 0; p < 3; p++) { /* each with the second crossing as its last corner */
         q = pieces[kind - 1][p];
         if (p == 2) rf.f0 = at;
         for (i = 0; i < 2; i++) {
-            rf.fs[i] = rec[q[i]].sxy;
+            rf.fs[i] = rec[q[i]].sxy; rf.fz[i] = rec[q[i]].far;
             if (rf.textured) rf.w[i] = (rf.w[i] & 0xFFFF0000) | (rec[q[i]].uv & 0xFFFF);
         }
         r_piece(rec[q[2]].under, rec[q[0]].col, rec[q[1]].col, rec[X].col);
     }
-    for (i = 0; i < 3; i++) rf.fs[i] = rec[i].sxy;
+    for (i = 0; i < 3; i++) { rf.fs[i] = rec[i].sxy; rf.fz[i] = rec[i].far; }
 }
 
 /* A drawing of the triangle in the queue. mirrored: the bit of which side is seen and the two depths are swapped,
@@ -1282,7 +1319,7 @@ static SMALL int reflect_or_cut(uint32_t start, int mirror)
 
     rf.cut = ram_r32(PAD(P_CUT)) - base; rf.piece = ram_r32(PAD(P_PIECE)) - base; rf.emit = r[S3] - base;
     poses = fetch == R_ONE_POSE || fetch == R_ONE_TURNED ? 1 : fetch == R_TWO_POSES || fetch == R_TWO_TURNED ? 2 : 0;
-    if (!poses || (rf.cut != R_WHITE && rf.cut != R_BLEND) || (rf.emit != R_NORMAL && rf.emit != R_TWO_BASES)
+    if (!poses || (rf.cut != R_WHITE && rf.cut != R_BLEND) || !r_known((int32_t)rf.emit)
         || (rf.piece != R_DARK && rf.piece != R_UNDER && rf.piece != R_SIDE && rf.piece != R_DIM)
         || interp_load_reg || (poses == 2 && ((r[S4] ^ r[S5]) & 3))) { n_rleft++; return 0; }
     turn_it = fetch == R_ONE_TURNED || fetch == R_TWO_TURNED;
@@ -1298,7 +1335,7 @@ static SMALL int reflect_or_cut(uint32_t start, int mirror)
     if (object_hooks.draw && mirror && rf.piece == R_UNDER && rf.cut == R_BLEND && rf.emit == R_NORMAL && r[T9]
         && (int32_t)rf.level == (int16_t)rf.level && hand_object(0, (uint32_t)(int16_t)gte_read(32 + 29), rf.edge, 1, rf.shift, rf.mask, ram_r32(PAD(P_LEVEL_2)), (const int32_t *)&rf.level, turn_it, 0)) return 1;
     /* Standing in the water: whole, with what is under it darker, or only what is over it. */
-    if (object_hooks.draw && !mirror && rf.cut == R_BLEND && (rf.piece == R_DARK || (rf.piece == R_SIDE && (int32_t)rf.shift < 0)) && r[T9]
+    if (object_hooks.draw && !mirror && (rf.emit == R_NORMAL || rf.emit == R_TWO_BASES) && rf.cut == R_BLEND && (rf.piece == R_DARK || (rf.piece == R_SIDE && (int32_t)rf.shift < 0)) && r[T9]
         && (int32_t)rf.level == (int16_t)rf.level && hand_object(rf.emit == R_TWO_BASES, (uint32_t)(int16_t)gte_read(32 + 29), rf.edge, rf.piece == R_DARK ? BOTH_HALVES : 0, rf.shift, rf.mask, 0, (const int32_t *)&rf.level, turn_it, 0)) return 1;
     for (; object_colours; object_colours--) ram_w32(PAD(P_KEPT + 4 * (object_colours - 1)), mem_r32(model.colors + 4 * (object_colours - 1)));
 
@@ -1379,18 +1416,18 @@ static SMALL int mirror_floor(uint32_t start)
 {
     const uint32_t *r = cpu.r;
     uint32_t base = start + 0x1000, word = r[T0], list = r[S2], time = ram_r32(PAD(P_TIME));
-    uint32_t shift, mask, level_2, edge, col[3] = { 0, 0, 0 }, os[3] = { 0, 0, 0 }, oz[3] = { 0, 0, 0 }, k;
+    uint32_t level_2, edge, col[3] = { 0, 0, 0 }, os[3] = { 0, 0, 0 }, oz[3] = { 0, 0, 0 }, k;
     int32_t fetch = (int32_t)(r[S7] - base), poses, i;
 
     rf.emit = r[S3] - base;
     poses = fetch == R_ONE_POSE ? 1 : fetch == R_TWO_POSES ? 2 : 0;
-    if (!poses || (rf.emit != R_NORMAL && rf.emit != R_TWO_BASES)
+    if (!poses || !r_known((int32_t)rf.emit)
         || interp_load_reg || (poses == 2 && ((r[S4] ^ r[S5]) & 3))) { n_mleft++; return 0; }
 
     take_model(poses);
-    shift = ram_r32(PAD(P_SHIFT)); mask = ram_r32(PAD(P_MASK)); level_2 = ram_r32(PAD(P_LEVEL_2));
+    rf.shift = ram_r32(PAD(P_SHIFT)); rf.mask = ram_r32(PAD(P_MASK)); level_2 = ram_r32(PAD(P_LEVEL_2));
     edge = mem_r32(start + 0x130) << 16 | (mem_r32(start + 0x134) & 0xFFFF);
-    if (object_hooks.draw && hand_object(rf.emit == R_TWO_BASES, (uint32_t)(int16_t)gte_read(32 + 29), edge, 1, shift, mask, level_2, 0, 0, 0)) return 1;
+    if (object_hooks.draw && (rf.emit == R_NORMAL || rf.emit == R_TWO_BASES) && hand_object(rf.emit == R_TWO_BASES, (uint32_t)(int16_t)gte_read(32 + 29), edge, 1, rf.shift, rf.mask, level_2, 0, 0, 0)) return 1;
 
     rf.out = ram_r32(PAD(P_OUT)); rf.fp = r[FP]; rf.flags = ram_r32(PAD(P_FLAGS));
     rf.edge = edge; rf.f0 = ram_r32(PAD(P_BASE));
@@ -1428,7 +1465,7 @@ static SMALL int mirror_floor(uint32_t start)
         tex = texture(word, r[S0], time);
         rf.textured = tex != 0;
         if (tex) for (i = 0; i < 3; i++) rf.tex[i] = mem_r32(r[S1] + 12 * tex - 12 + 4 * (uint32_t)i);
-        for (i = 0; i < 3; i++) mcol[i] = (col[i] >> (shift & 31)) & mask;
+        for (i = 0; i < 3; i++) mcol[i] = (col[i] >> (rf.shift & 31)) & rf.mask;
         m_pass(word, rf.flags ^ 0x80000000u, f, fz, P_BASE_3, mcol);
         r_swap(os, oz);
         m_pass(word, rf.flags, f, fz, P_BASE_2, col);

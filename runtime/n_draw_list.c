@@ -15,8 +15,10 @@
  *
  * Some have besides a fog worked out here: the light that ripples over the floor of a place, or that of two lamps in the dark.
  *
- * A record with any other function in it goes by the original's three, one after the other. That, and the loop when ours
- * leaves an object to it, make this a function in parts (parts.h). */
+ * Those are all that the game's own tables can put in a record. One with any other function in it would go by the original's
+ * three, one after the other, on the PC: that, and the loop when ours leaves an object to it, make this a function in parts
+ * (parts.h). Neither happens (docs/11 says why of each case), so the N64 carries none of the original's pieces, and would stop
+ * there with a message. */
 #include "parts.h"
 #include "n_object.h"
 #include "n_math.h"
@@ -312,8 +314,10 @@ static int seen(void)
     return 0;
 }
 
-/* The colours of the model where the original's loop wants them, and ours when it writes commands. An object handed over does not need the copy. */
+#ifndef R64_SMALL
+/* The colours of the model where the original's loop wants them (ours does it itself, if it needs them). */
 static void colours_copied(uint32_t from, uint32_t n) { uint32_t i; for (i = 0; i < n; i++) to_pad(P_COLORS + i * 4, r32(from + i * 4)); }
+#endif
 
 uint32_t drawn_list(uint32_t pc)
 {
@@ -349,14 +353,16 @@ uint32_t drawn_list(uint32_t pc)
             for (way = 0; way < WAYS && draw != CODE(ways[way].draw); way++) {}
             if (way < WAYS && ways[way].water >= WET && ways[way].water <= MIRRORED) turned = r32(o + 0x6C) | r32(rec + D_TURNS) | r32(rec + D_LEAN);
             local = besides == 0x8003E370u ? r32(pad(P_GIVEN) + 0x2C) : 0x8003F518u; /* the place's own, for what brings no fog */
-            if ((besides != 0x8003F518u && besides != 0x8003FA80u && besides != 0x8003E370u) || (local != 0x8003F518u && local != 0x8003FA00u && local != 0x8003E520u)
+            if ((besides != 0x8003F518u && besides != 0x8003FA80u && besides != 0x8003E370u)
+                || (local != 0x8003F518u && local != 0x8003FA00u && local != 0x8003E520u && !(r32(rec + D_FOG) & 0xFFFF)) /* only asked for what brings no fog */
                 || (place != 0x8003D054u && place != 0x8003D09Cu && place != 0x8003D078u && place != 0x8003D030u && place != 0x8003E67Cu && place != 0x8003D3ACu && place != 0x8003D0C0u && !RARE_PLACE(place))
                 || (draw != 0x8003D524u && draw != 0x8003E3ACu && (way == WAYS || (light != 0x8003E078u && light != 0x8003FC40u && light != 0x8003E040u && light != 0x8003D0E4u) || (look != 0x8003DEF4u && look != 0x8003E034u)))) {
+#ifdef R64_SMALL
+                fatal("an object asks to be drawn in a way that n_draw_list.c does not have: %08X %08X %08X %08X", (unsigned)place, (unsigned)besides, (unsigned)draw, (unsigned)light);
+#else
                 b = r32(rec + D_MATRIX);
                 for (i = 0; i < 5; i++) { R[i < 3 ? T0 + i : 8 + i] = r32(b + i * 4); gte_write(32 + (int)i, r32(b + i * 4)); }
-#ifndef R64_SMALL
                 native_also = 1u << T0 | 1u << T1 | 1u << T2 | 1u << 11 | 1u << 12;
-#endif
                 SPARE(COMPILED | 0x3F0000u); /* s0 to s5: what drew the last one left things there */
                 CALL_AT(R[S6], 0, 8003F4A0);
                 scale_to_fit();
@@ -365,6 +371,7 @@ uint32_t drawn_list(uint32_t pc)
                 CALL_AT(R[24], 0, 8003F4B8);
                 CALL_AT(R[S7], 0, 8003F4C0);
                 continue;
+#endif
             }
             to_pad(P_BACK, 0x8003F4A0u); /* (where the originals keep their return addresses) */
             i = (uint32_t)(place == 0x8003E67Cu || place == 0x8003D3ACu ? on_screen(rec, o, place == 0x8003D3ACu) : RARE_PLACE(place) ? placed_rarely(rec, o, place)
@@ -374,7 +381,7 @@ uint32_t drawn_list(uint32_t pc)
                 to_pad(P_WATER, r32(rec + 0x54)); to_pad(P_WATER + 4, r32(rec + 0x58)); to_pad(P_WATER + 8, r32(rec + 0x5C));
                 if (local != 0x8003F518u && !(r32(rec + D_FOG) & 0xFFFF)) {
                     if (local == 0x8003FA00u) ripples(rec, o);
-                    else lamps(rec, o, pad(P_GIVEN));
+                    else if (local == 0x8003E520u) lamps(rec, o, pad(P_GIVEN));
                 }
             }
             if (way == WAYS) {
@@ -460,7 +467,9 @@ uint32_t drawn_list(uint32_t pc)
             R[11] = R[12] = 0;
             to_pad(P_LAST, 0);
             if (two) R[SP] = 0;
-#ifndef R64_SMALL
+#ifdef R64_SMALL
+            (void)ready_at;
+#else
             if (native_check) {
                 colours_copied(R[S6], r32(R[S2] - 8));
                 native_also = 1u << T0 | 1u << T1 | 1u << T2 | 1u << 11 | 1u << 12 | 1u << 25;
@@ -480,11 +489,15 @@ uint32_t drawn_list(uint32_t pc)
             kept_countdown = interp_until_tick;
 #endif
             if (!i) {
+#ifdef R64_SMALL
+                fatal("an object asks for triangles that objects.c does not have: %08X %08X %08X", (unsigned)loop, (unsigned)R[S3], (unsigned)R[S7]);
+#else
                 colours_copied(R[S6], r32(R[S2] - 8));
                 R[RA] = ready_at;
                 if (loop) return loop;
                 i = GAME(8003CC88);
                 if (i != OURS) return i;
+#endif
             }
         }
         a = pad(P_STACK);
