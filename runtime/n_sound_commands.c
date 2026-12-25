@@ -157,7 +157,7 @@ uint32_t sound_command(uint32_t pc)
                 n = (int32_t)(r32(r32(REC + 8) + 0xDC) - r32(r32(REC + 8) + 0xE0)) + 2;
                 list = r32(place + 0x14);
                 if (n < 0 || n >= (int32_t)r32(list)) { R[V0] = 0; goto out; }
-                at = mem_r8(list + (uint32_t)(n + (int32_t)((uint32_t)n >> 31) >> 1) + 4);
+                at = mem_r8(list + (uint32_t)((n + (int32_t)((uint32_t)n >> 31)) >> 1) + 4);
                 R[V0] = n & 1 ? at >> 4 : at & 0xF;
                 goto out;
             }
