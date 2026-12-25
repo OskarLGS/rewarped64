@@ -110,7 +110,7 @@
 80052718 be959e976a9e7eb25df6b4e6892338e1 spu_pitch whole
 800435DC e87bef2ab20a6efb8027c2246c52d299 draw_land whole 800437A4 80043BE4 80043D6C
 80043FFC 64ac65a6942b7524fbbc8888996e8328 draw_sea whole 8004420C 80044674 80044878
-800450D4 4f38137be0b9c786d8da0fc155003213 sea_height whole 80044F74
+800450D4 4f38137be0b9c786d8da0fc155003213 sea_height whole
 800452A0 a0cf82e0c885bdbc3b80756d8f44aaf8 draw_floats pc
 # The first game (SCUS-94900, docs/12).
 80035438 278ddf5122f9d1a5f43845a567027b71 first_scenery
@@ -736,7 +736,7 @@
 8004E38C 15a39f15fc4509fceeaa1b8e02780315 command_queued_plain parts 8004E3A0
 8004DDE0 de26ac6dbba52f66ec924a7fbdf47928 image_loaded parts 8004DE0C 8004DEF4
 80044F74 b769320cdc4b58b28e06596dac29ade7 cell_heights whole
-# Riding on the sea and the wake left on it. Their pieces, which only they jump to: 8005D898 (and 80044F74, on sea_height's line).
+# Riding on the sea and the wake left on it, with the piece that only the wake jumps to: 8005D898.
 80044CA0 bfc2104ea57675bdb8d4d4dc9512135b sea_ridden whole
 8005D370 be90d9b5fd969ae10fd3de9b433c8f9f draw_wake whole 8005D898
 8005D968 fc984bfab5a45e9000a9371f39a764c3 wake_step whole 8005D898
