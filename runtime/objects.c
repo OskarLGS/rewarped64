@@ -34,7 +34,7 @@ typedef uint32_t __attribute__((may_alias)) Word;
 /* The routines the registers may point to, from the start of the loop. The same in every disc. */
 enum { ONE_POSE = 0x474, TWO_POSES = 0x1474, NORMAL = 0x3E30, TWO_BASES = 0x3E14, SILHOUETTE = 0x2F90, SHINY = 0xE14, SHINY_2 = 0x1C40, GLOWING = 0x1E14, FADING = 0x2E14 };
 #define VEILED ((uint32_t)-0x164) /* the one before the loop */
-enum { GLOWS = 1, GLASS = 0x40000000 }; /* to hand_object, where the table of glints would be: all of it adds its light to what is behind. With the table's address: SHINY_2 */
+enum { GLOWS = 1, FADES = 2, GLASS = 0x40000000 }; /* FADES: see faded. to hand_object, where the table of glints would be: all of it adds its light to what is behind. With the table's address: SHINY_2 */
 enum { SLOTS = 0x800 };
 #ifdef R64_FIRST_GAMES
 /* The second game has the loop twice, one for each way to fetch a corner, and one routine for the commands that does
@@ -214,7 +214,7 @@ typedef struct {
     uint32_t faces_s, at_s;    /* its shadow: the triangles with no texture and no colour */
     uint32_t sum;              /* of its colours: some change by themselves (the sky, as the day goes by) */
     uint16_t n_faces, n_corners, n_textures, n_colors;
-    uint8_t shiny;             /* 2: it glows. 1, polished (3: glass): its colours are directions, and its triangles, kept with the number of theirs, are coloured at every call (hand_object) */
+    uint8_t shiny;             /* 4: it fades (faded). 2: it glows. 1, polished (3: glass): its colours are directions, and its triangles, kept with the number of theirs, are coloured at every call (hand_object) */
     uint8_t apart;             /* it goes back to corners too far behind for one part to hold: those are written again where they are asked for (again_at) */
     uint16_t n_again; uint32_t again_at;
     uint8_t small;             /* in parts that can be cut along the water (OBJECT_CUT_CORNERS); 2: tried, and they were too many */
@@ -276,6 +276,7 @@ static uint16_t order[512]; /* the textures a model asks for, as walk found them
 static SMALL uint32_t texture_words(const Model *m, uint32_t id, uint32_t *uv, uint32_t behind)
 {
     int k;
+    if (m->shiny == 4) { for (k = 0; k < 3; k++) uv[k] = mem_r32(m->table + 12 * id - 12 + 4 * (uint32_t)k); return 0x36; } /* always textured, as the texture says: with none, what is before the first */
     if (!id) { uv[0] = uv[2] = 0; uv[1] = m->shiny == 2 ? 0x200000 : 0; return m->shiny == 2 ? 0x32 : 0x30; }
     for (k = 0; k < 3; k++) uv[k] = mem_r32(m->table + 12 * id - 12 + 4 * (uint32_t)k);
     if (m->shiny == 2) { uv[1] = (uv[1] & ~0x600000u) | 0x200000; return 0x36; }
@@ -367,6 +368,7 @@ static RARE SMALL int walk(Model *m, uint32_t word, int two_bases, uint32_t shif
                 colors[0] = (mem_r32(m->colors + 4 * color_1) >> (shift & 31)) & mask;
                 colors[1] = color_2 == color_1 ? colors[0] : (mem_r32(m->colors + 4 * color_2) >> (shift & 31)) & mask;
                 colors[2] = color_3 == color_2 ? colors[1] : (mem_r32(m->colors + 4 * color_3) >> (shift & 31)) & mask;
+                if (m->shiny == 4) f.how &= (uint16_t)~FACE_NO_FOG;
                 k = texture_words(m, id, uv, 0); object_hooks.paint(f.rgba, colors, k, uv, t); }
             for (k = 0; k < sizeof f / 4; k++) ((Word *)&out[faces])[k] = ((const Word *)&f)[k];
         }
@@ -518,7 +520,7 @@ static RARE uint32_t polished(const Model *m, uint32_t picture, uint32_t fog, ui
 /* Returns 0, having changed nothing that matters, if this object has to go as commands.
  * mirror: the third loop (8003EC88), which draws the object mirrored vertically (column 1 of the rotation negated,
  * origin moved by level_2, colours shifted and masked, base P_BASE_3) and then as it is (base P_BASE_2).
- * glints, or 0: polished, and where its table is; or GLOWS.
+ * glints, or 0: polished, and where its table is; or GLOWS or FADES.
  * turn_it: with water, its corners are turned by the light matrix first (turned): the two matrices go as one.
  * water, or 0: with mirror, the height the object is cut at both times: only what is over it (its y greater) is seen.
  * BOTH_HALVES in place of mirror: not mirrored, but what is under that height is drawn as well, with the colours and the base that
@@ -568,7 +570,7 @@ static RARE int hand_object(int two_bases, uint32_t average, uint32_t screen, in
     Pose as_they_were[2];
     ObjectCall o;
     static uint8_t paint_these[sizeof order / sizeof *order];
-    int again = 0, some = 0, taken, look = glints == GLOWS ? 2 : glints & GLASS ? 3 : glints != 0;
+    int again = 0, some = 0, taken, look = glints == GLOWS ? 2 : glints == FADES ? 4 : glints & GLASS ? 3 : glints != 0;
     uint32_t faces, need, g0 = 0, g2 = 0, g3 = 0, pose0[2];
     int32_t origin_y = (int16_t)(model.origin_xy >> 16) & ~1, origin_y_m = origin_y, r12 = 0, r22 = 0, r32 = 0;
     uint32_t turns[2][8], as_it_was[8];
@@ -607,7 +609,7 @@ static RARE int hand_object(int two_bases, uint32_t average, uint32_t screen, in
     s->faces += (int)need;
 
     if (!(look & 1)) for (k = 0; k < 3; k++) { uint32_t c = gte_read(32 + 21 + (int)k); far |= ((int32_t)c < 0 ? 0 : c > 0xFF0 ? 255 : c >> 4) << (8 * k); }
-    if (!(flags & 0xFFFF)) far = m->far; /* no fog, no colour of its */
+    if (look != 4 && !(flags & 0xFFFF)) far = m->far; /* no fog, no colour of its */
     if (!again && AGEING(m->at)) {
         m->textures = copied(m->textures, m->n_textures * (uint32_t)sizeof(ObjectTexture));
         m->states = copied(m->states, m->n_textures * (uint32_t)sizeof(State));
@@ -672,7 +674,7 @@ static RARE int hand_object(int two_bases, uint32_t average, uint32_t screen, in
     o.base[0] = (int32_t)ram_r32(PAD(two_bases || mirror || water ? P_BASE_2 : P_BASE)); o.base[1] = look & 1 ? o.base[0] - (look == 1 ? 2 : 10) : (int32_t)ram_r32(PAD(P_BASE_3)); /* of a polished thing, for what is seen from behind */
     o.average = (int32_t)average;
     o.cut = water != 0;
-    o.shadow = 0;
+    o.shadow = 0; o.fade = look == 4;
     o.level = water ? *water : 0;
     o.up[0] = 0; o.up[1] = 4096; o.up[2] = 0;
     if (turn_it) { o.up[0] = (int16_t)(gte_read(32 + 9) >> 16); o.up[1] = (int16_t)gte_read(32 + 10); o.up[2] = (int16_t)(gte_read(32 + 10) >> 16); }
@@ -795,7 +797,7 @@ static RARE SMALL int sil_list(Model *m, uint32_t edge, uint32_t flags, uint32_t
     }
     o.textures = 0; o.average = 0; o.base[0] = o.base[1] = 0;
     o.origin[0] = (int16_t)model.origin_xy; o.origin[1] = (int16_t)(model.origin_xy >> 16) & ~1; o.origin[2] = (int16_t)model.origin_z;
-    o.side = flags & 0x80000000; o.fog = 0; o.screen = edge; o.cut = 0; o.level = 0;
+    o.side = flags & 0x80000000; o.fog = 0; o.fade = 0; o.screen = edge; o.cut = 0; o.level = 0;
     o.up[0] = o.up[1] = o.up[2] = 0;
 #ifdef R64_FIRST_GAMES
     o.small = 0;
@@ -902,7 +904,7 @@ done:
  * and from there on less and less of it, to none; a triangle with nothing left is not drawn. Always textured. */
 static RARE SMALL uint32_t faded(uint32_t *words, const uint32_t *col, const uint32_t *xy, const uint32_t *z, const uint32_t *t)
 {
-    enum { DARK_FROM = 0xC00, FADES_IN = 0x800, P_FADED = 0x124 };
+    enum { P_FADED = 0x124 };
     uint32_t c[3], i;
     for (i = 0; i < 3; i++) {
         int32_t near = (int32_t)z[i] - DARK_FROM, left = FADES_IN - near;
@@ -978,7 +980,8 @@ static int draw(uint32_t start)
         glints = (mem_r32(at) << 16) + (uint32_t)(int16_t)mem_r32(at + 4);
     }
     if (emit == GLOWING) glints = GLOWS;
-    if (object_hooks.draw && emit != SILHOUETTE && emit != FADING && emit != VEILED && hand_object(emit == TWO_BASES, SECOND ? 0x400 : (uint32_t)average, edge, 0, 0, ~0u, 0, 0, 0, emit == SHINY_2 ? glints | GLASS : glints)) return 1;
+    if (emit == FADING && !SECOND && average == OBJECT_THIRD && !(gte_read(32 + 21) | gte_read(32 + 22) | gte_read(32 + 23))) glints = FADES; /* to black: the only kind seen */
+    if (object_hooks.draw && emit != SILHOUETTE && (emit != FADING || glints) && emit != VEILED && hand_object(emit == TWO_BASES, SECOND ? 0x400 : (uint32_t)average, edge, 0, 0, ~0u, 0, 0, 0, emit == SHINY_2 ? glints | GLASS : glints)) return 1;
     if (object_hooks.draw && emit == SILHOUETTE && sil_draw(edge)) return 1;
     for (; object_colours; object_colours--) ram_w32(PAD(P_KEPT + 4 * (object_colours - 1)), mem_r32(model.colors + 4 * (object_colours - 1)));
     if (!++now) { memset(kept_in, 0, sizeof kept_in); now = 1; }

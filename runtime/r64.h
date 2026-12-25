@@ -465,11 +465,15 @@ typedef struct {               /* one object of one picture. Its matrix and the 
     uint32_t side, fog, screen; /* side: the top bit turns all its triangles round; fog: how much, of 4,096; the screen's far corner */
     int cut, level;            /* cut: only what is over (y greater than) that level is drawn, before turning; then n_corners is OBJECT_CUT_CORNERS at most */
     int16_t up[3];             /* which way is up, for that: 0, 4096, 0 (y), or a row of the matrix the water has of its own */
+    int fade;                  /* fog in its place, a different one for each corner, by its depth (DARK_FROM, below); average is then OBJECT_THIRD */
     uint32_t shadow;           /* 0, or what object_hooks.shadow answered: its triangles, all of one colour, are for that list and not for the table */
 #ifdef R64_FIRST_GAMES
     int small;                 /* the second game's: a corner is the sum of both poses times 2; a triangle, by the depths' sum over 2 to the 4th; and it is not drawn if a corner is behind */
 #endif
 } ObjectCall;
+/* What fades towards the camera: none of a corner's colour up to that depth, all of it that much farther on, and by shares between. A
+ * triangle whose three corners have none is not drawn. rsp_object.S has these too, multiplied by the third that averages are made with. */
+enum { DARK_FROM = 0xC00, FADES_IN = 0x800, OBJECT_THIRD = 0x555 };
 enum { OBJECT_CORNERS = 448, OBJECT_CUT_CORNERS = 296 /* rsp_object.S */, OBJECT_PARTS = 8, OBJECT_FACES = 3072, OBJECT_DRAWN = 2400,
 #if defined(PROFILE) && defined(R64_SNAPSHOTS) /* the profiler's 76 KB do not fit next to the snapshot reader otherwise (docs/06): objects remade a little more often */
     OBJECT_MEMORY = 0x40000, OBJECT_PASSING = 0 };

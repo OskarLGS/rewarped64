@@ -1897,7 +1897,7 @@ static int object_draw(Scene *s, const ObjectCall *o)
     view_of(block, view, o->screen);
     for (i = 0; i < 3; i++) { block[16 + i] = (int16_t)far_away[i]; block[19 + i] = (int16_t)o->origin[i]; }
     block[22] = (int16_t)(o->average << 5);
-    block[23] = (int16_t)(o->fog > 0xFFF ? 0xFFFF : o->fog << 4);
+    block[23] = (int16_t)(o->fade || o->fog > 0xFFF ? 0xFFFF : o->fog << 4);
     w[0] = (uint32_t)o->base[0]; w[1] = (uint32_t)o->base[1];
     block[14] = (int16_t)o->level;
     w[2] = o->side; w[3] = o->screen << 18 | (o->screen >> 14 & 0xFFFC);
@@ -1908,7 +1908,7 @@ static int object_draw(Scene *s, const ObjectCall *o)
     w[12] = !s->objects;
     if (o->shadow) { w[0] = w[1] = o->shadow & 255; w[7] = PhysicalAddr(shadow_texture); w[8] = PhysicalAddr(shadow_heads[o->shadow >> 8]); }
     w[13] = (uint32_t)(o->cut != 0) << 16 | (OBJECT_DRAWN - (s->turn - surface_turn < 3 ? surface_most : 0)); /* CUT and MOST: the land or the sea has the rest */
-    w[14] = (uint32_t)(uint16_t)o->up[0] << 16 | (uint16_t)o->up[1]; w[15] = (uint32_t)(uint16_t)o->up[2] << 16;
+    w[14] = (uint32_t)(uint16_t)o->up[0] << 16 | (uint16_t)o->up[1]; w[15] = (uint32_t)(uint16_t)o->up[2] << 16 | (o->fade != 0);
     place = object_passing(s->turn, sizeof block);
     for (i = 0; i < (int)sizeof block / 8; i++) ((Eight *)(void *)(object_hooks.memory + place))[i] = ((const Eight *)(const void *)block)[i];
     rspq_write(object_overlay, 0, at + place);

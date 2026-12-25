@@ -17,6 +17,9 @@
 # or four, two triangles. The heights and what this needs go in the room of the corners an object like that cannot have:
 # CUT_CORNERS (r64.h too) is the most.
 
+# Objects that fade (FADE) have a fog for each corner, by its depth (DARK_FROM in r64.h). The depths kept for the table are
+# those times two thirds (OBJECT_THIRD), and serve: nothing more is kept, and the sum is made for each triangle that is seen.
+
 #include <rsp_queue.inc>
 
 	.set noreorder
@@ -27,6 +30,11 @@
 #define FACE        20            /* ObjectFace */
 #define FACES_HELD  16            /* brought in at a time */
 #define EIGHT       24            /* eight corners of a pose */
+
+/* 0xC00 and 0x800 of r64.h, as DEPTH has them: times 0x555 over 2,048 */
+#define DARK_FROM   2047
+#define FADES_IN    1365
+#define FADED_AT    (DARK_FROM + FADES_IN)
 
 #ifdef R64_SECOND_GAME
 #define UNITS       K1024         /* a byte comes in times 128 */
@@ -45,7 +53,7 @@ NUMBER:  .half 0                  # of the last triangle written for this pictur
 	RSPQ_EndSavedState
 
 	.align 4
-LIMITS:  .half -4096, 4092, 1024 * 4, 512 * 4, 0, 0, 0, 0 # where the original cuts a place on the screen, in quarters of a pixel; from what size it draws no triangle
+LIMITS:  .half -4096, 4092, 1024 * 4, 512 * 4, FADED_AT, 48, FADES_IN, 0 # where the original cuts a place on the screen, in quarters of a pixel; from what size it draws no triangle; and what fades: where it no longer does, 65,536 over FADES_IN, FADES_IN
 MASK:    .half 0, 0, 0, -1, 0, 0, 0, -1 # what the fog changes of two colours: the zeros are written for each texture
 
 	.bss
@@ -64,7 +72,8 @@ OBJECT:  .ds.b 112                # as object_draw in draw.c writes it
 #define FIRST       OBJECT + 0x60
 #define MOST        OBJECT + 0x66 /* triangles there is room for */
 #define UP          OBJECT + 0x68 /* three numbers, of 4,096 */
-#define FOG         OBJECT + 0x2E
+#define FADE        OBJECT + 0x6E
+#define FOG         OBJECT + 0x2E /* not zero, if it fades */
 PLACE:   .ds.b CORNERS * 4        # on the screen: x, y
 DEPTH:   .ds.b CORNERS * 2        # times 32 thirds of what the table's places take: see average
 POSE_1:                           # the corners of both poses while they are needed, then:
@@ -356,6 +365,7 @@ Eight:
 #define v_far       $v14
 #define v_mask      $v15
 #define v_num       $v16
+#define v_fog       $v17          /* the fog of the three corners: in each half, the first and the second for the first two (.h0), and the third (.h1) */
 
 Triangles:
 	lw more, %lo(FACES_AT)
@@ -364,6 +374,7 @@ Triangles:
 	li output, %lo(OUTPUT)
 	lhu number, %lo(NUMBER)
 	li piece, -1
+	vor v_fog, vzero, v_t.e7        # the same for all, unless it fades
 	li texture, -1
 	li signs, 0x80008000
 	lw screen, %lo(SCREEN)
@@ -520,6 +531,25 @@ Placed:
 	beqz t6, Drop
 	nop
 #endif
+#ifndef R64_FIRST_GAMES
+	lhu t0, %lo(FADE)
+	beqz t0, 1f
+	slti t1, t4, DARK_FROM + 1
+	slti t2, t5, DARK_FROM + 1
+	slti t3, t6, DARK_FROM + 1
+	and t1, t2
+	and t1, t3
+	bnez t1, Drop                   # nothing left of any corner's colour
+	mtc2 t4, v_fog.e0
+	mtc2 t5, v_fog.e4
+	mtc2 t6, v_fog.e1
+	vor v_hi, vzero, v_limits.e4
+	vsub v_fog, v_hi, v_fog
+	vge v_fog, v_fog, vzero
+	vlt v_fog, v_fog, v_limits.e6
+	vmudn v_fog, v_fog, v_limits.e5
+1:
+#endif
 	addu t4, t5
 	addu t4, t6
 	srl t4, DEPTHS
@@ -595,8 +625,8 @@ Placed:
 	vsub v_ba, v_far, v_b
 	vand v_ab, v_ab, v_mask
 	vand v_ba, v_ba, v_mask
-	vmudm v_ab, v_ab, v_t.e7
-	vmudm v_ba, v_ba, v_t.e7
+	vmudm v_ab, v_ab, v_fog.h0
+	vmudm v_ba, v_ba, v_fog.h1
 	vadd v_a, v_a, v_ab
 	vadd v_b, v_b, v_ba
 	suv v_a, 0x10,output
