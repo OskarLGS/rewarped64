@@ -736,6 +736,10 @@ The other 38 pieces have less than 1% each. (Piece 57's share counts the functio
 - `l_trailers.c`: piece 41 whole (294). Things that trail behind the object that made them: they take its pace, drift to the side while it is near, and ease their speed and turn back to nothing.
 - `l_drifters.c`: piece 3 whole. Things that go on at a pace and slow down when near something; in nearly every level file.
 - `l_stepper.c`: piece 48 whole (264). Things that count along a cycle of steps; compared only with made-up situations
+`l_stepper.c`: things that count along a cycle of steps (piece D34D77A53FF43DBB, 19 places, 264 instructions); compared only with made-up situations
+`l_in_reach.c`: things that ask whether the one they watch is within reach in height and distance (piece 24, 7 places, 124 instructions)
+`l_thrown.c`: things sent off by another object, given a speed and a start, moving by it (piece 15, 11 places, 181 instructions)
+`l_sinkers.c`: things set up from the script's arguments that go down by a fixed amount until below a height (piece 35, 12 places, 151 instructions); not reached by the two level files' recordings, only by made-up situations
 
 One thing the original does wrong and ours repeats: where a crate changes, the authors' compiler kept a value in one word of the stack and reads it back from the next.
 

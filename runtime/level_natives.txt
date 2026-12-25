@@ -293,3 +293,20 @@ D34D77A53FF43DBB stepper_pushes 0015C 0022C 00278 0044C
 D34D77A53FF43DBB stepper_slides 00184
 D34D77A53FF43DBB stepper_asks 002C4 002EC 00350
 D34D77A53FF43DBB stepper_matches 00384 00418
+# Things that ask whether the one they watch is within reach in height (l_in_reach.c), in three level files
+0A9CAB4399F5173F reach_asks 00000 001B0
+0A9CAB4399F5173F reach_answers 00078 00238
+0A9CAB4399F5173F turn_of_the_game 00124 002EC 0033C
+# Things sent off by another object (l_thrown.c), in one level file
+4C5EDD10BF711986 thrown_asks 00000 00010 00078 00090
+4C5EDD10BF711986 thrown_scales 000F0
+4C5EDD10BF711986 thrown_gets_a_speed 0012C
+4C5EDD10BF711986 thrown_takes_turns 00190 001C0 00204
+4C5EDD10BF711986 thrown_moves 00224 002E8
+# Things that go down by a fixed amount until below a height (l_sinkers.c), in two level files
+3A9A7706033480DA sinker_starts 00000 0002C 00174 001A0
+3A9A7706033480DA sinker_sized 00064 001D8
+3A9A7706033480DA sinker_may_drop 000A4 000C4
+3A9A7706033480DA sinker_shows 000FC 00218
+3A9A7706033480DA sinker_waits 0013C
+3A9A7706033480DA sinker_goes_down 00280
