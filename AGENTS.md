@@ -59,6 +59,7 @@ python -I tools/dis.py extracted/usa/SCUS_942.44 800489F8 40                   #
 - While working, only the one test that can show the mistake at hand.
 - Speed: `sh tools/bench.sh 10 03:9000 play` times moments of any level side by side after one build, a minute or two; `PROF=1` says where a second of each went; `SAVE=1` keeps the figures to compare the next with. Look at the profile once, write several changes, time once.
 - Pictures out of the console: `python3 tools/look.py <out.png> 03@6200 10:8700@9005`, beside the original's (cachetrace has no drawing chip: its pictures are black). Both read `N64_INST`, `CT` and `ARES` from `build/tools.env` if it is there.
+- `sh tools/natives_levels.sh` after joining a batch of functions by hand, once: the comparison with the original in all 42 level files (`verify.sh` does it only over the recording of one). It wants the snapshots of `tools/bench.sh`.
 - `tools/cachetrace/again.sh` (20 minutes) and the table of the 42 levels only after a change that adds or moves busy code, once, at the end; not for colours, texts or fixes.
 - Pictures: two or three levels that the change touches, one sheet beside the original; numbers in one line. All 42 only when how pictures are made changes for all.
 - Agents: one or two at a time, each with its own part, told not to run the complete checks: whoever joins runs them once.
