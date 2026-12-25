@@ -652,3 +652,53 @@ void follow_moves(uint32_t at, uint32_t base)
     }
     DONE;
 }
+
+/* It faces the owner by the last of the walk: how far round it must turn, held at 0x200 of a stretch, becomes its turn
+ * to the owner's way; where that falls round the circle (in quarters of 0x400) says which way it faces its size and which
+ * picture of its animation it steps to */
+void follow_faces(uint32_t at, uint32_t base)
+{
+    IN_A_SCRIPT;
+    uint32_t g, given, turn, spin, theirs, own, round, picture, held;
+    (void)at;
+    g = r32(S_GAME);
+    given = r32(TOP);
+    turn = sar((r32(g + G_ANGLE) << 20) - (given << 20), 20);
+    w32(OWN(1), turn);
+    stack_moves(-1);
+    if (0x200 < (int32_t)size_of(turn)) w32(OWN(1), (int32_t)turn >= 0 ? 0x200 : 0xFFFFFE00u);
+    spin = sar(0x80 * r32(OWN(1)), 8);
+    own = get(O_FROM);
+    theirs = r32(own + O_TURN + 4);
+    round = (theirs + (0u - (r32(g + G_ANGLE) + 0x800)) + spin) & 0xFFF;
+    w32(OWN(1), spin);
+    put(O_TURN, r32(own + O_TURN + 8));
+    w32(OWN(0), round);
+    if ((int32_t)round < 0x401) {
+        put(0x118, 5);
+        put(O_SIZE, size_of(get(O_SIZE)));
+    } else if ((int32_t)round < 0x801) {
+        const uint32_t s = size_of(get(O_SIZE));
+        put(0x118, 5);
+        w32(OWN(0), 0x800 - round);
+        put(O_SIZE, 0u - s);
+    } else if ((int32_t)round < 0xC01) {
+        const uint32_t s = size_of(get(O_SIZE));
+        w32(OWN(0), round - 0x800);
+        put(O_SIZE, s);
+        put(0x118, 0xFFFFFFFBu);
+    } else {
+        const uint32_t s = size_of(get(O_SIZE));
+        w32(OWN(0), 0x1000 - round);
+        put(O_SIZE, 0u - s);
+        put(0x118, 0xFFFFFFFBu);
+    }
+    picture = get(0x114);
+    held = sar(r32(OWN(0)), 7);
+    put(0x118, get(0x118) + picture);
+    put(O_STEP_OF, held);
+    if (7 < (int32_t)held) put(O_STEP_OF, 7);
+    w32(R[S6], 0x700 - (get(O_STEP_OF) << 8));
+    stack_moves(1);
+    GO(0x2954);
+}

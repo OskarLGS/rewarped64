@@ -732,6 +732,7 @@ The other 38 pieces have less than 1% each. (Piece 57's share counts the functio
 - `l_animation_kinds.c`: piece 6 whole (282). What takes one of a few kinds of animation, counted round in fives, and steps through its pictures; two copies of that for two animations.
 - `l_pulls.c`: piece 38 whole (463). Things drawn in towards a point of the game's: how strong the pull is, how fast, of what kind and size, and the copy that follows its maker.
 - `l_attendants.c`: piece 53 whole (1,426). Things that wait on the object that made them: they claim a place, keep near it in height, spring, take their kind, step, turn and animation from it, and answer what the script asks, in two phases.
+- `l_followers.c`: piece 43 whole (2,201). Things that keep to a band of distance from the one that made them, in four copies of one script: they pick the band, count down their waits, turn to face the owner, and walk through a list of moves.
 
 One thing the original does wrong and ours repeats: where a crate changes, the authors' compiler kept a value in one word of the stack and reads it back from the next.
 
