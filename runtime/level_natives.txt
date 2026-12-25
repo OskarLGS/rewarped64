@@ -133,3 +133,9 @@ C2ACB4F64055B621 turns_with_the_clock 0009C
 C2ACB4F64055B621 speeds_for_the_picture 00F90 00FE0
 C2ACB4F64055B621 size_kept_near 01024
 # Small things that go along with another object (l_companions.c), in 37 level files
+# Small things that go along with another object (l_companions.c), in 37 level files
+86DD77F0D5C131F6 thrown_about 00000 00064 000CC 0013C 0018C
+86DD77F0D5C131F6 sparkle_made 008A0 009B4 00910 00968 00A88 00A0C 00A38 00AC8 00B6C 00BA4 00BE8
+86DD77F0D5C131F6 pictures_round 00D0C 00D30 00D58 00D80 00DA8 010DC 01100 01128 01150 01178
+86DD77F0D5C131F6 follows_its_owner 00E00 00E24 00E58 00E78 00EE8 00F34 00F70 00F94 00FBC 00FFC 01020 01050 011D8 011FC 01230 01250 012C0 0130C 01348 0136C 01394 013D4 013F8 01428
+# Things that swing about a point (l_swings.c), in four level files
