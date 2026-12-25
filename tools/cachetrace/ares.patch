@@ -47,16 +47,27 @@
    cpu.busWriteBurst<DCache>(tag | index, words);
 --- a/ares/n64/n64.hpp
 +++ b/ares/n64/n64.hpp
-@@ -39,6 +39,9 @@
+@@ -39,6 +39,10 @@
  #include <gb/gb.hpp>
  #endif
  
 +extern bool trace_on;
 +void trace_code(unsigned at), trace_data(unsigned at, unsigned pc), trace_back(unsigned pc), trace_step(unsigned pc, unsigned clocks);
++void trace_draw(unsigned long long command);
 +
  namespace ares::Nintendo64 {
    auto enumerate() -> std::vector<string>;
    auto load(Node::System& node, string name) -> bool;
+--- a/ares/n64/rdp/render.cpp
++++ b/ares/n64/rdp/render.cpp
+@@ -58,6 +58,7 @@
+   auto fetch = [&]() -> u64 {
+     u64 op = memory.readUnaligned<Dual>(command.current);
+     command.current += 8;
++    trace_draw(op);
+     return op;
+   };
+ 
 --- a/ares/n64/system/system.cpp
 +++ b/ares/n64/system/system.cpp
 @@ -79,10 +79,6 @@

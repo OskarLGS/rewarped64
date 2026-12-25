@@ -2,7 +2,7 @@
 # Times moments of the USA disc's levels on the console, all at once, after one build:
 #   sh tools/bench.sh 10 10:9000 03 play      level files (hexadecimal) from a frame (6000 if none); play: level1s.rec, from 14,820
 #   PROF=1 sh tools/bench.sh 10               and where one second of each went: build/bench/<moment>.prof (tools/cachetrace/misses.py)
-# One line per moment: mean, worst second, memory left, change since the last run with SAVE=1. BAD: the program stopped; its log says where.
+# One line per moment: mean, worst second, what the drawing chip would take on a console (docs/06, "And the chip that paints"), memory left, change since the last run with SAVE=1. BAD: the program stopped; its log says where.
 # PACK=<file>: with that pack instead of build/usa/quick.pack. Snapshots are made once and kept in build/bench. Wants N64_INST and CT, the cachetrace program (tools/cachetrace/build.sh).
 cd "$(dirname "$0")/.." || exit 1
 [ -f build/tools.env ] && . build/tools.env # this machine's N64_INST and CT, if written there
@@ -33,6 +33,7 @@ for n in $names; do
   if grep -aq '^FATAL' "$b/$n.log"; then echo "BAD  $n: $(grep -a '^FATAL' "$b/$n.log" | head -1)"; continue; fi
   if grep -aq 'CPU EXCEPTION' "$b/$n.log"; then echo "BAD  $n: $(grep -a 'exception at' "$b/$n.log" | head -1), $(grep -a -A2 Backtrace "$b/$n.log" | sed -n 2,3p | tr -s ' \n' ' ')"; continue; fi
   now=$(awk -v s="${n#*-}" '/ms for 60/&&$2+0>s+60{t+=$3;c++;if($3>w)w=$3}END{if(c)printf "%.0f %d",t/c,w}' "$b/$n.log")
-  echo "$n: mean ${now% *} ms, worst ${now#* }, $(sed -n 's/.*memory left: //p' "$b/$n.log" | sort -n | head -1) left; before: $(cat "$b/$n.was" 2>/dev/null || echo -)"
+  chip=$(awk -v s="${n#*-}" '/^frame [0-9]+:/{f=$2+0}/^drawing: /&&f>s+60{t+=$2;c++;if($2>w)w=$2}END{if(c)printf "%.0f, worst %d",t/c,w}' "$b/$n.log")
+  echo "$n: mean ${now% *} ms, worst ${now#* }, drawing chip ${chip:--}, $(sed -n 's/.*memory left: //p' "$b/$n.log" | sort -n | head -1) left; before: $(cat "$b/$n.was" 2>/dev/null || echo -)"
   [ -z "$SAVE" ] || echo "$now" > "$b/$n.was"
 done
