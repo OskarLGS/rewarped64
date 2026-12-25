@@ -1,8 +1,8 @@
 /* The sounds of the level, once a picture (USA 80034310), and the library's calls they are made with. Up to 24 sounds
  * are under way, one for each voice of the sound chip; each has a record of 0x50 bytes with what it is doing: its
  * volume or its pitch sliding, the object it comes from. Every picture those are moved on; a sound that comes from an
- * object is as loud in each ear as the object is near and to that side; and the chip is told. A sound that starts (it
- * may still have to be read from the disc) or that has ended goes the original's way from there on (leave_it).
+ * object is as loud in each ear as the object is near and to that side; and the chip is told. A sound that starts may
+ * still have to be read from the disc; one that has ended is let go, or goes on with the sound that was to follow it.
  *
  * And the library's own work, sixty times a second (80057674): it plays the music, notes itself what each voice is to
  * be, and here tells the chip about all at once.
@@ -27,6 +27,7 @@ static uint32_t at_most(uint32_t v, uint32_t most) { return v < most ? v : most;
  * fades. A volume can also be one of seven ways to slide. And the pitch can be told as a note, against the one the sound was
  * recorded at (n_odd_jobs_5.c): the game never does. */
 int pitch_gap_rate(void);
+int reference_release_refs(void), buffer_record_of(void), page_record_of_handle(void), release_page_slot(void);
 
 static void voices_told(uint32_t a)
 {
@@ -143,11 +144,15 @@ static void heard_in_each_ear(uint32_t sound, uint32_t place, int32_t loud)
     mem_w16(gp + EARS + 2, right < 0x4000 ? right : 0x3FFF);
 }
 
+/* Bits 15 to 17 of what a sound is doing: how far it is on its way to the sound chip. 1: the page it is in is asked for;
+ * 2: that page is to be handed to the chip; 3: it is there. */
+enum { WAY = 15, NOT_THE_WAY = 0xFFFC7FFF, BRINGING = 1 << 3, WAITS = 1 << 4, NOT_HERE = 0x40000, NOBODY = 0x6396347F };
+
 enum { SOUNDS = 0x8006C7D8, STATES = 0x8006CF58, TOLD = 0x50, SEEN = 0x90, FADE = 0x286, FADING = 0x288, FIRST = 0x28C, MUSIC = 0x8006CFDC };
 
 uint32_t sounds_moved_on(uint32_t pc)
 {
-    uint32_t gp = R[GP], sp = R[SP], v, a, s, f, o, i;
+    uint32_t gp = R[GP], sp = R[SP], v, a, s, f, o, i, where;
     int32_t c, d;
 
     switch (pc) {
@@ -201,29 +206,73 @@ uint32_t sounds_moved_on(uint32_t pc)
 #define VOICE_IN_REGISTERS() (R[S1] = s, R[S2] = v, R[S3] = 1, R[S4] = s - 4, R[S5] = STATES + v, R[S6] = s + 12, R[S7] = s + 0x20)
             s = SOUNDS + v * 0x50 + 4;
             f = r32(s);
-            if (!(f & 8)) continue;
-            i = f >> 15 & 7;
-            if (i == 1 || i == 2) { /* it is being brought in */
-                VOICE_IN_REGISTERS();
-                DEAD(1u << S0);
-                return leave_it(0x8003455Cu);
-            }
+            if (!(f & BRINGING)) continue;
+        on_its_way:
+            f = r32(s);
             a = sp + TOLD;
-            if (i == 3) { /* it is here: the chip is told where */
-                w32(a + 0x1C, r32(r32(s + 0x14) + 0x1C));
+            i = f >> WAY & 7;
+            if (i == 1 || i == 2) {
+                VOICE_IN_REGISTERS();
+                if (i == 1) {
+                    R[A0] = R[S6]; R[A1] = 0;
+                    reference_release_refs();
+                    if (!R[V0]) goto known; /* not read yet */
+                    R[A0] = R[S6]; R[A1] = 1; R[A2] = 0;
+                    DEAD(1u << S0);
+                    CALL(800142B4, 3, 800345C8);
+                    v = R[S2]; s = R[S1]; a = sp + TOLD;
+                    where = R[V0];
+                    if ((where & 0xC0000002) == 0xC0000002) { where = where >> 2 & 0x0FFFFFFF; goto here; } /* in the chip's memory already */
+                    w32(s, (r32(s) & NOT_THE_WAY) | 2 << WAY);
+                }
+                R[A0] = R[S6]; R[A1] = 1; R[A2] = 0;
+                DEAD(1u << S0);
+                CALL(800142B4, 3, 80034620);
+                v = R[S2]; s = R[S1]; a = sp + TOLD;
+                R[S0] = R[V0]; /* the page */
+                R[A0] = r32(or_low(R[S0] + 4));
+                buffer_record_of();
+                o = R[V0];
+                if (o) { /* it is in the chip's memory, or was last there: one user more */
+                    i = h16(o + 4);
+                    if (i == 1) mem_w16(o + 4, 0x14);
+                    else if (((i - 0x14) & 0xFFFF) >= 2) goto known;
+                    where = r32(o + 0x1C);
+                    mem_w8(o + 0xF, mem_r8(o + 0xF) + 1);
+                    w32(s + 0x14, o);
+                    R[A0] = R[S0]; page_record_of_handle();
+                    R[A0] = or_low(R[V0]); release_page_slot();
+                    goto here;
+                }
+                R[A0] = R[S0]; page_record_of_handle();
+                o = R[V0];
+                i = h16(or_low(o + 4));
+                if (((i - 0x14) & 0xFFFF) < 2 && h16(or_low(o + 6)) == 1) { /* asks for it to be sent */
+                    mem_w16(o + 4, 10);
+                    w32(o + 0x18, r32(or_low(R[S0] + 4)));
+                    w32(0x80061A58, r32(0x80061A58) + 1);
+                }
+                goto known;
+            }
+            if (i == 3) {
+                where = r32(r32(s + 0x14) + 0x1C);
+            here: /* the chip is told where */
+                w32(a + 0x1C, where);
                 w32(a + 4, 0x80);
                 w32(a, 1u << v);
                 voices_told(a);
-                f &= 0xFFF87FFF;
-                if (!(f & 0x10) || !h16(s + 0x1C)) { f |= 0x10; mem_w16(s + 0x1C, 1); }
+                f = r32(s) & NOT_THE_WAY & ~NOT_HERE;
+                if (!(f & WAITS) || !h16(s + 0x1C)) { f |= WAITS; mem_w16(s + 0x1C, 1); }
                 w32(s, f);
             }
-            if (f & 0x40000) continue;
-            if (f & 0x10) { /* it starts, after so many pictures */
+        known:
+            f = r32(s);
+            if (f & NOT_HERE) continue;
+            if (f & WAITS) { /* it starts, after so many pictures */
                 i = (h16(s + 0x1C) - 1) & 0xFFFF;
                 mem_w16(s + 0x1C, i);
                 if (i) continue;
-                w32(s, f &= ~0x10u);
+                w32(s, f &= ~(uint32_t)WAITS);
                 keyed(1, 1u << v);
                 mem_w8(STATES + v, 1);
             }
@@ -231,8 +280,28 @@ uint32_t sounds_moved_on(uint32_t pc)
                 i = mem_r8(s + 0x18);
                 if (i < 2) {
                     VOICE_IN_REGISTERS();
-                    R[S0] = 0x63960000;
-                    return leave_it(0x800347F8u);
+                    R[S0] = NOBODY;
+                    if (r32(s + 0x10) == NOBODY) { /* nothing follows it */
+                        R[A0] = R[S4];
+                        CALL(800342B8, 1, 80034870);
+                        v = R[S2]; s = R[S1];
+                        goto told;
+                    }
+                    R[A0] = r32(s + 0x14);
+                    if (R[A0]) release_page_slot();
+                    R[A0] = s; R[A1] = R[S4] + 0x14; R[A2] = r32(s + 8);
+                    DEAD(NO_V0);
+                    CALL(80033760, 3, 80034830);
+                    v = R[S2]; s = R[S1];
+                    w32(s + 0x10, R[S0]);
+                    if (!R[V0]) goto on_its_way;
+                    a = sp + SEEN;
+                    w32(a + 0x1C, R[V0]); w32(a + 4, 0x80); w32(a, 1u << v);
+                    voices_told(a);
+                    keyed(1, 1u << v);
+                    mem_w8(STATES + v, 1);
+                    a = sp + TOLD;
+                    goto known;
                 }
                 mem_w8(s + 0x18, i - 1); /* and again, so many times */
                 keyed(1, 1u << v);
@@ -270,6 +339,8 @@ uint32_t sounds_moved_on(uint32_t pc)
             }
             w32(a + 4, i);
             if (i) { w32(a, 1u << v); voices_told(a); }
+        told:
+            f = r32(s);
             if ((f & 1) || (!R[S8] && (f & 2))) { /* over */
                 VOICE_IN_REGISTERS();
                 R[A0] = s - 4;

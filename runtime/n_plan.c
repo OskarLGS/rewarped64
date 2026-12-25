@@ -94,7 +94,8 @@ int plan_stamp_checked(void)
 
 /* Stamps the corridor edges of the level's wall grid around a position (USA 8002F678).
  * Builds the level-specific entry name, asks find_entry (800142B4) for the grid table, then
- * walks the three rows spanning the position and stamps both slanted sides into the scratchpad plan. */
+ * walks the three rows spanning the position and stamps both slanted sides into the scratchpad plan. A grid whose cells
+ * measure 0 stops the machine, as the original's division does. */
 uint32_t grid_walls_on_plan(uint32_t pc)
 {
     switch (pc) {
@@ -122,7 +123,7 @@ uint32_t grid_walls_on_plan(uint32_t pc)
         int32_t row_center, col, r0, r1, pass, r, half_cell, row_off, next_off;
         uint32_t strip, p;
 
-        if (!cell) return leave_it(0x8002F710u);
+        if (!cell) fatal("a grid of walls with cells of no size (8002F710)");
         row_center = ((int32_t)((uint32_t)pos_z - (uint32_t)origin_z) >> 8) / cell;
         col = ((int32_t)((uint32_t)pos_x - (uint32_t)origin_x) >> 8) / cell;
         r0 = row_center - 1;

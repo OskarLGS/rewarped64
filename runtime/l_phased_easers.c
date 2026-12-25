@@ -214,6 +214,7 @@ void easer_puffs(uint32_t at, uint32_t base)
         w32(R[S6] + 0x00, get(0x60));
         stack_moves(4);
         GO(0xB78);
+    case 0xB80: GO(0xB8C);
     }
     DONE;
 }
@@ -241,7 +242,7 @@ void easer_measures(uint32_t at, uint32_t base)
         answer = !is_less(0x32000, dx) && !is_less(get(F_REACH), dz);
         w32(R[S6] + 4, answer); w32(R[S6], 0x6400); stack_moves(2);
         GO(0xD24);
-    case 0xC9C: DONE;
+    case 0xC9C: case 0xD2C: DONE;
     }
     DONE;
 }

@@ -1,8 +1,9 @@
 /* What the game does when a level (or a part of one) starts, once the position of the start is known (USA 80021084).
  * It clears some counters, picks which start square to use (by a small table of pairs: a key and a square, ended by a
  * negative key; or the one kept from before), clears the work areas, finds the square's entry and gives it to the
- * function that sets up the camera there. If the first record already holds the sentinel it only clears one word. A state
- * the original answers with an endless loop it leaves to the original. Names are guesses. */
+ * function that sets up the camera there. If the first record already holds the sentinel it only clears one word. A level made
+ * for another version of the program (its number is not the program's) stops the game there for good, as in the original:
+ * the pictures and the music would go on, and no more. Names are guesses. */
 #include "parts.h"
 #include "n_object.h"
 
@@ -34,7 +35,10 @@ uint32_t level_begin(uint32_t pc)
             R[V1] = r32(r32(SETUP + 0x14u) + 8u);
             R[A1] = SETUP;
             R[A2] = GAME;
-            return leave_it(0x800210FCu);
+            __attribute__((fallthrough));
+    case 0x800210FC:
+            SPARE(COMPILED);
+            return 0x800210FCu; /* the same place, a turn later */
         }
         if (r32(r32(SETUP + 0x14u) + 8u) == 2) {
             s0 = 2;

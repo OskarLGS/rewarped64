@@ -147,7 +147,7 @@ int main(int argc, char **argv)
         }
         cpu.r[SP] = 0x801FF000u;
         cpu.r[RA] = RETURN_TO_HOST;
-        if (unit == ~0u) /* here one of the values by chance; register 0 is for a fixed address, 32 and on for the register itself */
+        if (unit == ~0u || home == 0x8006EB2Cu) /* here (and in the extra code file) one of the values by chance; register 0 is for a fixed address, 32 and on for the register itself */
             for (i = 0; (int)i < fixes; i++) if (fix[i].n) {
                 a = fix[i].val[NEXT % fix[i].n];
                 if (fix[i].reg & 32) cpu.r[fix[i].reg & 31] = a + fix[i].off; else mem_w32((fix[i].reg ? cpu.r[fix[i].reg] : 0) + fix[i].off, a);

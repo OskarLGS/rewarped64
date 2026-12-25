@@ -103,7 +103,7 @@ static int ready(void)
         { uint32_t t = 0; for (a = TABLE_ADDR; a < TABLE_ADDR + TABLE_LEN * 4; a += 4) t = t * 31 + get(a); table_ok = t == 0x1E4338E8u; }
         known = h == 0x231306E9u ? 1 : -1;
     }
-    return known > 0;
+    return known > 0 || NOT_OURS("the program in memory has not the script interpreter of n_script.c");
 }
 
 /* The helpers the handlers call, with their effects on registers. ra is set as the call leaves it. */
@@ -691,6 +691,9 @@ next:
         COUNT(done_by[op]++); COUNT(seen++);
         continue;
 hand_over:
+#ifdef R64_SMALL
+        fatal("instruction %02X of a script, at %08X: there is no such one", (unsigned)op, (unsigned)s5 - 4);
+#endif
         r[A1] = w; r[S5] = s5; r[A0] = table; r[A3] = h;
         put(s0 + 0xC0, s5);
         return 1;

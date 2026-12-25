@@ -350,7 +350,7 @@ uint32_t some_function(uint32_t pc)   /* 0 at the start, or a place where a call
 
 `CALL` sets the return address and calls the translated function straight. Nearly always that one comes straight back and the C goes on at the next line. When it does not, because the video frame ended in the middle and the whole pile of C calls is undone (chapter 6), the address the game was at is passed up as in any translated function, and later the game comes in again at the place the call returns to: `CALL` leaves a `case` there. So nothing may be kept in a C variable across a `CALL`. What has to last lives where the original keeps it, in the game's saved registers and in its stack frame, and is read again.
 
-In `runtime/natives.txt` such a function is marked `parts`, with the places it comes in again. On the N64 its translated body is left out. If the game ever comes in anywhere else (a snapshot made by the original in the middle of the function), or ours prefers to leave a rare case (`leave_it`), the interpreter does it, one block at a time, until it returns or gets to one of the places that are ours.
+In `runtime/natives.txt` such a function is marked `parts`, with the places it comes in again. On the N64 its translated body is left out. If the game ever comes in anywhere else (a snapshot made by the original in the middle of the function), that is `leave_it`: the interpreter does it, one block at a time, until it returns or gets to one of the places that are ours.
 
 **Checking them.** With `R64_NATIVE=check` every stretch is compared on its own (`native_part` in `natives.c`). At the start, and at every place where a call comes back, ours runs as far as its next call, which is not made; everything is put back; the original runs in the interpreter, with no time passing, until it is about to make the same call with the same stack and arguments; and the saved registers, the memory, the scratchpad and the coprocessor's matrices are compared. Then everything is put back again and the translated original does it for real. The game that runs is exactly the original's, and each stretch of ours starts from what the original left.
 
@@ -450,6 +450,7 @@ The comparison itself is described above ("One way in for all of them", and for 
 | the same over the 42 level files with the automatic player, or from snapshots of other levels | the same, in many more situations | what random buttons do not reach |
 | `tools/fuzz_natives.py` | each function from registers and memory full of plausible nonsense | long functions give up at their first question; differences must be read one by one |
 | `tools/callargs.py` | the arguments our calls declare against those the called function reads | everything else |
+| `tools/comesback.py` | the places where our calls come back against the lists of places where ours can be entered | everything else |
 | `tools/samepicture.py` | the pictures, with ours and without | what is not drawn |
 | breaking ours on purpose | whether the check bites at all | |
 | the console | what only happens there | |
@@ -566,7 +567,7 @@ Functions whose `switch` is a jump table into code that calls the game are writt
 
 Second round of the same batch (24-12-2026):
 - `n_object_placing.c`: puts one object's record together for the library that draws it: three pieces taken from the frame's scratch heap, two turn matrices from fixed and from the object's angles, then the library calls that make the draw record.
-- `n_level_begin.c`: what runs when a level starts: clears counters, picks the start square from a small table of pairs, clears the work areas and gives the square's entry to the camera. One state ends in an endless loop in the original; ours hands that road back to the original with `leave_it` instead of looping itself.
+- `n_level_begin.c`: what runs when a level starts: clears counters, picks the start square from a small table of pairs, clears the work areas and gives the square's entry to the camera. One state ends in an endless loop in the original, and since batch 29 in ours too.
 - `n_camera_enter.c`: the camera changing square or entry: works out in a bit set what changed (object, entry, place, row, key), moves the pair of row lists a step at a time, hands over and drops the records of the types in the old and new rows, writes the new state and asks for the angles again. The largest function done by hand up to then; its saved registers (including some set in branch delay slots) had to be matched, because the check compares them at every call.
 - `n_camera_settle.c`, `n_camera_nudge.c`: the camera settling at the followed object's square, being nudged towards a point, walking from square to square over several pictures, and the small steps around those. Three of the nudge functions are the same code at three addresses; one macro holds the body and each gives its own return places.
 - `n_camera_angles.c`: the camera's three angles from where it is and what it looks at, smoothed and limited by the square's rows; the ease of a value between two ends; the two tilts from the pad.
@@ -809,7 +810,7 @@ The objects' scripts were compiled by a program of the authors that wrote part o
 
 The other 38 pieces have less than 1% each. (Piece 57's share counts the functions of the game it calls, about an eighth of it.)
 
-**What is written**, all 58 pieces, 38,450 instructions (copies of the same code counted each):
+**What is written**, all 58 pieces, 38,457 instructions (copies of the same code counted each):
 
 - `l_effects.c`: piece 0 whole. Short-lived things: puffs, rings, bits thrown about, what grows, fades or falls.
 - `l_crate.c`: piece 9 whole. How one is made and begins, which picture it shows, the ones that change.
@@ -982,7 +983,7 @@ The surprise is the map. It was twice the functions, and nobody had looked at it
 
 **Left out: what nothing reaches.** `tools/reach.py` finds 174 functions that nothing in the game gets to; 84 of them had been written by hand. A line of `natives.txt` with the word `spare` names them: their C is no longer in the ROM (16 KB). If the game did enter one, the console stops and says which and from where. The other places without a way in are the middles and the pieces that only the originals jumped to. There the interpreter goes on being the answer, as it was, but no longer in silence: "the program's own code is interpreted from...".
 
-That line told something at once. When a sound comes to its end, `n_sound_voices.c` leaves the rest of the turn to the original (`leave_it`, at `800347F8`), and a ROM that starts from a snapshot does so in its first second, every time. From power-on it did not happen once in the 17,000 frames of `level1s.rec`, nor did anything else of the program get interpreted. It is right, and small; it is the next one to finish.
+That line told something at once. When a sound comes to its end, `n_sound_voices.c` leaves the rest of the turn to the original (`leave_it`, at `800347F8`), and a ROM that starts from a snapshot does so in its first second, every time. From power-on it did not happen once in the 17,000 frames of `level1s.rec`, nor did anything else of the program get interpreted. It was right, and small, and the next one to finish: batch 29, below.
 
 **The pieces of level code** had the same trouble: each began with a table as long as the piece, two bytes for each instruction, and a jump for each way in. But the same function of ours does many places that follow each other, so a few comparisons are enough. The 58 pieces went from 382 to 253 KB. The room where they take turns had 208 KB; it is 104 now, and still no two pieces of the same level share a place. (It could have been 144 KB before this: nobody had asked again since the pieces were by hand.) The places remembered by `level_find` went from 2,048 to 512, 30 KB.
 
@@ -1009,6 +1010,35 @@ The game's part is 1 to 3% slower, and the profile of `play` says that it is the
 
 - **Calling a whole one with no way in at all**, without charging its block. `whole_called` is 2.4 ms of a second in level 1, most of it a cache miss that a better place may cure. For that, the clock would be asked less often and the console would go another way than the PC's `FEW` build, the one its states are compared with.
 - **The first try at the table was slower**: it charged every start by `block_enter`, which looks the address up a second time. Starts are nearly all there is, so they are charged from the word already in hand.
-- **The interpreter stays**, 5.6 KB: `leave_it` uses it, and so does a piece of level code whose place is taken by another one still running. The exceptions that finish a load or store at an odd address (`guest_fault`) stay too, for ours that run in the pieces' room.
+- **The interpreter stays**, 5.6 KB: a snapshot taken in the middle of the original needs it (batch 29), and so does a piece of level code whose place is taken by another one still running. The exceptions that finish a load or store at an odd address (`guest_fault`) stay too, for ours that run in the pieces' room.
 
 **Only there.** All this hangs from `R64_ALL_OURS`, which `n64/Makefile` sets for the USA disc without the drive nor the controllers' port. With `DRIVE=1` or `HW=1`, and for the other discs and games, the generated functions and their map are as they were. The PC's generated code is the same, byte for byte.
+
+## Batch 29: the last ways out (25-12-2026)
+
+A function in parts could still say "from here on, the original" (`leave_it`), and on the N64 that means the interpreter. Five places did it on purpose. Looking for more of the same found two others.
+
+| Where | What was left | What became of it |
+|---|---|---|
+| `n_sound_voices.c`, `8003455C` | a sound on its way in | **written** |
+| `n_sound_voices.c`, `800347F8` | a sound that has ended | **written** |
+| `n_level_begin.c`, `800210FC` | a level made for another version of the program: the original jumps to itself for ever | **written**: the place is on the list, and ours answers it with the same address. Time passes and interrupts come in, as in the original |
+| `n_object_sweep.c`, `8002B394` | a box for 0 pictures: a division by 0, where the original stops the machine | cannot be: only `n_floor_probe.c` asks, and always for 8. If it were, the program stops and says so |
+| `n_plan.c`, `8002F710` | a grid of walls whose cells measure 0: the same division | only a broken level could have one: it stops and says so |
+| `l_card_errands.c`, `80071450` | a wait of the extra code file | **written**, although nobody calls it |
+| `l_phased_easers.c`, `0B80` and `0D2C` of piece 46 | seven instructions that were still translated: two ways back to the script | **written** |
+
+**How a sound comes in.** A sound that starts goes through three states. First its page is asked for, picture after picture, until it is in memory. Then the page has to go from there to the memory of the sound chip, by the game's own queue: the voice puts its page in it and looks again at the next picture. When it is there, the chip is told where it begins, and the sound starts after as many pictures as it was asked to wait. A sound that ends is let go, or, if another was to follow it, that one takes its place; it may have to go through the three states itself, so that road goes back to the beginning of the same voice's turn.
+
+**A wait written the wrong way round.** The one in the extra code file was to let some ticks of a clock go by. It takes the start minus the present, when the clock counts up: at the first tick the difference is an enormous number, and any wait is over. Ours had been described as a wait of so many pictures, by reading it quickly; the first version by hand had the subtraction the way one would expect, and the comparison with the original said no. A loop in which time has to pass is now written with `TURN`, in `parts.h`; before, only `n_frame_wait.c` had it.
+
+**What else could be a way out, and is not.**
+
+- *A call that comes back to a place that is not on the list.* The `default` of every switch leaves the rest to the original, so a place forgotten in `natives.txt` would be a way out that nobody sees. `tools/comesback.py` puts each file through the compiler's preprocessor and compares: 497 functions, 1,713 places, none missing. It also names whoever uses `leave_it` on purpose: nobody.
+- *The script interpreter handing over an instruction.* On the N64 only an instruction that does not exist, or a table of instructions that is not the program's, would get there. Now it stops with a message.
+- *`NOT_OURS`*: it already stopped with a message on the N64.
+- *The disc's and the controllers' libraries.* Twelve functions of them are called by name from ours and are not in the ROM. Those that call them are only reached from inside the same libraries, which are answered a level higher (batch 26).
+
+**Compared.** With `R64_NATIVE=check` over `level1s.rec`, every call and every place of return, 0 different: the turn of the sounds 8,335 times, coming back from the page looked up 45 and 124, from the following sound 31, from letting one go 511; the box 1,718. From the snapshots of levels `0C`, `10` and `1B`, 1,200 frames each, 0 different; the plan of the walls ran there, 1,263 times. The compiler's own count of lines (`gcov`) said which branches no game had entered: a sound that is in the chip's memory already when its page is asked for, a record in another state, a wait of several pictures, and a following sound that is ready at once. Those were entered with made-up registers and memory, 420 situations from the start of the function and from its places of return, 0 different in the 418 that ended (two went on for too long). The endless loop: 40 situations, and 189,937 turns in one picture, as many as the original's two instructions make of its 380,000. The divisions by 0: both stop, ours with its message. The wait: 60 situations, 0 different. The two ways back to the script: 4 situations each, 0 different.
+
+**In the ROM.** From power-on, `level1s.rec` whole (17,000 frames, in ares): the line "the program's own code is interpreted from..." does not appear, and neither does it from the snapshot of `10`. From the one of `play` it still does, once, before the first picture: that snapshot is of 21-12-2026, taken with the original's wait for the picture running, and it begins in the middle of it (`8004B464`), a place where ours never is. From a snapshot of the same frame made again now, nothing. (It is another moment of the game, because ours take no time: its figures are not to be compared with the old one's.) The speed is the same: `play` 1,003 ms of mean and 1,037 the worst second, `10` 1,003 and 1,013, with 1,799 KB left in both.
