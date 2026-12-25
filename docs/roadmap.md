@@ -111,7 +111,7 @@ Done when: level 1 of `build/level1b.rec` runs at 30 pictures a second in ares.
 
 Asked by the author on 20-12-2026. The goal is a program in which **100% of the game's code has been rewritten by hand**: nothing interpreted, nothing translated automatically. The translation is the scaffolding that let the game run from the first day, and what each rewritten piece is compared with.
 
-What there is to replace, on the USA disc: the executable (1,296 functions found, some of them guesses, 77,207 instructions), the machine code inside level files (57 distinct pieces, about 35,000 instructions) and the extra code file (14 KB). Done so far: the scenery's routine and the main loop of the objects (`runtime/world.c`, `runtime/objects.c`), and not for every case: what they leave to the original has to be written too.
+What there is to replace, on the USA disc: the executable (1,296 functions found, some of them guesses, 77,207 instructions), the machine code inside level files (57 distinct pieces, about 35,000 instructions) and the extra code file (14 KB). Done first: the scenery's routine and the main loop of the objects (`runtime/world.c`, `runtime/objects.c`). On the USA disc neither leaves anything to the original any more, and the N64 build carries no translated drawing of models or scenery (25-12-2026, chapter 11).
 
 In this order:
 

@@ -270,7 +270,7 @@ The next candidate that calls nothing is `8003CB24` (0.9% of the profile, 59 sam
 - **`emit_fog_triangle` (`8003CB24`)** picks an ordering-table slot from the depth and bias stored in the scratchpad work area (clamped to the table's 2,048 entries), puts the three corner colours into the 3D coprocessor's colour queue, and reads the fog factor. When the fog factor is non-zero it runs the coprocessor's depth-cueing command, emits a semi-transparent overlay triangle before the shaded triangle (with the textured variant's blending bits set to the additive mode), links the pair into the ordering table and advances the command cursor. When the fog factor is zero it falls through to the plain tail below.
 - **`emit_triangle` (`80040B10`)** is that plain tail, which is also entered directly by another emitter (`80040A9C`) and accounted for 40 of `f_8003CB24`'s 59 samples. Depending on whether a texture record is present, it writes either a flat-colour-command or a textured Gouraud-shaded triangle packet (keeping the two texture-page flag bits to choose between the two textured opcodes), links it into the ordering table and advances the cursor.
 
-Both live in `runtime/n_emit_triangle.c`, leave the exact same registers (`v0`, `a0`, `a1`, `a3`, `s7`, `t8`, `t9`) and 3D coprocessor state as the original, and are kept with their translated bodies (not `whole`) because other emitters jump into the shared tail at `80040B98`.
+Both live in `runtime/n_emit_triangle.c`, leave the exact same registers (`v0`, `a0`, `a1`, `a3`, `s7`, `t8`, `t9`) and 3D coprocessor state as the original, and kept their translated bodies on the N64 for as long as other emitters, which jump into the shared tail at `80040B98`, were there too.
 
 Checked with `R64_NATIVE=check`:
 
@@ -410,7 +410,7 @@ A pass over the remaining busiest translated functions in level 1, level file `1
   - `plan_stamp_checked` (`8002D944`, `whole`): bounds-checks `|x| < 32` and `|y| < 32`, then stamps in line.
   - `grid_walls_on_plan` (`8002F678`, `parts 8002F710`): builds the level's wall-grid entry name and packs its 5-character 6-bit identifier in C, calls `find_entry` (`800142B4`) for the grid table, walks the three rows spanning the position, and stamps both slanted corridor edges directly without calling `8002D944` or `8003BBF0`.
 - **Camera placement and lighting (`runtime/n_camera_place.c`, level `03`)**:
-  - `camera_place_tail` (`80042058`, not `whole` because `8003CFFC` enters at `80042060`): applies the optional frame offset (or midpoint blend between two frames), stores world Y at scratchpad `+0xFC`, subtracts the camera origin, multiplies by the 3x3 matrix at `a0`, and writes the result to the coprocessor translation registers (`37..39`). Leaves `s0..s2` exactly as the original hand-written routine does on the offset path.
+  - `camera_place_tail` (`80042058`, `whole` since the N64 goes without `8003CFFC`, which enters at `80042060`): applies the optional frame offset (or midpoint blend between two frames), stores world Y at scratchpad `+0xFC`, subtracts the camera origin, multiplies by the 3x3 matrix at `a0`, and writes the result to the coprocessor translation registers (`37..39`). Leaves `s0..s2` exactly as the original hand-written routine does on the offset path.
   - `place_lit_object` (`8003CE70`, `whole`): builds the light rotation from the object's angles, transforms the two light vectors on the stack into the coprocessor light matrix (`40, 41, 43, 44`), loads the object matrix, multiplies by the camera matrix, and calls `camera_place_tail` in line using the existing native matrix helpers.
 - **Script event dispatch (`runtime/n_script_event.c`, level `03`)**:
   - `script_event` (`8001DB38`, `parts 8001DC08 8001DCE4 8001DDB0`): checks that the target object exists and supports the event index, optionally runs its pre-event hook through `script_run` (`80038E28`), looks up the event entry in the object type's table, and either invokes a script handler (bit 15 set, calling `push_frame` in line) or requests a state change through `8001D2D4` if allowed by the object's mask.
@@ -626,14 +626,14 @@ Between `80038B40` and `80042ED4` lies what the authors of the game wrote direct
 | `8003AF78`, `8003B874`, `8003BBF0`, `8003C2F0`, `8003C364`, `8003C990` walls, plan and boxes | all |
 | `8003BD18`, `8003C04C` walks over the solid boxes | all (`n_solid_boxes.c`) |
 | `8003C3D0` a flat picture's matrix, `8003F520` points moved | all (`n_picture_matrix.c`) |
-| `8003CC88` the loop over an object's triangles | all but a model whose words would have to be read across a word's edge in one pose and not in the other, or with a load still on its way as the loop begins |
-| `8003DC88` cut by the water, `8003EC88` mirrored, `8003FC88` reflected | the same two exceptions, and triangles that glow, shine, fade or are veiled |
-| `8003CB24`, `8003DA9C`, `8003E8C8`, `8003EA9C`, `8003FA9C`, `8003FC18`, `80040A9C`, `80040AB8`, `80040B10` one triangle sent | all; `8003FA9C` inside the loop at `8003CC88` only |
+| `8003CC88` the loop over an object's triangles | all that can happen ("Never left to the original", below) |
+| `8003DC88` cut by the water, `8003EC88` mirrored, `8003FC88` reflected | the same |
+| `8003CB24`, `8003DA9C`, `8003E8C8`, `8003EA9C`, `8003FA9C`, `8003FC18`, `80040A9C`, `80040AB8`, `80040B10` one triangle sent | all |
 | `8003CE70`-`8003D0C0`, `8003D3AC`, `8003E67C`, `8003EBE0`, `8003EC34`, `80041EF0`-`80042058` placing an object | all |
 | `8003D0E4`, `8003E040`, `8003E078`, `8003FC40` its light; `8003DEF4`, `8003E000` whether it is seen; `8003E370`, `8003E520`, `8003F518`, `8003FA00`, `8003FA80` what is done besides | all |
 | `8003D2C0`-`8003D954`, `8003DA2C`, `8003E3AC`, `8003E6D0`, `8003F2FC`, `8003F36C`, `8003FC50`, `80040BBC` the ways to draw, and `8003F3AC`, the list that joins them | all (`n_draw_list.c`) |
 | `8003D470`, `8003D9DC`, `8003E754`, `8003F044`, `80040C20`, `80040CD4`, `800422A0` matrices, sizes and angles | all |
-| `80040ED8`-`80042B44` scenery and its effects | all that the game asks for (`world.c`); sets of effects that no level uses go to the original |
+| `80040ED8`-`80042B44` scenery and its effects | all that the game asks for (`world.c`) |
 
 What was written this time:
 
@@ -768,3 +768,35 @@ The pass over the pending interrupts (`8004B710`, `interrupt_pass`) seemed impos
 - The pieces of the land and the sea (`800437A4`, `80043BE4`, `80043D6C`; `8004420C`, `80044674`, `80044878`) were done already by `n_surface.c`, which leaves nothing to the original: now they are on the lines of `draw_land` and `draw_sea`, and the N64 build leaves them out. `800454D4` is `one` of `n_floats.c`, which stays off the N64 until it is measured there again: it now looks at how far a picture is before anything else.
 - `n_script_steps.c`: `script_move` does its eight kinds, not two (a place on the screen, a corner of another object's model, a place ahead of another object, a vector from the stack). `n_queue_for_drawing.c`: a sprite whose picture was never looked up. Both left those cases to the original, which therefore had to stay in the N64 build with all the cases of its table.
 - A function that falls into the next one (`falls`) can also have that one after `drops`.
+
+## Never left to the original: the scenery and the objects (25-12-2026)
+
+`world.c` and `objects.c` were the first things written by hand, and for months the console carried the original of both all the same. Each could answer "not mine", and over all the levels of the disc neither did, not once in more than 700,000 calls. That it never happened in the test does not say that it cannot, so before leaving the originals out each condition had to be looked at: who sets that value, and to what? There are three ways out of such a question: write the case, show from the program that it does not exist, or show it from the disc's data.
+
+**The scenery.** Its routine is told how to draw by six addresses in a record.
+
+| Gives up when | What became of it |
+|---|---|
+| the five addresses of the effect are not one of our five sets | cannot be: only two functions of the program write them (`80011F68` and `80021E94`, both by hand already), and always the five together |
+| the address that links a section to the table is not one of our three | cannot be: only `80021E94` writes it, with those three |
+| the list has fewer than one entry | cannot be: the first entry is always there; the original itself would never finish such a list |
+
+**The objects.** Each object's record carries the addresses of the functions that place it, light it and draw it, taken from tables in the program.
+
+| Gives up when | What became of it |
+|---|---|
+| an address in the record is not one we know | cannot be: every entry of the six tables is known |
+| the level gives no function for the fog of its own, and an object asks for it | only matters when the object brings no fog; then the original would jump to address 0. Before, ours gave up also when it did not matter |
+| an object in the water, or on a mirror, glows, fades, is veiled or is a flat shape | **written**: an object's script may ask for both, although no level does |
+| the same with a polished one | cannot be: asking for the shine takes the water away (`8001B7A0`) |
+| the two poses to blend begin at different bytes of a word | cannot be, by the data: two frames are always of the same entry, and in each of the disc's 1,421 entries of frames all the frames begin their corners at the same byte |
+| a load still on its way as the loop begins | cannot be: ours is what comes before the loop, and neither call to it has a load beside it |
+
+The fading triangles in the water have a surprise that shows why no level has them: that routine keeps its three colours in the same three words of the scratchpad where the height of the water and the way to darken are. After the first triangle the water is as high as a colour. Ours does it too.
+
+**On the N64.** A line of `natives.txt` with the word `scenery` names the routine, and the thirteen functions only it reaches; the objects' 58 pieces go after `drops` on the line of the list that joins them. None of them is translated there any more, `8003D2C0` included, which with 1,255 instructions was the largest function left. As the argument could still be wrong, the impossible case does not go by in silence: the program stops and says what it was asked for (`fatal`), and does not leave a hole in the picture. All this hangs from the sum of the functions' words, so the other discs and the first two games keep what they had.
+
+**How it was checked.** The usual comparison says nothing about what play never does. So, for a while, the trace changed the records on their way in: whole objects were put in the water and on mirrors, and four of every five told to glow, fade, be veiled or be a shape. Over a stretch of five levels that made 2,296 reflections, 7,599 objects cut by the water and 1,139 on mirrors, none different from the original's. Spoiled on purpose (the distance of a corner where the water cuts, by 8), 114 of 880 came out different. Then the trace as it is, over nine moments of play: 20,459 calls of the scenery, 34,215 lists and 394,518 objects, nothing left to the original and nothing different. On the console, an address of the scenery's table changed on purpose stopped the program with its message.
+
+**What it is worth.** 67 KB of translated code less. The program itself shrinks by only 9 KB until its functions are placed again (chapter 6, "Placed from what really happens"): each has its place in the instruction cache, and where one went a hole stays. The speed is the same, as it should be: those bodies never ran.
+

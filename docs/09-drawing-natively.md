@@ -74,7 +74,7 @@ The original's result is the one kept, so the game goes on as if nothing had hap
 
 Zero differences can also mean a test that does not look. So one digit was broken on purpose (the divisor that averages a triangle's depth, by one part in 1,365): 8,371 of the 8,900 drawings came out different, and the first report pointed at a link in the table.
 
-What is still left to the original are empty lists (checked on the USA disc; on the others there are as few, but the reason was not printed).
+What was still left to the original were empty lists (checked on the USA disc; on the others there are as few, but the reason was not printed). Since 25-12-2026 those are ours too, and the N64 build of the USA disc has no translated scenery at all: chapter 11, "Never left to the original", goes through each reason to give up.
 
 The first run on the European disc was a lesson in what one disc can prove: nearly every drawing was different. Its picture is taller, so the bottom edge past which polygons are dropped is at 257 and not at 217. We had written 217 as a number, and on the USA disc it was never wrong. It is now read from the game's own instructions.
 
@@ -164,7 +164,7 @@ The hero, the crates and the enemies are drawn by another loop, replaced by `run
 
 **Corners are used again.** The list can say "keep this corner in place 12" and later "the one in place 12". The original keeps it as it is in the model and projects it again at every use. Ours keeps it projected as well: over all the levels of the USA disc, 168.6 million projections for 306.2 million requests.
 
-**Commands come in kinds.** Plain; with two depths, for models that must be in front of and behind something at once; the flat silhouette of the shadow; and two polished ones, where the model gives a direction instead of a colour and the light is worked out per triangle, with a white glint from a table. Three more kinds are left to the original: one call in 200.
+**Commands come in kinds.** Plain; with two depths, for models that must be in front of and behind something at once; the flat silhouette of the shadow; and two polished ones, where the model gives a direction instead of a colour and the light is worked out per triangle, with a white glint from a table. Three more kinds were left to the original at first, one call in 200; they were written later.
 
 The comparison is the same as for the scenery:
 
