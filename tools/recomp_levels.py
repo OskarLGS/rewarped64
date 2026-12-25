@@ -147,7 +147,7 @@ class Unit:
             if w >> 16 != 0x1000:        # anything but "always taken"
                 todo.append(i + 2)
                 heads.add(i + 2)
-        self.hands = {}
+        self.hands, self.starts, self.doors = {}, {}, set()  # doors: what is called or in the table of the extra code file
         if self.code:
             self.seeds = {i - min(self.code) for i in seeds if i in self.code}
             self.lo, self.hi = min(self.code), max(self.code | self.slots) + 1
@@ -158,26 +158,35 @@ class Unit:
             self.heads = {i - self.lo for i in self.heads}
             self.slots = {i - self.lo for i in self.slots}
 
+    def after(self, i):
+        """The instructions that may follow this one, without going into what it calls."""
+        w = self.words[i]
+        if not is_control(w):
+            return [i + 1]
+        op, rs, fn = w >> 26, (w >> 21) & 31, w & 63
+        if op == 0 and (fn == 8 or rs == 31):
+            return []
+        if op == 2 and self.home:  # a jump inside the extra code file, which knows where it is
+            return [((0x80000000 | (w & 0x3FFFFFF) << 2) - self.home) // 4]
+        return ([i + 1 + simm(w)] if op not in (0, 2, 3) else []) + ([i + 2] if op != 2 and w >> 16 != 0x1000 else [])
+
     def only_the_rest(self):
         """For the N64: what is written by hand goes, and with it what only it led to. (Something may still stop there
         halfway, if the game comes from a snapshot made with the original: the interpreter does that.)"""
-        reached, todo = set(), [i for i in self.seeds if i not in self.hands]
+        # What is behind the end of a function may be only the rest of the same one: no door of its own, if one by hand gets there
+        inside, todo = set(), list(self.starts.values())
+        while todo:
+            i = todo.pop()
+            if i not in inside and i in self.code:
+                inside.add(i)
+                todo += self.after(i)
+        reached, todo = set(), [i for i in self.seeds if i not in self.hands and (i in self.doors or i not in inside)]
         while todo:
             i = todo.pop()
             if i in reached or i not in self.code or i in self.hands:
                 continue
             reached.add(i)
-            w = self.words[i]
-            if not is_control(w):
-                todo.append(i + 1)
-                continue
-            op, rs, fn = w >> 26, (w >> 21) & 31, w & 63
-            if op == 0 and (fn == 8 or rs == 31):
-                continue
-            if op not in (0, 2, 3):
-                todo.append(i + 1 + simm(w))
-            if op != 2 and w >> 16 != 0x1000:
-                todo.append(i + 2)
+            todo += self.after(i)
         before = len(self.code | self.slots)
         self.slots = {i + 1 for i in reached if is_control(self.words[i])}
         self.code = reached
@@ -355,7 +364,9 @@ def module(path):
         if not address <= w < address + len(data) or w & 3:
             break
         table.append((w - address) // 4)
-    return Unit(words, len(table), len(words), sorted(ends | set(inside(address)) | set(table)), address)
+    u = Unit(words, len(table), len(words), sorted(ends | set(inside(address)) | set(table)), address)
+    u.doors = {i - u.lo for i in inside(address) + table}
+    return u
 
 
 CARTRIDGE_PARTS = 4  # n64/Makefile knows how many
