@@ -726,6 +726,7 @@ The other 38 pieces have less than 1% each. (Piece 57's share counts the functio
 - `l_track_dodger.c`: piece 20 (1,022 of its 1,217 words are code). A creature that walks along a winding track of four points and, for the piece of track it is on, aims at the spot of two on a diagonal that is farther from the one it follows; it walks to it in a straight line at a given pace and settles in height.
 - `l_cycling_gates.c`: piece 47 (917 instructions). Things that open and close in windows of a picture count, drag whatever stands on them (a follower is moved by the same step), copy a mirrored image of their maker and lift something into a lane. Compared only with made-up situations: the recorded levels never enter this piece.
 - `l_pulsing_pushers.c`: piece 50 (1,160 instructions). Things that go through a cycle taken from the picture count, swell in three steps as it goes and shove aside the one that follows them when it is near; the same stretch of script is there four times, so its helpers are shared.
+- `l_lane_swayers.c`: piece 52, in parts (the piece is 2,247 words with 92 places). First part: places 0x000 to 0x7B4, the things that sway about their place in a lane, one of the level's two slots at a time, and the sums on the numbers they keep in the frame.
 
 One thing the original does wrong and ours repeats: where a crate changes, the authors' compiler kept a value in one word of the stack and reads it back from the next.
 

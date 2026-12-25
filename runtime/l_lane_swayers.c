@@ -1,0 +1,195 @@
+/* Things that sway about a fixed place in a lane, in a level file (docs/11, "The code of the level files"): they take one of
+ * the two slots the level keeps for such things, work out a swing from the picture count, move with it, tell the script
+ * when something is near, and sweep through the pictures they show. This is the first part of the piece, written by hand
+ * from piece 259BC2AFDCFE8AB6. */
+#include "stretch.h"
+
+enum {
+    O_SLOT = 0x160, O_NEAR = 0xD8, O_SWING = 0xDC, O_SHOWN_AT = 0xEC, O_FOLLOWED = 0x54, O_IS_NOW = 0xA8,
+    O_HOME_X = 0x170, O_HOME_Y = 0x174, O_PULL = 0x178, O_LIFT = 0x17C,
+    SLOT_A = 0xD8, SLOT_B = 0x1E0, SLOT_TELLS = 0xDC, LEVEL_THINGS = 0x58, LEVEL_CLOCK = 0x50,
+};
+
+static inline uint32_t remainder_of(uint32_t a, uint32_t b)
+{
+    if (!b || (a == 0x80000000u && b == 0xFFFFFFFFu)) return b ? 0u : a;
+    return (uint32_t)((int32_t)a % (int32_t)b);
+}
+static inline int32_t magnitude(uint32_t v) { return (int32_t)v < 0 ? (int32_t)(0u - v) : (int32_t)v; }
+/* A product kept to 8 bits of fraction */
+static inline uint32_t times_256ths(uint32_t a, uint32_t b) { return sar(a * b, 8); }
+
+/* Sums on the numbers kept in the frame: a swing is cut into its place in a turn (12 bits) and what is left of it */
+void swayer_arc(uint32_t at, uint32_t base)
+{
+    IN_A_SCRIPT;
+    uint32_t v, w, x;
+    switch (at) {
+    case 0x000:
+        w32(OWN(0), 0); w32(OWN(1), 0); w32(OWN(2), 0);
+        stack_moves(3);
+        v = get(0x8C); w = get(0x84);
+        w32(OWN(3), v); w32(OWN(4), w); w32(OWN(5), 0);
+        stack_moves(3);
+        GO(0x50);
+    case 0x058:
+        v = r32(TOP);
+        w32(TOP, sar(r32(OWN(3)), 8));
+        w32(OWN(1), v & 0xFFF);
+        w32(OWN(5), 0u - v);
+        GO(0x88);
+    case 0x090:
+        v = r32(TOP); w = r32(R[S6] - 8);
+        x = sar(w * v, 4);
+        w32(R[S6] - 4, sar(r32(OWN(4)), 8));
+        w32(R[S6] - 8, x);
+        GO(0xC4);
+    case 0x0CC:
+        v = r32(TOP); w = r32(R[S6] - 8);
+        x = sar(w * v, 4);
+        w32(OWN(6), r32(R[S6] - 12) - x);
+        stack_moves(-2);
+        GO(0x108);
+    case 0x110:
+        v = r32(TOP) & 0xFFF;
+        put(0x6C, 0u - v);
+        w = r32(OWN(1));
+        put(0x74, w); put(0x70, w);
+        stack_moves(-8);
+        DONE;
+    }
+    DONE;
+}
+
+/* What is left in the level's two slots: the first one filled counts, and what the level is told depends on how many */
+static inline void tell_the_level(uint32_t level)
+{
+    if (r32(level + SLOT_A)) w32(level + SLOT_TELLS, r32(level + SLOT_B) ? 0x200 : 0x100);
+    else if (r32(level + SLOT_B)) {
+        w32(level + SLOT_A, r32(level + SLOT_B)); w32(level + SLOT_B, 0); w32(level + SLOT_TELLS, 0x100);
+    } else w32(level + SLOT_TELLS, 0);
+}
+
+/* Taking a slot of the level, giving it back, and a bit of the level's word of lanes kept by the script */
+void swayer_slots(uint32_t at, uint32_t base)
+{
+    IN_A_SCRIPT;
+    uint32_t level, v, bits;
+    switch (at) {
+    case 0x148:
+        if (get(O_SLOT)) DONE;
+        level = r32(R[FP] + LEVEL_THINGS);
+        if (!r32(level + SLOT_A)) { w32(level + SLOT_A, o); put(O_SLOT, 1); }
+        else if (!r32(level + SLOT_B)) { w32(level + SLOT_B, o); put(O_SLOT, 1); }
+        if (get(O_SLOT)) tell_the_level(level);
+        DONE;
+    case 0x23C:
+        if (!get(O_SLOT)) DONE;
+        level = r32(R[FP] + LEVEL_THINGS);
+        put(O_SLOT, 0);
+        if (r32(level + SLOT_A) == o) w32(level + SLOT_A, 0);
+        if (r32(level + SLOT_B) == o) w32(level + SLOT_B, 0);
+        tell_the_level(level);
+        DONE;
+    case 0x31C:
+        if (!get(0x154)) GO(0x380);
+        GO(0x334);
+    case 0x33C:
+        level = r32(R[FP] + LEVEL_THINGS);
+        v = get(0x154);
+        bits = (int32_t)v >= 0 ? 1u << (v & 31) : sar(1, (0u - v) & 31);
+        w32(level + 0x1F8, r32(level + 0x1F8) | bits);
+        put(0xB8, 0);
+        DONE;
+    case 0x388:
+        DONE;
+    }
+    DONE;
+}
+
+/* Going through the pictures it shows, one after the other until past the last */
+static inline void sweep_on(uint32_t o, uint32_t base, uint32_t again, uint32_t done)
+{
+    const uint32_t next = get(O_SHOWN_AT) + 0x100;
+    if ((int32_t)next < 0xB01) { push(next); GO(again); }
+    GO(done);
+}
+
+void swayer_shows(uint32_t at, uint32_t base)
+{
+    IN_A_SCRIPT;
+    switch (at) {
+    case 0x394: put(0xAC, 0x11); GO(0x3A4);
+    case 0x3AC:
+        put(O_SHOWN_AT, 0xFFFFFF00u);
+        push(get(O_SHOWN_AT) + 0x100); GO(0x3D4);
+    case 0x3DC: sweep_on(o, base, 0x3D4, 0x3A4); return;
+    case 0x770: GO(0x77C);
+    case 0x784:
+        put(O_SHOWN_AT, 0xFFFFFF00u);
+        push(get(O_SHOWN_AT) + 0x100); GO(0x7AC);
+    case 0x7B4: sweep_on(o, base, 0x7AC, 0x77C); return;
+    }
+    DONE;
+}
+
+/* The swing: where it is in a turn of 39 pictures sets how far it is from its home, and when it is by what it follows */
+void swayer_swings(uint32_t at, uint32_t base)
+{
+    IN_A_SCRIPT;
+    uint32_t v, w, a, b, c, d, level, near_all;
+    int32_t away;
+    switch (at) {
+    case 0x408:
+        if (get(O_IS_NOW) & 0x20) { put(O_HOME_X, get(0x64)); put(O_HOME_Y, get(0x60)); }
+        if (!get(O_SLOT)) GO(0x444);
+        __attribute__((fallthrough));
+    case 0x44C:
+        v = get(O_SWING);
+        a = (v & 0x1F) << 6;
+        put(O_NEAR, a);
+        if ((int32_t)a > 0x400) put(O_NEAR, 0x800 - a);
+        w = get(O_NEAR) - 0x200;
+        b = ((v + 7) & 0x1F) << 6;
+        put(0x6C, w); put(O_NEAR, b);
+        if ((int32_t)b > 0x400) put(O_NEAR, 0x800 - b);
+        away = (int32_t)(get(O_NEAR) - 0x200);
+        a = get(O_HOME_X); b = get(0x64);
+        put(O_NEAR, (uint32_t)away);
+        if (((away > 0) && (int32_t)b < (int32_t)a) || ((away < 0) && (int32_t)a < (int32_t)b) || b == a) GO(0x524);
+        GO(0x54C);
+    case 0x52C:
+        put(O_PULL, 0xA000 + r32(TOP)); stack_moves(-1);
+        GO(0x54C);
+    case 0x554:
+        v = get(O_PULL);
+        w = times_256ths(r32(TOP), sar(v, 4));
+        a = get(O_HOME_X) + w;
+        level = r32(R[FP] + LEVEL_CLOCK);
+        b = times_256ths(remainder_of(level, 0x27), 0x6906);
+        put(0x64, a); put(O_NEAR, b);
+        stack_moves(-1);
+        if ((int32_t)b > 0x800) put(O_NEAR, 0x1000 - b);
+        away = (int32_t)(get(O_NEAR) - 0x400);
+        c = get(O_HOME_Y); d = get(0x60);
+        put(O_NEAR, (uint32_t)away);
+        if (((away > 0) && (int32_t)d < (int32_t)c) || ((away < 0) && (int32_t)c < (int32_t)d) || d == c) GO(0x634);
+        GO(0x65C);
+    case 0x63C:
+        put(O_LIFT, 0x5000 + r32(TOP)); stack_moves(-1);
+        GO(0x65C);
+    case 0x664:
+        put(0x60, get(O_HOME_Y) + times_256ths(r32(TOP), sar(get(O_LIFT), 4)));
+        stack_moves(-1);
+        GO(0x6A4);
+    case 0x6AC:
+        v = r32(TOP); w = get(0x70);
+        level = get(O_FOLLOWED);
+        a = r32(level + 0x60); b = r32(level + 0x68); c = r32(level + 0x64);
+        near_all = magnitude(get(0x60) - a) < 0x1E000 && magnitude(get(0x68) - b) < 0x1E000 && magnitude(get(0x64) - c) < 0x25800;
+        w32(R[S6] - 4, get(0x58) | near_all);
+        put(0x94, v); put(0x74, w);
+        GO(0x764);
+    }
+    DONE;
+}
