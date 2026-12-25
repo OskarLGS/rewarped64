@@ -790,6 +790,29 @@ Milliseconds per 60 frames over seven seconds, in ares, which does not count the
 
 **The whirl stopped the console.** Since 23-12-2026 the see-through whirl into a level asked its texture for something, and it has none: it is drawn from a picture. A null pointer, and the console stood still. No test went through a whirl from its beginning. Its picture is also made ready through the cache now, 512 words at a time. Still to be looked at: in the whirl of `10` the middle is darker than the original's (the same before and after this change).
 
+**Clouds one flies into (`13`, 26-12-2026).** The heaviest second known of the whole game (chapter 6, "The heaviest moments") was a bank of clouds: one object of some 500 triangles, drawn in every picture for two seconds, and each triangle a command of its own, made and read again by the main processor. The reason is how the game keeps a cloud from filling the screen when the plane goes through it. Clouds add their light to what is behind them. Up to a depth of 3,072 a corner adds nothing; from 5,120 on, all of its colour; between the two, a share that grows evenly. A triangle with nothing left in any corner is not drawn.
+
+That is a fog towards black that goes the wrong way round, thicker the nearer, and different in each corner of a triangle. `rsp_object.S` already mixed fog into the three corners, but with one number for the whole object. Two things made the change small:
+
+- **The depth was there already.** The program keeps for each corner its depth times two thirds, to find the triangle's place in the picture's table. The fog comes from that number: a subtraction, two limits and a multiplication, for the three corners at once. Nothing more is kept for each corner, which matters with some 100 bytes left of the program's 4,096 of data.
+- **The mixing did not change.** It takes its number from a register with a place for each corner. For an ordinary object the same fog is put in all of them once, before its first triangle, and what it pays for the novelty is one question for each triangle it draws. The program grew by 16 instructions, 64 bytes.
+
+`hand_object` hands these over like things made of light, as a look of their own (`FADES` in `runtime/objects.c`; `fade` in `ObjectCall`). It does so only when they fade to black and the depths are averaged as usual, the only case met; any other would go by commands as before.
+
+Work in milliseconds per 60 frames, mean and worst second, the same code without the change and with it:
+
+| Moment | Before | After |
+|---|---|---|
+| `13s1:9960` | 768, 1,166 | 719, 755 |
+| Level 1, `play` | 628, 693 | 647, 716 |
+| `10`, from 6,000 | 754, 781 | 780, 810 |
+
+The other two draw nothing of this kind, and are 3% slower. The program for the second processor asks one question more for each triangle, far too little for that, so the likely cause is where functions fell in the cache. It was not proved: they have to be timed again once the code has been placed anew (chapter 6).
+
+Pictures of three frames out of the console, with the clouds whole and half faded: 0.44, 0.61 and 0.48 steps of 31 from the original, the same as before the change. On the PC, commands against the second processor's way: 0.01% of the pixels differ in `13`, 0.00% in `03` and `05`; `1C`, 1.45%, over the limit of 1%, the same as before the change; `10` could not be compared at the frame chosen, 7,000, neither before nor after. Not seen: a triangle that is left out because nothing remains of it. The plane never came that near.
+
+**What still goes by commands**, counted on the PC over the 76 moments of `build/bench`: light with no texture in `03` (one object of 140 triangles in a picture, on purpose: "Few calls, many triangles", below), the fog that also takes from what is behind (`VEILED`, 12 triangles an object, up to 210 objects in eight seconds of `27`), and now and then an object that arrives when a picture has no room left. None of it was worth more code.
+
 ## The hole in the whirl
 
 The middle of the whirl into a level was a flat dark diamond, where the original has a round hole with the level's fire turning in it. The suspect was the shape of the four polygons, taken as parallelograms. A log of the commands (24-12-2026) cleared it: they are parallelograms, to the pixel. Three other things were wrong:
