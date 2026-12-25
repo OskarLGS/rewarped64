@@ -32,7 +32,8 @@ typedef uint32_t __attribute__((may_alias)) Word;
 #define SMALL __attribute__((optimize("Os")))
 
 /* The routines the registers may point to, from the start of the loop. The same in every disc. */
-enum { ONE_POSE = 0x474, TWO_POSES = 0x1474, NORMAL = 0x3E30, TWO_BASES = 0x3E14, SILHOUETTE = 0x2F90, SHINY = 0xE14, SHINY_2 = 0x1C40, GLOWING = 0x1E14 };
+enum { ONE_POSE = 0x474, TWO_POSES = 0x1474, NORMAL = 0x3E30, TWO_BASES = 0x3E14, SILHOUETTE = 0x2F90, SHINY = 0xE14, SHINY_2 = 0x1C40, GLOWING = 0x1E14, FADING = 0x2E14 };
+#define VEILED ((uint32_t)-0x164) /* the one before the loop */
 enum { GLOWS = 1, GLASS = 0x40000000 }; /* to hand_object, where the table of glints would be: all of it adds its light to what is behind. With the table's address: SHINY_2 */
 enum { SLOTS = 0x800 };
 #ifdef R64_FIRST_GAMES
@@ -850,6 +851,48 @@ static RARE SMALL int sil_draw(uint32_t edge)
     return 1;
 }
 
+/* Two commands of places where hardly anything can be seen. Each corner in its own colour up to a distance (8003FA9C),
+ * and from there on less and less of it, to none; a triangle with nothing left is not drawn. Always textured. */
+static RARE SMALL uint32_t faded(uint32_t *words, const uint32_t *col, const uint32_t *xy, const uint32_t *z, uint32_t t)
+{
+    enum { DARK_FROM = 0xC00, FADES_IN = 0x800, P_FADED = 0x124 };
+    uint32_t c[3], i;
+    for (i = 0; i < 3; i++) {
+        int32_t near = (int32_t)z[i] - DARK_FROM, left = FADES_IN - near;
+        c[i] = col[i];
+        if (near <= 0) c[i] = 0;
+        else if (left >= 0) {
+            gte_write(6, col[i]); gte_write(8, (uint32_t)left * 2);
+            gte_command(0x4A780010);
+            c[i] = gte_read(22);
+        }
+        ram_w32(PAD(P_FADED + 4 * i), c[i]);
+        words[i * 3] = c[i]; words[i * 3 + 1] = xy[i]; words[i * 3 + 2] = mem_r32(t + 4 * i);
+    }
+    words[0] = (c[0] & 0xFFFFFF) | 0x36000000;
+    return c[0] | c[1] | c[2] ? 9 : 0;
+}
+
+/* In fog that takes from what is behind too (8003CB24): first the triangle in a grey that is subtracted, more the less
+ * fog there is, and then the usual one, in the fog's colour, added. All in one packet. */
+static RARE SMALL uint32_t veiled(uint32_t *words, const uint32_t *col, const uint32_t *xy, uint32_t fog, uint32_t t)
+{
+    uint32_t *w = words, i, grey = (0x1000 - fog) >> 5;
+    for (i = 0; i < 3; i++) gte_write(20 + (int)i, col[i]);
+    gte_write(8, fog);
+    gte_command(0x4AF8002A);
+    *w++ = 0xE1000A40; *w++ = 0;
+    *w++ = 0x22000000 | grey | grey << 8 | grey << 16;
+    for (i = 0; i < 3; i++) *w++ = xy[i];
+    if (!t) { *w++ = 0xE1000A20; *w++ = 0; }
+    for (i = 0; i < 3; i++) {
+        *w++ = gte_read(20 + (int)i) | (i ? 0 : t ? 0x36000000 : 0x32000000);
+        *w++ = xy[i];
+        if (t) { uint32_t uv = mem_r32(t + 4 * i); *w++ = i == 1 ? (uv & ~0x600000u) | 0x200000 : uv; }
+    }
+    return (uint32_t)(w - words);
+}
+
 uint32_t object_colours;
 /* Returns 0, having changed nothing, if this call is not one it knows how to do. */
 static int draw(uint32_t start)
@@ -874,7 +917,7 @@ static int draw(uint32_t start)
     }
 #endif
     if (fetch != ONE_POSE && fetch != TWO_POSES) { n_left[LEFT_FETCH]++; return 0; }
-    if (emit != NORMAL && emit != TWO_BASES && emit != SILHOUETTE && emit != SHINY && emit != SHINY_2 && emit != GLOWING) {
+    if (emit != NORMAL && emit != TWO_BASES && emit != SILHOUETTE && emit != SHINY && emit != SHINY_2 && emit != GLOWING && emit != FADING && emit != VEILED) {
         for (i = 0; i < 7 && unknown[i].n && unknown[i].at != emit; i++) ;
         unknown[i].at = emit; unknown[i].n++; n_left[LEFT_EMIT]++;
         return 0;
@@ -888,7 +931,7 @@ static int draw(uint32_t start)
         glints = (mem_r32(at) << 16) + (uint32_t)(int16_t)mem_r32(at + 4);
     }
     if (emit == GLOWING) glints = GLOWS;
-    if (object_hooks.draw && emit != SILHOUETTE && hand_object(emit == TWO_BASES, SECOND ? 0x400 : (uint32_t)average, edge, 0, 0, ~0u, 0, 0, 0, emit == SHINY_2 ? glints | GLASS : glints)) return 1;
+    if (object_hooks.draw && emit != SILHOUETTE && emit != FADING && emit != VEILED && hand_object(emit == TWO_BASES, SECOND ? 0x400 : (uint32_t)average, edge, 0, 0, ~0u, 0, 0, 0, emit == SHINY_2 ? glints | GLASS : glints)) return 1;
     if (object_hooks.draw && emit == SILHOUETTE && sil_draw(edge)) return 1;
     for (; object_colours; object_colours--) ram_w32(PAD(P_KEPT + 4 * (object_colours - 1)), mem_r32(model.colors + 4 * (object_colours - 1)));
     if (!++now) { memset(kept_in, 0, sizeof kept_in); now = 1; }
@@ -936,6 +979,14 @@ static int draw(uint32_t start)
             if (emit == TWO_BASES) base = ram_r32(PAD((int32_t)(word << 6) > 0 ? P_BASE_2 : P_BASE_3));
             depth = base - ((uint32_t)average * (a.z + b.z + c.z) >> 17);
             slot = table + 4 * ((int32_t)depth < 0 ? 0 : depth >= SLOTS ? SLOTS - 1 : depth);
+            if (emit == FADING || (emit == VEILED && fog)) {
+                const uint32_t col[3] = { c1, c2, c3 }, xy[3] = { a.xy, b.xy, c.xy }, z[3] = { a.z, b.z, c.z };
+                uint32_t many[15];
+                tex = texture(word, r[S0], time);
+                len = emit == FADING ? faded(many, col, xy, z, r[S1] + 12 * tex - 12) : veiled(many, col, xy, fog, tex ? r[S1] + 12 * tex - 12 : 0);
+                if (len) out = put_command(out, slot, many, len);
+                goto next;
+            }
             if (glints > GLOWS) {
                 uint32_t t, uv, code = 0x24000000, blend = 0x600000; /* opaque */
                 tex = texture(word, r[S0], time);

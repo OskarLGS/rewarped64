@@ -13,7 +13,7 @@
  *   - a model standing in water. If any of it is under, it goes to the loop that cuts it along the water (objects.c),
  *     which wants its corners upright first, by a matrix of their own, and the camera's turn apart.
  *
- * Some have besides a fog worked out here: the light that ripples over the floor of a place.
+ * Some have besides a fog worked out here: the light that ripples over the floor of a place, or that of two lamps in the dark.
  *
  * A record with any other function in it goes by the original's three, one after the other. That, and the loop when ours
  * leaves an object to it, make this a function in parts (parts.h). */
@@ -22,11 +22,12 @@
 #include "n_math.h"
 
 int scale_to_fit(void);
+int place_lit_object(void); /* n_camera_place.c */
 
 enum { PAD_AT = 0x1F800000, OURS = 0x8003F4C0 };
 enum { /* the scratchpad */
     P_STACK = 0, P_LIST = 0xC, P_BACK_2 = 0x5C, P_HALVED = 0xEC, P_WATER = 0x124, P_CUT = 0x130, P_PIECE = 0x134, P_WATER_2 = 0x138, P_OUT = 0x14, P_TIME = 0x1C, P_CAMERA = 0x20, P_FROM = 0x34, P_GIVEN = 0x60, P_BACK = 0x64, P_RETURN = 0x68,
-    P_FOG = 0xE8, P_BASE = 0xF0, P_BASE_2 = 0xF4, P_HIGH = 0xFC, P_LAST = 0x110, P_BOX = 0x118, P_COLORS = 0x140,
+    P_FOG = 0xE8, P_BASE = 0xF0, P_BASE_2 = 0xF4, P_BASE_3 = 0xF8, P_HIGH = 0xFC, P_LAST = 0x110, P_BOX = 0x118, P_COLORS = 0x140,
 };
 enum { /* a record */
     D_NEXT = 0, D_PLACE = 4, D_BESIDES = 8, D_DRAW = 0xC, D_OBJECT = 0x10, D_MATRIX = 0x14, D_TIME = 0x18, D_FOG = 0x1C, D_FAR = 0x20,
@@ -39,7 +40,7 @@ enum { /* a record */
 
 /* Where the object is and how it is turned, for the camera (8003D054 for models, 8003D078 for flat pictures, which are
  * not turned by the camera; and 80042058). Left in the coprocessor. Answers how far ahead it is. */
-static int32_t moved(uint32_t rec, uint32_t o)
+static int32_t moved(uint32_t rec, uint32_t o, uint32_t higher)
 {
     int32_t v[3], out[3];
     uint32_t fog = r32(rec + D_FOG), i, j;
@@ -56,6 +57,7 @@ static int32_t moved(uint32_t rec, uint32_t o)
             if (off) v[i] += (int32_t)((uint32_t)off * (uint32_t)((int32_t)(r32(o + O_SIZE + i * 4) * r32(stretch + i * 4)) >> 12)) >> 4;
         }
     }
+    v[1] += (int32_t)higher;
     to_pad(P_HIGH, v[1]);
     for (i = 0; i < 3; i++) v[i] = (v[i] >> 8) - i32(PAD_AT + P_FROM + i * 4);
     for (i = 0; i < 3; i++) {
@@ -91,7 +93,7 @@ static void unturned(int32_t *m)
     for (i = 3; i < 9; i++) m[i] = i < 6 ? -(m[i] * 160 >> 8) : -m[i];
     to_coprocessor(m, 32);
 }
-static int32_t placed(uint32_t rec, uint32_t o, int flat)
+static int32_t placed(uint32_t rec, uint32_t o, int flat, uint32_t higher)
 {
     int32_t m[9], cam[9];
     read_matrix(m, r32(rec + D_MATRIX));
@@ -101,7 +103,7 @@ static int32_t placed(uint32_t rec, uint32_t o, int flat)
         by(cam, m);
         to_coprocessor(cam, 32);
     }
-    return moved(rec, o);
+    return moved(rec, o, higher);
 }
 
 /* Always at the same place before the camera, as what is written on the screen (8003E67C); and, if lit, with its two
@@ -125,6 +127,32 @@ static int32_t on_screen(uint32_t rec, uint32_t o, int lit)
     gte_write(32 + 5, (uint32_t)(i32(o + O_AT) >> (near ? 4 : 8)));
     gte_write(32 + 6, (uint32_t)-(i32(o + O_AT + 4) >> (near ? 4 : 8)));
     gte_write(32 + 7, (uint32_t)ahead);
+    return ahead;
+}
+
+/* The ways to place that hardly any level uses: a model lit by two lamps that stay where they are (8003CE70), one drawn higher
+ * than it stands (8003CFFC), and the usual three in places where what is far away sinks into the fog (8003CFA8, 8003EBE0
+ * and 8003EC34): beyond a distance, so much more fog for every so many steps, and its colour. */
+#define RARE_PLACE(place) ((place) == 0x8003CE70u || (place) == 0x8003CFFCu || (place) == 0x8003CFA8u || (place) == 0x8003EBE0u || (place) == 0x8003EC34u)
+static __attribute__((noinline)) int32_t placed_rarely(uint32_t rec, uint32_t o, uint32_t place)
+{
+    int32_t ahead, far;
+    if (place == 0x8003CFFCu) return placed(rec, o, 0, r32(rec + D_LAMPS));
+    if (place != 0x8003CE70u) {
+        to_pad(P_RETURN, 0x8003F4A0u);
+        to_pad(P_BACK, place + 12);
+    }
+    if (place == 0x8003CE70u || place == 0x8003EC34u) {
+        R[RA] = pad(P_BACK); /* it notes where it goes back to, as the original */
+        place_lit_object();
+        ahead = (int32_t)gte_read(32 + 7);
+        if (place == 0x8003CE70u) return ahead;
+    } else ahead = placed(rec, o, place == 0x8003EBE0u, 0);
+    if ((far = ahead - i32(PAD_AT + 0x10)) >= 0) {
+        far = (int32_t)((uint32_t)far << (pad(8) & 31)) + i16(rec + D_FOG);
+        if (place != 0x8003EC34u) w32(rec + D_FAR, pad(4));
+        mem_w16(rec + D_FOG, (uint32_t)(far > 0x1000 ? 0x1000 : far));
+    }
     return ahead;
 }
 
@@ -163,7 +191,7 @@ static void upright(uint32_t rec, uint32_t o)
     read_matrix(m, r32(pad(P_GIVEN) + 0x10));
     turns(m, lean);
     unturned(m);
-    moved(rec, o);
+    moved(rec, o, 0);
     for (i = 0; i < 3; i++) gte_write(32 + 5 + (int)i, (uint32_t)((int32_t)gte_read(32 + 5 + (int)i) >> (n & 31)));
 }
 
@@ -178,6 +206,35 @@ static void ripples(uint32_t rec, uint32_t o)
     v += v >> 1;
     mem_w16(rec + D_FOG, (uint32_t)(v < 0 ? -v : v));
 }
+
+/* The fog of what stands in the dark between two lamps (8003E520): none near one of them, all of it away from both; the
+ * hero is always seen a little. How near is counted along the three axes, one after the other, and all in the sixteen bits
+ * of a pair, so that what the lower one lacks is taken from the upper. */
+static __attribute__((noinline)) uint32_t lamps(uint32_t rec, uint32_t o, uint32_t block)
+{
+    enum { HERO_AT = 0x80060A90, REACH = 0x23F0, EDGE = 0x320 };
+    int32_t v[3], light[2], fog;
+    uint32_t i;
+
+    for (i = 0; i < 3; i++) v[i] = (i32(o + O_AT + i * 4) >> 8) - i32(PAD_AT + P_FROM + i * 4);
+    for (i = 0; i < 2; i++) {
+        uint32_t off = ((uint32_t)v[1] << 16 | (uint16_t)v[0]) - r32(block + 0x50 + i * 8);
+        int32_t ahead = v[2] - i32(block + 0x54 + i * 8), up = (int32_t)off >> 16, across = (int16_t)off, left;
+        left = REACH - (ahead < 0 ? -ahead : ahead);
+        if (left >= 0) left -= up < 0 ? -up : up;
+        if (left >= 0) left -= EDGE + (across < 0 ? -across : across);
+        light[i] = left < 0 ? 0 : left;
+    }
+    w32(rec + D_FAR, 0);
+    for (i = 0; i < 3; i++) gte_write(32 + 21 + (int)i, 0);
+    fog = 0x1000 - (light[0] + light[1]);
+    fog = (fog < 0 ? 0 : fog) + i16(rec + D_FOG);
+    if (fog > 0x1000) fog = 0x1000;
+    if (r32(HERO_AT) == o && fog > 0xC00) fog = 0xC00;
+    mem_w16(rec + D_FOG, (uint32_t)fog);
+    return (uint32_t)light[1];
+}
+int fog_from_lamps(void) { R[V0] = lamps(R[SP], R[GP], R[A2]); return 1; }
 
 static void far_colour(uint32_t c)
 {
@@ -225,16 +282,22 @@ static void pictures(uint32_t rec, uint32_t table)
     } while ((int32_t)--n > 0);
 }
 
-/* The ways to draw that are done here: one frame or two, and which of the loops for water, by the low half of the address of
- * the routine that looks at each piece: 0988, all of it, darker under the water; 09C8, only what is over it; 09B4, that and its reflection. */
-static const struct { uint16_t draw, two, piece, seen, upright, ready; } ways[] = { /* and where the original's calls come back */
-    { 0xFC50, 0, 0, 0xFC6C, 0, 0xFC7C }, { 0xF2FC, 1, 0, 0xF318, 0, 0xF328 },
-    { 0xE6D0, 0, 0x0988, 0xE72C, 0xE73C, 0xE74C }, { 0xD788, 1, 0x0988, 0xD7E4, 0xD7F4, 0xD804 },
-    { 0xDA2C, 0, 0x09C8, 0, 0xDA70, 0xDA80 }, { 0xD8F8, 1, 0x09C8, 0, 0xD93C, 0xD94C },
-    { 0xD954, 0, 0x09B4, 0xD9B4, 0xD9C4, 0xD9D4 }, { 0xD80C, 1, 0x09B4, 0xD86C, 0xD87C, 0xD88C },
+/* The ways to draw, for one frame or two, and what each does about water. piece is the low half of the address of the routine that looks at each
+ * piece of a triangle cut: 0988, all of it, darker under the water; 09C8, only what is over it; 09B4, that and its reflection; 09E4, what is
+ * under it paler and a little aside. seen, upright and ready: where the original's calls come back. */
+enum { DRY, WET, MIRRORED, FROM_BELOW, /* wet, the water as high as the camera, more or less */
+       EDGED, /* always cut, with a white line along the water */ ON_A_MIRROR /* never cut */ };
+static const struct { uint16_t draw; uint8_t two, water; uint16_t piece, seen, upright, ready; } ways[] = {
+    { 0xFC50, 0, DRY, 0, 0xFC6C, 0, 0xFC7C }, { 0xF2FC, 1, DRY, 0, 0xF318, 0, 0xF328 },
+    { 0xE6D0, 0, WET, 0x0988, 0xE72C, 0xE73C, 0xE74C }, { 0xD788, 1, WET, 0x0988, 0xD7E4, 0xD7F4, 0xD804 },
+    { 0xDA2C, 0, FROM_BELOW, 0x09C8, 0, 0xDA70, 0xDA80 }, { 0xD8F8, 1, FROM_BELOW, 0x09C8, 0, 0xD93C, 0xD94C },
+    { 0xD954, 0, MIRRORED, 0x09B4, 0xD9B4, 0xD9C4, 0xD9D4 }, { 0xD80C, 1, MIRRORED, 0x09B4, 0xD86C, 0xD87C, 0xD88C },
+    { 0xF36C, 0, EDGED, 0x09E4, 0xD730, 0, 0xD740 }, { 0xD748, 1, EDGED, 0x09E4, 0xD8E0, 0, 0xD8F0 },
+    { 0x0BBC, 0, EDGED, 0x09C8, 0xD730, 0, 0xD740 }, { 0xE39C, 1, EDGED, 0x09C8, 0xD8E0, 0, 0xD8F0 },
+    { 0xD32C, 0, ON_A_MIRROR, 0x09B4, 0xDC70, 0, 0xDC80 }, { 0xD36C, 1, ON_A_MIRROR, 0x09B4, 0xF340, 0, 0xF350 },
 };
 enum { WAYS = sizeof ways / sizeof *ways };
-#define CODE(low) (0x80030000u | (low))
+#define CODE(low) (((low) < 0x8000 ? 0x80040000u : 0x80030000u) | (low))
 
 /* Is any corner of the box, 0x1FE0 a side, on the screen and not too near (8003DEF4)? */
 static int seen(void)
@@ -254,7 +317,7 @@ static void colours_copied(uint32_t from, uint32_t n) { uint32_t i; for (i = 0; 
 
 uint32_t drawn_list(uint32_t pc)
 {
-    uint32_t rec, o, i, a, b, place, draw, light, look, two, way, piece, besides, turned, loop, seen_at, ready_at;
+    uint32_t rec, o, i, a, b, place, draw, light, look, two, way, water, besides, turned, loop, seen_at, ready_at, local;
 
     switch (pc) {
     case 0:
@@ -284,11 +347,11 @@ uint32_t drawn_list(uint32_t pc)
             besides = r32(rec + D_BESIDES);
             turned = 0;
             for (way = 0; way < WAYS && draw != CODE(ways[way].draw); way++) {}
-            if (way < WAYS && ways[way].piece) turned = r32(o + 0x6C) | r32(rec + D_TURNS) | r32(rec + D_LEAN);
-            if ((besides != 0x8003F518u && besides != 0x8003FA80u && (besides != 0x8003E370u || (!(r32(rec + D_FOG) & 0xFFFF) && r32(pad(P_GIVEN) + 0x2C) != 0x8003FA00u)))
-                || (place != 0x8003D054u && place != 0x8003D09Cu && place != 0x8003D078u && place != 0x8003D030u && place != 0x8003E67Cu && place != 0x8003D3ACu)
-                || (draw != 0x8003D524u && draw != 0x8003E3ACu && (way == WAYS || (light != 0x8003E078u && light != 0x8003FC40u && light != 0x8003E040u) || (look != 0x8003DEF4u && look != 0x8003E034u)
-                    || (ways[way].piece == 0x09B4 && !turned)))) {
+            if (way < WAYS && ways[way].water >= WET && ways[way].water <= MIRRORED) turned = r32(o + 0x6C) | r32(rec + D_TURNS) | r32(rec + D_LEAN);
+            local = besides == 0x8003E370u ? r32(pad(P_GIVEN) + 0x2C) : 0x8003F518u; /* the place's own, for what brings no fog */
+            if ((besides != 0x8003F518u && besides != 0x8003FA80u && besides != 0x8003E370u) || (local != 0x8003F518u && local != 0x8003FA00u && local != 0x8003E520u)
+                || (place != 0x8003D054u && place != 0x8003D09Cu && place != 0x8003D078u && place != 0x8003D030u && place != 0x8003E67Cu && place != 0x8003D3ACu && place != 0x8003D0C0u && !RARE_PLACE(place))
+                || (draw != 0x8003D524u && draw != 0x8003E3ACu && (way == WAYS || (light != 0x8003E078u && light != 0x8003FC40u && light != 0x8003E040u && light != 0x8003D0E4u) || (look != 0x8003DEF4u && look != 0x8003E034u)))) {
                 b = r32(rec + D_MATRIX);
                 for (i = 0; i < 5; i++) { R[i < 3 ? T0 + i : 8 + i] = r32(b + i * 4); gte_write(32 + (int)i, r32(b + i * 4)); }
 #ifndef R64_SMALL
@@ -304,11 +367,15 @@ uint32_t drawn_list(uint32_t pc)
                 continue;
             }
             to_pad(P_BACK, 0x8003F4A0u); /* (where the originals keep their return addresses) */
-            i = (uint32_t)(place == 0x8003E67Cu || place == 0x8003D3ACu ? on_screen(rec, o, place == 0x8003D3ACu) : placed(rec, o, place == 0x8003D078u || place == 0x8003D030u));
+            i = (uint32_t)(place == 0x8003E67Cu || place == 0x8003D3ACu ? on_screen(rec, o, place == 0x8003D3ACu) : RARE_PLACE(place) ? placed_rarely(rec, o, place)
+                         : placed(rec, o, place == 0x8003D078u || place == 0x8003D030u || place == 0x8003D0C0u, 0));
             scale_to_fit();
             if (besides != 0x8003F518u) {
                 to_pad(P_WATER, r32(rec + 0x54)); to_pad(P_WATER + 4, r32(rec + 0x58)); to_pad(P_WATER + 8, r32(rec + 0x5C));
-                if (besides == 0x8003E370u && !(r32(rec + D_FOG) & 0xFFFF)) ripples(rec, o);
+                if (local != 0x8003F518u && !(r32(rec + D_FOG) & 0xFFFF)) {
+                    if (local == 0x8003FA00u) ripples(rec, o);
+                    else lamps(rec, o, pad(P_GIVEN));
+                }
             }
             if (way == WAYS) {
                 if ((int32_t)i <= 0) continue;
@@ -320,7 +387,7 @@ uint32_t drawn_list(uint32_t pc)
                 } else pictures(rec, R[FP]);
                 continue;
             }
-            two = ways[way].two; piece = ways[way].piece;
+            two = ways[way].two; water = ways[way].water;
             to_pad(P_RETURN, OURS);
             a = r32(rec + D_FRAME); b = r32(rec + D_FRAME_2);
             if (two) {
@@ -329,45 +396,56 @@ uint32_t drawn_list(uint32_t pc)
                 to_pad(P_BOX + 4, (int32_t)(r32(a + 4) + r32(b + 4)) >> 1);
             } else { to_pad(P_BOX, r32(a)); to_pad(P_BOX + 4, r32(a + 4)); }
             i = r32(rec + D_FOG);
+            if (light == 0x8003D0E4u) { far_colour(0); i = 0; } /* it fades by its distance instead, each corner by its own (objects.c) */
             to_pad(P_FOG, i);
-            if (light != 0x8003FC40u) { /* (that one only notes the fog: the colours are there already) */
+            if (light != 0x8003FC40u && light != 0x8003D0E4u) { /* (that one only notes the fog: the colours are there already) */
                 gte_write(6, 0);
                 if ((i & 0xFFFF) || light == 0x8003E040u) far_colour(r32(rec + D_FAR));
             }
             loop = 0;
-            if (piece) { /* how high the water is for the object's corners, and is any of it under? */
+            seen_at = CODE(ways[way].seen); ready_at = CODE(ways[way].ready);
+            if (water) { /* how high the water is for the object's corners, and is any of it under? */
                 int32_t level;
-                to_pad(P_PIECE, 0x80040000u | piece); to_pad(P_CUT, 0x80040840);
+                to_pad(P_PIECE, 0x80040000u | ways[way].piece); to_pad(P_CUT, water == EDGED ? 0x8004081Cu : 0x80040840u);
                 loop = 0x8003DC88u;
-                if (piece == 0x09C8) { /* the water is as high as the camera, more or less */
+                if (water == FROM_BELOW) {
                     uint32_t camera = r32(pad(P_GIVEN)), lean = r32(rec + D_LEAN);
                     to_pad(P_WATER + 4, ~0u);
                     w32(lean, 0x400 - r32(camera + 0xC)); w32(lean + 4, 0x800 + r32(camera + 0x10)); w32(lean + 8, r32(camera + 0x14));
                     level = (0x429 >> (pad(P_HALVED) & 31)) - (int32_t)gte_read(32 + 7);
+                    turned = 1;
                 } else if (turned) {
                     level = (int32_t)(pad(P_WATER) - (r32(o + O_AT + 4) << 4)) >> 12;
-                    if (piece == 0x09B4) { loop = 0x8003FC88u; to_pad(P_WATER_2, (uint32_t)level << 17); }
+                    if (water == MIRRORED) { loop = 0x8003FC88u; to_pad(P_WATER_2, (uint32_t)level << 17); }
                     else if (level + 0x16A < 0) loop = 0;
                 } else {
                     int32_t high = (int32_t)(pad(P_WATER) - (pad(P_HIGH) << 4)), size = i16(r32(rec + D_MATRIX) + 0x18);
+                    int over;
                     level = size ? high / size : high < 0 ? 1 : -1;
-                    if (level - i16(PAD_AT + P_BOX + 2) < 0) loop = 0;
+                    over = level - i16(PAD_AT + P_BOX + 2) < 0; /* all of it out of the water */
+                    if (water == WET) { if (over) loop = 0; else { seen_at = two ? 0x8003D8E0u : 0x8003D730u; ready_at = two ? 0x8003D8F0u : 0x8003D740u; } }
+                    else if (water == EDGED) { to_pad(P_BASE, pad(P_BASE_2)); to_pad(P_BASE_3, pad(P_BASE_2)); }
+                    else {
+                        to_pad(P_WATER_2, (uint32_t)level << 17);
+                        if (water == ON_A_MIRROR || over) {
+                            seen_at = two ? 0x8003F340u : 0x8003DC70u; ready_at = two ? 0x8003F350u : 0x8003DC80u;
+                            loop = (int32_t)(((uint32_t)level << 17) - 0x1FE00000u) < 0 ? 0x8003EC88u : 0;
+                        } else { loop = 0x8003FC88u; seen_at = two ? 0x8003D6CCu : 0x8003D314u; ready_at = two ? 0x8003D6DCu : 0x8003D324u; }
+                    }
                 }
                 to_pad(P_WATER, (uint32_t)level);
-                if (piece != 0x09C8 && !(turned && loop)) way = two; /* as if it were not in the water */
+                if (!loop && water == WET) { seen_at = CODE(ways[two].seen); ready_at = CODE(ways[two].ready); } /* as if it were not in the water */
             }
-            seen_at = CODE(ways[way].seen); ready_at = CODE(ways[way].ready);
-            if (loop && way < 2) { seen_at = two ? 0x8003D8E0u : 0x8003D730u; ready_at = two ? 0x8003D8F0u : 0x8003D740u; }
-            if (loop) w32(o + O_IS, r32(o + O_IS) | 0x800000);
+            if (loop && loop != 0x8003EC88u) w32(o + O_IS, r32(o + O_IS) | 0x800000);
             else {
                 w32(o + O_IS, r32(o + O_IS) & 0xFF7FFFFF);
                 to_pad(P_BASE, pad(P_BASE_2));
             }
-            if (piece != 0x09C8) {
+            if (water != FROM_BELOW) {
                 if (look == 0x8003DEF4u) to_pad(P_BACK, seen_at);
                 if (look == 0x8003DEF4u && !seen()) continue; /* some are drawn without asking */
             }
-            if (loop && way >= 2) { to_pad(P_BACK_2, CODE(ways[way].upright)); upright(rec, o); }
+            if (loop && turned) { to_pad(P_BACK_2, CODE(ways[way].upright)); upright(rec, o); }
 
             R[S4] = a + r32(a + 0x18);
             if (two) R[S5] = b + r32(b + 0x18);
@@ -377,7 +455,7 @@ uint32_t drawn_list(uint32_t pc)
             R[T0] = r32(i + 4); R[25] = R[T0] + 1;
             R[S6] = r32(rec + D_PALETTE); R[S1] = r32(rec + D_TEXTURES); R[S0] = r32(rec + D_SERIES);
             R[GP] = r32(rec + D_PACKING);
-            R[S7] = (two ? 0x8003E0FC : 0x8003D0FC) + (loop && way >= 2 ? 0x2000 : 0);
+            R[S7] = (two ? 0x8003E0FC : 0x8003D0FC) + (loop && turned ? 0x2000 : 0);
             R[T1] = two ? 0x00FF00FF : 0x1FE01FE0; R[T2] = 0xFFFEFFFF;
             R[11] = R[12] = 0;
             to_pad(P_LAST, 0);
@@ -396,7 +474,7 @@ uint32_t drawn_list(uint32_t pc)
             interp_until_tick = kept_countdown;
 #endif
             object_colours = r32(R[S2] - 8);
-            i = (uint32_t)(!loop ? native_objects(0x8003CC88u) : loop == 0x8003DC88u ? native_cut(loop) : native_reflection(loop));
+            i = (uint32_t)(!loop ? native_objects(0x8003CC88u) : loop == 0x8003DC88u ? native_cut(loop) : loop == 0x8003EC88u ? native_mirror(loop) : native_reflection(loop));
             object_colours = 0;
 #ifdef N64
             kept_countdown = interp_until_tick;
