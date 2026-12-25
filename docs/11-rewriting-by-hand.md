@@ -654,3 +654,25 @@ Twenty more functions of the player and the sound library, the long ones that ba
 - `n_music_events.c`: reading the next event of a track and calling its handler through the table, a track's end or turn, the players laid out in memory, the clock speed by video mode, and the player's turn each tick. `n_music_player.c` also has the controller that takes tone numbers; `n_music_banks.c` the taking in of a bank and the tidying of the sound memory's list.
 - One catch found by the made-up situations: a voice number is a signed half and `slti` is a signed compare.
 - Skipped: the timer set-up (80055218, with a busy wait and kernel calls) and the three hand-written GTE drawing routines (8005D370, 8005D898, 8005D968): they pass values between each other in the t, s and scratchpad registers and use `sp` as an index, so their register state at every exit would have to be copied by hand.
+
+## Batch 16: functions no recording ever reaches
+
+Only made-up situations (the fuzz, 60 each) can compare these, so the disassembly was read branch by branch.
+
+- `n_odd_jobs_1.c`: number printing, slot and library closing, node removal, script routine start, the hero's push from the pad, start values and play set-up, the halfway angle, and twenty stubs that only save the fourth argument.
+- `n_quad_tests.c`: height on a crossing line, point in a quad, and a box cut by a plane. Divisions by zero (where the original breaks) answer 0 here; that case is nonsense and is not compared.
+- `n_odd_jobs_2.c`: sound blocks sent, the volume ramps up and down and their cuts, and a voice's ramp set-up.
+- `n_odd_jobs_3.c`: the music event handlers for tones, switches, marks and defaults.
+- `n_odd_jobs_4.c`: track levels, switches, tempo, tone copies, the chip level, voice freeing and the library's set-up.
+- `n_odd_jobs_5.c`: slot waits, an eased step, the pitch gap rate, the volume ramp stepping both ways, and a block of the sound memory asked for.
+
+Nobody can reach these (no call, no word of the executable holding their address, no address built by a lui/addiu pair; all references sit in other dead functions), so they are not written:
+
+80011FC8 80011FD0 8001223C 80012294 8001235C 80014268 80017AC8 80017F98 80017FB8 80017FF8 800182DC 80019180 
+8002A950 8002F42C 8002F4DC 8002F648 800307EC 8003205C 80032064 80032240 8003314C 80038B2C 80051DF4 80052554 
+8005255C 80052DB0 800531B4 80054F48 80054F9C 800550A8 80056928 80056CC0 80056D4C 80056E38 80058530 8005861C 
+80058650 80059B38 80059B8C 80059C00 8005A1F4 8005A23C 8005AEDC 8005AF0C 8005B758 8005B774 8005B804 8005B894 
+8005B8C4 8005B8FC 8005B974 8005B9AC 8005B9B4 8005BA14 8005BA58 8005BA68 8005BA78 8005BA88 8005BA98 8005BAAC 
+8005BAC0 8005BB38
+
+Also left: 80010DD0 is text decoded as code; the cases 8002B228 to 8002B318 belong to the state function already ours; 800372AC is a case of the script move function (not a parts function, so it cannot take `drops`) and stays translated; the three BIOS stubs (80051704, 8005BBC8, 8005BBD8) stay translated.
