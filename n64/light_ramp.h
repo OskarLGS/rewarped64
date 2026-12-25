@@ -1,0 +1,57 @@
+/* The colours of a light that is drawn on a layer of its own: light_layer.h, which explains it. Part of draw.c too, but needed earlier. */
+static int layer_on;                    /* the hardware is drawing there */
+static uint32_t light_run_view;
+static void layer_end(void);
+static int light_command(const uint32_t *f, int off_x, int off_y);
+
+/* On the layer a texel is not only an amount and how white it is. A fire's texture goes from red to orange, yellow and nearly white,
+ * all along one line, so its colour is a place between two: the dimmest texels' (hue, given to the corners as ever) and one of these
+ * three, whichever fits the texture best. The combiner has room for two constants besides white. */
+static const uint8_t ramp_ends[3][3] = { { 255, 255, 255 }, { 255, 255, 128 }, { 128, 255, 255 } };
+enum { RAMP = 6, RAMP_KEY = 1 << 27 };  /* pixel's dark; in Tile.page. Tile.pale: which end, from 1 */
+static int ramp;                        /* the tile or the colour being made is for the layer */
+
+static float ramp_place(uint32_t p, const float *hue, int end, float *most, float *off) /* where a texel is on that line, 0 to 1; and how far from it, squared */
+{
+    float n[3], m = 0, up = 0, all = 0, t;
+    int i;
+    for (i = 0; i < 3; i++) { n[i] = (float)(p >> 5 * i & 31); if (n[i] > m) m = n[i]; }
+    *most = m; *off = 0;
+    if (m == 0) return 0;
+    for (i = 0; i < 3; i++) { float d = (float)ramp_ends[end][i] / 255 - hue[i]; n[i] /= m; up += (n[i] - hue[i]) * d; all += d * d; }
+    t = all > .05f ? up / all : 0; /* a line with no length (greys, rounded to five bits) has no places: the corner's colour */
+    t = t < 0 ? 0 : t > 1 ? 1 : t;
+    for (i = 0; i < 3; i++) { float d = hue[i] + ((float)ramp_ends[end][i] / 255 - hue[i]) * t - n[i]; *off += d * d; }
+    return t;
+}
+
+/* After light_of, with the texels it looked at: which end, and where the line begins. The average it found is somewhere along the
+ * line, so the beginning is looked for from there away from the end, in twelve steps. */
+static __attribute__((noinline, optimize("Os"))) void ramp_of(Tile *t, const uint16_t *texels, int n)
+{
+    float best = 1e30f, hue[3], from[3];
+    int end, step, i, k;
+    for (i = 0; i < 3; i++) from[i] = (float)t->hue[i] / 255;
+    for (step = 0; step < 12; step++) for (end = 0; end < 3; end++) {
+        float sum = 0;
+        for (i = 0; i < 3; i++) {
+            hue[i] = from[i] - ((float)ramp_ends[end][i] / 255 - from[i]) * (float)step / 11;
+            hue[i] = hue[i] < 0 ? 0 : hue[i] > 1 ? 1 : hue[i];
+        }
+        for (k = 0; k < n; k++) { float most, off; ramp_place(texels[k], hue, end, &most, &off); sum += off * most * most; }
+        if (sum < best) { best = sum; t->pale = (uint8_t)(end + 1); for (i = 0; i < 3; i++) t->hue[i] = (uint8_t)(hue[i] * 255); }
+    }
+}
+static uint16_t ramp_pixel(uint32_t p, const Tile *t)
+{
+    float hue[3], most, off, at;
+    uint32_t m;
+    int i;
+    if (!(p & 0x8000) || !(p & 0x7FFF)) return 0;
+    for (i = 0; i < 3; i++) hue[i] = (float)t->hue[i] / 255;
+    at = ramp_place(p, hue, t->pale - 1, &most, &off);
+    m = (uint32_t)most; m = m << 3 | m >> 2;
+    if (t->twice) m = m > 127 ? 255 : m * 2;
+    return (uint16_t)((uint32_t)(at * 255) << 8 | m);
+}
+static int light_code(const Tile *t) { return t->pale + (kinds[t->kind].depth == 2 ? 3 : 0); }

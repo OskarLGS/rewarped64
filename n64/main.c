@@ -18,6 +18,9 @@ void draw_written(int x, int y, int w, int h);
 void draw_prepare(uint32_t *words, int corners);
 void draw_prepared(const uint32_t *words, int corners, int off_x, int off_y);
 void draw_wait(void);
+#ifdef LIGHT_LAYER
+#define draw_flush draw_done /* the light still on its layer first */
+#endif
 void draw_flush(void);
 void draw_scenes(void);
 void splash(void);

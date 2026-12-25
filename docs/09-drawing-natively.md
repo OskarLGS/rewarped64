@@ -844,6 +844,51 @@ Mean difference to the original in steps of 31. Time per 60 frames: `03` from 1,
 
 **What stays.** An explosion is salmon and not red and yellow: a tile that adds keeps only how much each texel adds and how white it is, not its colour.
 
+## Light on a layer of its own (a trial, off)
+
+`make -C n64 ... EXTRA=-DLIGHT_LAYER`. Without it the program is instruction for instruction the one before. (25-12-2026.)
+
+**The problem.** To add a light to a picture is a sum for each of red, green and blue, which stops at the brightest. The part of the N64 that mixes with the picture, the blender, does not stop: past the brightest it starts again from black. So we ask it for something else, light × a + picture × (1 - a), which cannot pass. But "a" is one number for the three colours. A strong red light has a high "a", and takes away the ground's green and blue, which a sum would have left alone. Lights that cross lose even more.
+
+**The way round.** Another part of the chip does stop at the brightest, in each colour: the combiner, which puts textures together. It does not see the picture, but the picture is memory like any other, and can be a texture.
+
+1. The big lights are drawn on a second picture, the layer, which starts black. There is nothing there for a light to take away.
+2. When something else is to be drawn, the squares of 64 by 16 pixels that the lights touched are drawn again on the true picture, from two textures at once: what was there and the layer.
+
+The combiner is not free of the fault either: it goes round when a result reaches one and a half. So the sum has two steps that cannot get there: picture + 0.45 × light, 1.45 at most, and then that towards white by the light. The result is a little stronger than the true sum in the dark and a little weaker near white.
+
+**More than one colour in a texture.** Fire goes from red to yellow, and until now a texel had an amount and how white it is. On the layer that second number is a place on a line, from the colour of the dimmest texels to one of three ends: white, pale yellow or pale cyan, whichever fits best (`ramp_of` in `n64/light_ramp.h`).
+
+**Which lights.** Models that are nothing but light, and were once bigger than 2,000 pixels on the screen, go to lists of their own, as the hero's shadow does. Each list has one place in the drawing order: the depth of the model's middle. (The original gives every triangle its own.) The game's own commands go there too if they are big. The rest is as it was.
+
+| Moment | Before | Layer | Chip before, mean and worst | With the layer |
+|---|---|---|---|---|
+| `05`, 6,190 | 2.78 | 1.41 | 512, 671 ms | 570, 807 ms |
+| `05`, 6,200 | 2.44 | 1.31 | | |
+| `05`, 6,205 | 2.73 | 1.22 | | |
+| `1B`, 6,200 | 1.70 | 1.12 | 488, 648 ms | 663, 943 ms |
+| `18`, 6,250 | 1.86 | 1.47 | 463, 594 ms | 635, 799 ms |
+| `10`, 6,200 (small smoke) | 0.71 | 0.75 | | |
+| `13`, 6,200 (right already) | 0.39 | 0.37 | | |
+
+Steps from the original, and the estimate of what the drawing chip takes per 60 frames. The main processor: means of 998, 1,005 and 1,010 ms (`05`, `1B`, `18`) become 1,003, 1,021 and 1,017, and the worst second goes from 1,003, 1,037 and 1,042 to 1,098, 1,086 and 1,099. Memory: 185 KB less.
+
+**What it cost to get there.**
+
+- The first version had a layer as wide as the picture and up to 300 squares a picture: `1B` 1.02 steps, but 1,242 ms of the drawing chip in the worst second. Now the layer has half the columns, and there are 150 squares (`LIGHT_CELLS`). With 230: 1,033 ms.
+- When lights at nearly the same distance shared a list, one behind a big ball was drawn over it (`1B`, 2.57 steps, worse than without a layer). Now each has its list while there are squares left, and after that it goes with one *behind* it.
+- A red shield came out white with red specks. Its texture is grey, and greys rounded to five bits a colour are a little off, each its own way: "how near white" went from nothing to all by accident. The old way has the same fault. `EXTRA=-DLIGHT_GREYS` mends it there and costs nothing: `05` at 6,190 from 2.78 to 2.69.
+
+**Tried on the PC and left out** (the console's formula in place of the exact sum; steps in `05` at 6,201, 2.50 the old way). Each texel's own colour, or the line of colours, mixed straight into the picture: 4.0 and 3.8, worse, because a purer red takes more away. The light's colour plus a fixed 0.3 for the background: 2.2. The layer with today's whitened colours: 2.4; with one pure colour a texture and no white, 0.64. The usual formula of a "screen", a + b - a × b, for the final sum: 1.4 and too pale.
+
+**What is missing.**
+
+- The worst seconds: the main processor must lose the 45 to 95 ms it gained. Not profiled. The suspects are the search for the line of colours of a new texture and the box of each light, worked out in every picture.
+- Lights that pile up *on the layer* still take from each other: yellow under red turns orange, and a white flash can go behind a red one (`05` at 6,190).
+- A lightning bolt that passes behind and in front of a ball is all in front or all behind.
+- Small lights (the smoke and the sparks of `10`) are as pale as before.
+- Only a few moments of four levels were looked at, in ares, and no real console.
+
 ## Few calls, many triangles
 
 Counted by calls, nearly everything was on the second processor. Counted by triangles it was not, and that is what the main processor pays for (24-12-2026):

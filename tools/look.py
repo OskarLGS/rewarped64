@@ -6,6 +6,7 @@ A moment is as in tools/bench.sh, which makes its snapshot (run it first); the f
 needs a display); right, the PC's trace over the same recording, whose graphics chip draws what the PSX's would: the
 nearest of the pictures of some frames around, because the two do not show a frame at the same instant. Prints the mean
 difference, in steps of 31. The sheet shows the game: it stays on this machine. Wants N64_INST and ARES, here or in build/tools.env.
+EXTRA: the build's options, as in tools/bench.sh. JOBS: processes at a time (all the processors).
 """
 import os
 import sys
@@ -19,6 +20,7 @@ from PIL import Image, ImageChops, ImageDraw, ImageStat  # noqa: E402
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 BENCH, PACK, EXE = ROOT + "/build/bench/", ROOT + "/build/usa/cart.pack", ROOT + "/extracted/usa/SCUS_942.44"
+JOBS = int(os.environ.get("JOBS", os.cpu_count()))
 # cart.pack, not quick.pack: ares passes no messages on, pictures among them, from a cartridge over 60 MB
 env = dict(os.environ)
 if os.path.exists(ROOT + "/build/tools.env"):
@@ -37,7 +39,7 @@ def rom(moment, frame, to):
     snap, rec = names(moment)
     if not os.path.exists(snap):
         sys.exit(f"no snapshot of {moment}: tools/bench.sh {moment}")
-    subprocess.run(["make", "-C", "n64", f"-j{os.cpu_count()}", "SNAPSHOT=" + snap, "REC=" + rec, "IMAGE=" + PACK, f"SHOT={frame}", "EXTRA="], cwd=ROOT, env=env, check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    subprocess.run(["make", "-C", "n64", f"-j{JOBS}", "SNAPSHOT=" + snap, "REC=" + rec, "IMAGE=" + PACK, f"SHOT={frame}", "EXTRA=" + os.environ.get("EXTRA", "")], cwd=ROOT, env=env, check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     shutil.move(ROOT + "/n64/rewarped64.z64", to)
 
 
@@ -76,7 +78,7 @@ def main():
         sys.exit(__doc__.split("\n\n")[1])
     shots = [(m, int(f)) for m, f in (a.split("@") for a in sys.argv[2:])]
     sheet = Image.new("RGB", (1032, 256 * len(shots)), "#303030")
-    with tempfile.TemporaryDirectory() as d, concurrent.futures.ThreadPoolExecutor(2) as ares, concurrent.futures.ThreadPoolExecutor(os.cpu_count()) as pool:
+    with tempfile.TemporaryDirectory() as d, concurrent.futures.ThreadPoolExecutor(2) as ares, concurrent.futures.ThreadPoolExecutor(JOBS) as pool:
         taken = []
         for i, (m, f) in enumerate(shots):
             rom(m, f, f"{d}/{i}.z64")
