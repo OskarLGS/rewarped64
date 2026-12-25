@@ -63,7 +63,11 @@ static const struct { uint32_t setup, tri, quad, tri_color, quad_color; } second
 };
 static int second;
 static struct { uint32_t color[3]; int32_t from, amount; } far; /* what FOG, TINT and FLASH take a colour towards; from: how far that starts */
+#if defined R64_SMALL && defined R64_SECOND_GAME
+#define SECOND 1 /* its own program on the console: no need to ask */
+#else
 #define SECOND second
+#endif
 #ifdef R64_SMALL
 #define THIRD 0 /* the console's program for the first two games */
 #else
@@ -423,7 +427,7 @@ static inline uint32_t texture(const Section *s, uint32_t tex, uint32_t depth, u
  * known of a polygon without knowing where the camera is gets worked out once, into a record. What is
  * left for each picture: how far its middle is, which decides its place in the table and the size of its
  * texture. Polygons that change by themselves (water, textures in motion) get a record for the occasion. */
-enum { FIXED, SIZES, SERIES, MOVING }; /* kinds: one record for ever; one per size of the texture; one per picture of an animated texture, as if they were sizes (THIRD); one for the occasion */
+enum { FIXED, SIZES, SERIES, MOVING, WAVED /* the second game's: in the water (waved) */ }; /* kinds: one record for ever; one per size of the texture; one per picture of an animated texture, as if they were sizes (THIRD); one for the occasion */
 typedef struct {        /* two lines of the N64's data cache: finding a polygon again and placing it reads nothing else */
     uint32_t key;       /* which piece of scenery, texture size, shape and number */
     uint32_t info;      /* SIZES, SERIES: the texture's entry; FIXED: what make answered */
@@ -436,7 +440,7 @@ typedef struct {        /* two lines of the N64's data cache: finding a polygon 
     uint8_t waves;      /* some corner moves with them (THIRD) */
 #ifdef R64_FIRST_GAMES
     uint8_t marks;      /* ANY_A... */
-    uint16_t top;       /* the second game's: the highest of its corners' numbers, of 12 bits */
+    uint16_t top;       /* the second game's: the highest of its corners' numbers, of 12 bits, sign aside (its x, y and z may be below 0) */
 #endif
 } __attribute__((aligned(16))) Known;
 static Known known[SCENE_KEPT];
@@ -464,6 +468,14 @@ static int shaded(unsigned marks, uint32_t n)
     case FOG: return (int32_t)farthest >= far.from;
     default: return marks & ANY_B; /* TINT */
     }
+}
+/* The same known beforehand, from how near and how far any of its corners may be: does the effect leave it as it is? */
+static inline int untouched(unsigned marks, int32_t nearest, int32_t farthest)
+{
+    if (!shading) return 1;
+    if (shading == FOG) return farthest < far.from;
+    if (shading == TREMBLE) return !(marks & ALL_B) || nearest > 600 + 928;
+    return !(marks & ANY_B) && (shading != DARK || !(marks & FIRST_A) || nearest > 600 + 728);
 }
 #endif
 
@@ -520,6 +532,9 @@ static uint32_t name_of(const Section *s)
     const uint32_t *t = &s->tris;
     uint32_t loads = (uint32_t)effect_now; /* the records are not the same */
     int i, old = 0;
+#ifdef R64_FIRST_GAMES
+    if (second && ripple.on) loads = ripple.color << 4 | (uint32_t)ripple.on;
+#endif
     for (i = 0; i < 6; i++) loads = loads * 31 + cd_loaded[t[i] >> 16 & 31] + cd_loaded[(t[i] + 0x3FFF) >> 16 & 31];
     for (i = 0; i < 16; i++) {
         if (pieces[i].name && pieces[i].loads == loads && !memcmp(pieces[i].tables, t, sizeof pieces[i].tables)) { pieces[i].used = picture; return pieces[i].name; }
@@ -563,7 +578,8 @@ static void dress(uint32_t *w, const uint32_t *colors, uint32_t t, uint32_t shap
     w[0] |= (n == 4 ? 0x3C000000u : 0x34000000u) | ((uv[1] & 0x600000) == 0x600000 ? 0 : 0x02000000u);
 }
 
-/* Writes a polygon's record. moving: with the water where it is now. Returns what make does. */
+/* Writes a polygon's record. moving: with the water where it is now; below 0, the second game's, where it is when still, with
+ * the corners' two marks in the low bits of z, for waved. Returns what make does. */
 static RARE uint32_t record(SceneRecord *out, const Section *s, uint32_t shape, const uint32_t *v, uint32_t t, int moving)
 {
     uint32_t words[12], colors[4], n = shape == 3 ? 4 : 3, k, xy, z;
@@ -577,6 +593,9 @@ static RARE uint32_t record(SceneRecord *out, const Section *s, uint32_t shape, 
         if (THIRD) {
             if (effect_now) z |= a >> 18 & 3; /* MARK_A, MARK_B */
             if (moving && ripple.on == RIPPLE && (a & MARK_B) && ripple.color) color = ripple.color;
+        } else if (SECOND && moving < 0) {
+            z |= a >> 18 & 3;
+            if ((a & MARK_B) && ripple.color) color = ripple.color;
         } else if (moving && (!SECOND || ripple.on)) { /* the wave depends on the place: there and back */
             if (a & MARK_A) {
                 xy = corner_xy(s, a); z = corner_z(s, b);
@@ -591,7 +610,7 @@ static RARE uint32_t record(SceneRecord *out, const Section *s, uint32_t shape, 
     }
 #ifdef R64_FIRST_GAMES
     unseen = 0;
-    if (shading && moving) {
+    if (shading && moving > 0) {
         for (k = 0; k < n; k++) shade[k].color = colors[k];
         k = (uint32_t)second_shades(shading, s, v, shade, n);
         unseen = !k;
@@ -656,12 +675,23 @@ static RARE void measure(Known *e, const Section *s, const uint32_t *v, uint32_t
 {
     int32_t at[3][4], sum[3] = { 0, 0, 0 }, reach = 0, top = 0, i;
     uint32_t k;
+#ifdef R64_FIRST_GAMES
+    const int four = n == 4;
+#endif
     v += n - COUNTED(n); n = COUNTED(n);
     for (k = 0; k < n; k++) {
         uint32_t a = mem_r32(s->verts - 4 - 4 * v[k]);
         at[0][k] = (int32_t)(a >> 4 & 0xFFF); at[1][k] = (int32_t)(a >> 20); at[2][k] = (int32_t)(mem_r16(s->verts + 2 * v[k]) >> 4 & 0xFFF);
-        for (i = 0; i < 3; i++) { sum[i] += at[i][k]; if (at[i][k] > top) top = at[i][k]; }
+        if (SECOND) for (i = 0; i < 3; i++) at[i][k] = (at[i][k] ^ 0x800) - 0x800; /* times 16 they fill 16 bits: the upper half is what is below 0 */
+        for (i = 0; i < 3; i++) { sum[i] += at[i][k]; if (abs(at[i][k]) > top) top = abs(at[i][k]); }
     }
+#ifdef R64_FIRST_GAMES
+    if (SECOND && four) { /* the corner that does not count: how far it is matters to the fog */
+        uint32_t a = mem_r32(s->verts - 4 - 4 * v[-1]);
+        int32_t c[3] = { (int32_t)(a >> 4 & 0xFFF), (int32_t)(a >> 20), (int32_t)(mem_r16(s->verts + 2 * v[-1]) >> 4 & 0xFFF) };
+        for (i = 0; i < 3; i++) { c[i] = (c[i] ^ 0x800) - 0x800; if (abs(c[i]) > top) top = abs(c[i]); reach += abs(c[i] * 3 - sum[i]) * STEP; }
+    }
+#endif
     for (k = 0; k < n; k++) {
         int32_t far = 0;
         for (i = 0; i < 3; i++) far += abs(at[i][k] * (int32_t)n - sum[i]) * STEP;
@@ -692,6 +722,46 @@ static inline void kept_corners(const Known *e, const Section *s, uint32_t n, ui
         }
     }
 }
+
+#ifdef R64_FIRST_GAMES
+/* The second game's water. Its polygons change in every picture, but only in where the marked corners are: colours, textures
+ * and marks are in a record of its own that is never drawn. So one for the picture is that one with those corners moved, and
+ * the game's memory is not looked at. */
+static void waved_corners(const Known *e, const Section *s, uint32_t n, uint32_t *xy, uint32_t *z)
+{
+    const uint64_t __attribute__((may_alias)) *q = (const uint64_t *)(const void *)&scene_hooks.records[e - known];
+    union { uint64_t q[3]; int16_t h[12]; } r;
+    uint32_t k;
+    r.q[0] = q[0]; r.q[1] = q[1]; r.q[2] = q[2];
+    for (k = 0; k < n; k++) {
+        xy[k] = (((uint32_t)(uint16_t)r.h[4 + k] << 16 | (uint16_t)r.h[k]) + s->xy) & 0xFFFEFFFFu;
+        z[k] = (uint32_t)(int16_t)((r.h[8 + k] & ~3) + s->z);
+        if (r.h[8 + k] & 1) move(&xy[k], &z[k]);
+    }
+}
+/* xy, z: its corners, as waved_corners left them. */
+static void waved(SceneRecord *out, Known *e, const Section *s, uint32_t shape, uint32_t item, const uint32_t *xy, const uint32_t *z, uint32_t depth, uint32_t detail, uint32_t time)
+{
+    SceneRecord *own = &scene_hooks.records[e - known];
+    const uint64_t __attribute__((may_alias)) *q = (const uint64_t *)(const void *)own;
+    uint64_t __attribute__((may_alias)) *to = (uint64_t *)(void *)out;
+    union { uint64_t q[sizeof(SceneRecord) / 8]; SceneRecord r; } c;
+    uint32_t t = e->info ? shown(s, e->info, depth, detail, time) : 0, now = 1 + (e->info ? 1 + (t - s->coords) / 12 : 0), k;
+    if (e->reach != now || !scene_hooks.still(e->what)) { /* another texture, or its own has lost its place */
+        uint32_t v[4], tex = take_apart(s, shape, item, v);
+        if (!e->info && tex) t = s->coords + 12 * tex - 12;
+        e->what = record(own, s, shape, v, t, -1);
+        e->reach = (uint16_t)now;
+    }
+    for (k = 0; k < sizeof c / 8; k++) c.q[k] = q[k];
+    for (k = 0; k < 4; k++) {
+        uint32_t from = shape == 3 || k < 3 ? k : 2;
+        if (c.r.z[k] & 1) { c.r.x[k] = (int16_t)(xy[from] - s->xy); c.r.y[k] = (int16_t)((xy[from] >> 16) - (s->xy >> 16)); c.r.z[k] = (int16_t)(z[from] - s->z); }
+        else c.r.z[k] &= ~3;
+    }
+    for (k = 0; k < sizeof c / 8; k++) to[k] = c.q[k];
+}
+#endif
 
 /* An effect of the third game, for whoever draws the list: the waves as a table, for there are only 64 ways of being in them. */
 static RARE const SceneEffect *effect_of(void)
@@ -728,10 +798,12 @@ static RARE int hand_over(const Section *sec, uint32_t list, int32_t n, uint32_t
     uint32_t *items, pic, records_at; uint16_t *slots; int (*still)(uint32_t); /* here, not where they are: other data keeps taking their place in the cache */
 #ifdef R64_FIRST_GAMES
     uint32_t slot_before;
-    int32_t room[8];
-#define ROOM (!second || (!shading && e->top <= room[number]))
+    int32_t room[8], centre[8]; /* its middle again, in 32 bits: divided by 16, as its polygons' (STEP) */
+#define ROOM (!second || e->top <= room[number])
+#define CALM(least, most) (!shading || (calm = untouched(e->marks, (least) / 3, (most) / 3)))
 #else
 #define ROOM 1
+#define CALM(least, most) 1
 #endif
 
     int32_t r31 = (int16_t)gte_read(32 + 3), r32 = (int32_t)gte_read(32 + 3) >> 16, r33 = (int16_t)gte_read(32 + 4), tz = (int32_t)gte_read(32 + 7);
@@ -749,16 +821,20 @@ static RARE int hand_over(const Section *sec, uint32_t list, int32_t n, uint32_t
     for (i = 0; i < (SECOND ? SECOND_ROOM : 32); i++) sizes[i] = mem_r8(PAD + 0xD0 + i) & 31;
     steep = abs(r31) > abs(r32) ? abs(r31) : abs(r32);
     if (abs(r33) > steep) steep = abs(r33);
-    for (i = 0; i < 8; i++) { /* corners go from 0 to 0x3FFC: with these nothing goes round, and what x carries into y is cut off again. (Of the second game's, which go four times as far, room says to which number that is so) */
+    for (i = 0; i < 8; i++) { /* corners go from 0 to 0x3FFC: with these nothing goes round, and what x carries into y is cut off again. (Of the second game's, which go four times as far and to both sides, room says to which number that is so) */
         const int16_t *p = sc->place[i];
 #ifdef R64_FIRST_GAMES
-        int32_t most = p[0] > p[1] ? p[0] : p[1];
-        room[i] = (0x7FFF - (most > p[2] ? most : p[2])) >> 4;
+        int32_t most = abs(p[0]) > abs(p[1]) ? abs(p[0]) : abs(p[1]);
+        room[i] = (0x7FFF - (most > abs(p[2]) ? most : abs(p[2]))) >> 4;
 #endif
         middle[i][0] = middle[i][1] = FAR_OFF;
         if ((SECOND || (p[0] <= 0x4000 && p[1] <= 0x4000 && p[2] <= 0x4000)) && !(p[1] & 1)) {
             int64_t m = (int64_t)(r31 * p[0]) + r32 * p[1] + r33 * p[2] + ((int64_t)tz << 12);
             middle[i][0] = m * COUNTED(3); middle[i][1] = m * COUNTED(4);
+#ifdef R64_FIRST_GAMES
+            centre[i] = (int32_t)(middle[i][0] >> 4);
+            if (SECOND && (middle[i][0] >> 4 > 0x3FFFFFFF || middle[i][0] >> 4 < -0x3FFFFFFF)) middle[i][0] = middle[i][1] = FAR_OFF;
+#endif
         }
     }
 
@@ -768,6 +844,9 @@ static RARE int hand_over(const Section *sec, uint32_t list, int32_t n, uint32_t
         Known *e;
         uint32_t corners_n = (item >> 11 & 3) == 3 ? 4 : 3, xy[4], z[4], moving_tex = 0, was;
         int here = 0; /* are its corners in xy and z? */
+#ifdef R64_FIRST_GAMES
+        int calm = 0; /* the effect does not reach it, and that is known without its corners' depths */
+#endif
         int back = THIRD && backdrop && !(mem_r16(list + 2 * (uint32_t)n) >> 13); /* the first piece of scenery goes behind everything (it looks at the next item's: the original does) */
 
         if (!names_now[number]) names_now[number] = name_of(s) << 16;
@@ -786,7 +865,15 @@ static RARE int hand_over(const Section *sec, uint32_t list, int32_t n, uint32_t
             if (THIRD) {
                 e->waves = waving && (marks & MARK_A);
                 if (ripple.on == RIPPLE && ripple.color && (marks & MARK_B)) e->kind = MOVING;
-            } else if (waving && (marks & (SECOND && !ripple.color ? MARK_A : MARK_A | MARK_B))) e->kind = MOVING;
+            } else if (waving && (marks & (SECOND && !ripple.color ? MARK_A : MARK_A | MARK_B))) {
+#ifdef R64_FIRST_GAMES
+                if (second && e != &once && (e->info || !(tex & 0x800))) {
+                    e->kind = WAVED; e->reach = 0;
+                    record(&scene_hooks.records[e - known], s, item >> 11 & 3, v, 0, -1); /* its corners; the rest when the texture is known */
+                } else
+#endif
+                e->kind = MOVING;
+            }
 #ifdef R64_FIRST_GAMES
             if (shading) {
                 uint32_t all = ~0u;
@@ -796,7 +883,7 @@ static RARE int hand_over(const Section *sec, uint32_t list, int32_t n, uint32_t
 #endif
             e->key = e == &once ? 0 : key;
             e->size = 0; e->sub = (uint16_t)(e - known);
-            if (e != &once && e->kind != MOVING) measure(e, s, v, corners_n);
+            if (e != &once && e->kind != MOVING && e->kind != WAVED) measure(e, s, v, corners_n);
             if (e->kind == FIXED) {
                 if (e == &once) e->kind = MOVING; /* no place to keep it */
                 else e->what = e->info = record(&scene_hooks.records[e - known], s, item >> 11 & 3, v, t, 0);
@@ -816,6 +903,10 @@ static RARE int hand_over(const Section *sec, uint32_t list, int32_t n, uint32_t
          * what the game puts in the table itself (the reflections in water) goes in front or behind
          * as it does there. From its middle instead, one in six went a place or two too far. Only
          * the depth: the whole projection, with its division, only where it matters (below). */
+#ifdef R64_FIRST_GAMES
+        if (second && e->kind == WAVED) { v[0] = ~0u; waved_corners(e, s, corners_n, xy, z); }
+        else
+#endif
         if (e->kind != MOVING && e->key) {
             v[0] = ~0u; /* not taken apart */
             if (back && e->kind == FIXED) { depth = 0; goto behind_all; }
@@ -824,9 +915,13 @@ static RARE int hand_over(const Section *sec, uint32_t list, int32_t n, uint32_t
                  * of all of them before cutting is one sum instead of four, and more than theirs by 3 at most: nine times
                  * in ten that is the same place. (Nor may any of them be cut for being behind the camera or too far.) */
                 int32_t spread = (steep * e->reach >> 12) + 8, counted = (int32_t)COUNTED(corners_n), most, least;
+#ifdef R64_FIRST_GAMES
+                if (SECOND) most = (centre[number] + r31 * (int16_t)e->x + r32 * (int16_t)e->y + r33 * (int16_t)e->z) >> 8;
+                else
+#endif
                 most = (int32_t)((middle[number][corners_n - 3] + STEP * (int64_t)(r31 * e->x + r32 * e->y + r33 * e->z)) >> 12);
                 least = most - counted + 1;
-                if (e->reach != 0xFFFF && least > spread && most + spread < 0x30000) {
+                if (e->reach != 0xFFFF && least > spread && most + spread < 0x30000 && CALM(least - spread, most + spread)) {
                     uint32_t nearest = AVERAGE((uint32_t)least, corners_n);
                     depth = AVERAGE((uint32_t)most, corners_n);
                     if (depth == nearest || ((depth < 0x770 ? 0x770 - depth : 0) >= slot && (e->kind == FIXED || depth >> (detail & 31) == nearest >> (detail & 31)))) goto placed;
@@ -870,7 +965,13 @@ static RARE int hand_over(const Section *sec, uint32_t list, int32_t n, uint32_t
     behind_all:
 
 #ifdef R64_FIRST_GAMES
-        if (shading && e->kind != MOVING && shaded(e->marks, corners_n)) goto once_only;
+        if (shading && !calm && e->kind != MOVING && shaded(e->marks, corners_n)) goto once_only;
+        if (e->kind == WAVED) {
+            where = SCENE_KEPT + passing;
+            passing = (passing + 1) % SCENE_PASSING;
+            waved(&scene_hooks.records[where], e, s, item >> 11 & 3, item & 0x7FF, xy, z, depth, detail, time);
+            goto written;
+        }
 #endif
         if (e->kind == SIZES || e->kind == SERIES) {
             uint32_t info = e->info, size = 1 + (e->kind == SIZES ? info >> sizes[(depth >> (detail & 31)) & (SECOND ? 127 : 31)] & 3 : ((time >> (info >> 26 & 31)) + (info >> 19)) & (info >> 12 & 0x1F));
@@ -881,7 +982,12 @@ static RARE int hand_over(const Section *sec, uint32_t list, int32_t n, uint32_t
                 e->size = 0; e->sub = (uint16_t)(e - known);
                 sized = e->kind == SIZES ? key | size << 13 : key | 7 << 13 | (size - 1) << 27; /* (names are below 2048 where there are SERIES) */
                 r = look_up(sized);
-                if (!r) goto once_only;
+                if (!r) {
+#ifdef R64_FIRST_GAMES
+                    if (calm) for (k = 0; k < 4; k++) shade[k].z = shading == FOG ? 0 : 0xFFFF; /* any that the effect leaves as it is */
+#endif
+                    goto once_only;
+                }
                 if (r->key != sized) {
                     take_apart(s, item >> 11 & 3, item & 0x7FF, v);
                     r->key = sized;
@@ -913,6 +1019,9 @@ static RARE int hand_over(const Section *sec, uint32_t list, int32_t n, uint32_t
             held = e->what;
         }
         if (THIRD && backdrop && (back || !slot)) { items[behind++] = (records_at + where * (uint32_t)sizeof(SceneRecord)) | number; continue; } /* in the farthest place, which is first in the list: kept at its other end for now */
+#ifdef R64_FIRST_GAMES
+    written:
+#endif
         pos--;
         items[pos] = (records_at + where * (uint32_t)sizeof(SceneRecord)) | number | (slot & 7) << 3 | slot >> 3 << 24;
         slots[pos] = (uint16_t)slot;
@@ -963,29 +1072,52 @@ static uint32_t first_record(SceneRecord *out, const uint32_t *at, uint32_t w0, 
     return k;
 }
 
+/* What the short way needs: see Known. Places are multiples of 8 here, on both sides of 0. */
+static RARE void first_measure(Known *e, const SceneRecord *r)
+{
+    const int16_t *at[3] = { r->x, r->y, r->z };
+    int32_t sum[3], reach = 0, i, k;
+    for (i = 0; i < 3; i++) sum[i] = (at[i][0] + at[i][1] + at[i][2]) / 8;
+    for (k = 0; k < 3; k++) {
+        int32_t far = 0;
+        for (i = 0; i < 3; i++) far += abs(at[i][k] / 8 * 3 - sum[i]);
+        if (far > reach) reach = far;
+    }
+    e->x = (uint16_t)sum[0]; e->y = (uint16_t)sum[1]; e->z = (uint16_t)sum[2];
+    e->reach = (uint16_t)(reach > 0xFFFF ? 0xFFFF : reach);
+}
+
 int first_hand_over(uint32_t list, uint32_t n, uint32_t table, uint32_t bias, uint32_t moves, uint32_t uvs, uint32_t *last, uint32_t *lowest)
 {
     enum { PIECES = PAD + 0x100 };
     Section sec[8];
-    uint32_t names_now[8] = { 0 }, piece = 8, slot = SLOTS - 1, i, k;
-    int32_t m[9], tz = 0;
+    uint32_t names_now[8] = { 0 }, piece = 8, slot = SLOTS - 1, held = 0, i, k;
+    int32_t m[9], tz = 0, steep;
     int pos = SCENE_MAX;
     Scene *sc;
+    uint32_t *items, pic, records_at, name = 0; uint16_t *slots; int (*still)(uint32_t);
+    int32_t tz3 = 0;
+    int near_enough = 0;
 
     if (n > SCENE_MAX) return 0;
     for (i = 0; i < 9; i++) m[i] = (int16_t)(gte_read(32 + (int)i / 2) >> 16 * (i & 1));
+    steep = abs(m[6]) > abs(m[7]) ? abs(m[6]) : abs(m[7]);
+    if (abs(m[8]) > steep) steep = abs(m[8]);
     sc = begin(table, 0);
     sc->centred = 1;
     for (i = 0; i < 5; i++) sc->view[i] = (int32_t)gte_read(32 + (int)i);
     sc->view[5] = (int32_t)gte_read(32 + 26);
+    items = sc->items; slots = sc->slots; pic = picture; records_at = scene_hooks.records_at; still = scene_hooks.still; /* here, not where they are: as in hand_over */
     for (; n; n--) {
         uint32_t item = mem_r16(list + 2 + 2 * n), number = item >> 12 & 7, key, where, poly, w0, at[3], depth = 0;
-        const Section *s = &sec[number];
+        const Section *s;
         Known *e;
         if (number != piece) {
             uint32_t p = PIECES + number * 64;
             piece = number;
             tz = (int32_t)mem_r32(p + 12);
+            tz3 = 3 * tz;
+            near_enough = abs(tz) < 0x100000; /* or the short way's sum may not fit */
             if (!names_now[number]) {
                 float t[3], c0, c1, c2, whole;
                 Section *f = &sec[number];
@@ -1006,22 +1138,33 @@ int first_hand_over(uint32_t list, uint32_t n, uint32_t table, uint32_t bias, ui
                 f->tris = mem_r32(p + 0x14); f->verts = mem_r32(p + 0x18); f->info = mem_r32(p + 0x1C); f->coords = uvs;
                 names_now[number] = name_of(f) << 16;
             }
+            name = names_now[number];
         }
-        poly = s->tris + (item & 0xFFF) * 8;
-        key = names_now[number] | (item & 0xFFF);
+        key = name | (item & 0xFFF);
         e = look_up(key);
         if (e && e->key == key && e->kind == FIXED) {
-            const uint64_t __attribute__((may_alias)) *q = (const uint64_t *)(const void *)&scene_hooks.records[e - known];
+            const uint64_t __attribute__((may_alias)) *q;
             union { uint64_t q[3]; int16_t h[12]; } r;
-            r.q[0] = q[0]; r.q[1] = q[1]; r.q[2] = q[2];
             where = (uint32_t)(e - known);
+            if (e->used < pic) e->used = pic + AHEAD;
+            if (n > 1 && near_enough && e->reach != 0xFFFF) { /* the short way, as in hand_over: one sum instead of three, 2 more than theirs at most */
+                int32_t spread = (steep * e->reach >> 9) + 8, most = tz3 + ((m[6] * (int16_t)e->x + m[7] * (int16_t)e->y + m[8] * (int16_t)e->z) >> 9);
+                if (most - 2 > spread && most + spread < 0x30000) {
+                    uint32_t near = (bias - ((uint32_t)(most - 2) >> 5 << 2)) & 0x1FFC, at = (bias - ((uint32_t)most >> 5 << 2)) & 0x1FFC;
+                    if ((near == at || (near > at && at / 4 >= slot)) && (e->info == held || still(e->info))) { held = e->info; depth = (uint32_t)most; goto placed; }
+                }
+            }
+            q = (const uint64_t *)(const void *)&scene_hooks.records[where];
+            r.q[0] = q[0]; r.q[1] = q[1]; r.q[2] = q[2];
             for (k = 0; k < 3; k++) { int32_t z = tz + ((m[6] * r.h[k] + (int64_t)(m[7] * r.h[4 + k]) + m[8] * r.h[8 + k]) >> 12); depth += z < 0 ? 0 : z > 0xFFFF ? 0xFFFF : (uint32_t)z; }
-            e->used = picture;
-            if (n > 1 && scene_hooks.still(e->info)) goto placed;
+            if (n > 1 && (e->info == held || still(e->info))) { held = e->info; goto placed; }
         }
         {
             const int16_t *x, *y, *zz;
-            uint32_t w1 = mem_r32(poly + 4), info;
+            uint32_t w1, info;
+            s = &sec[number];
+            poly = s->tris + (item & 0xFFF) * 8;
+            w1 = mem_r32(poly + 4);
             w0 = mem_r32(poly);
             w0 = w0 << 12 | (w1 & 0xFF);
             *last = w0;
@@ -1029,13 +1172,14 @@ int first_hand_over(uint32_t list, uint32_t n, uint32_t table, uint32_t bias, ui
             info = s->info + (w0 >> 20) * 4;
             if (e && !(mem_r32(info) >> 31 && (w0 & 0x1E))) {
                 where = (uint32_t)(e - known);
-                e->key = key; e->kind = FIXED; e->used = picture;
-                e->info = first_record(&scene_hooks.records[where], at, w0, info, moves, PIECES + number * 64 + 0x20, uvs);
+                e->key = key; e->kind = FIXED; e->used = picture + AHEAD;
+                e->info = held = first_record(&scene_hooks.records[where], at, w0, info, moves, PIECES + number * 64 + 0x20, uvs);
             } else { /* its texture moves, or no place to keep it */
                 where = SCENE_KEPT + passing;
                 passing = (passing + 1) % SCENE_PASSING;
                 first_record(&scene_hooks.records[where], at, w0, info, moves, PIECES + number * 64 + 0x20, uvs);
             }
+            if (e && where < SCENE_KEPT) first_measure(e, &scene_hooks.records[where]);
             x = scene_hooks.records[where].x; y = scene_hooks.records[where].y; zz = scene_hooks.records[where].z;
             for (depth = k = 0; k < 3; k++) { int32_t z = tz + ((m[6] * x[k] + (int64_t)(m[7] * y[k]) + m[8] * zz[k]) >> 12); depth += z < 0 ? 0 : z > 0xFFFF ? 0xFFFF : (uint32_t)z; }
         }
@@ -1043,8 +1187,8 @@ int first_hand_over(uint32_t list, uint32_t n, uint32_t table, uint32_t bias, ui
         k = ((bias - (depth >> 5 << 2)) & 0x1FFC) / 4;
         if (k < slot) slot = k;
         pos--;
-        sc->items[pos] = (scene_hooks.records_at + where * (uint32_t)sizeof(SceneRecord)) | number | (slot & 7) << 3 | slot >> 3 << 24;
-        sc->slots[pos] = (uint16_t)slot;
+        items[pos] = (records_at + where * (uint32_t)sizeof(SceneRecord)) | number | (slot & 7) << 3 | slot >> 3 << 24;
+        slots[pos] = (uint16_t)slot;
     }
     sc->first = pos;
     *lowest = slot * 4;
