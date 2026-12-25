@@ -312,6 +312,7 @@ static void scene_reference(int objects)
     scene_hooks.draw = ref_draw;
     if (!objects) return;
     object_hooks.memory = malloc(OBJECT_MEMORY);
+    memset(ref_heads, 0xFF, sizeof ref_heads); /* nothing in any list: a snapshot may ask for the shadow of a picture begun before it */
     if (!object_hooks.memory) fatal("no memory for the objects");
     object_hooks.texture = ref_texture;
     object_hooks.paint = ref_paint; object_hooks.paint_one = ref_paint_one;

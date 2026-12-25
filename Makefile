@@ -10,7 +10,7 @@ REGION = usa
 EXE = $(firstword $(wildcard extracted/$(REGION)/S[CL][A-Z][A-Z]_[0-9][0-9][0-9].[0-9][0-9] extracted/$(REGION)/PAPX_[0-9][0-9][0-9].[0-9][0-9]))
 RECOMP = build/$(REGION)/recomp.c
 LEVELS = build/$(REGION)/recomp_levels.c
-OUT = build/pc$(if $(filter usa,$(REGION)),,-$(REGION))$(if $(FLIP),-flip)$(if $(FEW),-few)$(if $(SOUND_CART),-cart)$(if $(TEXTURE_CART),-tex)
+OUT = build/pc$(if $(filter usa,$(REGION)),,-$(REGION))$(if $(FLIP),-flip)$(if $(FEW),-few)$(if $(SOUND_CART),-cart)$(if $(TEXTURE_CART),-tex)$(if $(WORK),-work)
 # make FLIP=1: keep the game's memory the way the N64 build does (see r64.h), in its own folder.
 # Slower; it exists so that the tests here check the layout the console runs.
 ifdef FLIP
@@ -29,6 +29,9 @@ endif
 ifdef TEXTURE_CART
 CFLAGS += -DTEXTURE_CART
 endif
+# make WORK=1: every stretch of our own code counts itself (runtime/trace_work.c), in its own folder; not the sound, which the
+# console's second processor mixes, nor the disc, nor the search for our functions (natives.c), which the console does not do.
+COUNTED = $(if $(WORK),$(if $(filter spu spu_cart cdrom pack pack_old natives,$*),,-fsanitize-coverage=trace-pc))
 # MSYS2 has no Python of its own unless you install one: point this at yours.
 PYTHON = $(firstword $(wildcard /c/Python3*/python.exe) python3)
 
@@ -73,13 +76,13 @@ $(OUT)/explore$(EXE_EXT): $(RT_OBJS) $(GENERATED) runtime/main_explore.c runtime
 	$(CC) $(CFLAGS) -o $@ $(RT_OBJS) $(GENERATED) runtime/main_explore.c -lm
 
 # The boot trace: no window, runs a fixed number of instructions and reports.
-$(OUT)/trace$(EXE_EXT): $(RT_OBJS) $(GENERATED) runtime/main_trace.c runtime/trace_pool.c runtime/trace_pool.h runtime/r64.h runtime/spu_list.h
+$(OUT)/trace$(EXE_EXT): $(RT_OBJS) $(GENERATED) runtime/main_trace.c runtime/trace_pool.c runtime/trace_pool.h runtime/trace_work.c runtime/trace_work.h runtime/r64.h runtime/spu_list.h
 	mkdir -p $(OUT)
-	$(CC) $(CFLAGS) -o $@ $(RT_OBJS) $(GENERATED) runtime/main_trace.c runtime/trace_pool.c
+	$(CC) $(CFLAGS) -o $@ $(RT_OBJS) $(GENERATED) runtime/main_trace.c runtime/trace_pool.c runtime/trace_work.c
 
 $(OUT)/rt_%.o: runtime/%.c $(wildcard runtime/*.h)
 	@mkdir -p $(OUT)
-	$(CC) $(CFLAGS) -c -o $@ $<
+	$(CC) $(CFLAGS) $(COUNTED) -c -o $@ $<
 
 # MIPS to C, then C to the PC's own code. The big file is compiled once and kept.
 $(RECOMP) $(RECOMP_PARTS) &: tools/recomp.py tools/analyze.py runtime/natives.txt $(EXE)

@@ -154,7 +154,32 @@ static uint64_t clock_held(void) { interp_until_tick += HELD; return interp_coun
 static void clock_goes_on(uint64_t since) { interp_until_tick += (int)(interp_count - since) - HELD; }
 #endif
 
+#ifndef R64_SMALL
+/* R64_CHECK_ONLY=8002EDF0,8002F0F8,...: compare only these functions, or places where one goes on after a call, and run ours
+ * everywhere: as quick as not comparing, and the game goes on as without the check up to the first of them. */
+static int listed(uint32_t at)
+{
+    static uint32_t only[64];
+    static int n = -1, i;
+    if (n < 0) {
+        const char *p = getenv("R64_CHECK_ONLY");
+        char *q;
+        for (n = 0; p && *p && n < 64; p = *q == ',' ? q + 1 : q) { only[n++] = (uint32_t)strtoul(p, &q, 16); if (q == p) fatal("R64_CHECK_ONLY: addresses in hex"); }
+    }
+    for (i = 0; i < n && only[i] != at; i++) ;
+    return i < n;
+}
+#endif
+
+static int native_called(int (*fn)(void), uint32_t start, int link);
 int native_call(int (*fn)(void), uint32_t start, int link)
+{
+#ifndef R64_SMALL
+    if (!native_check && !native_as && listed(start)) { int done; native_check = 1; done = native_called(fn, start, link); native_check = 0; return done; }
+#endif
+    return native_called(fn, start, link);
+}
+static int native_called(int (*fn)(void), uint32_t start, int link)
 {
 #ifndef R64_SMALL
     static const uint8_t handed_back[] = { 2, 3, 16, 17, 18, 19, 20, 21, 22, 23, 28, 29, 30, 31 };
@@ -251,7 +276,13 @@ int native_call(int (*fn)(void), uint32_t start, int link)
  * but the 4 KB under the stack pointer, scratchpad, coprocessor, saved registers. Then everything is put back
  * again and the translated original does it for real, so the game that runs is exactly the original's. */
 static const char *tell(char *to, const char *what, uint32_t at, uint32_t ours_v, uint32_t orig_v) { sprintf(to, "%s %X (%08X, the original %08X)", what, (unsigned)at, (unsigned)ours_v, (unsigned)orig_v); return to; }
+static int native_parted(uint32_t (*fn)(uint32_t pc), uint32_t at, int start, uint32_t *next);
 int native_part(uint32_t (*fn)(uint32_t pc), uint32_t at, int start, uint32_t *next)
+{
+    if (!native_check && listed(at)) { int done; native_check = 1; done = native_parted(fn, at, start, next); native_check = 0; return done; }
+    return native_parted(fn, at, start, next);
+}
+static int native_parted(uint32_t (*fn)(uint32_t pc), uint32_t at, int start, uint32_t *next)
 {
     Cpu was = cpu, mine;
     uint8_t scratch_before[sizeof scratch], scratch_ours[sizeof scratch];
