@@ -1115,6 +1115,30 @@ The check is `-DSOUND_CHECK`, over the busiest of those moments: 617,400 values 
 
 **Not taken: smaller buffers for the drawing commands.** The SDK writes what it sends to the RDP in two buffers of 64 KB, in turns, and waits when both are full. Halving them would give 64 KB. But their size is written in the SDK's own program for the second processor, and a console whose graphics chip is busy painting would wait sooner: ares does not count that time, so no measurement here could say how much is lost.
 
+## And the chip that paints
+
+Every time in this book leaves one thing out. ares draws with the computer's graphics card and lets the N64's drawing chip, the RDP, finish everything at once. On a console it takes its time, and a picture that is not painted in 33 milliseconds is late however quick the program was. Nobody has tried the ROM on a real console, so on 25-12-2026 that time was at least worked out.
+
+`cachetrace` now reads every command that chip is given and adds up what it costs: how many pixels each triangle covers inside the window, on how many lines, whether it mixes with what is behind, and each load of a texture. The prices are measured ones, by others, on real consoles:
+
+| What | Clocks, of 62.5 million a second |
+|---|---|
+| A pixel | 1, or 2.05 if it mixes with the picture |
+| Each line of a triangle or rectangle | 14 more, or 26 if it mixes |
+| A triangle | 11, and 2.7 for each 8 bytes of its command |
+| A small texture of ours, with its palette and the two waits | some 400 |
+| Clearing | 13 a line and 0.57 a pixel |
+
+They are from a model fitted to 52 tests on a console ([playtendo](https://github.com/dacolera/playtendo/pull/196)). Another collection of measurements ([PureMetal](https://github.com/ajtaji/PureMetal-N64-Demo-Cartridges)), made apart, gives for a whole screen filled, painted and mixed 47,000, 84,000 and 167,000 clocks; the model says 47,000, 80,000 and 164,000.
+
+**It has time to spare.** In 41 level files, seven seconds each from frame 6,120, the chip would be busy 550 milliseconds of each second at most on average, and 671 in the worst second of all (`05`, a big explosion). Only one picture of those looked at one by one, that same explosion, takes longer than a picture lasts: 35 milliseconds. With three pictures in memory one like that is not noticed.
+
+What this does not count: the chip, the main processor, the sound and the screen take turns at the same memory, and on a console each makes the others wait. Nobody has published how much. With a third of the time free there is room for it, but only a console can say.
+
+**What looked like waste, and was not.** In level 1 the chip loads some 38,000 textures a second, 630 a picture, of only 125 different ones. Its texture memory could keep four small ones instead of one. Played through on paper with the real list of loads, that would save 0.6 milliseconds of the 16 a picture takes: triangles go from far to near, and what comes back seldom comes back soon. Left as it is.
+
+`tools/bench.sh` prints the figure for each moment beside its times.
+
 ## How busy each processor is
 
 The N64 has three workers. The main processor (the CPU) runs the game, translated or by hand, and everything that stands in for the PSX's hardware. The second processor (the RSP) mixes the sound and turns, projects and cuts the scenery's and the objects' triangles, from lists the CPU hands it. The drawing chip (the RDP) fills the triangles with texture and colour. They work at the same time, so a picture takes as long as the busiest of them.

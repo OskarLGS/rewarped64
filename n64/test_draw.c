@@ -38,6 +38,8 @@ static int n_words, n_waits, piped; /* piped: the pipeline has drained since the
 #define RGBA32(r, g, b, a) ((color_t){ (uint8_t)(r), (uint8_t)(g), (uint8_t)(b), (uint8_t)(a) })
 #define malloc_uncached malloc
 #define CachedAddr(p) (p)
+#define UncachedAddr(p) (p)
+#define gap_before_ram ram /* no gap here: every tile from malloc */
 #define malloc_uncached_aligned(align, n) malloc(n)
 #define DEFINE_RSP_UCODE(name) static int name
 #define rspq_overlay_register(u) ((uint32_t)*(u))
