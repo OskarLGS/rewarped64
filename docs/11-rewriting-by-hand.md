@@ -647,7 +647,7 @@ What was written this time:
 How it was checked: the recorded session with every call compared; situations made to measure for each function, since what a recording never does is just what was missing; and, for the drawing list, a trace that changes each object's record on its way in, so that every way in the tables is taken in a real level.
 ## Batch 14: the music player's big functions (25-12-2026)
 
-Twenty-one more functions of the player and the sound library, the long ones that batch 13 left, written from the disassembly alone.
+Twenty more functions of the player and the sound library, the long ones that batch 13 left, written from the disassembly alone.
 
 - `n_music_voices.c`: starting a note (find the tones the note falls in, give each a voice, set the work area and the voice record, volumes by instrument, note, tone, pan and the track's two halves), picking the voice to take, the pitch tables, a note's end, a bent pitch, and the set-up of all the voices.
 - `n_music_setup.c`: a track made ready from its data (header, beat length, tempo as 60 million over it, the first wait).
