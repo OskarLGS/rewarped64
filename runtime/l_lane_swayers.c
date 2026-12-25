@@ -560,3 +560,134 @@ void swayer_rides(uint32_t at, uint32_t base)
     }
     DONE;
 }
+
+/* ---- Fifth part: copies of the maker (the lean it shows, the picture of the lane's kind) and the slow drift ---- */
+
+static inline void copy_from(uint32_t o, uint32_t who, uint32_t more)
+{
+    const uint32_t a = r32(who + 0x60), b = r32(who + 0x64), c = r32(who + 0x68);
+    uint32_t d = 0, e = 0, f = 0;
+    if (more) { d = r32(who + 0x84); e = r32(who + 0x88); f = r32(who + 0x8C); }
+    put(0x60, a); put(0x64, b); put(0x68, c);
+    if (more) { put(0x84, d); put(0x88, e); put(0x8C, f); }
+}
+
+/* What the lane's kind (a hundred times a number from 1 to 8) says it shows, and how far it leans */
+void swayer_copies(uint32_t at, uint32_t base)
+{
+    IN_A_SCRIPT;
+    uint32_t v, a, shown;
+    switch (at) {
+    case 0x1924:
+        if (!(get(O_IS_NOW) & 0x20)) { copy_from(o, get(0x50), 1); GO(0x1B34); }
+        GO(0x1944);
+    case 0x194C:
+        a = get(0x1C0);
+        put(0x1BC, 0);
+        w32(OWN(0), a);
+        put(0x120, (get(0x120) & 0xFFFFFF00u) | 6);
+        stack_moves(1);
+        shown = 0;
+        if (!a) shown = 0x40E;
+        else switch (a) {
+        case 0x100: case 0x200: shown = 0x103; put(0x1BC, 1); break;
+        case 0x300: shown = 0x207; break;
+        case 0x400: shown = 0x103; break;
+        case 0x500: shown = 0x81; break;
+        case 0x600: shown = 0x103; break;
+        case 0x700: shown = 0x40E; break;
+        case 0x800: shown = 0x207; break;
+        }
+        if (shown) { put(0x78, shown); put(0x7C, shown); }
+        stack_moves(-1);
+        copy_from(o, get(0x50), 1);
+        GO(0x1B34);
+    case 0x1B3C:
+        put(0x1B0, r32(TOP)); stack_moves(-1);
+        GO(0x1B58);
+    case 0x1B60:
+        v = r32(TOP);
+        a = get(0x1B0);
+        put(0x1B8, v); put(0x118, r32(get(0x50) + 0x118));
+        stack_moves(-1);
+        if (a) {
+            const uint32_t keep = get(0x1C4);
+            const uint32_t x = get(0x60) + sar(get(0x84) * keep, 8);
+            const uint32_t y = get(0x64) + sar(get(0x88) * keep, 8);
+            put(0x60, x); put(0x64, y);
+            if (get(0x1BC)) put(0x74, v + 0x200);
+            mem_w16(o + 0x20, 0x1000 - a);
+        }
+        DONE;
+    case 0x1C34:
+        if (!(get(O_IS_NOW) & 0x20)) { copy_from(o, get(0x50), 0); GO(0x1CA8); }
+        GO(0x1C54);
+    case 0x1C5C:
+        put(0x78, 0x40E); put(0x7C, 0x40E);
+        put(0x120, (get(0x120) & 0xFFFFFF00u) | 6);
+        copy_from(o, get(0x50), 0);
+        GO(0x1CA8);
+    case 0x1CB0:
+        v = r32(TOP);
+        put(0x1B4, v); put(0x118, r32(get(0x50) + 0x118));
+        stack_moves(-1);
+        if (v) mem_w16(o + 0x20, 0x1000 - v);
+        DONE;
+    }
+    DONE;
+}
+
+/* The slow drift: a speed that eases off a thirtieth at a time towards a wanted one, and moves it along */
+void swayer_drifts(uint32_t at, uint32_t base)
+{
+    IN_A_SCRIPT;
+    uint32_t v, a, b, c, d;
+    switch (at) {
+    case 0x1D54:
+        w32(OWN(0), get(0x60)); w32(OWN(1), get(0x64)); w32(OWN(2), get(0x68));
+        stack_moves(3);
+        GO(0x1D80);
+    case 0x1D88:
+        if ((int32_t)get(O_SWING) < (int32_t)get(0x1A4)) goto speed;
+        GO(0x1DAC);
+    case 0x1DB4:
+        a = divide(r32(TOP) + 0x16800, 0x1E);
+        put(0x1A0, get(0x1A0) + a);
+        stack_moves(-1);
+        GO(0x1DF4);
+    case 0x1DFC:
+        v = r32(TOP) + 6;
+        a = get(O_SWING) + v;
+        stack_moves(-1);
+        put(0x1A4, a);
+    speed:
+        w32(OWN(3), get(0x19C));
+        stack_moves(1);
+        b = get(0x19C); c = get(0x1A0);
+        if (c | (b == 0)) {
+            d = c - divide(b, 0x1E);
+            a = b + d;
+            put(0x19C, a); put(0x1A0, d);
+            if ((int32_t)r32(OWN(3)) >= 0) { if ((int32_t)a <= 0) put(0x1A0, d - sar(d, 3)); }
+            else if ((int32_t)a >= 0) put(0x1A0, d - sar(d, 3));
+        }
+        put(0x64, get(0x64) + get(0x19C) + 0xF000);
+        stack_moves(-1);
+        if (get(0x1A8)) GO(0x1F54);
+        GO(0x1F14);
+    case 0x1F1C:
+        v = sar(r32(TOP) * get(0x194), 12);
+        stack_moves(-1);
+        put(0x60, get(0x60) + v);
+        GO(0x1F54);
+    case 0x1F5C:
+        v = sar(r32(TOP) * get(0x194), 12);
+        a = get(0x68) + v;
+        b = (get(0x18C) + 0x88) & 0xFFF;
+        w32(R[S6], 0x400); w32(R[S6] - 4, get(0x198));
+        put(0x68, a); put(0x18C, b);
+        stack_moves(1);
+        GO(0x1FB8);
+    }
+    DONE;
+}
