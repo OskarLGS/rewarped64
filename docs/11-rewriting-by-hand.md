@@ -565,3 +565,16 @@ Names are guesses, as always; the range is `80028ED8` to `8002BFF8`, plus the ca
 - `n_camera_reset.c`: the camera's state put back to its start and the small function that asks for it.
 - `n_level_settings.c`: the 898-instruction set-up of a level's settings record: function-pointer sets chosen by flag bits, many property reads copied into the record, entries found by name and their records looked up. Written block by block with the saved registers carried as in the original.
 - Checked: the recording gives 0 differences for the functions it calls; the others by snapshots of other levels or only by made-up situations (see the report of the batch). The made-up situations still show differences in two functions that were already ours (`walls_around`, `property_value`) when reached through these.
+
+## Batch 6, fifth round: what everything hangs from (25-12-2026)
+
+Names are guesses, as always.
+
+- `n_main_loop.c`: the game itself, the function that is called once and goes round once a picture for as long as the console is on. It does not return, and that is no trouble for a function in parts: each of its forty-one calls is a place to come in again, nothing is kept in C, and a turn of the loop is a `goto`. The check only ever compares one stretch at a time.
+- `n_level_entered.c`: going into a level: its index read, the memory shared out between the big slots, the small ones and the textures. The tests go into any level by changing a register as this begins (`R64_POKE`, chapter 5). That still works because the change is waited for in the interpreter, which knows nothing of ours: the level is entered by the original as far as the end of that video frame, and ours comes in at the next place where a call returns.
+- `n_picture_finished.c`: the end of a picture: fade, shake, colour of the sky, whirl, sounds; then the wait until the one before is drawn and has been long enough on the screen, and the change of places between the two.
+- `n_pads_read.c`: the controllers' bytes made the game's own record: sticks, the cross as one of eight ways, buttons just pressed, motors, and the buttons of a recorded game put in their place.
+- `n_screen_turned.c`: the picture shown put again into the next one, turned about its middle in four quarters, or pushed aside with black bars over what is left uncovered.
+- `n_objects_meet.c`: whether something that happens to one object is told to another: six ways of choosing, from "its box touches mine" to "I am going to run into it within sixteen steps". It was left out before because its cases are a jump table.
+- Of the pieces that the analysis lists as functions, `8001CB24` and its neighbours are cases of `pose_for_drawing`, `8001C068` and `8001C1CC` of `queue_for_drawing`, `800282C0` and `8002828C` of `setting_applied`, `80015098` and its neighbours of `level_entered`; `8001FE98` is only called by `place_turned`, which does its work.
+- Checked over the recorded session, on snapshots of other levels, and with **situations made to measure**: nonsense in all of memory never gets past the first question of a function like the pads' one, so a small program apart fills the records that each function reads with values out of a short list (the few that its own comparisons ask for, chosen at random), starts at each of its places in turn, and compares one stretch.
