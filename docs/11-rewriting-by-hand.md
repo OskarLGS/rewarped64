@@ -46,6 +46,7 @@ Each line of `runtime/natives.txt` is an address, a sum, a name and perhaps some
 | `parts` | ours calls the game's code ("Functions that call the game", below); the addresses after it are the places where those calls come back |
 | `falls` | after `parts`: the function is a few instructions that fall into the next one, and ours does both |
 | `drops` | the functions after it (the cases of a jump table, for instance) are reached by nothing else, so the N64 goes without them |
+| `spare` | by hand, with lines of their own, and nothing in the game gets to them: the N64 goes without them, and stops with a message if it is wrong ("Batch 28") |
 | `pc` | not in the N64 build: it is no faster there |
 | `cd`, `hw` | the disc's and the controllers' libraries, answered without a drive or a serial port (chapters 8 and 6); they have switches of their own |
 | `scenery` | the routine of chapter 9, which has its own way in and its own check |
@@ -956,3 +957,58 @@ They are one line of `natives.txt`, with the word `doors`, and one table in `n_k
 **Compared.** The recorded game from the start: 41 of the 182 entries in `natives.txt` were called, 0 different. The other 141 have only been compared in made-up situations. For those, one with plain nonsense says little: `fix=` of `tools/fuzz_natives.py` now also works for the program's functions (up to forty words or registers, each with a few values), and with sensible values it found a real mistake that nonsense had let through, a table written from its start and not from the first voice asked for. The turned box got 200 situations with sensible boxes and matrices, and all its eight ways back were reached. What still differs is nonsense that writes over itself, the bit of the graphics chip's status that changes every time it is read, and transfers that the check only notes and the original really makes. On the console, two moments of play (`tools/bench.sh play 03`) run at the same speed as before; the spare functions have never run there.
 
 **The last four.** `800452A0` with `800454D4`, `8002EC2C` and `8003B874` had long been written, but were kept out of the console's build (`pc`) because once they had measured the same or up to 2% slower than the translation. That was a comparison of where things fell in the caches as much as of the code, and since then everything around them has changed: they are in, and the console's build has no translated function left. What `f_` functions its map still shows are the ways in to ours: they charge the time of the first block and call the C.
+
+## Batch 28: one way in for all of ours, on the N64 (25-12-2026)
+
+With batch 27 nothing translated was left in the console's build, but the translator went on writing a C function for each of the game's, 1,228 of them, that only charged the time of its first block and called ours. This is what they were, and what stood beside them:
+
+| What | How many | Bytes before | Bytes now |
+|---|---|---|---|
+| In parts: calls ours, or sends a return to the place it comes back to | 402 | 61,460 | 0 |
+| Whole: charges the first block, calls ours | 359 | 45,952 | 3,024 (189 of them) |
+| Left out: says "that is for the interpreter" | 389 | 21,848 | 144 |
+| The kernel's doors, the disc's and controllers' libraries, the script interpreter, the scenery | 78 | 4,272 | 828 (with a few whole ones) |
+| The map of the program: for each instruction, how long its block is and in which function | | 239,187 | 0 |
+| The list of those functions | | 4,912 | 0 |
+| The new table, in four lists, and the code that reads it | | | 17,000, about |
+
+The surprise is the map. It was twice the functions, and nobody had looked at it, because it is not code: three bytes for every instruction of the game, 80,000 of them, although only some 2,300 are places where ours can be entered.
+
+**The table.** The game keeps addresses of its functions in its own memory (what to call when something happens, tables, records), so there has to be a way from an address to ours. `tools/recomp_ways.py` writes one word for each place where ours can be entered: the starts, and the places where the calls of a function in parts come back. The word says how many instructions the block there has, through which register ours returns, whether it is a start, and which of ours it is. The words are in order, and a second list says where in the table each stretch of 64 instructions begins, so finding one is reading two or three words. `way_take` does what each generated function did, once for all.
+
+**What ours call by name.** `CALL(800142B4, ...)` is a plain C call to `f_800142B4`. For a function in parts that way in did nothing at all, so now the name is another name of ours, given by the linker (`recomp_ways.ld`): the call goes straight to the C. For a whole one it is four instructions that go to `whole_called` with the function and the length of its first block. The linker leaves out those that nobody calls. The name of ours had to win over `f_...` in the profilers (`misses.py`, `n64prof.py`), which had begun to show the second one.
+
+**The time is the same.** What is charged at each place has not changed, nor when the clock is asked, except in what the interpreter runs: it now charges the program's own code one instruction at a time, as it does with any code without a map. The sum of the whole machine every 60 frames (`-DSHOW_STATE`) is the same in the ROM before and after, 21 sums in 21, over three moments of play: `play`, `0D` and `18:3960`.
+
+**Left out: what nothing reaches.** `tools/reach.py` finds 174 functions that nothing in the game gets to; 84 of them had been written by hand. A line of `natives.txt` with the word `spare` names them: their C is no longer in the ROM (16 KB). If the game did enter one, the console stops and says which and from where. The other places without a way in are the middles and the pieces that only the originals jumped to. There the interpreter goes on being the answer, as it was, but no longer in silence: "the program's own code is interpreted from...".
+
+That line told something at once. When a sound comes to its end, `n_sound_voices.c` leaves the rest of the turn to the original (`leave_it`, at `800347F8`), and a ROM that starts from a snapshot does so in its first second, every time. From power-on it did not happen once in the 17,000 frames of `level1s.rec`, nor did anything else of the program get interpreted. It is right, and small; it is the next one to finish.
+
+**The pieces of level code** had the same trouble: each began with a table as long as the piece, two bytes for each instruction, and a jump for each way in. But the same function of ours does many places that follow each other, so a few comparisons are enough. The 58 pieces went from 382 to 253 KB. The room where they take turns had 208 KB; it is 104 now, and still no two pieces of the same level share a place. (It could have been 144 KB before this: nobody had asked again since the pieces were by hand.) The places remembered by `level_find` went from 2,048 to 512, 30 KB.
+
+| | Before | After |
+|---|---|---|
+| Program and its constants, bytes | 1,335,276 | 992,500 |
+| Memory left, in four of the six moments below | 1,287 KB | 1,799 KB |
+| The same in `1B` and `18` | 391 and 802 KB | 903 and 1,314 KB |
+
+Mean and worst second, ms per 60 frames, and of them the game's own work (`ms: game`):
+
+| Moment | Before | After | Game, before | Game, after |
+|---|---|---|---|---|
+| `play` | 1,003, 1,037 | 1,003, 1,038 | 639 | 659 |
+| `03` | 1,002, 1,014 | 1,002, 1,013 | 675 | 687 |
+| `10` | 1,003, 1,014 | 1,003, 1,014 | 759 | 775 |
+| `0D` | 1,004, 1,021 | 1,003, 1,021 | 544 | 558 |
+| `1B:3600` | 1,032, 1,218 | 1,030, 1,196 | 641 | 655 |
+| `18:3960` | 1,050, 1,376 | 1,049, 1,365 | 684 | 691 |
+
+The game's part is 1 to 3% slower, and the profile of `play` says that it is the instruction cache: 149 ms waiting for code before, 177 after, while what is spent running went from 461 to 449. The functions keep the places worked out for the program as it was (chapter 6, "Placed from what really happens"), with holes where 156 of the old ways in had theirs, and the new code has none of its own but four places borrowed by hand. It has to be measured again after `tools/cachetrace/again.sh`.
+
+**What was not done.**
+
+- **Calling a whole one with no way in at all**, without charging its block. `whole_called` is 2.4 ms of a second in level 1, most of it a cache miss that a better place may cure. For that, the clock would be asked less often and the console would go another way than the PC's `FEW` build, the one its states are compared with.
+- **The first try at the table was slower**: it charged every start by `block_enter`, which looks the address up a second time. Starts are nearly all there is, so they are charged from the word already in hand.
+- **The interpreter stays**, 5.6 KB: `leave_it` uses it, and so does a piece of level code whose place is taken by another one still running. The exceptions that finish a load or store at an odd address (`guest_fault`) stay too, for ours that run in the pieces' room.
+
+**Only there.** All this hangs from `R64_ALL_OURS`, which `n64/Makefile` sets for the USA disc without the drive nor the controllers' port. With `DRIVE=1` or `HW=1`, and for the other discs and games, the generated functions and their map are as they were. The PC's generated code is the same, byte for byte.
