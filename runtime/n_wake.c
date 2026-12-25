@@ -92,6 +92,7 @@ int sea_ridden(void)
     return 1;
 }
 
+static int32_t scaled(int32_t v, int32_t by) { return (int32_t)((uint32_t)v * (uint32_t)by) >> 12; } /* 4,096 being one */
 static int32_t halved(int32_t v) { v >>= 1; return v == -1 ? 0 : v; }
 
 /* A new piece at the tail of the ride, and all the pieces a step wider. a0: the block, +348 who rides: +60 his place, +70
@@ -102,8 +103,8 @@ int wake_step(void)
     uint32_t block = R[A0], rider = r32(block + 0x348), ring = block + RING, newest = (r32(block + NEWEST) + PIECE) & ROUND, piece = ring + newest, i;
     int32_t x = i32(rider + 0x60), z = i32(rider + 0x68), cosine = cosine_of(r32(rider + 0x70)), sine = sine_of(r32(rider + 0x70));
     int32_t one_x = -0x315C * cosine >> 12, one_z = 0x315C * sine >> 12, other_x = 0x315C * cosine >> 12, other_z = -0x315C * sine >> 12;
-    int32_t back_x = 0xD3E1 * sine >> 12, back_z = 0xD3E1 * cosine >> 12, wide = i32(rider + 0x104) * 0x88 >> 13;
-    int32_t across = wide * sine >> 12, along = wide * cosine >> 12, lean = (int32_t)(r32(rider + 0x74) << 20) >> 18, above;
+    int32_t back_x = 0xD3E1 * sine >> 12, back_z = 0xD3E1 * cosine >> 12, wide = (int32_t)(r32(rider + 0x104) * 0x88) >> 13;
+    int32_t push_x = scaled(wide, cosine), push_z = scaled(wide, sine), lean = (int32_t)(r32(rider + 0x74) << 20) >> 18, above;
     Sea s = sea_now(block);
 
     w32(block + NEWEST, newest);
@@ -113,15 +114,18 @@ int wake_step(void)
     w32(piece + 0x24, (uint32_t)(other_z + back_z + z)); w32(piece + 0x34, r32(piece + 0x24));
 
     s.mix = (int16_t)s.mix;
-    above = ((i32(rider + 0x64) - level(&s, i32(piece), i32(piece + 4), 0)) >> 8) - 100;
+    above = ((int32_t)(r32(rider + 0x64) - (uint32_t)level(&s, i32(piece), i32(piece + 4), 0)) >> 8) - 100;
     if (above > 0 || above < -600) {
         uint32_t before = ring + ((newest - PIECE) & ROUND);
         for (i = 8; i < PIECE; i += i & 4 ? 12 : 4) w32(piece + i, (uint32_t)halved(i32(before + i)));
     } else { /* the outer point of each side, and before it the inner one, 32 times slower */
-        const int32_t to[8] = { -along >> 5, -(-across >> 5), -along, across, -(-along >> 5), -across >> 5, along, -across };
-        for (i = 0; i < 8; i++) w32(piece + 8 + (i >> 1) * 0x10 + (i & 1) * 4, (uint32_t)(to[i] * (i < 4 ? 0x1000 + lean : 0x1000 - lean) >> 12));
+        const int32_t to[8] = { -push_x >> 5, -(-push_z >> 5), -push_x, push_z, -(-push_x >> 5), -push_z >> 5, push_x, -push_z };
+        for (i = 0; i < 8; i++) w32(piece + 8 + (i >> 1) * 0x10 + (i & 1) * 4, (uint32_t)scaled(to[i], i < 4 ? 0x1000 + lean : 0x1000 - lean));
     }
-    for (i = ring; i < ring + PIECE * 8; i += 0x10) { w32(i, r32(i) + r32(i + 8)); w32(i + 4, r32(i + 4) + r32(i + 12)); }
+    for (i = 0; i < 8; i++) {
+        uint32_t p = ring + ((newest - i * PIECE) & ROUND), end = p + PIECE;
+        for (; p < end; p += 0x10) { w32(p, r32(p) + r32(p + 8)); w32(p + 4, r32(p + 4) + r32(p + 12)); }
+    }
 
     gte_write(32 + 5, 0); gte_write(32 + 6, 0); gte_write(32 + 7, 0);
     w32(V, R[SP] - 0x40); w32(V + 0x60, R[RA]); w32(V + 0x64, 0x8005DB58); w32(V + 0x68, block); w32(V + 0x6C, ring);
@@ -135,8 +139,8 @@ int wake_step(void)
 static uint32_t shows(uint32_t point)
 {
     int32_t x = i32(point + 8), z = i32(point + 12), much;
-    x = x < 0 ? -x : x; z = z < 0 ? -z : z;
-    much = (x >= z ? x + (z >> 2) : z + (x >> 2)) >> 2;
+    x = x < 0 ? (int32_t)(0 - (uint32_t)x) : x; z = z < 0 ? (int32_t)(0 - (uint32_t)z) : z;
+    much = (int32_t)((int32_t)((uint32_t)x - (uint32_t)z) >= 0 ? (uint32_t)x + (uint32_t)(z >> 2) : (uint32_t)z + (uint32_t)(x >> 2)) >> 2;
     return (uint32_t)(much < 0x1000 ? much : 0x1000);
 }
 
@@ -177,13 +181,13 @@ int draw_wake(void)
     gte_write(32 + 21, 0x800); gte_write(32 + 22, 0x800); gte_write(32 + 23, 0x800);
     for (n = 0, older = 0, to = ON_SCREEN + 6 * EACH; n < 7; n++, older += 0x200, to -= EACH) {
         for (i = 0; i < 2; i++) { /* a side */
-            uint32_t p = to + i * 0x10, picture = pictures + ((n - R[A0] + i * 4) & 7) * 16, last = r32(picture + 12), place;
+            uint32_t p = to + i * 0x10, picture = pictures + ((n - R[A0] + i * 4) & 7) * 16, first = r32(picture + 4), second = r32(picture + 8), last = r32(picture + 12), place;
             /* the first side counts one of its corners twice, and another not at all */
             uint32_t depths = r32(p + EACH + 12) + r32(p + 4) + r32(p + 12) + r32(p + EACH + (i ? 4 : 12));
             int32_t slot = 0x770 - ((int32_t)depths >> 5);
             place = state + 0x20 + (uint32_t)(slot < 0 ? 0 : slot) * 4;
-            w32(next + 4, 0x3E000000); w32(next + 8, r32(p + EACH)); w32(next + 12, r32(picture + 4));
-            w32(next + 16, grey(i32(to + EACH + 0x20 + i * 4) - older)); w32(next + 20, r32(p + EACH + 8)); w32(next + 24, r32(picture + 8));
+            w32(next + 4, 0x3E000000); w32(next + 8, r32(p + EACH)); w32(next + 12, first);
+            w32(next + 16, grey(i32(to + EACH + 0x20 + i * 4) - older)); w32(next + 20, r32(p + EACH + 8)); w32(next + 24, second);
             w32(next + 28, 0); w32(next + 32, r32(p)); w32(next + 36, last & 0xFFFF);
             w32(next + 40, grey(i32(to + 0x20 + i * 4) - older - 0x200)); w32(next + 44, r32(p + 8)); w32(next + 48, last >> 16);
             w32(next, r32(place) | 0x0C000000);
