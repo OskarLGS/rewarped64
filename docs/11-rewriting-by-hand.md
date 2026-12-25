@@ -142,7 +142,7 @@ The first that pays on the console is a group of three, around the way the game 
 - **`animation_frames` (`8001B524`)**: from an object's animation and its place in it (in 256ths of a frame), the frame or the two frames to blend between. Some animations keep only every second frame, and then an odd place blends the two stored around it.
 - **`object_frame` (`8001B0BC`)**: brings up to date, every picture and for every object, what its animation shows: the animation's entry, the frames, the frame's model and, for the hero only, its box scaled by the hero's size. It calls the other two; when `find_entry` would have to leave a case to the original, ours finds out before writing anything and leaves the whole call to the original.
 
-None of them is "whole", so the translated bodies stay. 0 differences over the recorded session (219,000, 287,000 and 256 calls) and the 42 level files (3.7 million, 5.9 million and 3,097), each broken on purpose once. On the console, profile at frame 5,100 of level 1: the three took 1.9% of the time translated, 0.8% written by hand (most of it `object_frame`, 0.5%), so about 1% gained. The timing from the snapshot moved the other way (2.349 to 2.370 s per 60 frames), within the noise that placement alone makes.
+None of them was "whole" then, so the translated bodies stayed (batch 27 does the rest of the cases). 0 differences over the recorded session (219,000, 287,000 and 256 calls) and the 42 level files (3.7 million, 5.9 million and 3,097), each broken on purpose once. On the console, profile at frame 5,100 of level 1: the three took 1.9% of the time translated, 0.8% written by hand (most of it `object_frame`, 0.5%), so about 1% gained. The timing from the snapshot moved the other way (2.349 to 2.370 s per 60 frames), within the noise that placement alone makes.
 
 ## Calling ours straight
 
@@ -855,3 +855,30 @@ Of the program's functions that play reaches, these were the last ones translate
 | Longer ones never seen running, that something calls | 26 | 21,472 |
 | By hand, but ours may still leave a call to the original | 11 | 15,324 |
 | By hand, but not on the N64 (`pc`), with `800454D4` | 4 | 6,152 |
+
+## Batch 27: nothing translated left in the console's build (25-12-2026)
+
+Of the 192 functions that batch 26 left, every one but the four that `pc` keeps: 193 functions, 5,469 instructions (counted again one by one there were 202, with 81 KB; five of them were not code). The console's build now carries 4 translated functions of the program, 6 KB.
+
+**What a door is.** A game does not know where the functions of the console's own program, the kernel, are. It jumps to one of three fixed addresses (`0xA0`, `0xB0`, `0xC0`) with a number in register `t1`, and what is there looks the number up in a table. So the maker's library has a piece of three instructions for each function of the kernel that it uses: the address in `t2`, the number in `t1`, the jump. The return address is still the caller's, so the kernel goes back to it directly. There are 55 in this program, nearly all in the place of a C function: copy a string, clear memory, open a file.
+
+They are one line of `natives.txt`, with the word `doors`, and one table in `n_kernel_doors.c`. On the console every door is the same C function told a different address: it charges the time of the three instructions, puts the two registers as the original does and calls `bios.c`, which has always been our kernel. A neighbour that calls a door with `CALL` notices nothing. To compare one, the check stops the original at the kernel's address and not after it: what is behind has to be done only once (`interp_before_kernel`).
+
+**The other files.**
+
+- `n_kernel_pads.c`: the controllers read by the kernel itself, an older way that this game does not use, and the three patches to the kernel's code that go with it.
+- `n_graphics_waits.c`: the graphics library's calls that wait for the chip, and the queue it keeps when the chip is busy. In our runtime it never is, so no session has run them.
+- `n_graphics_spare.c`, `n_sound_spare.c`: the rest of those two libraries: the maker's linker brought them, and the game does not call them.
+- `n_odd_jobs_6.c`: small functions of the game's own that nothing calls: a name from its number, a place in a list.
+- `n_plan_boxes.c`: a box that is turned, on the plan of what is solid (`8002DA74`, 671 instructions). The box is cut at up to three heights, each cut is filled as a polygon and its outline stamped with the hero's thickness. No session has met one.
+- A few more went to the file of their neighbours: `n_irq_library.c`, `n_irq_handlers.c`, `n_spu_transfers.c`, `n_spu_pitch.c`, `n_music_voices.c`, `n_cd_library.c`, `n_program_start.c`, `n_small_loops.c`.
+
+**The eleven that could still leave a call.** Four are now in parts, and make the game's own calls when the short way is not enough: `find_entry`, `animation_frames` and `object_frame` (an entry not looked up yet, or not in memory) and `script_jump_to` (the jump that does happen). `voices_told` has the thing it lacked, a pitch told as a note. The other cases cannot happen, and the console stops with a message there, `NOT_OURS` in `r64.h` (on the PC the original does them): an object with an order of turns that the game's own table does not have, a camera that makes things larger, a sound library that was not started, no memory left for the stars.
+
+**Data, not code.** Five pieces that the analysis had taken for functions are a text, a version number, two tables, and twelve instructions that are never run where they are but copied over the kernel's. A line with the word `data` says so.
+
+**Mistakes found on the way.** `chip_level_set` (`80059190`) reached the sound chip's register the short way, which is right on the PC and stops the console. `track_resumed` answered 0x100 and not -3 for a track stopped for good. Both were there before; nobody had been seen calling the first, nor reading the answer of the second.
+
+**Compared.** The recorded game from the start: 41 of the 182 entries in `natives.txt` were called, 0 different. The other 141 have only been compared in made-up situations. For those, one with plain nonsense says little: `fix=` of `tools/fuzz_natives.py` now also works for the program's functions (up to forty words or registers, each with a few values), and with sensible values it found a real mistake that nonsense had let through, a table written from its start and not from the first voice asked for. The turned box got 200 situations with sensible boxes and matrices, and all its eight ways back were reached. What still differs is nonsense that writes over itself, the bit of the graphics chip's status that changes every time it is read, and transfers that the check only notes and the original really makes. On the console, two moments of play (`tools/bench.sh play 03`) run at the same speed as before; the spare functions have never run there.
+
+**What is left translated**, for reasons of speed that are still being measured: `800452A0` with `800454D4`, `8002EC2C` and `8003B874`, which are written by hand but marked `pc`.
