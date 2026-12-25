@@ -151,9 +151,7 @@ static void prof_tick(int ovfl)
  * scenery is one command that takes it long, and what the game sends meanwhile did not fit: this processor stood and
  * waited. The SDK has no option for it, but it looks up where the pieces are and how long they are each time it goes
  * from one to the other. (The start of its rspq_ctx_t, rspq.c.) */
-#ifndef QUEUE
-#define QUEUE 0x1000
-#endif
+enum { QUEUE = 0x1000 };
 static void longer_queue(void)
 {
     extern struct { uint32_t *pieces[2]; int words, now; } *rspq_ctx;
@@ -177,7 +175,9 @@ static __attribute__((noinline, noreturn)) void run_all(void)
 #ifdef SHOW_COUNTER
     uint32_t counted = 0, count_since = 0, per_second = 0;
 #endif
+#ifdef DUMP_PICTURE
     int dumped = 0;
+#endif
     extern uint32_t draw_stat[6];
 
     debug_init_isviewer();
@@ -186,10 +186,8 @@ static __attribute__((noinline, noreturn)) void run_all(void)
     if (dfs_init(DFS_DEFAULT_LOCATION) != DFS_ESUCCESS) { debugf("no files in the ROM\n"); for (;;) {} }
     joypad_init();
     splash(); /* stays there when the console lacks the memory: nothing below would work */
-#ifndef BUFFERS
-#define BUFFERS 3 /* one on screen, one waiting for the screen's next turn, one to draw in: with two, every picture waited for that turn */
-#endif
-    display_init(RESOLUTION_512x240, DEPTH_16_BPP, BUFFERS, GAMMA_NONE, FILTERS_DISABLED);
+    /* three pictures: one on screen, one waiting for the screen's next turn, one to draw in; with two, every picture waited for that turn */
+    display_init(RESOLUTION_512x240, DEPTH_16_BPP, 3, GAMMA_NONE, FILTERS_DISABLED);
     rdpq_init();
     longer_queue();
 
@@ -381,12 +379,9 @@ static __attribute__((noinline, noreturn)) void run_all(void)
 /* Our stack starts at the top of memory and the game's at the top of its own, which begins at a multiple of 8 KB: in
  * the data cache, of that size, the busy ends of both were in the same places, and each pushed the other out. Ours
  * goes down a little, to places of the cache that have less to do (docs/06, "Two stacks in one place"). */
-#ifndef STACK_DOWN
-#define STACK_DOWN 0x480
-#endif
 int main(void)
 {
-    volatile uint8_t room[STACK_DOWN + 16];
+    volatile uint8_t room[0x480 + 16];
     room[0] = 0;
     run_all();
 }

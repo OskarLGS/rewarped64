@@ -54,9 +54,9 @@ import tempfile
 
 sys.path.append(os.path.dirname(os.path.abspath(__file__)))  # the tools run with python -I. Last: our dis.py is not Python's
 import isols  # noqa: E402
-from trimdisc import GAME  # noqa: E402
 
 PAGE = 0x10000
+GAME = re.compile(r"^(S[0-9A-F]/|SYSTEM\.CNF$|S[CL][UEP][SM]_\d+\.\d+$|PAPX_\d+\.\d+$)")  # the game's own files: level folders, boot file, executable
 # Files of the first two games' discs that are filler, or another program's: left out even when they lie among the game's own.
 FILLER = re.compile(r"([AZ]BSPTREE|ZTAIL)\.WAD$|ZDUMMY|BANJ/")
 # What a byte is guessed from: lc bits of the one before, and its place in groups of 2^lp and 2^pb bytes.

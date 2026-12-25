@@ -90,7 +90,7 @@ The plan is to bring the game over in the order that keeps it testable:
 Step 1 of the plan is done for its first stretch: the game's code runs on the console, and ends in the same state as on the PC.
 
 ```sh
-make -C n64 IMAGE="../<image>.bin" DISC_BYTES=16000000
+make -C n64 IMAGE=<pack>           # then it was the image itself, cut: packs are of chapter 8
 timeout 200 /c/n64/ares/ares-v148/ares.exe n64/rewarped64.z64
 build/pc/trace.exe <executable> "<image>.bin" 20
 ```
@@ -210,7 +210,7 @@ The sound chip mixed 24 voices, an echo and a hiss for each of 44,100 samples a 
 
 ## Only the game on the cartridge
 
-The discs carry a demo of another game and a padding file, about 98 MB that the game never reads. `tools/trimdisc.py` writes a copy of the image cut where the game's own files end:
+The discs carry a demo of another game and a padding file, about 98 MB that the game never reads. A script (gone since: `tools/pack.py` leaves those files out by itself, chapter 8) wrote a copy of the image cut where the game's own files end:
 
 | Disc | Whole image | Only the game |
 |---|---|---|
@@ -218,7 +218,7 @@ The discs carry a demo of another game and a padding file, about 98 MB that the 
 | SCES-01420 | 345 MB | 232.4 MB |
 | SCPS-10073 | 467 MB | 230.6 MB |
 
-Sector numbers stay as they were, so nothing else changes: a recorded session ends in the same state on the cut image. The Japanese disc has other files among the game's own, which stay. Left for later: taking away the hidden way into the demo from the title screen, and repacking by file to get under 64 MB.
+Sector numbers stay as they were, so nothing else changes: a recorded session ends in the same state on the cut image. The Japanese disc has other files among the game's own, which stay. Left for later: taking away the hidden way into the demo from the title screen, and repacking by file to get under 64 MB. (Both done, chapter 8.)
 
 ## A first picture
 
@@ -249,7 +249,7 @@ Guessing what is slow had failed four times, and putting a stopwatch around one 
 The simplest kind needs nothing but a timer. Built with `-DPROFILE=<frame>`, the ROM sets a timer that fires 2,500 times a second; each time, it notes which instruction of *our* program was interrupted (the processor keeps that address for the return) and adds one to a counter for that 32-byte stretch of the program (it was 128 at first, longer than many functions, and charged some functions with their neighbours' time). After 60 frames it prints the counters. `tools/n64prof.py` reads them next to the program's symbol list and prints the share of each function:
 
 ```sh
-make -C n64 IMAGE=... DISC_BYTES=16000000 EXTRA="-DPROFILE=900"
+make -C n64 IMAGE=... EXTRA="-DPROFILE=900"
 mips64-elf-nm -n build/n64/rewarped64.elf > build/n64/syms.txt
 timeout 75 ares n64/rewarped64.z64 > build/ares.txt
 python -I tools/n64prof.py build/ares.txt build/n64/syms.txt

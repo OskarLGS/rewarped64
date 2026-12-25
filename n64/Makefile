@@ -1,9 +1,7 @@
 # N64 build. Needs libdragon and its toolchain; N64_INST says where (see docs/06).
-# From the MSYS2 UCRT64 shell:  make -C n64 IMAGE="<disc image>.bin"   (cut with tools/trimdisc.py: see docs/06)
+# From the MSYS2 UCRT64 shell:  make -C n64 IMAGE=<pack>   (made with tools/pack.py: see docs/08)
 # The ROM contains the game: it is for your own use and must never be published.
 REGION ?= usa
-# How much of the disc goes in. Over about 60 MB of ROM the emulator's debug channel (IS-Viewer) stops working.
-DISC_BYTES ?= 250000000
 BUILD_DIR = ../build/n64
 include $(N64_INST)/include/n64.mk
 # Extra compiler options go in EXTRA (make -C n64 EXTRA="-DPROFILE=900"). Never N64_CFLAGS+=... on the
@@ -81,8 +79,10 @@ $(BUILD_DIR)/main.o: CFLAGS += $(if $(SHOT),-DDUMP_PICTURE=$(SHOT))
 $(BUILD_DIR)/first_obj.o: CFLAGS += -DHAND
 $(BUILD_DIR)/main.o $(BUILD_DIR)/draw.o $(BUILD_DIR)/first_obj.o $(BUILD_DIR)/guest.o: CFLAGS += -I../runtime
 $(BUILD_DIR)/rt_n_%.o: R64_CFLAGS += -DHAND # functions rewritten by hand: straight to the game's memory (r64.h)
-# once a picture for each object, and by then gone from the instruction cache: what they cost is being brought in, so small is fast (docs/11)
-$(patsubst %,$(BUILD_DIR)/rt_n_%.o,object_frame queue_for_drawing pose_for_drawing push_frame animation_frames find_entry draw_list floats script_steps sound_voices tree_search list_changes walls object_turn movement object_box turn_matrix touch_box follow_path matrix math surface plan camera_place script_event spu_pitch sound_volume plan_cells game_setup box_and_angle_tests object_helpers entry_kinds entry_names heap page_slots page_wait small_helpers sprite_entry start_and_stop screen_commands vector_mul sound_commands setting_applied page_finish level_slots script_services sprite_groups text_and_blocks view_setup node_tree node_make primitive_quad object_made collision_candidates floor_probe plan_lines level_vars_reset distance_angle voice_calls_misc sound_bank_step more_distances random_pick angle_steps type_records property_rows script_entries object_state pending_records camera_rows text_layout object_placing level_begin camera_enter camera_settle camera_nudge camera_angles camera_step script_operands script_calls sound_play disc_directory squares_corner squares_messages object_sweep object_floor piece_top point_sweep floor_for_point camera_reset level_settings objects_meet screen_turned level_entered pads_read picture_finished main_loop gpu_commands gte_library spu_library plan_things plan_boxes script_kinds music_player music_tracks music_banks cd_library irq_library pad_records gpu_library graphics_calls pad_steps small_loops solid_boxes picture_matrix music_voices music_setup music_events odd_jobs_1 quad_tests odd_jobs_2 odd_jobs_3 odd_jobs_4 odd_jobs_5 odd_jobs_6 kernel_doors kernel_pads graphics_waits graphics_spare sound_spare land_cells irq_handlers formatted_print graphics_ports spu_transfers program_start frame_wait music_timer): R64_CFLAGS += -Os
+# Called once a picture for each object, and by then gone from the instruction cache: what they cost is being brought in, so small
+# is fast (docs/11). These stay as the rest of the runtime:
+FAST = cd draw_stars draw_streaks emit_triangle first_object first_object_fade first_scenery hw multiply_matrix open_page property_length property_value read_property scale_to_fit script script_operand script_operand_address sine_cosine wake
+$(patsubst ../runtime/n_%.c,$(BUILD_DIR)/rt_n_%.o,$(filter-out $(FAST:%=../runtime/n_%.c),$(wildcard ../runtime/n_*.c))): R64_CFLAGS += -Os
 # The code of the level files by hand (runtime/level_natives.txt): as those, but it goes with its piece, not in the program
 LEVEL_HANDS = $(patsubst ../runtime/%.c,$(BUILD_DIR)/rt_%.o,$(wildcard ../runtime/l_*.c))
 $(BUILD_DIR)/rt_l_%.o: R64_CFLAGS += -DHAND -Os -mno-local-sdata # what is theirs goes with the piece, too far from the program's small data
@@ -159,9 +159,7 @@ $(BUILD_DIR)/rewarped64.dfs: $(EXE) ../assets/logo.png ../tools/splash.py $(BUIL
 	if [ -n "$(SNAPSHOT)" ]; then cp "$(SNAPSHOT)" $(BUILD_DIR)/snap.bin && $(N64_BINDIR)/mkasset -c 1 -o $(N64_MKDFS_ROOT) $(BUILD_DIR)/snap.bin; fi
 	$(PYTHON) -I ../tools/splash.py ../assets/logo.png $(N64_MKDFS_ROOT)/logo.bin 208 144
 	cp "$(EXE)" $(N64_MKDFS_ROOT)/game.exe
-	# ponytail: a file in the ROM's file system cannot pass 256 MB, and the game's own files sit in
-	# the first 250 MB of every disc (the rest is the other game's demo and padding). Pack by file later.
-	head -c $(DISC_BYTES) "$(IMAGE)" > $(N64_MKDFS_ROOT)/disc.bin
+	cp "$(IMAGE)" $(N64_MKDFS_ROOT)/disc.bin
 	# REC=<recording>: a pad recording the ROM plays instead of reading the controller (for looking at a level without hands)
 	if [ -n "$(REC)" ]; then cp "$(REC)" $(N64_MKDFS_ROOT)/pad.rec; else : > $(N64_MKDFS_ROOT)/pad.rec; fi
 	# STICKS=<file>: the controller with sticks for that recording, 5 bytes a frame (tools/padlog.py, or the PC's input.sticks)
