@@ -447,7 +447,7 @@ After it, the last pictures of all 42 level files drawn both ways on the PC diff
 
 The first ROM made that way stopped with an error of the drawing hardware, though every check on the PC passed. The RSP reads from the console's memory only from addresses that are multiples of 8, a triangle of ours takes 20 bytes, and a part that began at an odd triangle began at an address that is not. Parts now begin at even triangles, and the PC's reference stops if it is ever given an address the RSP could not read: that check found the mistake at once when run against the first version.
 
-Room was made too: a picture may hold 2,816 triangles of objects, of which 2,176 drawn (the rest face away or fall outside: at least one in four, measured over all 42 level files, where the most drawn in one picture is 2,076).
+Room was made too: a picture may hold 2,816 triangles of objects, of which 2,176 drawn (the rest face away or fall outside: at least one in four, measured over all 42 level files, where the most drawn in one picture is 2,076). (Since 25-12-2026, with the hero's shadow among them, 3,072 and 2,400.)
 
 | Milliseconds per 60 video frames | Before | After |
 |---|---|---|
@@ -905,6 +905,33 @@ In level file `1B`, 80 to 100 ms of every second went into preparing objects tha
 
 It is for all levels: 10 to 50 ms a second in `03`, `10` and `18`. The functions are not placed again yet.
 
+## The hero's shadow is one more object
+
+Four slow moments (`04`, `1E`, `03`, `10`) had one thing in common, spread over five names in the profile: the hero's shadow. Its corners were turned by the main processor (`gte_shape`), its triangles written as commands (`sil_draw`), read again (`draw_silhouette`), written once more for the second processor (`run_add`) and pushed out of the cache: 55 to 146 ms of every second.
+
+The second processor already turns that same model, in that same pose, to draw the hero. So the shadow is now an `ObjectCall` like the others (`sil_list` in `runtime/objects.c`), with three differences:
+
+- **A copy of the triangles,** all white, with no texture and no fog. It is made once per model.
+- **A table of its own, of one place.** A white silhouette has no order, so all its triangles hang from one chain. Each shadow of a picture has a number, and that is its place in a short table (`shadow_heads` in `n64/draw.c`), apart from the one of the scenery.
+- **A mark in the game's table** where its commands would have been (`GPU_SHADOW_LIST`): on arriving there, with the drawing place already set to the shadow's small picture, the chain is drawn.
+
+The first shadow after a change of drawing box still goes the old way, because only its commands tell where that small picture is. `EXTRA=-DNO_SHADOW_LIST` is the old way for all.
+
+Of six pictures out of the console, before and after, three are the same to the last pixel and three differ in 39 to 76, all on the shadow's edge: the second processor keeps a quarter of a pixel where the old way had whole ones.
+
+**Polished things** were the second thing two of them shared (`1E`, `03`). Each triangle has one colour, but it went through memory as three equal ones, by a function made for three different ones that saved registers it hardly ever used. `paint_one` takes a colour and gives a colour; and the sum for red, green and blue is written out three times, for as a loop it went mostly into counting. 80 ms to 64 in `1E`, 70 to 57 in `03`.
+
+| Milliseconds of `game` per 60 frames, six seconds | Mean before | Mean now | Worst before | Worst now |
+|---|---|---|---|---|
+| `04` from 3,660 | 922 | 809 | 1,030 | 944 |
+| `1E` from 6,060 | 882 | 807 | 991 | 905 |
+| `03` from 6,060 | 862 | 782 | 1,002 | 924 |
+| `10` from 6,060 | 891 | 862 | 939 | 896 |
+
+The functions are not placed again yet, and 210 to 270 ms of each second are waiting for code.
+
+**Tried in `hand_over`, and out again.** Its loop has more to remember than the processor has registers, so it seemed worth giving the usual polygon a loop of its own, that keeps everything in them and leaves the rest to the old one. The lists came out the same, nine polygons in ten stayed in the short loop, and it gained nothing: 145 ms before, 152 after, in `10`. Counting instruction by instruction said why: a third of the time is two waits for each polygon, to bring the 32 bytes of its `Known`, and no loop saves those. Nor did asking whether a polygon's *middle* is on the screen before looking at its corners: it never erred, and cost what it saved. What could still help is making `Known` fit in 16 bytes, one line of the cache (some 10 ms); not tried.
+
 ## What comes next
 
-The depth of every corner, which the original throws away and which correct perspective needs, can now travel with our own polygons. Of the kinds of object left out, the flat shadow and the rare polished things seen from both sides still go the old way. Water reflections and cut models (unlike the unclipped flat mirror above) are still made on the main processor: on the RSP, like the other objects, that work would leave the processor (not tried).
+The depth of every corner, which the original throws away and which correct perspective needs, can now travel with our own polygons. Water reflections and cut models (unlike the unclipped flat mirror above) are still made on the main processor: on the RSP, like the other objects, that work would leave the processor (not tried).

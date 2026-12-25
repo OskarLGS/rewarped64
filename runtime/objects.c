@@ -211,6 +211,7 @@ typedef struct {
     uint32_t at, far, used;    /* at: object_given when it was made; used: the last picture */
     uint32_t faces, textures, states;
     uint32_t faces_m, at_m, shift, mask; /* mirrored pass (8003EC88): shifted and masked colours */
+    uint32_t faces_s, at_s;    /* its shadow: the triangles with no texture and no colour */
     uint32_t sum;              /* of its colours: some change by themselves (the sky, as the day goes by) */
     uint16_t n_faces, n_corners, n_textures, n_colors;
     uint8_t shiny;             /* 2: it glows. 1, polished (3: glass): its colours are directions, and its triangles, kept with the number of theirs, are coloured at every call (hand_object) */
@@ -476,12 +477,12 @@ static RARE uint32_t polished(const Model *m, uint32_t picture, uint32_t fog, ui
 {
     static struct { uint32_t turn, colour; } known_as[128 + FAR_COLOR];
     static uint32_t turn;
-    uint32_t to = object_passing(picture, m->n_faces * (uint32_t)sizeof(ObjectFace)), own = gte_read(6), k, i, p, uv[3] = { 0, 0, 0 }, c[3];
+    uint32_t to = object_passing(picture, m->n_faces * (uint32_t)sizeof(ObjectFace)), own = gte_read(6), k, i, p;
     const Word *from = KEPT(Word, m->faces);
     Word *out = KEPT(Word, to);
     int32_t l[6], far[3], base[3], step[3];
     const ObjectTexture *textures = KEPT(ObjectTexture, m->textures);
-    void (*const paint)(uint32_t *, const uint32_t *, uint32_t, const uint32_t *, const ObjectTexture *) = object_hooks.paint; /* asked for once: what is written here may keep taking the place of object_hooks in the cache */
+    uint32_t (*const paint)(uint32_t, uint32_t, uint32_t, const ObjectTexture *) = object_hooks.paint_one; /* asked for once: what is written here may keep taking the place of object_hooks in the cache */
     { uint32_t a = gte_read(32 + 8), b = gte_read(32 + 9), c = gte_read(32 + 11), d = gte_read(32 + 12);
       l[0] = (int16_t)a; l[1] = (int32_t)a >> 16; l[2] = (int16_t)b; l[3] = (int16_t)c; l[4] = (int32_t)c >> 16; l[5] = (int16_t)d; }
     for (i = 0; i < 3; i++) {
@@ -490,7 +491,7 @@ static RARE uint32_t polished(const Model *m, uint32_t picture, uint32_t fog, ui
     }
     turn++;
     for (p = 0; p < m->n_parts; p++) for (from = KEPT(Word, m->faces) + m->part[p].face * 5u, out = KEPT(Word, to) + m->part[p].face * 5u, k = m->part[p].n; k; k--, from += 5, out += 5) {
-        uint32_t n = from[2] & (127 + FAR_COLOR); union { uint32_t word; uint16_t half[2]; } how;
+        uint32_t n = from[2] & (127 + FAR_COLOR), uv = from[3], c; union { uint32_t word; uint16_t half[2]; } how;
         how.word = from[1];
         if (known_as[n].turn != turn) {
             uint32_t v = mem_r32(m->colors + 4 * (n & 127)), glint = 0, sum = 0;
@@ -503,18 +504,13 @@ static RARE uint32_t polished(const Model *m, uint32_t picture, uint32_t fog, ui
             z = (z < 0 ? -z : z) - 0x180;
             if (z >= 0) glint = mem_r8(glints + (z < 0x80 ? (uint32_t)z : 0x7F));
             if (n & FAR_COLOR) glint >>= 3;
-            for (i = 0; i < 3; i++) {
-                int32_t c = (base[i] + (step[i] * mix >> 12)) >> 4;
-                c = (c < 0 ? 0 : c > 255 ? 255 : c) + (int32_t)glint;
-                sum |= (uint32_t)(c > 255 ? 255 : c) << 8 * i;
-            }
+#define CHANNEL(i) { int32_t c = (base[i] + (step[i] * mix >> 12)) >> 4; c = (c < 0 ? 0 : c > 255 ? 255 : c) + (int32_t)glint; sum |= (uint32_t)(c > 255 ? 255 : c) << 8 * (i); }
+            CHANNEL(0) CHANNEL(1) CHANNEL(2) /* (as a loop it went mostly into counting) */
+#undef CHANNEL
             known_as[n].turn = turn; known_as[n].colour = sum;
         }
-        uv[1] = from[3];
-        c[0] = c[1] = c[2] = known_as[n].colour;
-        paint(c, c, !uv[1] ? 0x30 : (uv[1] & 0x600000) == 0x600000 ? 0x134 : 0x36, uv, &textures[how.half[1] >> 5]);
-        out[0] = from[0]; out[1] = how.word;
-        for (i = 0; i < 3; i++) out[2 + i] = c[i];
+        c = paint(known_as[n].colour, !uv ? 0x30 : (uv & 0x600000) == 0x600000 ? 0x134 : 0x36, uv, &textures[how.half[1] >> 5]);
+        out[0] = from[0]; out[1] = how.word; out[2] = out[3] = out[4] = c;
     }
     return to;
 }
@@ -597,7 +593,7 @@ static RARE int hand_object(int two_bases, uint32_t average, uint32_t screen, in
         if (!THAT_ONE(m)) { m->small = water != 0; m->apart = 0; }
         m->shiny = (uint8_t)look;
         m->list = r[S2]; m->colors = r[S6]; m->table = r[S1]; m->series = r[S0]; m->loads = loads;
-        m->faces = ~0u; m->faces_m = ~0u;
+        m->faces = ~0u; m->faces_m = ~0u; m->faces_s = ~0u;
         again = walk(m, r[T0], two_bases, 0, ~0u, ~0u, 0);
         if (!again && !m->apart) { m->apart = 1; again = walk(m, r[T0], two_bases, 0, ~0u, ~0u, 0); }
         if (!again && m->small == 1) { m->small = 2; again = walk(m, r[T0], two_bases, 0, ~0u, ~0u, 0); }
@@ -676,6 +672,7 @@ static RARE int hand_object(int two_bases, uint32_t average, uint32_t screen, in
     o.base[0] = (int32_t)ram_r32(PAD(two_bases || mirror || water ? P_BASE_2 : P_BASE)); o.base[1] = look & 1 ? o.base[0] - (look == 1 ? 2 : 10) : (int32_t)ram_r32(PAD(P_BASE_3)); /* of a polished thing, for what is seen from behind */
     o.average = (int32_t)average;
     o.cut = water != 0;
+    o.shadow = 0;
     o.level = water ? *water : 0;
     o.up[0] = 0; o.up[1] = 4096; o.up[2] = 0;
     if (turn_it) { o.up[0] = (int16_t)(gte_read(32 + 9) >> 16); o.up[1] = (int16_t)gte_read(32 + 10); o.up[2] = (int16_t)(gte_read(32 + 10) >> 16); }
@@ -774,6 +771,50 @@ static SMALL uint32_t put_command(uint32_t out, uint32_t slot, const uint32_t *w
     return out + 4 + 4 * len;
 }
 
+/* The same for a platform that turns the corners itself: an object like any other, but for its triangles, all white, which
+ * go to a list of their own; and in the game's, two words that say when to draw it. 0: nothing done. */
+static RARE SMALL int sil_list(Model *m, uint32_t edge, uint32_t flags, uint32_t table)
+{
+    ObjectCall o;
+    Scene *s = scene_now(table, edge);
+    uint32_t k, i, out = ram_r32(PAD(P_OUT));
+    if (!s || s->faces + m->n_faces > OBJECT_FACES || !(o.shadow = object_hooks.shadow(s))) return 0;
+    for (k = 0; k < (uint32_t)model.poses; k++) o.pose[k] = unpacked((int)k, cpu.r[GP], m->n_corners, m);
+    if (model.poses == 1) o.pose[1] = o.pose[0];
+    if (m->faces_s == ~0u || !FRESH(m->at_s)) {
+        const Word *from = KEPT(Word, m->faces);
+        Word *to;
+        m->faces_s = object_memory(m->n_faces * (uint32_t)sizeof(ObjectFace));
+        m->at_s = object_given;
+        to = KEPT(Word, m->faces_s);
+        for (k = 0; k < m->n_faces; k++, from += 5, to += 5) {
+            union { uint32_t word; uint16_t half[2]; } how;
+            how.word = from[1]; how.half[1] = (uint16_t)((how.half[1] & (FACE_ONE_SIDED | FACE_TURNED)) | FACE_NO_FOG);
+            to[0] = from[0]; to[1] = how.word; to[2] = to[3] = to[4] = ~0u;
+        }
+    }
+    o.textures = 0; o.average = 0; o.base[0] = o.base[1] = 0;
+    o.origin[0] = (int16_t)model.origin_xy; o.origin[1] = (int16_t)(model.origin_xy >> 16) & ~1; o.origin[2] = (int16_t)model.origin_z;
+    o.side = flags & 0x80000000; o.fog = 0; o.screen = edge; o.cut = 0; o.level = 0;
+    o.up[0] = o.up[1] = o.up[2] = 0;
+#ifdef R64_FIRST_GAMES
+    o.small = 0;
+#endif
+    for (k = 0; k < m->n_parts; k++) {
+        uint32_t ahead = m->part[k].corner / 8 * 24u - (k ? m->part[k - 1].corner / 8 * 24u : 0);
+        for (i = 0; i < 2; i++) o.pose[i] += ahead;
+        o.faces = m->faces_s + m->part[k].face * (uint32_t)sizeof(ObjectFace);
+        o.n_faces = m->part[k].n;
+        o.n_corners = m->part[k].n_corners;
+        if (!object_hooks.draw(s, &o)) return 0; /* the first, or none; unpacked is for whoever does it now to ask again */
+    }
+    s->faces += m->n_faces;
+    ram_w32(MEM_AT(out), ram_r32(MEM_AT(table)) | 2 << 24); ram_w32(MEM_AT(out + 4), GPU_SHADOW_LIST); ram_w32(MEM_AT(out + 8), o.shadow);
+    PUT(table, out & 0xFFFFFF);
+    ram_w32(PAD(P_OUT), out + 12);
+    return 1;
+}
+
 /* Fast path for SILHOUETTE (the hero's shadow): when the model is already in
  * object_hooks.memory by hand_object (its poses may not be: the shadow comes first, and unpacks them for both), decode straight from the SoA pose blocks, skip colours and
  * textures, keep the ordering table head in a local variable, and write packets of many triangles inline (GPU_SILHOUETTE, r64.h). */
@@ -793,6 +834,11 @@ static RARE SMALL int sil_draw(uint32_t edge)
         || (m->loads & 0xFFu) != cd_loaded[list >> 16 & 31]) return 0;
     if (object_given - scene_since() > KEPT_MEMORY / 4) return 0;
 
+    if (object_hooks.shadow) {
+        const Pose was[2] = { pose[0], pose[1] };
+        if (sil_list(m, edge, flags, table)) goto done;
+        pose[0] = was[0]; pose[1] = was[1];
+    }
     base0 = base1 = object_hooks.memory + unpacked(0, r[GP], m->n_corners, m);
     if (model.poses == 2) base1 = object_hooks.memory + unpacked(1, r[GP], m->n_corners, m);
     faces = KEPT(ObjectFace, m->faces);
@@ -842,6 +888,7 @@ static RARE SMALL int sil_draw(uint32_t edge)
     if (held) PACKET_ENDS; else out = packet;
     PUT(table, head);
     ram_w32(PAD(P_OUT), out);
+done:
     if (r[GP]) {
         ram_w32(PAD(P_LAST), pose[0].last);
         if (model.poses == 2) ram_w32(PAD(P_LAST + 4), pose[1].last);

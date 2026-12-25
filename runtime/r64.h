@@ -373,6 +373,7 @@ enum { GPU_PREPARED = 0x0B }; /* a command number the original chip ignores */
  * packets of up to IN_PACKET of them, three corners each, after this word, whole; as commands, each was a packet.
  * gpu_silhouette takes a packet's triangles, as gpu_shadow would each; 0, or none: they are done one by one. */
 enum { GPU_SILHOUETTE = 0x0C5178A3, IN_PACKET = 84, SILHOUETTE_COMMAND = 0x20204088 };
+enum { GPU_SHADOW_LIST = 0x0C5178A4 }; /* or this word and another, for object_hooks.shadow_out: the platform has the triangles already */
 extern int (*gpu_silhouette)(const uint32_t *corners, int triangles, int off_x, int off_y, int clip_x0, int clip_y0, int clip_x1, int clip_y1);
 extern void (*gpu_prepare)(uint32_t *words, int corners);
 extern void (*gpu_prepared)(const uint32_t *words, int corners, int off_x, int off_y);
@@ -450,11 +451,12 @@ typedef struct {               /* one object of one picture. Its matrix and the 
     uint32_t side, fog, screen; /* side: the top bit turns all its triangles round; fog: how much, of 4,096; the screen's far corner */
     int cut, level;            /* cut: only what is over (y greater than) that level is drawn, before turning; then n_corners is OBJECT_CUT_CORNERS at most */
     int16_t up[3];             /* which way is up, for that: 0, 4096, 0 (y), or a row of the matrix the water has of its own */
+    uint32_t shadow;           /* 0, or what object_hooks.shadow answered: its triangles, all of one colour, are for that list and not for the table */
 #ifdef R64_FIRST_GAMES
     int small;                 /* the second game's: a corner is the sum of both poses times 2; a triangle, by the depths' sum over 2 to the 4th; and it is not drawn if a corner is behind */
 #endif
 } ObjectCall;
-enum { OBJECT_CORNERS = 448, OBJECT_CUT_CORNERS = 296 /* rsp_object.S */, OBJECT_PARTS = 8, OBJECT_FACES = 2816, OBJECT_DRAWN = 2176,
+enum { OBJECT_CORNERS = 448, OBJECT_CUT_CORNERS = 296 /* rsp_object.S */, OBJECT_PARTS = 8, OBJECT_FACES = 3072, OBJECT_DRAWN = 2400,
 #if defined(PROFILE) && defined(R64_SNAPSHOTS) /* the profiler's 76 KB do not fit next to the snapshot reader otherwise (docs/06): objects remade a little more often */
     OBJECT_MEMORY = 0x40000, OBJECT_PASSING = 0 };
 #else
@@ -480,8 +482,11 @@ extern struct ObjectHooks {    /* all zero: this platform takes commands */
     uint8_t *memory;           /* OBJECT_MEMORY bytes */
     void (*texture)(ObjectTexture *t, uint32_t code, const uint32_t *uv, uint32_t far, uint32_t *tint); /* code: the command's, plus 0x100 if its solid colours pass 128. fills it in; tint: whatever it is about the texture that its triangles' colours depend on */
     void (*paint)(uint32_t *rgba, const uint32_t *colors, uint32_t code, const uint32_t *uv, const ObjectTexture *t);
+    uint32_t (*paint_one)(uint32_t colour, uint32_t code, uint32_t uv, const ObjectTexture *t); /* the same with one colour for the three corners; uv: the second word. Only the third game's */
     int (*draw)(Scene *s, const ObjectCall *o); /* 0: not one it can do */
     int (*surface)(Scene *s, const Surface *o); /* the same; may be zero */
+    uint32_t (*shadow)(Scene *s); /* may be zero. A new list for a shadow of that picture, to put in ObjectCall; 0: not now */
+    void (*shadow_out)(uint32_t list, int off_x, int off_y, int clip_x0, int clip_y0, int clip_x1, int clip_y1); /* draws it */
 } object_hooks;
 uint32_t object_memory(uint32_t bytes); /* a place in that memory, for now: it goes round and round */
 uint32_t object_passing(uint32_t turn, uint32_t bytes); /* the same, for what only that picture needs (its Scene's turn) */

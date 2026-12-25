@@ -826,22 +826,23 @@ static int doubled_later; /* light of an object: rsp_object.S doubles its amount
 #else
 #define LATER 0u
 #endif
-static uint32_t paint(uint32_t c, int tint, const Tile *t)
+/* how: -1 solid, or its way of mixing; bright: overbright; doubled: doubled_later. Handed in, so that object_paint, which knows them, need not leave them for it to find */
+static inline __attribute__((always_inline)) uint32_t painted(uint32_t c, int tint, const Tile *t, int how, int bright, int doubled)
 {
     uint32_t r = c & 255, g = (c >> 8) & 255, b = (c >> 16) & 255, a = 255;
-    int how = bl ? (int)(texpage >> 5) & 3 : -1;
 #ifdef R64_FIRST_GAMES
     int many = bl && t && t->many;
+    (void)doubled;
     if (many) how = -1;
 #endif
     if (tint & 4) {
         if (tint & 1) r = g = b = 128; /* "raw": the texture alone */
 #ifdef R64_FIRST_GAMES
-        if (!overbright && (many || !(bl && t && t->twice)) && !(true_light && (how == 1 || how == 3))) { r = r > 127 ? 255 : r * 2; g = g > 127 ? 255 : g * 2; b = b > 127 ? 255 : b * 2; }
+        if (!bright && (many || !(bl && t && t->twice)) && !(true_light && (how == 1 || how == 3))) { r = r > 127 ? 255 : r * 2; g = g > 127 ? 255 : g * 2; b = b > 127 ? 255 : b * 2; }
 #else
-        if (!overbright && !(bl && t && (t->twice || (doubled_later && (how & 1))))) { r = r > 127 ? 255 : r * 2; g = g > 127 ? 255 : g * 2; b = b > 127 ? 255 : b * 2; }
+        if (!bright && !(how >= 0 && t && (t->twice || (doubled && (how & 1))))) { r = r > 127 ? 255 : r * 2; g = g > 127 ? 255 : g * 2; b = b > 127 ? 255 : b * 2; }
 #endif
-        if (overbright && t) {
+        if (bright && t) {
             /* The RDP CC wraps 2*TEX0*SHADE to 0 once it hits 1.5 (384/255): cap each channel safely below that. */
             if (t->bright[0] && r * t->bright[0] > 184u * 255u) r = 184u * 255u / t->bright[0];
             if (t->bright[1] && g * t->bright[1] > 184u * 255u) g = 184u * 255u / t->bright[1];
@@ -874,6 +875,14 @@ static uint32_t paint(uint32_t c, int tint, const Tile *t)
         }
     }
     return r << 24 | g << 16 | b << 8 | a;
+}
+static uint32_t paint(uint32_t c, int tint, const Tile *t)
+{
+#ifdef R64_FIRST_GAMES
+    return painted(c, tint, t, bl ? (int)(texpage >> 5) & 3 : -1, overbright, 0);
+#else
+    return painted(c, tint, t, bl ? (int)(texpage >> 5) & 3 : -1, overbright, doubled_later);
+#endif
 }
 
 /* In a primitive that adds, a black corner is light of no colour: it takes the brightest
@@ -1126,6 +1135,7 @@ static __attribute__((optimize("Os"))) void shadow_begin(void)
     busy = 0;
 }
 
+static int shadow_fits;                    /* the last one was of the kind that is drawn there (sh_x...): the first is told by its commands */
 __attribute__((optimize("Os"))) int draw_shadow(const uint32_t *f, int n, int off_x, int off_y, int clip_x0, int clip_y0, int clip_x1, int clip_y1)
 {
     int op;
@@ -1177,6 +1187,7 @@ __attribute__((optimize("Os"))) int draw_silhouette(const uint32_t *f, int n, in
         for (k = 0; k < 3; k++) xy[k] = pair((sx11(f[k]) + off_x) * 4, (sx11(f[k] >> 16) + off_y) * 4);
         run_add(0, 0, 0, xy, white, none, 0);
     }
+    shadow_fits = 1;
     return 1;
 }
 
@@ -1811,6 +1822,51 @@ static void object_paint(uint32_t *rgba, const uint32_t *colors, uint32_t code, 
     texpage = page;
 }
 
+/* The hero's shadow is an object whose triangles go to a list of its own, for shadow_surf. The lists of a picture, all short of
+ * one of the 64-byte pieces that rsp_object.S brings of a table; the triangles are among those of its objects. */
+enum { SHADOWS = 32 };
+static uint16_t (*shadow_heads)[SHADOWS];  /* of two pictures */
+static View *shadow_view;                  /* and what rsp_scene.S wants to know of each */
+static ObjectTexture *shadow_texture;      /* none */
+static int object_draw(Scene *s, const ObjectCall *o);
+static __attribute__((unused)) uint32_t shadow_list(Scene *s) /* its number, from 1 in each picture, and in which half */
+{
+    static uint32_t turn, n;
+    unsigned i;
+    if (!shadow_fits) return 0;
+    if (!s->objects) { ObjectCall none; memset(&none, 0, sizeof none); if (!object_draw(s, &none)) return 0; s->objects++; } /* it empties the table */
+    if (turn != s->turn) { turn = s->turn; n = 0; for (i = 0; i < sizeof *shadow_heads / 8; i++) ((Eight *)(void *)shadow_heads[turn & 1])[i] = 0; }
+    if (n == SHADOWS - 1) return 0;
+    return (turn & 1) << 8 | ++n;
+}
+static __attribute__((unused)) void shadow_out(uint32_t list, int off_x, int off_y, int clip_x0, int clip_y0, int clip_x1, int clip_y1)
+{
+    int n = (int)(list & 255);
+    if (!shadow_px || !sh_valid || clip_x0 != sh_x || clip_y0 != sh_y || clip_x1 != sh_x + 63 || clip_y1 != sh_y + 63) { shadow_fits = 0; return; }
+    if (!sh_active) shadow_begin();
+    draw_flush();
+    if (mode == 1) set_mode(0); /* as in scene_draw */
+    rspq_write(run_overlay, 0, PhysicalAddr(&shadow_view[list >> 8]), 0, 0, pair((off_x - sh_x) * 4, (off_y - sh_y) * 4), pair(n - 1, n));
+    mode = -1;
+    busy = 1;
+    loaded = 0;
+}
+
+/* One colour for the whole triangle: the third game's polished things, some 300 a picture. What object_paint does, without leaving
+ * anything in memory for paint to find */
+static uint32_t object_paint_one(uint32_t colour, uint32_t code, uint32_t uv, const ObjectTexture *o)
+{
+#ifdef R64_FIRST_GAMES
+    uint32_t c[3] = { colour, colour, colour }, words[3] = { 0, uv, 0 };
+    object_paint(c, c, code, words, o);
+    return c[0];
+#else
+    const Tile *t = o->what == ~0u ? 0 : &tiles[o->what & 511];
+    int solid = !(code & 2) || (t && t->solid);
+    return painted(colour, (int)(code & 4), t, solid ? -1 : (int)(uv >> 21) & 3, t && solid && (code & 0x100), 1);
+#endif
+}
+
 static uint32_t surface_turn = 0u - 3, surface_most; /* the last picture with one (below), and the triangles kept for it */
 static int object_draw(Scene *s, const ObjectCall *o)
 {
@@ -1834,6 +1890,7 @@ static int object_draw(Scene *s, const ObjectCall *o)
     w[8] = PhysicalAddr(ready + (s->turn & 1) * (HEADS_BYTES + READY_BYTES)); w[9] = w[8] + HEADS_BYTES;
     w[10] = (uint32_t)(o->n_corners + 7) / 8; w[11] = (uint32_t)o->n_faces;
     w[12] = !s->objects;
+    if (o->shadow) { w[0] = w[1] = o->shadow & 255; w[7] = PhysicalAddr(shadow_texture); w[8] = PhysicalAddr(shadow_heads[o->shadow >> 8]); }
     w[13] = (uint32_t)(o->cut != 0) << 16 | (OBJECT_DRAWN - (s->turn - surface_turn < 3 ? surface_most : 0)); /* CUT and MOST: the land or the sea has the rest */
     w[14] = (uint32_t)(uint16_t)o->up[0] << 16 | (uint16_t)o->up[1]; w[15] = (uint32_t)(uint16_t)o->up[2] << 16;
     place = object_passing(s->turn, sizeof block);
@@ -2121,6 +2178,7 @@ void draw_scenes(void)
         memcpy(v->modes, modes, sizeof v->modes);
         v->heads = PhysicalAddr(heads); v->ready = PhysicalAddr(run);
         for (i = 0; i < 2 * RUN; i++) heads[i] = (uint16_t)(i + 1);
+        shadow_view = v; /* the shadows' begin as this one */
         run_view = PhysicalAddr(v); run_overlay = scene_overlay;
     }
 #endif
@@ -2129,8 +2187,21 @@ void draw_scenes(void)
     object_hooks.memory = malloc_uncached(OBJECT_MEMORY);
     ready = malloc_uncached(2 * (HEADS_BYTES + READY_BYTES));
     if (!object_hooks.memory || !ready) fatal("no memory for the objects");
+#if !defined R64_FIRST_GAMES && !defined NO_RUNS && !defined NO_SHADOW_LIST /* the shadow's corners turned by the main processor, as before */
+    {
+        View *v = malloc_uncached_aligned(16, 2 * sizeof *v + sizeof *shadow_heads * 2 + sizeof *shadow_texture);
+        if (!v) fatal("no memory for the shadows");
+        shadow_heads = (void *)(v + 2); shadow_texture = (void *)(shadow_heads + 2);
+        for (i = 0; i < 2; i++) { v[i] = *shadow_view; v[i].heads = PhysicalAddr(shadow_heads[i]); v[i].ready = PhysicalAddr(ready + i * (HEADS_BYTES + READY_BYTES) + HEADS_BYTES); }
+        shadow_view = v;
+        memset(shadow_texture, 0, sizeof *shadow_texture);
+        shadow_texture->tints = ~0u; shadow_texture->how = SHADED; shadow_texture->what = ~0u;
+        object_hooks.shadow = shadow_list; object_hooks.shadow_out = shadow_out;
+    }
+#endif
     object_hooks.texture = object_texture;
     object_hooks.paint = object_paint;
+    object_hooks.paint_one = object_paint_one;
     object_hooks.draw = object_draw;
 #ifndef R64_FIRST_GAMES
     surface_overlay[0] = rspq_overlay_register(&rsp_land);

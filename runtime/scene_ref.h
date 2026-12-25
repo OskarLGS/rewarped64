@@ -18,7 +18,7 @@ static int ref_still(uint32_t what) { (void)what; return 1; }
 /* The triangles of the objects that are to be drawn: ready but for the order, which is a chain for each place of the table. */
 enum { REF_SURFACE = LAND_DRAWN / 2 * 5 }; /* a far cell of the land takes five here: two triangles, twice, and the mode */
 static struct { uint32_t words[9]; int n, next; } ref_faces[2][OBJECT_DRAWN + REF_SURFACE];
-static int ref_heads[2][0x800], ref_n[4]; /* the last two: of the land and the sea */
+static int ref_heads[2][0x800 + 32], ref_n[4]; /* the last two: of the land and the sea */
 static unsigned long ref_objects, ref_lost;
 static int ref_most, ref_cells;
 
@@ -34,6 +34,7 @@ static void ref_paint(uint32_t *rgba, const uint32_t *colors, uint32_t code, con
     (void)code; (void)uv; (void)t;
     rgba[0] = colors[0]; rgba[1] = colors[1]; rgba[2] = colors[2];
 }
+static uint32_t ref_paint_one(uint32_t colour, uint32_t code, uint32_t uv, const ObjectTexture *t) { (void)code; (void)uv; (void)t; return colour; }
 /* What is over the water of a triangle that crosses it, as rsp_object.S cuts it: on the screen. high: of its corners. Returns
  * how many corners are left: a triangle, or four corners to be drawn as two with the diagonal the game gives them. */
 static int ref_cut(uint32_t place[4], uint32_t colors[4], uint32_t st[4], const int32_t *high)
@@ -67,7 +68,7 @@ static int ref_object(Scene *s, const ObjectCall *o)
     const ObjectFace *f = (const ObjectFace *)(void *)(object_hooks.memory + o->faces);
     int k, i, j, which = (int)(s->turn & 1);
     if (!s->objects) { for (i = 0; i < 0x800; i++) ref_heads[which][i] = -1; ref_n[which] = 0; }
-    ref_objects++;
+    ref_objects += !o->shadow;
     if ((o->faces | o->pose[0] | o->pose[1] | o->textures) & 7) fatal("an object the RSP could not read: it reads from multiples of 8");
     for (k = 0; k < o->n_corners; k++) {
         const uint8_t *a = object_hooks.memory + o->pose[0] + k / 8 * 24 + k % 8, *b = object_hooks.memory + o->pose[1] + k / 8 * 24 + k % 8;
@@ -94,6 +95,16 @@ static int ref_object(Scene *s, const ObjectCall *o)
         slot = o->base[f->how & FACE_BASE_2 ? 1 : 0] - (int32_t)((c[0] + c[1] + c[2]) >> (o->small ? 4 : 6));
         if (o->small && (!c[0] || !c[1] || !c[2])) continue;
         slot = slot < 0 ? 0 : slot > 0x7FF ? 0x7FF : slot;
+        if (o->shadow) { /* one colour, in a list of its own */
+            if (ref_n[which] == OBJECT_DRAWN) { ref_lost++; continue; }
+            j = ref_n[which]++;
+            slot = 0x800 + (int)(o->shadow & 255);
+            ref_faces[which][j].n = 4; ref_faces[which][j].words[0] = SILHOUETTE_COMMAND;
+            for (k = 0; k < 3; k++) ref_faces[which][j].words[1 + k] = place[k];
+            ref_faces[which][j].next = ref_heads[which][slot];
+            ref_heads[which][slot] = j;
+            continue;
+        }
         if (o->fog && !(f->how & FACE_NO_FOG)) for (k = 0; k < 3; k++) for (j = 0; j < 24; j += 8) {
             int32_t v = (int32_t)(colors[k] >> j & 255), far = (int32_t)(t->far >> j & 255);
             v += (far - v) * (int32_t)o->fog >> 12;
@@ -131,6 +142,22 @@ static int ref_object(Scene *s, const ObjectCall *o)
     return 1;
 }
 
+
+static uint32_t ref_shadow(Scene *s) /* as shadow_list in n64/draw.c */
+{
+    static uint32_t turn, n;
+    if (!s->objects) { ObjectCall none; memset(&none, 0, sizeof none); ref_object(s, &none); s->objects++; }
+    if (turn != s->turn) { turn = s->turn; n = 0; }
+    if (n == 31) return 0;
+    ref_heads[turn & 1][0x800 + ++n] = -1;
+    return (turn & 1) << 8 | n;
+}
+static void ref_shadow_out(uint32_t list, int off_x, int off_y, int clip_x0, int clip_y0, int clip_x1, int clip_y1)
+{
+    int i;
+    (void)off_x; (void)off_y; (void)clip_x0; (void)clip_y0; (void)clip_x1; (void)clip_y1;
+    for (i = ref_heads[list >> 8][0x800 + (list & 255)]; i >= 0; i = ref_faces[list >> 8][i].next) gpu_packet(ref_faces[list >> 8][i].words, 4);
+}
 
 /* The land and the sea (surface_ref.h), drawn as the original does. */
 #include "surface_ref.h"
@@ -287,8 +314,9 @@ static void scene_reference(int objects)
     object_hooks.memory = malloc(OBJECT_MEMORY);
     if (!object_hooks.memory) fatal("no memory for the objects");
     object_hooks.texture = ref_texture;
-    object_hooks.paint = ref_paint;
+    object_hooks.paint = ref_paint; object_hooks.paint_one = ref_paint_one;
     object_hooks.draw = ref_object;
     object_hooks.surface = ref_surface;
+    object_hooks.shadow = ref_shadow; object_hooks.shadow_out = ref_shadow_out;
     atexit(ref_report);
 }
