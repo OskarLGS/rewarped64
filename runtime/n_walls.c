@@ -9,6 +9,18 @@
 #include "n_plan.h"
 #include "n_object.h"
 
+/* The first two games know fewer kinds of piece, and the first has more that he only collides with at times (docs/12). */
+#ifndef R64_FIRST_GAMES
+#define EDITION 3
+#elif !defined R64_SMALL
+static int edition = 3;
+#define EDITION edition
+#elif defined R64_OLD_PAGES
+#define EDITION 1
+#else
+#define EDITION 2
+#endif
+
 /* pieces: the list; zone: the corner its places are counted from. The heights say who stands in his way: feet and head
  * for walls, `roof` for what hangs, `step` for what he can walk up. All: also pieces he only collides with at times. */
 static void walls_drawn(uint32_t pieces, uint32_t zone, uint32_t all, int32_t step, int32_t head, int32_t feet, int32_t x, int32_t z)
@@ -34,9 +46,9 @@ static void walls_drawn(uint32_t pieces, uint32_t zone, uint32_t all, int32_t st
         deep = a & 7;
         from = zone_y + (int32_t)(int16_t)b * 16;
         to = from + (int32_t)(size_y >> (cuts_y < deep ? cuts_y : deep));
-        if (kind == 1 || kind == 5) { if (!(step < to && from < feet)) continue; }
-        else if (kind == 6) { if (!(from < step && head < to)) continue; }
-        else if ((what && what < 0x1B && !all) || !(head < to && from < feet)) continue;
+        if (kind == 1 || (EDITION == 3 && kind == 5)) { if (!(step < to && from < feet)) continue; }
+        else if (EDITION == 3 && kind == 6) { if (!(from < step && head < to)) continue; }
+        else if ((what && what < (EDITION == 1 ? 0x27u : 0x1Bu) && !all) || !(head < to && from < feet)) continue;
         w32(0x1F8000E0, all); w32(0x1F8000E4, step);
         from_x = zone_x + ((int32_t)a >> 16) * 16; from_z = zone_z + ((int32_t)b >> 16) * 16;
         to_x = from_x + (int32_t)(size_x >> (cuts_x < deep ? cuts_x : deep)); to_z = from_z + (int32_t)(size_z >> (cuts_z < deep ? cuts_z : deep));
@@ -59,6 +71,16 @@ int walls_on_plan(void)
     SPARE(COMPILED | NO_V0);
     return 1;
 }
+
+#ifdef R64_FIRST_GAMES
+#ifdef R64_SMALL
+#define AS_IN(which) return walls_on_plan()
+#else
+#define AS_IN(which) edition = which; walls_on_plan(); edition = 3; return 1
+#endif
+int first_walls_on_plan(void) { AS_IN(1); }
+int second_walls_on_plan(void) { AS_IN(2); }
+#endif
 
 /* s0 the hero, s1 where he would be, s2 the list of pieces with the zone at 0x1008. */
 uint32_t walls_around(uint32_t pc)

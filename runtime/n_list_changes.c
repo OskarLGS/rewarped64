@@ -12,11 +12,26 @@
  * entry after another. It leaves its caller's registers in the scratchpad: ours too, since that is compared. */
 #include "parts.h"
 
+/* The first game's (docs/12): inside a group, the top bit of an entry says that its place is one further than the
+ * other's; and no change of the way an entry is drawn. */
+#ifndef R64_FIRST_GAMES
+#define OLD 0
+#elif !defined R64_SMALL
+static int old;
+#define OLD old
+#elif defined R64_OLD_PAGES
+#define OLD 1
+#else
+#define OLD 0
+#endif
+
 typedef struct { uint32_t at, end, place; int32_t n; uint32_t entry; } Group; /* the place of an ended one is past any list */
 
 static void next(Group *g)
 {
+    int in_the_middle = OLD;
     if (--g->n <= 0) {
+        in_the_middle = 0;
         uint32_t head = mem_r16(g->at);
         g->at += 2;
         g->n = 0; g->place = 0xFFFF00;
@@ -24,6 +39,7 @@ static void next(Group *g)
         g->place = head & 0xFFF; g->n = (int32_t)(head >> 12) + 1;
     }
     g->entry = mem_r16(g->at);
+    if (in_the_middle) g->place += g->entry >> 15;
     g->at += 2;
 }
 
@@ -40,7 +56,7 @@ static uint32_t changed(uint32_t changes, uint32_t from, uint32_t to, int back)
         until_out = (int32_t)out.place - i + (back ? taken : -1); /* the places are of the list before, or of the one after */
         until_in = (int32_t)in.place - i + taken - (back ? put + 1 : 0);
         if (i < count && out.n > 0 && !until_out) { taken++; i++; next(&out); continue; }
-        if (in.n > 0 && !until_in) { mem_w16(to + n++ * 2, in.entry); put++; next(&in); continue; }
+        if (in.n > 0 && !until_in) { mem_w16(to + n++ * 2, OLD ? in.entry & 0x7FFF : in.entry); put++; next(&in); continue; }
         if (i >= count) continue;
         run = until_out < until_in ? until_out : until_in;
         if (run >= count - i - 1) run = count - i - 1;
@@ -71,7 +87,7 @@ int list_forwards(void)
         if (w == 0xFFFF) break;
         if (w & 0x8000) swapped(to, a = w & 0x7FF, w >> 11 & 15);
         else if (w & 0x4000) swapped(to, a += w >> 5 & 0x1FF, (w & 0x1F) + 16); /* counted from the one before */
-        else if (w & 0x2000) { a = w & 0x7FF; drawn_otherwise(to, w); }
+        else if (!OLD && (w & 0x2000)) { a = w & 0x7FF; drawn_otherwise(to, w); }
         else { swapped(to, a = w & 0xFFF, mem_r16(at) & 0xFFF); at += 2; }
     }
     mem_w16(to, n);
@@ -92,9 +108,9 @@ int list_backwards(void)
         if (w & 0x8000) swapped(from, w & 0x7FF, w >> 11 & 15);
         else if (w & 0x4000) {
             before = mem_r16(at);
-            before = before & 0xE000 ? before & 0x7FF : mem_r16(at - 2) & 0xFFF;
+            before = before & (OLD ? 0x8000 : 0xE000) ? before & 0x7FF : mem_r16(at - 2) & 0xFFF;
             swapped(from, before + (w >> 5 & 0x1FF), (w & 0x1F) + 16);
-        } else if (w & 0x2000) drawn_otherwise(from, w);
+        } else if (!OLD && (w & 0x2000)) drawn_otherwise(from, w);
         else { swapped(from, mem_r16(at) & 0xFFF, w & 0xFFF); at -= 2; }
     }
     n = changed(changes, from, R[A2], 1);
@@ -103,3 +119,13 @@ int list_backwards(void)
     SPARE(COMPILED);
     return 1;
 }
+
+#ifdef R64_FIRST_GAMES
+#ifdef R64_SMALL
+#define AS_OLD(call) return call
+#else
+#define AS_OLD(call) int done; old = 1; done = call; old = 0; return done
+#endif
+int first_list_forwards(void) { AS_OLD(list_forwards()); }
+int first_list_backwards(void) { AS_OLD(list_backwards()); }
+#endif

@@ -188,6 +188,35 @@ The third game pays nothing: its two files compile to the same code as before, b
 
 Left in the second: the shared scenery road (`runtime/world.c`, being redesigned separately), the levels with lamps as lists, the objects drawn in two other ways (the ones at the title and in the hub, among others), and the ones cut along the water as lists.
 
+## Both nearer to full speed
+
+26-12-2026. A second of game must take 1,000 ms or less. Two moments are timed: a beach of the first game (`first1.rec`, frames 3,060 to 3,660) and the river of the second (`second1.rec`, 8,460 to 8,880). Milliseconds for 60 frames, mean:
+
+| | Beach | River |
+|---|---|---|
+| Before | 1,202 | 1,722 |
+| Functions placed again in memory | 1,178 | 1,711 |
+| The clock without interrupts, the scenery's short way, water with records of its own | 1,122 | 1,469 |
+| The third game's routines lent to the other two, everything placed again | 1,115 | 1,387 |
+
+- **Placed again.** The processor keeps the 16 KB of program it used last, and two functions that share a place in there throw each other out. A list per game (`n64/code_usa1.ld`, `code_usa2.ld`) says which go where. The program had changed since, so the list was old. That had cost the beach its last 2%, and the river half of it.
+- **The clock.** The games count time with a timer that interrupts them hundreds of times a second. Each interrupt stops the game, saves its registers, asks who called and goes back, all to add one to a number. Now the number is raised directly (`t2_fire` in `runtime/hw.c`). Interrupts drop from 55,411 to 4,135 in the beach's recording. On the PC it is off unless `R64_HW=timer` asks for it, because it changes at which instruction things happen, and with that the reference states.
+- **The scenery's short way.** A piece whose corners all look the same as in the last picture keeps its record, and only its depth is worked out again, from its middle. The third game had this; in the first two, places are numbers with a sign and in other units, so it was seldom taken.
+- **Water.** A corner of the river moves in every picture, so its polygons never kept anything. They now have records of their own, where only the heights are written.
+- **Lent routines.** The three games were made from the same code, so many of the third's functions are in the other two, somewhere else. Compared by content, not by address, some match to the last instruction but for the addresses. Those need a line in `natives.txt` with the place and the sum of the original; the routine is the same. The second game's script interpreter is the third's without its last three instructions: `runtime/n_second_script.c` gives the addresses and includes `n_script.c`. The first game's is another one, and stays translated.
+
+**Checked.** Both recordings complete with `R64_NATIVE=check`, and ten levels of the second played by the automatic player: 0 different. (One alarm in level `02` was the check's own: it missed a step of the original while counting them. It now also looks at the place in the script.) Every scenery list of the last stretch of both recordings (731 and 300 pictures), and of levels `02`, `07` and `12` (tint, fog, dark), equal to the one from the code before: 0 different. The reference states, below, come out in both engines; with `R64_HW=timer` the two engines agree with each other too. Not checked: the scenery lists of the levels that tremble, the first game's other levels, and the pictures of the console.
+
+**What takes the time now.** On the beach, the translated code a third (a good part of it waiting for program from the cartridge memory), the scenery 15% and the objects 12%. The windows over 1,200 ms are the ones that unpack pages of the disc: 300 to 530 ms each. On the river, the translated code a quarter, the scenery 20% and the objects cut along the water 8%.
+
+**Next**, the most useful first:
+
+1. A `quick` pack for the first game (`tools/pack.py ... quick`, 61.4 MB, which fits): its pages unpack faster. Some 50 ms of the beach's mean, by estimate. Not timed.
+2. The river's water-cut objects on the second processor.
+3. The first game's script interpreter (`800201DC`) by hand, 6% of the beach.
+4. Jumps through a table inside a function: the translator goes back through the function's front door (`block_enter`), and could go straight to the piece. Shared with the third game.
+5. `first_obj_draw`: keep what each model's faces ask for instead of asking again.
+
 ## The other regions
 
 Looked at on 22-12-2026: Europe and Japan, for both games. Level files were taken apart and their entries compared one by one, wherever on the disc they are.
