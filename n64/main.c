@@ -337,6 +337,24 @@ static __attribute__((noinline, noreturn)) void run_all(void)
             draw_begin(fb);
         }
         t_show += C0_COUNT() - t;
+#ifdef FRAME_TIMES /* -DFRAME_TIMES=<n>: how long each of the first n frames took, in tenths of a millisecond, printed when they are over: one line of a second hides a halt among its good frames */
+        {
+            static uint16_t took[FRAME_TIMES][4]; /* the game, sound, showing, all of it; the top bit of the last: with a new picture */
+            static uint32_t since, shown, first, i;
+            uint32_t now = C0_COUNT();
+            static uint32_t run_0, sound_0, show_0;
+            if (hw_frames % 60 == 1) run_0 = sound_0 = show_0 = 0;
+            if (!i) first = hw_frames;
+            if (i < FRAME_TIMES) {
+                took[i][0] = (uint16_t)((t_run - run_0) / 4688); took[i][1] = (uint16_t)((t_sound - sound_0) / 4688); took[i][2] = (uint16_t)((t_show - show_0) / 4688);
+                took[i][3] = (uint16_t)((now - since) / 4688 | (flips != shown ? 0x8000 : 0));
+            }
+            run_0 = t_run; sound_0 = t_sound; show_0 = t_show; shown = flips;
+            debugf("frame %lu: over\n", hw_frames); /* cachetrace starts and ends its reports at such lines: any stretch, then, not only whole seconds */
+            since = C0_COUNT();
+            if (i++ == FRAME_TIMES) { for (i = 0; i < FRAME_TIMES; i++) debugf("took %lu: %u, game %u, sound %u, showing %u%s\n", (unsigned long)(first + i), took[i][3] & 0x7FFF, took[i][0], took[i][1], took[i][2], took[i][3] & 0x8000 ? ", picture" : ""); i++; }
+        }
+#endif
         if (hw_frames % 60 == 0) { /* how fast, and a state number to compare with the PC (trace with R64_NODRAW=1) */
             uint32_t now = get_ticks_ms();
             debugf("frame %lu: %lu ms for 60 frames (%lu per second, 60 needed); pictures %lu\n", hw_frames, (unsigned long)(now - then),

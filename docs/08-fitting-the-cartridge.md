@@ -161,6 +161,37 @@ Other levels' pages, at their start and in play, gain only what the budget gave 
 
 Of what is left over a normal second, some 100 ms are the copy into the game's memory with its bytes turned round, 30 the level's own code from the cartridge, and the rest the game setting up the room.
 
+### Does anybody see it?
+
+With everything else at full speed, those two are the only moments still over: 1,365 ms the worst second leaving `18` (1,049 on average), 1,223 leaving `1B` (1,033). Before taking more off, a question that should have come first: what is on the screen meanwhile? A second of 1,365 ms says nothing of that. So the trace now says of each picture when it is shown and how much of it is not black (`R64_PICTURES=1`), and the ROM how long each single frame took (`EXTRA=-DFRAME_TIMES=<n>`, the first n; it also gives `cachetrace` a place to start and stop at every frame).
+
+The time over is not spread: it is one halt, in one frame, when the room between levels is asked for. Leaving a level the picture fades to black, the short scene is read, shown and faded out, the room is read, and that fades in. Both reads are under black, and so is the halt, in silence too: the PC's sound for those frames is all zeros, from the frame after the one in which the room is asked for.
+
+| | Leaving `18` | Leaving `1B` |
+|---|---|---|
+| The room asked for: that frame | 373 ms | 298 ms |
+| The scene asked for: that frame | 111 | 112 |
+| Refreshes of the screen (60 a second) with no new picture, at the worst: all black | 23 | 18 |
+| Black before the scene, console | 13 refreshes | 12 |
+| Black before the scene, original | 74 | 75 |
+| Black before the room, console | 37 | 27 |
+| Black before the room, original | 338 | 323 |
+
+For the original's lines the PC played from power-on with its drive at the PSX's pace, 150 sectors a second (`R64_CDDELAY=152000`, that is 380,000 instructions a frame times 60, shared among 150). They are a little kind to it: our drive finds any place at once, the real one has to move its head. The black that took it 5.4 to 5.6 seconds takes the console 0.5 to 0.6, and nobody can tell 23 black refreshes from 23 others. Outside the black each way out has one picture that comes after four refreshes instead of two, and that one waited for the sound or the screen, not for work.
+
+What the halt is made of (the profile of its frame, milliseconds; it adds up to a little less than the clock says):
+
+| | Leaving `18` | Leaving `1B` |
+|---|---|---|
+| Everything | 358 | 280 |
+| Into the game's memory, bytes turned round (`mem_put`) | 96 | 82 |
+| Asking the cartridge and waiting for it | 65 | 21 |
+| The game's lists of the pages that came in, and the picture's own scenery and objects: some forty functions, none over 15 | 197 | 177 |
+
+The difference between the two is the scene's length: in 27 frames there is time to bring seven pages ahead, in 53 all fourteen. That is also where the memory went: 327 KB left, then 290, instead of 1,223, are those fourteen pages (896 KB) waiting for the room, and two seconds after it is there they are given back (1,186). It asks first whether 128 KB would be left over, so it is never short for them.
+
+So nothing more was done here. What could be done, and was not: pages kept in the cartridge with their bytes already turned round could go straight into the game's memory, some 80 ms less, for another kind of entry in the pack; two pages ahead in each picture of the scene would save at most the 78 between the two columns, and only when the scene is short; but their 27 ms and the picture's own 7 do not fit in the 33 that a picture has, and the scene, unlike the halt, is seen.
+
 ## No drive
 
 Everything above still pretended to be a CD drive. The game's code includes the CD library its makers linked in, and that library talks to the drive through four hardware registers: it sends a command ("go to this place", "read"), the drive answers with an interrupt, each sector arrives a while after the last one and is copied into memory by DMA, and the game asks now and then how many sectors are still to come. `cdrom.c` played the drive's part, register by register, with made-up delays. On the N64 that is work for nothing: the data is in the cartridge, and the cartridge does not need to be waited for.

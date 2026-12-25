@@ -216,6 +216,17 @@ int main(int argc, char **argv)
         if (wav) fwrite(spu_out, 2, (size_t)spu_out_n, wav);
         spu_out_n = 0;
         if (getenv("R64_SUMS") && hw_frames % strtoul(getenv("R64_SUMS"), 0, 10) == 0) printf("sum %lu %016llX\n", hw_frames, (unsigned long long)state_hash()); /* R64_SUMS=<n>: the state every n frames, pictures in video memory included */
+        if (getenv("R64_PICTURES")) { /* R64_PICTURES=1: each picture shown: when, how much of it is not black, and a sum to tell it from the one before */
+            static unsigned long shown;
+            if (gpu_flips != shown) {
+                int x, y, w, h, i, j;
+                unsigned lit = 0;
+                uint32_t sum = 0;
+                gpu_display(&x, &y, &w, &h);
+                for (j = y; j < y + h; j++) for (i = x; i < x + w; i++) { uint16_t c = gpu_row(j & 511)[i & 1023] & 0x7FFF; lit += c != 0; sum = (sum ^ c) * 16777619u; }
+                printf("picture %lu frame %lu: %u%% lit, sum %08X\n", shown = gpu_flips, hw_frames, lit * 100 / (unsigned)(w * h | 1), (unsigned)sum);
+            }
+        }
         if (hw_frames % 600 == 0) printf("frame %lu: the game has swapped buffers %lu times\n", hw_frames, gpu_flips);
     }
     interp_flush_load(); /* a value still on its way into a register belongs to the state */
