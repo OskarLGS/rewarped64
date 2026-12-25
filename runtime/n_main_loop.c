@@ -31,13 +31,15 @@ static int pause_changes(void)
     return paused != 0;
 }
 
-/* The worlds that the scenery is drawn from , eight words each, to the scratchpad: its place, its model
- * and where in the entry's lists it begins. */
+/* The worlds that the scenery is drawn from, eight words each, to the scratchpad: its place, its model
+ * and where in the entry's lists it begins. A model that is not in memory yet has the address 0, and the original reads
+ * the first bytes of the memory: said here with their other address, the only one that the console reaches in one go. */
 static void worlds_listed(void)
 {
     uint32_t square = r32(r32(CAMERA + 0xCC) + 0x10), n = r32(square), at = square + 0xC, to = 0x1F800280, model;
     if (n) do {
         model = r32(at + 8);
+        if (!PLAIN(model + 0x14)) model = 0x80000000u | (model & 0x1FFFFC);
         w32(to, (r32(at) << 16 & 0xFFFE0000) | mem_r16(at - 4));
         w32(to + 4, r32(at + 4));
         w32(to + 8, r32(at + 0xC) + r32(model + 0x14) * 4);

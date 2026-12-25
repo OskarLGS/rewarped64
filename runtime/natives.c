@@ -46,7 +46,14 @@ static int chip_differs(void) { int i; for (i = 0; i < n_chip && mem_r16(chip[i]
 static unsigned long odd;
 uint32_t native_odd(uint32_t a) /* a function of parts.h reads or writes where the N64 cannot do it in one instruction */
 {
-    if (native_check && odd++ < 10) printf("a native function at an address that would stop the N64: %08X (frame %lu, ra %08X)\n", (unsigned)a, hw_frames, (unsigned)cpu.r[31]);
+    static uint32_t seen[64]; /* once for each place it is called from */
+    int i;
+    if (!native_check || !++odd) return a;
+    for (i = 0; i < 64 && seen[i] && seen[i] != cpu.r[31]; i++) {}
+    if (i < 64 && !seen[i]) {
+        seen[i] = cpu.r[31];
+        printf("a native function at an address that would stop the N64: %08X (frame %lu, ra %08X)\n", (unsigned)a, hw_frames, (unsigned)cpu.r[31]);
+    }
     return a;
 }
 #endif
