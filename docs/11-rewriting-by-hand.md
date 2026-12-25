@@ -1012,3 +1012,58 @@ The game's part is 1 to 3% slower, and the profile of `play` says that it is the
 - **The interpreter stays**, 5.6 KB: `leave_it` uses it, and so does a piece of level code whose place is taken by another one still running. The exceptions that finish a load or store at an odd address (`guest_fault`) stay too, for ours that run in the pieces' room.
 
 **Only there.** All this hangs from `R64_ALL_OURS`, which `n64/Makefile` sets for the USA disc without the drive nor the controllers' port. With `DRIVE=1` or `HW=1`, and for the other discs and games, the generated functions and their map are as they were. The PC's generated code is the same, byte for byte.
+
+## Batch 29: which functions nobody uses (25-12-2026)
+
+With every function by hand there is one question left before tidying up: which of them does the game really use? The recordings answer only half of it. A function that ran is used; one that never ran may be useless, or may be waiting for something no recording has done. So the answer has to come from the code.
+
+**The idea.** Start where the program starts and mark that function. Mark every function it names, and every one that those name, until nothing new comes up. What is left without a mark cannot be reached. (It is what a linker does when it throws away unused code, and a memory cleaner in other languages.) The work is all in the word "names", because a program can name a function in many ways. `tools/reach.py` follows these:
+
+| Way | How it is followed |
+|---|---|
+| A call, a jump, or running on into the next function | It is written in the instruction |
+| An address built in two halves and kept for later | The constants are followed from register to register through the function, also when two ways meet or an index is added |
+| A table of addresses in the program's data | It counts if something reached names the table |
+| A table whose address is itself in a variable (the graphics library keeps one with the chip's functions) | If all that is done with it is reading fixed places, only those places count |
+| The machine code inside the scripts of all 42 level files, and any word there that is a function's address | Every object of every file is read |
+| The extra code file, which has the memory card and the small films | Its functions are followed one by one, like the program's |
+| An instruction of the scripts, or an event in a tune, for which the program has a function | All scripts and all 90 tunes are read, to see which are there at all |
+
+The last one is worth an example. The maker's music player has a function for each controller of a MIDI file: the pan, the pedal, the reverb, a change of tempo... The program names them all, so by the code alone all are used. But the tunes on this disc have only notes, instruments, pitch bends, the volume and the marks of a loop. Nobody will ever call the pedal's.
+
+**Does the tool make mistakes?** It has a test of its own: 892 functions have been seen running (a recorded game, a sweep of the 42 level files, and logs of visits to the objects in them), and none may come out as unreachable. The first version called six of them that. The extra code file had been read 0xB4 bytes away from its place, and a jump table was missed because its address is made whole before adding the index. Now it is 0 of 892. (While this was being written a log showed one more running, the change of tempo. In that run a test had made an object appear where the game never makes it; the run also read 12 times from where there is no memory, and most likely the player of tunes was reading what is no tune. Such runs do not count: the tool passes over them.) That does not prove the rest: a mistake about a function that has never run would not show there. What could still escape is a jump to an address that is worked out. There are 377 jumps and calls through a register in what is reached. In 15 of them the address is a place in the code plus an index: they are unrolled loops of the tree, the lists and the drawing, which land on pieces of their own. The others take the address from memory, and what is in memory comes from the tables and constants above.
+
+**The answer**, for the 1,223 functions that are code:
+
+| Group | Functions | With C of their own |
+|---|---|---|
+| Seen running | 818 | 619 |
+| 1. Nothing gets to them. For 40 of these, because no tune or script asks | 156 | 144 |
+| 2. Only through what is closed on the N64: the disc's and controllers' libraries (119), and the demo of another game | 136 | 67 |
+| 3. Reached, and never seen running | 99 | 29 |
+| 4. Not known | 14 | 12 |
+
+(Those "with no C of their own" are the cases of a jump table, or pieces, that belong to the C of another. Some functions of the libraries in group 2 do run on the PC, which has a drive.)
+
+**What a player would have to do for group 3.** This is what is worth playing before saying that all is tried:
+
+- With sticks, not the plain controller: walk on the squares of a level where the game helps with the way (`eased_step`).
+- Leave the ground without a jump, by an edge or because something throws the hero, and steer in the air (`hero_push_from_pad`, `way_from_camera`; ours is inside `n_movement.c`).
+- Memory card: format one, and erase a file.
+- A small film shown on the whole screen (levels 02 and 3C have the player of films).
+- So many objects at once that there is no free place for a new one, and an old one has to go (`node_removed_for_good`).
+- The options: the sound that `switch_put_to_one` chooses, which we take to be stereo or mono.
+- Music taken back to where it was after another track has taken its turn, with a wait still to go (`track_levels_restored`, `track_wait_stopped`), a sound that slides in pitch (`pitch_gap_rate`), a voice let go while it is held, and a reverb that clears its memory (`sound_block_sent`).
+- Levels 0C and 10: a script there has an instruction whose function does nothing. Two more, 40 and 48, are in the scripts of every level, in branches not taken so far (`script_property_push`, `script_nothing`), and one asks the objects nearby (`script_routine_started`).
+- Nothing a player can do: a read that fails (`number_text`, `slot_made_loading`), a graphics chip that is busy or does not answer (`queue_taken_up`, `wait_given_up`), the program ending with an error.
+
+**Group 4** is named by code that runs, but we have not found what makes that way be taken: a starting place of its own (`play_set_up` and three more), a tempo that changes little by little (its two flags are set nowhere), one tune after another, the player's clock at half speed, an instrument that is noise, a bank of instruments without its size. They stay.
+
+The list by function, with who names each, is made from your own files:
+
+```sh
+python3 -I tools/reach.py extracted/usa/SCUS_942.44 extracted/usa played=<file.cov> logs=<folder> out=build/reach.txt
+python3 -I tools/reach.py extracted/usa/SCUS_942.44 extracted/usa who=80020184      # who names one
+```
+
+`played=` is the `.cov` that `tools/sweep.py` keeps and `logs=` the output of runs with `R64_NATIVE=check`; without them groups 3 and "seen running" are one.
