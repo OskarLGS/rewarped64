@@ -93,9 +93,20 @@ static void spu_catch_up(void)
     if (spu_clock >= FRAME) { spu_tick((int)(spu_clock / FRAME)); spu_clock %= FRAME; }
 }
 
+/* Is the game's clock, a function that adds one to a word, done here with no interrupt (docs/06, "Without the serial port")? The first two
+ * games have the same function, but not our controller library: theirs is asked for by itself (R64_HW=timer on the PC). */
+#if defined R64_FIRST_GAMES && defined N64
+#define T2_DIRECT 1
+#elif defined R64_FIRST_GAMES
+#include <stdlib.h>
+static int t2_asked(void) { static int asked = -1; if (asked < 0) asked = getenv("R64_HW") && !strcmp(getenv("R64_HW"), "timer"); return asked; }
+#define T2_DIRECT (hw_direct || t2_asked())
+#else
+#define T2_DIRECT hw_direct
+#endif
 static __attribute__((noinline)) void t2_fire(void)
 {
-    uint32_t counter = (hw_direct && (i_mask & (1u << 6)) && (cpu.cop0[12] & 0x401) == 0x401) ? hw_t2_direct_addr() : 0;
+    uint32_t counter = (T2_DIRECT && (i_mask & (1u << 6)) && (cpu.cop0[12] & 0x401) == 0x401) ? hw_t2_direct_addr() : 0;
     if (counter) { mem_w32(counter, mem_r32(counter) + 1); hw_t2_direct_ticked(); }
     else hw_raise(6);
 }
