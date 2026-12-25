@@ -409,3 +409,139 @@ uint32_t controller_event(uint32_t pc)
         return leave_it(pc);
     }
 }
+
+/* Sets up a call to one of the voices' handlers (the words from 0x8006D794) the way 8005380C does: the track's
+ * instrument and the channel's byte as a0 and a1, the half at sp+0x48 and the one after it as a3 (low, high), and on the stack
+ * the 28 bytes of the instrument's copy (from sp+0x4C), the handler's number and the byte a2 of the event. Answers the
+ * handler's address. */
+static uint32_t handler_staged(uint32_t sp, uint32_t rec, uint32_t chan_rec, uint32_t event_byte)
+{
+    uint32_t v = byte_at(rec + 0x1A), i;
+    R[A0] = byte_at(rec + 0x26);
+    R[A1] = byte_at(chan_rec + 0x37);
+    w32(sp + 0x30, event_byte & 0xFF);
+    w32(sp + 0x2C, v);
+    for (i = 0; i < 7; i++) w32(sp + 0x10 + i * 4, r32(sp + 0x4C + i * 4));
+    R[A3] = h16(sp + 0x48) | (h16(sp + 0x4A) << 16);
+    return r32(0x8006D794u + v * 4);
+}
+
+/* The controller that takes a tone's numbers from the byte a2 (USA 8005380C, in the table for the markers): a0 the player,
+ * a1 the track, a2 the byte. The track's instrument is copied to the stack (8005708C). A marker flagged at +0x1C
+ * on a track that is not going makes it go with +0x1D the byte and the wait read. Otherwise by the state at +0x1E (2: the
+ * track's tones each given the byte through 80057194 and 80057488 by the kind at +0x18, unless +0x19 is set) or at +0x1F
+ * (2: the voices' handler at 0x8006D794 + 4 * the number at +0x1A is called with the instrument's copy, once, or for each tone when
+ * the last controller, +0x1B, is 0x10); the state is then cleared. The wait for the next event is read last (800549E0) and kept
+ * at +0x90. */
+uint32_t data_entry_event(uint32_t pc)
+{
+    uint32_t sp, rec, v, handler;
+    switch (pc) {
+    case 0:
+        frame_in(0xD8, 0xB0, 9);
+        sp = R[SP];
+        R[S3] = s16(R[A0]); R[S1] = s16(R[A1]); R[S4] = R[A2]; R[S7] = R[A0]; R[S8] = R[A1];
+        R[S0] = rec = r32(PLAYERS + R[S3] * 4) + R[S1] * TRACK_SIZE;
+        R[S2] = byte_at(rec + 0x17);
+        R[A0] = byte_at(rec + 0x26);
+        R[A1] = byte_at(rec + R[S2] + 0x37);
+        R[A2] = sp + 0x38;
+        DEAD(NO_V0);
+        CALL(8005708C, 3, 8005389C);
+        sp = R[SP]; rec = R[S0];
+        if (byte_at(rec + 0x1C) == 1 && byte_at(rec + 0x15) == 0) {
+            mem_w8(rec + 0x1D, R[S4]);
+            mem_w8(rec + 0x1C, 0);
+            mem_w8(rec + 0x15, 1);
+            R[A0] = R[S3]; R[A1] = R[S1];
+            goto delay_final;
+        }
+        if (byte_at(rec + 0x1E) == 2) {
+            if (byte_at(rec + 0x19) == 0) {
+                if ((int32_t)byte_at(sp + 0x38) <= 0) { R[S1] = 0; goto state_e; }
+                R[S1] = 0;
+                R[S6] = R[S2] + R[S0];
+                R[S3] = R[S4] & 0xFF;
+                R[S5] = R[S3] * 25;
+                w32(sp + 0x68, R[S5] << 8);
+                R[S2] = 0;
+                for (;;) {
+                    sp = R[SP]; rec = R[S0];
+                    R[A0] = byte_at(rec + 0x26);
+                    R[A1] = byte_at(R[S6] + 0x37);
+                    R[A2] = (uint32_t)((int32_t)R[S2] >> 16);
+                    R[A3] = sp + 0x48;
+                    DEAD(NO_V0);
+                    CALL(80057194, 4, 8005393C);
+                    sp = R[SP]; rec = R[S0];
+                    v = byte_at(rec + 0x18);
+                    if (v == 0) {
+                        mem_w8(sp + 0x55, R[S4] & 0x7F);
+                        mem_w8(sp + 0x54, R[S4] & 0x7F);
+                    }
+                    R[A2] = (uint32_t)((int32_t)R[S2] >> 16);
+                    R[A3] = sp + 0x48;
+                    R[A0] = byte_at(rec + 0x26);
+                    R[A1] = byte_at(R[S6] + 0x37);
+                    R[S1] += 1;
+                    DEAD(NO_V0);
+                    CALL(80057488, 4, 800539E0);
+                    sp = R[SP];
+                    R[S2] += 0x10000;
+                    if (!((int32_t)R[S1] < (int32_t)byte_at(sp + 0x38))) break;
+                }
+            }
+        state_e:
+            sp = R[SP]; rec = R[S0];
+            R[A0] = s16(R[S7]); R[A1] = s16(R[S8]);
+            DEAD(NO_V0);
+            CALL(800549E0, 2, 80053A0C);
+            rec = R[S0];
+            w32(rec + 0x90, R[V0]);
+            mem_w8(rec + 0x1E, 0);
+            goto out;
+        }
+        if (byte_at(rec + 0x1F) == 2) {
+            R[A2] = byte_at(rec + 0x1B);
+            if (R[A2] == 0x10) {
+                R[S1] = 0;
+                if ((int32_t)byte_at(sp + 0x38) > 0) {
+                    R[S3] = 0x8006D794u;
+                    R[S2] = R[S2] + R[S0];
+                    for (;;) {
+                        sp = R[SP]; rec = R[S0];
+                        R[A2] = R[S1];
+                        handler = handler_staged(sp, rec, R[S2], R[S4]);
+                        DEAD(NO_V0);
+                        CALL_AT(handler, 4, 80053B00);
+                        sp = R[SP];
+                        R[S1] += 1;
+                        if (!((int32_t)R[S1] < (int32_t)byte_at(sp + 0x38))) break;
+                    }
+                }
+            } else {
+                handler = handler_staged(sp, rec, R[S2] + R[S0], R[S4]);
+                DEAD(NO_V0);
+                CALL_AT(handler, 4, 80053BC8);
+            }
+            R[A0] = s16(R[S7]); R[A1] = s16(R[S8]);
+            DEAD(NO_V0);
+            CALL(800549E0, 2, 80053BDC);
+            rec = R[S0];
+            w32(rec + 0x90, R[V0]);
+            mem_w8(rec + 0x1F, 0);
+            goto out;
+        }
+        R[A0] = s16(R[S7]); R[A1] = s16(R[S8]);
+    delay_final:
+        DEAD(NO_V0);
+        CALL(800549E0, 2, 80053BFC);
+        rec = R[S0];
+        w32(rec + 0x90, R[V0]);
+    out:
+        SPARE(COMPILED);
+        return frame_out(0xD8, 0xB0, 9);
+    default:
+        return leave_it(pc);
+    }
+}

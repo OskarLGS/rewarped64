@@ -645,3 +645,12 @@ What was written this time:
 - `world.c`: a list with no polygons; `objects.c`: faded and veiled triangles.
 
 How it was checked: the recorded session with every call compared; situations made to measure for each function, since what a recording never does is just what was missing; and, for the drawing list, a trace that changes each object's record on its way in, so that every way in the tables is taken in a real level.
+## Batch 14: the music player's big functions (25-12-2026)
+
+Twenty-one more functions of the player and the sound library, the long ones that batch 13 left, written from the disassembly alone.
+
+- `n_music_voices.c`: starting a note (find the tones the note falls in, give each a voice, set the work area and the voice record, volumes by instrument, note, tone, pan and the track's two halves), picking the voice to take, the pitch tables, a note's end, a bent pitch, and the set-up of all the voices.
+- `n_music_setup.c`: a track made ready from its data (header, beat length, tempo as 60 million over it, the first wait).
+- `n_music_events.c`: reading the next event of a track and calling its handler through the table, a track's end or turn, the players laid out in memory, the clock speed by video mode, and the player's turn each tick. `n_music_player.c` also has the controller that takes tone numbers; `n_music_banks.c` the taking in of a bank and the tidying of the sound memory's list.
+- One catch found by the made-up situations: a voice number is a signed half and `slti` is a signed compare.
+- Skipped: the timer set-up (80055218, with a busy wait and kernel calls) and the three hand-written GTE drawing routines (8005D370, 8005D898, 8005D968): they pass values between each other in the t, s and scratchpad registers and use `sp` as an index, so their register state at every exit would have to be copied by hand.
