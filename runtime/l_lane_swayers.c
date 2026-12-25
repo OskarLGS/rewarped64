@@ -1,6 +1,6 @@
 /* Things that sway about a fixed place in a lane, in a level file (docs/11, "The code of the level files"): they take one of
  * the two slots the level keeps for such things, work out a swing from the picture count, move with it, tell the script
- * when something is near, and sweep through the pictures they show. This is the first part of the piece, written by hand
+ * when something is near, and sweep through the pictures they show. This is the whole piece, written by hand
  * from piece 259BC2AFDCFE8AB6. */
 #include "stretch.h"
 
@@ -688,6 +688,77 @@ void swayer_drifts(uint32_t at, uint32_t base)
         put(0x68, a); put(0x18C, b);
         stack_moves(1);
         GO(0x1FB8);
+    }
+    DONE;
+}
+
+/* ---- Sixth part: the ends of the drift, and the waiting states ---- */
+
+/* It eases from where it is to where the frame says in four goes, keeping the speed that it gets */
+void swayer_ends(uint32_t at, uint32_t base)
+{
+    IN_A_SCRIPT;
+    uint32_t v, x, y, z, dx, dy, dz;
+    switch (at) {
+    case 0x1FC0:
+        v = r32(TOP);
+        x = r32(OWN(0)); y = r32(OWN(1)); z = r32(OWN(2));
+        dx = sar(get(0x60) - x, 2); dy = sar(get(0x64) - y, 2); dz = sar(get(0x68) - z, 2);
+        put(0x194, v);
+        put(0x64, y + dy); put(0x84, dx); put(0x68, z + dz);
+        put(0x88, dy); put(0x60, x + dx); put(0x8C, dz);
+        stack_moves(-1);
+        GO(0x2038);
+    case 0x2044: put(0xAC, 0); GO(0x2054);
+    case 0x205C:
+        put(O_SHOWN_AT, 0xFFFFFF00u);
+        push(get(O_SHOWN_AT) + 0x100); GO(0x2084);
+    case 0x208C: sweep_on(o, base, 0x2084, 0x2054); return;
+    }
+    DONE;
+}
+
+/* Waiting for what it follows to come within reach, then for the count to run out */
+void swayer_waits(uint32_t at, uint32_t base)
+{
+    IN_A_SCRIPT;
+    uint32_t v, a, b, who;
+    switch (at) {
+    case 0x20B8:
+        if (get(O_IS_NOW) & 0x20) { put(0xF4, 0); put(0x1A8, 0); }
+        if (!get(O_SLOT)) GO(0x20F4);
+        __attribute__((fallthrough));
+    case 0x20FC:
+        who = get(O_FOLLOWED);
+        push((int32_t)(get(0x60) - r32(who + 0x60)) < 0x5DC00);
+        GO(0x2134);
+    case 0x2144: put(0xAC, 0x2805); GO(0x2154);
+    case 0x215C:
+        put(O_SHOWN_AT, 0xFFFFFF00u);
+        push(get(O_SHOWN_AT) + 0x100); GO(0x2184);
+    case 0x218C: sweep_on(o, base, 0x2184, 0x2154); return;
+    case 0x21B8:
+        if (get(O_IS_NOW) & 0x20) {
+            a = get(0x1A0);
+            put(0x90, 0x1000); put(0x124, 0x800); put(0x1A8, 1); put(0x1A0, a + 0x1955);
+        }
+        a = sar(0x580 * r32(R[FP] + 0x54), 10) + get(0xF4);
+        b = get(0xF8);
+        put(0xF4, a);
+        if (!((int32_t)a < (int32_t)b)) put(0xF4, b - 1);
+        GO(0x2240);
+    case 0x2248:
+        v = get(0xF8) - 1;
+        push(!((int32_t)get(0xF4) < (int32_t)v));
+        GO(0x2278);
+    case 0x2284:
+        put(0xAC, 0); put(0x1A8, 0); put(0x198, 0x19000);
+        GO(0x22A8);
+    case 0x22B0:
+        put(O_SHOWN_AT, 0xFFFFFF00u);
+        push(get(O_SHOWN_AT) + 0x100); GO(0x22D8);
+    case 0x22E0: sweep_on(o, base, 0x22D8, 0x22A8); return;
+    case 0x230C: GO(0x2314);
     }
     DONE;
 }
