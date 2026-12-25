@@ -32,17 +32,19 @@ uint32_t native_spare; /* set by a native function (parts.h): registers not to c
 #define SPARED(i) ((native_spare & 2) && ((i) < 32 || (i) == 63))
 int native_stopped;
 static int busy;
-static struct { uint32_t at, v; } chip[256];
+static struct { uint32_t at, v; int bytes; } chip[256];
 static int n_chip;
-void native_chip_w16(uint32_t a, uint32_t v)
+static void chip_noted(uint32_t a, uint32_t v, int bytes)
 {
     int i;
     for (i = 0; i < n_chip && chip[i].at != a; i++) ;
     if (i == 256) fatal("too many writes to the sound chip in one native function");
-    chip[i].at = a; chip[i].v = v & 0xFFFF;
+    chip[i].at = a; chip[i].v = bytes == 4 ? v : v & 0xFFFF; chip[i].bytes = bytes;
     if (i == n_chip) n_chip++;
 }
-static int chip_differs(void) { int i; for (i = 0; i < n_chip && mem_r16(chip[i].at) == chip[i].v; i++) ; return i == n_chip ? -1 : i; }
+void native_chip_w16(uint32_t a, uint32_t v) { chip_noted(a, v, 2); }
+void native_chip_w32(uint32_t a, uint32_t v) { chip_noted(a, v, 4); } /* the same for a register of 32 bits: the interrupt and timer registers, the library's tables of them */
+static int chip_differs(void) { int i; for (i = 0; i < n_chip && (chip[i].bytes == 4 ? mem_r32(chip[i].at) : mem_r16(chip[i].at)) == chip[i].v; i++) ; return i == n_chip ? -1 : i; }
 static unsigned long odd;
 uint32_t native_odd(uint32_t a) /* a function of parts.h reads or writes where the N64 cannot do it in one instruction */
 {
@@ -246,7 +248,7 @@ int native_part(uint32_t (*fn)(uint32_t pc), uint32_t at, int start, uint32_t *n
             if (ram_r32(ours + a) != ram_r32(ram + a) && sp - a - 1 >= 0x1000) tell(bad, "memory at", 0x80000000u + a, ram_r32(ours + a), ram_r32(ram + a));
     }
     for (a = 0; !bad[0] && a < sizeof scratch; a += 4) if (ram_r32(scratch_ours + a) != ram_r32(scratch + a)) tell(bad, "the scratchpad at", a, ram_r32(scratch_ours + a), ram_r32(scratch + a));
-    if (!bad[0] && (j = chip_differs()) >= 0) tell(bad, "the sound chip at", chip[j].at, chip[j].v, mem_r16(chip[j].at));
+    if (!bad[0] && (j = chip_differs()) >= 0) tell(bad, "the sound chip at", chip[j].at, chip[j].v, chip[j].bytes == 4 ? mem_r32(chip[j].at) : mem_r16(chip[j].at));
     for (i = 0; !bad[0] && i < 64; i++) if (gte_mine[i] != gte_read((int)i) && !SPARED(i)) tell(bad, "the 3D coprocessor, register", i, gte_mine[i], gte_read((int)i));
 out:
     for (j = 0; j < n_dirty; j++) { uint32_t p = dirty_list[j] * (uint32_t)PAGE; memcpy(ram + p, backup + p, PAGE); }

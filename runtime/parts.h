@@ -128,7 +128,7 @@ static inline uint32_t chip_r16(uint32_t a)
     return v;
 }
 #ifndef R64_SMALL
-void native_chip_w16(uint32_t a, uint32_t v);
+void native_chip_w16(uint32_t a, uint32_t v), native_chip_w32(uint32_t a, uint32_t v);
 #endif
 static inline void chip_w16(uint32_t a, uint32_t v)
 {
@@ -139,6 +139,21 @@ static inline void chip_w16(uint32_t a, uint32_t v)
     interp_until_tick = kept_countdown;
 #endif
     mem_w16_slow(a, v);
+#ifdef N64
+    kept_countdown = interp_until_tick;
+#endif
+}
+/* The same for a register of 32 bits (the interrupt registers and the timers'): what ours writes while checking is noted,
+ * not written, so that it is written once, by the original. */
+static inline void chip_w32(uint32_t a, uint32_t v)
+{
+#ifndef R64_SMALL
+    if (native_check) { native_chip_w32(a, v); return; }
+#endif
+#ifdef N64
+    interp_until_tick = kept_countdown;
+#endif
+    mem_w32_slow(a, v);
 #ifdef N64
     kept_countdown = interp_until_tick;
 #endif
