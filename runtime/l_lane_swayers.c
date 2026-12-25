@@ -193,3 +193,145 @@ void swayer_swings(uint32_t at, uint32_t base)
     }
     DONE;
 }
+
+/* ---- Second part: the same kind of thing when it is pushed from the one it follows, with a ring of settings ---- */
+
+enum { O_RING_AT = 0x184, O_RING_STEP = 0x188, O_RING_TURN = 0x18C, O_RING_BIG = 0x190, O_RING_FROM = 0x194, O_RING_NOW = 0x198 };
+
+/* Where it starts from: the one it follows is a fixed height above it, and what is between them is kept in the frame */
+void pushed_start(uint32_t at, uint32_t base)
+{
+    IN_A_SCRIPT;
+    uint32_t v, w, x, who, dx, dy, dz;
+    switch (at) {
+    case 0x7E0:
+        if (get(O_IS_NOW) & 0x20) GO(0x7FC);
+        goto ring_now;
+    case 0x804:
+        v = get(O_SWING); who = get(O_FOLLOWED);
+        dx = get(0x60) - r32(who + 0x60);
+        dy = get(0x64) - (r32(who + 0x64) + 0x12C00);
+        dz = get(0x68) - r32(who + 0x68);
+        put(0x15C, v); put(0x168, 0x12C00); put(0xAC, 1);
+        w32(OWN(1), dx); put(0x9C, dx); put(0xA0, dy);
+        w32(OWN(0), dz); put(0xA4, dz); w32(OWN(2), 0);
+        stack_moves(3);
+        GO(0x890);
+    case 0x898:
+        v = r32(TOP);
+        w32(TOP, sar(r32(OWN(0)), 8));
+        put(O_RING_TURN, v & 0xFFF);
+        w32(OWN(2), 0u - v);
+        GO(0x8C8);
+    case 0x8D0:
+        v = r32(TOP); w = r32(R[S6] - 8);
+        x = sar(w * v, 4);
+        w32(R[S6] - 4, sar(r32(OWN(1)), 8));
+        w32(R[S6] - 8, x);
+        GO(0x904);
+    case 0x90C:
+        v = r32(TOP); w = r32(R[S6] - 8);
+        x = sar(w * v, 4);
+        w32(OWN(3), r32(R[S6] - 12) - x);
+        stack_moves(-2);
+        GO(0x948);
+    case 0x950:
+        v = r32(TOP) & 0xFFF;
+        put(O_NEAR, 0);
+        stack_moves(-5);
+        put(O_RING_AT, (int32_t)v > 0x800 ? 0 : v);
+        GO(0x990);
+    case 0x998:
+        v = r32(TOP);
+        put(O_RING_FROM, v);
+        stack_moves(-1);
+        if ((int32_t)v < 0x25800) put(O_RING_FROM, 0x25800);
+        put(O_RING_NOW, get(O_RING_FROM)); put(O_RING_STEP, get(O_RING_AT)); put(O_RING_BIG, 0x238);
+    ring_now:
+        if (!get(O_SLOT)) GO(0x9F0);
+        __attribute__((fallthrough));
+    case 0x9F8:
+        if (get(O_RING_NOW) == get(O_RING_FROM)) GO(0xA1C);
+        push2(get(O_RING_NOW), 0x800);
+        GO(0xA60);
+    case 0xA24:
+        put(O_RING_NOW, 0x25800 + r32(TOP)); stack_moves(-1);
+        push2(get(O_RING_NOW), 0x800);
+        GO(0xA60);
+    }
+    DONE;
+}
+
+/* The ring: it turns round in steps of a 4096th of a turn, each step asked of the script, and drifts after the one it follows */
+void pushed_ring(uint32_t at, uint32_t base)
+{
+    IN_A_SCRIPT;
+    uint32_t v, who, a, b, c, d, e, f, g, h;
+    switch (at) {
+    case 0xA68:
+        v = r32(TOP);
+        put(O_RING_FROM, v);
+        stack_moves(-1);
+        if (get(O_RING_AT) == get(O_RING_STEP)) {
+            if (!((int32_t)(get(O_SWING) - get(0x15C)) < (int32_t)get(0x164))) GO(0xAC4);
+            GO(0xAF4);
+        }
+        goto push_step;
+    case 0xACC:
+        v = r32(TOP); put(O_RING_STEP, v - 0x2AA); stack_moves(-1);
+        goto push_step;
+    case 0xAFC:
+        v = r32(TOP); stack_moves(-1); put(O_RING_STEP, v - 0xAA);
+    push_step:
+        push2(get(O_RING_STEP), 0x200);
+        GO(0xB34);
+    case 0xB3C:
+        v = r32(TOP);
+        a = (get(O_RING_TURN) + get(O_RING_BIG)) & 0xFFF;
+        w32(R[S6], 9); w32(R[S6] - 4, 0x9F);
+        put(O_RING_AT, v); put(O_RING_TURN, a);
+        stack_moves(1);
+        GO(0xB7C);
+    case 0xB84:
+        v = r32(TOP); a = get(0x60); b = get(0x64); c = get(0x68);
+        put(O_RING_BIG, v);
+        w32(OWN(0), a); w32(OWN(1), b); w32(OWN(2), c);
+        stack_moves(2);
+        d = get(O_RING_AT); e = get(O_RING_TURN); who = get(O_FOLLOWED);
+        f = r32(who + 0x60); g = r32(who + 0x64) + get(0x168); h = r32(who + 0x68);
+        w32(R[S6] + 4, 0); w32(R[S6], 0);
+        put(0x90, 0u - d); put(0x98, e); put(0x94, e); put(0x9C, f); put(0xA0, g); put(0xA4, h);
+        stack_moves(2);
+        GO(0xC18);
+    case 0xC20:
+        who = get(O_FOLLOWED);
+        a = get(0x60) + sar(r32(who + 0x84), 3);
+        b = get(0x64) + sar(r32(who + 0x88), 5);
+        c = get(0x68) + sar(r32(who + 0x8C), 3);
+        d = sar(a - r32(OWN(0)), 2); e = sar(b - r32(OWN(1)), 2); f = sar(c - r32(OWN(2)), 2);
+        put(0x64, r32(OWN(1)) + e); put(0x68, r32(OWN(2)) + f);
+        put(0x84, d); put(0x88, e);
+        put(0x60, r32(OWN(0)) + d); put(0x8C, f);
+        GO(0xCCC);
+    case 0xCD4:
+        a = get(O_SWING) - get(0x15C);
+        put(O_NEAR, a);
+        stack_moves(-3);
+        if (!((int32_t)a < (int32_t)get(0x164))) { push2(0x3E800, 0x2EAA); GO(0xD2C); }
+        goto test_near;
+    case 0xD34:
+        v = r32(TOP); stack_moves(-1); put(0x168, v);
+    test_near:
+        push(!((int32_t)get(O_NEAR) < (int32_t)get(0x140)));
+        GO(0xD6C);
+    case 0xD78: GO(0xD84);
+    case 0xD8C:
+        put(O_SHOWN_AT, 0xFFFFFF00u);
+        push(get(O_SHOWN_AT) + 0x100); GO(0xDB4);
+    case 0xDBC:
+        v = get(O_SHOWN_AT) + 0x100;
+        if ((int32_t)v < 0xB01) { push(v); GO(0xDB4); }
+        GO(0xD84);
+    }
+    DONE;
+}
