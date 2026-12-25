@@ -375,11 +375,17 @@ static int level_ready(const struct level_unit *u)
 #endif
 static const struct level_unit *level_find(uint32_t pc, uint32_t *base)
 {
-    /* 40 KB on the N64 (memory, docs/06): 4,096 places were no faster, and the other 40 KB hold translated pieces */
-    static struct { uint32_t pc, base, word, epoch; const struct level_unit *u; } cache[2048], *c;
+    /* 40 KB (memory, docs/06): 4,096 places were no faster. A quarter where only the ways in to ours are looked up, not each
+     * run of a translated piece (docs/11, "Batch 28"). */
+#ifdef R64_CARTRIDGE_LEVELS
+    enum { KNOWN_PLACES = 512 };
+#else
+    enum { KNOWN_PLACES = 2048 };
+#endif
+    static struct { uint32_t pc, base, word, epoch; const struct level_unit *u; } cache[KNOWN_PLACES], *c;
     uint32_t w = mem_r32(pc), lo = 0, hi = level_nkeys, room = 0x80200000u - pc;
 
-    c = &cache[(pc >> 2) & 2047];
+    c = &cache[(pc >> 2) & (KNOWN_PLACES - 1)];
     if (c->pc == pc) {
         if (!c->u) { if (c->word == w) return 0; } /* not ours last time, and it has not changed */
         /* Ours last time: the whole piece is compared again only when something may have written it since,

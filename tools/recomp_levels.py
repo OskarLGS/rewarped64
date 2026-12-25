@@ -269,6 +269,21 @@ class Unit:
             out.append("    " + jump(i + 2))  # step over the delay slot, which may be an entry of its own
 
         out.append(f"static uint32_t {name}(uint32_t pc, uint32_t base)\n{{")
+        if self.small and set(heads) <= set(self.hands):
+            # Nothing translated is left: all there is to say is which of ours does each place. Nearly always the same one does
+            # many that follow each other, so a few comparisons say it, and there is no table as long as the piece (docs/11,
+            # "Batch 28"). Only places that are ways in come here: level_find looks them up, and scripts know theirs.
+            first = [h for m, h in enumerate(sorted(heads)) if not m or self.hands[h][0] != self.hands[sorted(heads)[m - 1]][0]]
+
+            def which(lo, hi, depth):
+                if hi - lo == 1:
+                    return [f"{'    ' * depth}goto H_{self.hands[first[lo]][0]};"]
+                mid = (lo + hi) // 2
+                return [f"{'    ' * depth}if (n < {first[mid]}) {{", *which(lo, mid, depth + 1), f"{'    ' * depth}}}", *which(mid, hi, depth)]
+            out.append("    uint32_t n = (pc - base) >> 2;")
+            out.extend(which(0, len(first), 1))
+            self.emit_hands(out)
+            return
         # The ways in, as distances from one place in the function: the compiler made a tree of comparisons out of a switch,
         # eight of them all over the piece, and that was most of what a short visit cost. The time is charged in one
         # step for each run, and the rare case that needs more is written once for all of them.
@@ -304,7 +319,10 @@ class Unit:
                 falls = i + 1
         if falls is not None:
             out.append(f"    return {at(falls)};")
-        for name, kind in sorted({(name, bool(kind)) for name, kind in small.values()}):
+        self.emit_hands(out)
+
+    def emit_hands(self, out):
+        for name, kind in sorted({(name, bool(kind)) for name, kind in self.hands.values()} if self.small else ()):
             out.append(f"H_{name}: {f'STRETCH_IN_PARTS({name}, {self.starts[name]})' if kind else f'STRETCH({name})'};")
         out.append("}\n")
 

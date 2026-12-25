@@ -120,7 +120,7 @@ $(BUILD_DIR)/recomp_module.o: $(BUILD_DIR)/recomp_module.c ../runtime/r64.h
 else
 # Four files with the pieces and one with the tables that find them; the pieces are not linked with the program but, once it
 # is, each on its own for its place in level_room, and go in one file of the ROM.
-LEVEL_ROOM_KB ?= 208
+LEVEL_ROOM_KB ?= 104
 LEVEL_PARTS = $(BUILD_DIR)/recomp_module_0 $(BUILD_DIR)/recomp_module_1 $(BUILD_DIR)/recomp_module_2 $(BUILD_DIR)/recomp_module_3
 $(BUILD_DIR)/recomp_module.c $(LEVEL_PARTS:%=%.c) $(BUILD_DIR)/recomp_module.txt &: ../tools/recomp_levels.py ../tools/recomp.py ../runtime/level_natives.txt $(BUILD_DIR)/options
 	@mkdir -p $(BUILD_DIR)
