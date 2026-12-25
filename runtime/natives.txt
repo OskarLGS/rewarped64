@@ -10,6 +10,8 @@
 # says that this function and those after the word are done by ours alone, which comes in at the places of them that have
 # lines of their own; on a "cd" or "hw" line, that only that library gets to those: the N64, which has no such hardware,
 # goes without them, ours or not.
+# "doors" are the pieces that enter the console's kernel (runtime/n_kernel_doors.c), a line for all of them, with the sum of all; and
+# "data", in the same way, is not code, and the N64 goes without it.
 # "scenery" is the routine that runtime/world.c does, which has a hook and a check of its own (chapter 9): the line only says
 # that on this disc nothing is ever left to the original, so the N64 goes without it and the functions after the word.
 80040ED8 971744e881396663a3e169e9c45e39f8 native_world scenery 80041550 80041598 800415E0 8004160C 8004163C 80041768 800418C4 80041A3C 80041B7C 80041C64 80041E58 80041E88 80042648
@@ -89,7 +91,7 @@
 8003F3AC 72f10fae9324577a0c3b0202b981d588 drawn_list parts 8003F4A0 8003F4B8 8003F4C0 drops 8003CC88 8003CFA8 8003CFFC 8003D030 8003D054 8003D078 8003D09C 8003D0C0 8003D0E4 8003D0FC 8003D2C0 8003DA2C 8003DEF4 8003E000 8003E040 8003E078 8003E0B8 8003E370 8003E39C 8003E67C 8003E6D0 8003E8C8 8003EA5C 8003EA9C 8003EBE0 8003EC34 8003F2FC 8003F518 8003F5D8 8003F63C 8003F6AC 8003F6D4 8003F72C 8003F740 8003F754 8003F770 8003F780 8003F79C 8003F7B4 8003F8A4 8003F944 8003FA00 8003FA80 8003FA9C 8003FC18 8003FC50 800403AC 800407B8 8004081C 80040840 800408BC 80040988 800409B4 800409E4 80040A9C 80040BBC 80040BCC 80041FD8
 80035410 fee7b1eb738ef551f60f6912862453e7 operand_place whole
 80037DAC 2c90c0cb52e359000fa6612e75df0d4e script_show_frame whole
-80036B88 63db056568174ed383bb6f82ad0c0a50 script_move parts 800371AC drops 80036C58 80036CB8 80036D4C 80036E94 80037184
+80036B88 d54961d7f5ed89cd03693e0ad278deb7 script_move parts 800371AC drops 80036C58 80036CB8 80036D4C 80036E94 80037184 800372AC
 80037EDC 18f87736df01c31c95a113612a0b1fc6 script_jump_to
 80031868 b89a63478fc9d9a95255aa1c07299b52 box_touched whole
 800317C0 7eb0f5a35167322ec56399770cda3216 inside_box whole
@@ -124,7 +126,7 @@
 8003460C 1248e997d8bda521f00ebd01ebcb204e first_object
 80034B08 8ded134f33d15fdd8826e69924238314 first_object_fade
 80032FC8 e17c500f992baaf5ec43981e9991a61e main_volume_set parts 80032FF0
-80033280 8884e396fa355f39300276c1dd13624d effects_volume_set
+80033280 8884e396fa355f39300276c1dd13624d effects_volume_set whole
 80034B00 7be7788006841b7f013132cdb8f47875 music_volume_set parts 80034B60
 800342B8 50bf36432bc96b776614add7fd8825b3 sound_released parts 800342E0 80034300
 80033238 a0153fddc7057960c52974776a2135f7 sound_module_closed parts 80033264 8003326C
@@ -141,7 +143,7 @@
 8002FBD0 98e42df5fe9fc74680601f0a470baeb7 game_variables_started parts 8002FC34 8002FC40
 8002FC50 88f80ed93479895ec97b76c7403484a3 options_defaults whole
 80030780 d314b7a6524a2d67b2c35356b7026c4b two_variables_cleared whole
-80030794 ed6a5fb642531d287ee94f43ef2396ac nothing_to_do
+80030794 ed6a5fb642531d287ee94f43ef2396ac nothing_to_do whole
 80032144 bf24d61ff3e826dac10d0ae4b25398a4 seed_reset whole
 8002A97C 6337eed169b23d46c1225207bbffa8e2 buffers_made parts 8002A98C 8002A9AC
 80032268 97edde56297e470494fa46bd330c6be3 sectors_read parts 8003228C 8003229C 800322AC 800322B8
@@ -648,7 +650,7 @@
 80017C88 7630c81bf978b05f7c4371ac9c16fedb music_library_closed parts 80017C98
 80019CC0 21d6b3a9c3ec5312fed17128cf0ab1b1 object_if_bits whole
 8001AA78 bae9ced81d3f78c79b6ac5f6b7965608 node_removed_for_good parts 8001AA88
-8001AAC8 b844af8ceab85dcfb1f2110ee9edecb8 level_nodes_removed parts falls 8001AB18 8001AB2C 8001AB34
+8001AAC8 b844af8ceab85dcfb1f2110ee9edecb8 level_nodes_removed parts falls 8001AB18 8001AB2C 8001AB34 drops 8001AAD0
 8001E42C 2e009f34d833d1050534ddf56115a2e5 script_routine_started parts 8001E4A8
 8001E4BC c4780c364db83fe4ba7af7b6179d1108 hero_push_from_pad whole
 80021008 7441b97be7ba1830df008a888a8907d4 flag_marked_in_list whole
@@ -673,7 +675,7 @@
 80032FB0 c4292df7af4e1687c8c25de9ba19172e fourth_argument_saved whole
 80032FB8 c4292df7af4e1687c8c25de9ba19172e fourth_argument_saved whole
 80032FC0 c4292df7af4e1687c8c25de9ba19172e fourth_argument_saved whole
-80033154 ed6a5fb642531d287ee94f43ef2396ac nothing_done
+80033154 ed6a5fb642531d287ee94f43ef2396ac nothing_done whole
 8003079C f358908d9af302823f0c1a213e9c65d4 start_values_set whole
 800307F4 d6002fda0d18b0bb56e872fa09e866d8 play_started parts 800308A0
 800308B8 f318eaade912da02d3faf03c12de2664 play_set_up parts 800308DC 80030928 80030930
@@ -703,10 +705,10 @@
 80054E78 c226e035a23cf61fe1d547879fa3807b track_levels_restored parts 80054EDC
 80054F70 6e81bee3925fb1af300adc3c98f0b53b track_levels_restored_cut parts 80054F8C
 800554A0 69a1089723d555ca0c744e53e0f40ff0 first_player_asked parts 800554B0
-80055500 33aa624bb0216b10fafb6d61562c5c4e switch_toggled parts falls 80055540
+80055500 33aa624bb0216b10fafb6d61562c5c4e switch_toggled parts falls 80055540 drops 80055508
 80055E90 f9f7b9479a4af23ff2fe72e2abcacf24 track_wait_stopped parts 80055EF0
 80056648 8a21bc2fc0088f1e08dab1d117e4c2ad track_started whole
-800573D0 1bc677e4925574ac3356bc9e28ff2f2b two_levels_sent parts falls 80057458
+800573D0 1bc677e4925574ac3356bc9e28ff2f2b two_levels_sent parts falls 80057458 drops 80057404
 80057AB0 1dca8e3e5e3030c53a2f282710e0275e library_asked_ca_cb parts 80057AC4
 80059190 99fdc1449a32827c0aa869819d277f17 chip_level_set whole
 800591E0 b112e1d647ad0195c8874a03eb7d615f voice_freed parts 80059228
@@ -768,3 +770,119 @@
 800115D0 aa0b84b998a886fb1e5f43584f68bf68 block_new_counted parts falls
 80012F7C 102721ed4fd9788d9975782176cc7f4e sound_message_send_plain parts falls
 8001D674 22881bdeb597a800e7156adf826f1006 object_turn_of_first parts falls
+# The doors to the kernel, all with one table (runtime/n_kernel_doors.c): those of "doors" are told which they are. The two calls that are an
+# instruction of the processor. And what the analysis takes for code and is not ("data"): a text, a version number, a table twice, and the
+# fourteen instructions that 8004F914 copies over the kernel's own.
+80048040 5cfd6d36dd5adbca00a0ef1ea6897594 kernel_door doors 80048058 80048070 80048080 80048090 800480A0 800480B0 800480C0 800480D0 800480E0 800480F0 80048100 80048110 8004897C 80048B78 80048B88 80048B98 80048BA8 80048BC0 80048BD8 80048BE8 80048BF8 80048C08 80048C18 80048C28 80048C58 80048C68 80048C78 80048C88 80048C98 80048CA8 80048CB8 80048CC8 80049C18 80049C28 80049C38 8004B48C 8004BBAC 8004BBBC 8004BBCC 8004BBDC 8004F1D4 80051704 8005B618 8005B628 8005B638 8005B648 8005B658 8005BA58 8005BA68 8005BA78 8005BA88 8005BBA8 8005BBB8 8005BBC8
+80048C38 5e761e06c7809f3f2856d03c8e50176d interrupts_held parts
+80048C48 75475090638370b1baccc916d74a4417 interrupts_let_in parts
+80010DD0 0b1b4d4aab87278c9248959675bdf06c not_code data 80048BB8 8004F984 8005C904 8005D118
+# Pieces of a few instructions, and those that begin one and go on in the next.
+80011FC8 ed6a5fb642531d287ee94f43ef2396ac nothing_done whole
+80017AC8 ed6a5fb642531d287ee94f43ef2396ac nothing_done whole
+800307EC ed6a5fb642531d287ee94f43ef2396ac nothing_done whole
+8003205C ed6a5fb642531d287ee94f43ef2396ac nothing_done whole
+8003314C ed6a5fb642531d287ee94f43ef2396ac nothing_done whole
+80058650 ed6a5fb642531d287ee94f43ef2396ac nothing_done whole
+80012294 ac30442527a024a1ecc0326d788f55cf name_table_base whole
+80017FF8 70ac0bc6ca83cde5b5f49136e82ceee2 commands_place whole
+80032240 9cd6426e239dc72f13544e8e0ca87241 third_seed_reset whole
+80038B2C 24222c70164a566dcd93197a353f93a8 low_bits_signed whole
+80048010 2ca49189bb8ef5e56299d6f9e4623bc9 ready_callback_set whole
+80048028 9d7cd0a0f2620de7db3ced4358413ed8 read_callback_set whole
+80048B10 1b99eed6b44e144241d96e06fbb9e49e starters_called whole falls 80048B18
+8004B600 6ae218530775c87852dc42209910d95a interrupt_mask_read whole
+8004C4F8 19583b0bf950589796ec8e53eff7116b graphics_debug_level whole
+8004DAB8 624470565649efa23082e1a03b0e992a gpu_status_read whole
+8004E2C0 f7ddcf7fb8827d2fec3a526ce32e7432 gpu_sent_byte whole
+8004B560 754e428520872ac14e729d029795a19f table_call_14_as_is parts falls 8004B580 drops 8004B568
+8004B5C0 a7b3aa2ecafb04ebefd9ea583ca47336 table_call_18 parts falls 8004B5E0 drops 8004B5C8
+8004CA24 ccf453861910869faf5e46d9fdcb315c table_cleared_forwards parts falls 8004CA68 drops 8004CA2C
+8004CAEC 004b483ba728a01c66c952b5c2479979 table_cleared_backwards parts falls 8004CB34 8004CB50 drops 8004CAF4
+8004D298 b119afd7b2759c47bac27c53cfa9992e field_shown parts falls 8004D2B8 drops 8004D2A0
+8004F080 1356a97bdc101c5412dd41900ee79995 list_drawn_now parts falls 8004F0BC 8004F0C4 8004F0F4 8004F14C 8004F168 drops 8004F088
+8004FF10 fb8dd4c3f9fe525c6ffade73c64b0888 chip_memory_read whole falls 8004FF18
+80052554 cff109ddb0e57e182a50eed1c7658c1d spu_rate_raised whole falls 8005255C
+80058CB4 fe1adf7006335f6d6c3687171d41d6aa noise_note_started parts falls 80059170 drops 80058CBC
+8005B758 5dfeade98e2aa76b7c764130cd01b821 pads_taken_noted whole
+8005B9AC 5c9aaa6c20b48ecc0ce4fcfff23c1074 serial_port_silenced whole falls 8005B9B4
+8005BA98 25a29ae88c1240c1c58fabb8a6a01c0c kernel_reading_on parts
+8005BAAC 4f69da2ff6d44960dc4c28379824e5eb kernel_reading_off parts
+# Never seen running, but something names them.
+8004B590 979bf04bc4e6c404b999008b421dda3d table_call_10 parts 8004B5B0
+8004E35C 1b5a5b37fe1dbf7ddadec4ab4ff8bdb2 gpu_number_asked whole
+8004E660 1a9641bbc35f0c65fc0649b7272a2cbc queue_taken_up parts 8004E694 8004E714 8004E7B8 8004E820 8004E890
+8004EB80 a0496c70ec431e13de26725093ecff88 wait_given_up parts 8004EB90 8004EC24 8004EC2C 8004ECA8
+8004F17C 323fd082163a463d668b97f9a2903baf queue_after_transfer parts 8004F194
+8005B8FC 5ac69a79f8c9c44718b8ef4f582d8554 pads_handler_queued parts 8005B90C 8005B94C 8005B958 8005B960
+8005B974 fb9f49888ca0adaf6705c2b0db305ad0 pads_handler_unqueued parts 8005B984 8005B994 8005B99C
+8005BA14 6cfde9dda3e1d21a121246c12578529c picture_interrupt_come whole
+8005BAC0 207e82ac48342ab2d45fc58d5ea2f29d kernel_reading_patched parts 8005BAD0 8005BAE0 8005BB1C
+8005BB38 5ab7f8c053988b4c4a3e60b1c456c8f2 kernel_reading_patched_first parts 8005BB48 8005BB58 8005BB84 8005BB8C
+8005BBD8 c734a57ef4d55de1abf97e211e850937 kernel_card_patched parts 8005BBE8 8005BBF4 8005BC24 8005BC2C
+# Never seen running, and nothing names them: compared only in made-up situations.
+80011FD0 6210ffa17885f6e50f3bbd9f0c057fd3 entry_name_from_id parts 80012040
+8001223C 18916b297ebb3586e3768a9054b0d036 charset_place whole
+8001235C 8b1690f81e00f9c4c9c057ec6e1fcc90 page_bytes whole
+80014268 64c2cf3ec548b00fee2b638ae3026663 page_of_handle parts 80014278
+80017F98 dd06b36361d5fd480e74af82509300ca commands_taken whole
+80017FB8 19df0bb234cb3922f0b2b74769def1c9 frame_memory_taken whole
+800182DC 74d0b6560ebdef09924b6810dc844728 sprite_of_that_name parts 800182F4
+80019180 8414a45ec9e9d9d1b426ac37b99bc9df flat_quad_made whole
+8002A950 6a433477a4c37b7b600fc20ae44568b9 object_wall_boxes_listed parts 8002A96C
+8002F42C dcab9ec102725269b2307a8e388a56c0 stretch_value_found whole
+8002F4DC f5b8764bbe301c15c8dfc2da1104ac62 corner_moved_off_wall whole
+8002F648 c738a553863995567722abddd8bdc3a8 place_mirrored whole
+80032064 0d6db16e18a7f318f43c9894c8333b39 second_random whole
+8003A904 eff1ad2d153df4225077c803b538b62f list_lengthened whole
+8003AC1C cdc1fd920946635ab9349744f1bd4a6a half_words_copied_plainly whole
+80048D74 167ba80df4099a000af69fa7b15bb8a8 timer_value_read whole
+8004BA4C 06ba81202489601fd6986b2d8ee6e3ce interrupts_stopped parts 8004BA78 8004BADC
+8004BAF8 0fe446a70b20eaf6eee36022dcbf421f interrupts_started_again parts 8004BB24 8004BB60
+8004BFE4 d8686fdf6a5879698bc747f92c723dea texture_sent parts 8004C098
+8004C0CC 253a84b503bc87106109909a7433903b palette_sent_256 parts 8004C10C
+8004C130 2384b6bece086f04606232ad54d0b9af palette_sent_16 parts 8004C170
+8004C454 accc29496a67ddbda8ec53a260ab7d1d queue_switched parts 8004C4A0 8004C4CC 8004C4DC
+8004C508 c35b2147da16af51d4036367fde51cea end_of_drawing_told parts 8004C54C
+8004C784 2c4609597aaba9b7e4e2a365b3a8d236 rectangle_cleared parts 8004C7BC 8004C7F8
+8004C814 4c8576a3797f0adeb399ac8d25aaed0f rectangle_cleared_shown parts 8004C84C 8004C890
+8004C96C 3ca8a820687e07a9e341cf78d75cb944 image_moved parts 8004C99C 8004CA0C
+8004CD24 cd5a7a25d22c51e98b170a78f8823fb9 draw_env_put_with_list parts 8004CD7C 8004CD8C 8004CDD0 8004CDE0
+8004CDFC 388c8062a44edcc8b3300e2efbcf7c51 draw_env_kept parts 8004CE1C
+8004D264 f568584ed0e0ef47bf521f54199c31f6 display_env_kept parts 8004D284
+8004D2C8 4899dc572a84769ec4d8c9632c349ca1 texture_window_changed whole
+8004D300 3d6a88adacabaa158c65f22f8d3b74ee draw_area_changed whole
+8004D380 cb5c8531b3a3475d9b30cba389b72582 draw_offset_changed whole
+8004D3C0 a66819e41f7a688c23949b233375a024 mask_changed whole
+8004D3E8 e2b7793fb6997dbcee70b013b92060d2 mark_changed whole
+8004DAD0 98a7896a524e37d1b990de13b3b09da6 table_emptied parts 8004DB48 8004DB74
+8004DBB0 6720af03d7bbd425e0e256c5b69c7a10 rectangle_filled whole
+8004ED64 09b69ce29e7ea4fc9b5b540b7cad936c image_stored_now parts 8004ED8C 8004ED94 8004EDC4 8004EE1C 8004EE38
+8004EE50 57147266046191b21d2912ef75e08e31 image_loaded_now parts 8004EE78 8004EE80 8004EEB0 8004EF08 8004EF24
+8004EF3C 8fed3ca1187db3fb36403478dd9eb850 image_moved_now parts 8004EF6C 8004EF74 8004EFA4 8004EFFC 8004F064
+80050408 87fd20159daf43ae3db3c8d77a129313 chip_register_read whole
+80050444 92dbba0fd47fa36db5e92d557fa425de copier_priority_set whole
+800507B4 74b1572bd1149c51fae686fe112a3a59 sound_memory_used_from whole
+80051DF4 879979f69b2fa9e715c80711bb71667a voices_seen whole
+80052DB0 67cad228a1433ce4d98347cce55ed900 sounds_of_module_cleared parts 80052DC4
+800531B4 e1d994a87c6163eab25c7ddf2b65a1d9 first_track_ramped_down parts 800531D8
+80054F48 d504cf56190a6e774c55e70083ad8a61 first_track_levels_restored parts 80054F60
+80054F9C 6e20d46e56666bd7bd1512cfacc8af67 first_track_rewound parts 80054FC4
+800550A8 668e57a4fb79b16e1576fd14fb4da973 first_track_resumed whole
+80056928 a24e9a5327b3b5c17d9caad158d275a9 first_track_reset parts 80056940
+80056CC0 d94f08c343d096a5df22594f03262e50 track_volumes_set parts 80056D3C
+80056D4C 47701d153b8c6c9c51cc8fd3b14967de first_track_volumes_set parts 80056D9C
+80056E38 82a181203ec5180055390a80912fce8d track_levels_told whole
+80058530 b19b0a983e3e5031b43640fbcbe87fb0 lone_note_started parts 8005860C
+8005861C c26738f8041afb4d0e1836293ee782db lone_note_stopped parts 80058640
+80059B38 d2b4826246b024456a7dcc21aff8a8c5 instrument_volume_read whole
+80059B8C c5de2d7876660570d73f26c296529ffb instrument_side_set whole
+80059C00 54a54a599a816c804e30ef23c16d6d46 instrument_side_read whole
+8005A1F4 36ce98336f8f24a340b3733a96bb4795 track_left_read whole
+8005A23C 79e6cbf543127105a372c89cbdfe8fc0 track_right_read whole
+8005AEDC 1bf73b9d071e7f6ee91fe7c7f7e51a5c bank_loaded_anywhere parts 8005AEF8
+8005AF0C 164e357f818cb8578f3c6cb3b4552e79 bank_loaded_there parts 8005AF28
+8005B774 9c453705ad3e6ba17d0d78457d4b2d4b pads_taken_in_a_word parts 8005B7A0 8005B7A8 8005B7B0 8005B7B8 8005B7C0 8005B7C8 8005B7DC
+8005B804 004f6ccd25c2df6683ebcea4022a685c pads_taken_in_buffers parts 8005B830 8005B838 8005B840 8005B848 8005B850 8005B858 8005B86C
+8005B894 6d18e3b3f431590d48a0a17f2eb63abd pads_begun parts 8005B8A4 8005B8AC 8005B8B4
+8005B8C4 9030322b6dec0ed6b9b285bf2594d86d pads_ended parts 8005B8D4 8005B8DC 8005B8E4

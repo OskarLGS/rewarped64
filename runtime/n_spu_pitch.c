@@ -48,3 +48,16 @@ done:
     SPARE(COMPILED);
     return 1;
 }
+
+/* The other way: the rate a0 raised a1 32nds of a 48th of an octave. Each 48th multiplies by 4155/4096, always cut to a whole
+ * number, and what is left goes in a straight line to the next (USA 80052554, which falls into 8005255C). */
+int spu_rate_raised(void)
+{
+    uint32_t factor = 0x1000, from, to, i;
+    for (i = R[A1] >> 5; i; i--) factor = factor * 4155 >> 12;
+    from = R[A0] * factor;
+    to = R[A0] * (factor * 4155 >> 12);
+    R[V0] = (from + (uint32_t)((int32_t)((to - from) >> 5) * (int32_t)(R[A1] & 31))) >> 12;
+    SPARE(COMPILED);
+    return 1;
+}

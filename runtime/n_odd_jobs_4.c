@@ -199,8 +199,8 @@ int chip_level_set(void)
     if (n < 0) n = 0;
     else if (n >= 0x40) n = 0x3F;
     rec = r32(0x8005FEBCu);
-    v = (mem_r16(rec + 0x1AAu) & 0xC0FFu) | (((uint32_t)n & 0x3Fu) << 8);
-    mem_w16(rec + 0x1AAu, v);
+    v = (chip_r16(rec + 0x1AAu) & 0xC0FFu) | (((uint32_t)n & 0x3Fu) << 8);
+    chip_w16(rec + 0x1AAu, v);
     R[V0] = (uint32_t)n;
     SPARE(COMPILED);
     return 1;

@@ -123,6 +123,13 @@ static inline void ram_w32(uint8_t *p, uint32_t v) { *(mem_u32 *)p = MEMW(v); }
 #define MEM_FAST(a) (((a) & 0x1FFFFFFF) < 0x800000) /* main memory, in any of its mirrors */
 #define MEM_AT(a) (ram + ((a) & (RAM_SIZE - 1)))
 void fatal(const char *fmt, ...);
+/* return NOT_OURS("..."): a function by hand meets what its page says cannot happen. On the PC the original does it; the N64 has
+ * no original, and stops with a message. */
+#ifdef R64_SMALL
+#define NOT_OURS(what) (fatal(what), 0)
+#else
+#define NOT_OURS(what) 0
+#endif
 void interp_attend(void); /* below */
 #ifdef R64_NEVER_ISOLATED /* the N64: the question costs as much as the write, and no disc known ever isolates the cache (docs/06) */
 #define CACHE_ISOLATED 0
@@ -285,6 +292,7 @@ uint32_t hw_read(uint32_t addr, int size);
 void hw_write(uint32_t addr, uint32_t v, int size);
 #ifndef R64_SMALL
 void hw_lines(uint32_t kept[3], int put_back);
+extern int interp_before_kernel; /* interp_run stops at the kernel's door and does not go in */
 extern void (*hw_write_seen)(uint32_t addr, uint32_t v, int size); /* called with every write while set (natives.c) */
 #endif
 void hw_tick(int cycles);  /* advances time: video frames, CD drive */

@@ -643,6 +643,9 @@ void interp_wait_turns(uint64_t room)
     }
 }
 
+#ifndef R64_SMALL
+int interp_before_kernel;
+#endif
 uint64_t interp_run(uint32_t pc, uint64_t budget)
 {
     uint32_t *r = cpu.r, npc = pc + 4;
@@ -661,6 +664,9 @@ uint64_t interp_run(uint32_t pc, uint64_t budget)
         if (pc == RETURN_TO_HOST)
             break;
         if (pc == 0xA0 || pc == 0xB0 || pc == 0xC0) { /* BIOS entry points */
+#ifndef R64_SMALL
+            if (interp_before_kernel) break; /* a comparison of a function that goes in there (native_part, natives.c) */
+#endif
             pc = bios_call(pc);
             npc = pc + 4;
             loaded = 0; /* the real BIOS runs plenty of instructions in between */

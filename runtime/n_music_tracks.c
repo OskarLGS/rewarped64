@@ -16,7 +16,7 @@ static uint32_t resume(uint32_t rec)
 {
     uint32_t f = r32(rec + FLAGS);
     if (f & 0x204) return f & 0x100;
-    if (f & 0x100) return f & 0x100;
+    if (f & 0x100) return 0xFFFFFFFDu;
     w32(rec + FLAGS, f & ~2u);
     w32(rec + FLAGS, r32(rec + FLAGS) | 8);
     f = r32(rec + FLAGS) | 1;

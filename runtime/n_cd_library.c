@@ -193,3 +193,8 @@ int cd_position_read(void)
     SPARE(COMPILED);
     return 1;
 }
+
+/* Two of the disc library's functions to call back changed for a0; each answers the one there was (USA 80048010, 80048028). */
+static int word_swapped(uint32_t at) { R[V0] = r32(at); w32(at, R[A0]); SPARE(COMPILED); return 1; }
+int ready_callback_set(void) { return word_swapped(0x8005E15Cu); }
+int read_callback_set(void) { return word_swapped(0x8005E190u); }

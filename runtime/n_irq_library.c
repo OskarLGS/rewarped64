@@ -177,6 +177,52 @@ uint32_t table_call_14(uint32_t pc)
     }
 }
 
+/* And the ones at +0x14, +0x10 and +0x18, with whatever the caller gave (USA 8004B560, which falls into 8004B568; 8004B590;
+ * 8004B5C0, which falls into 8004B5C8). Never seen running: the two after the handlers' own beginning (n_irq_handlers.c). */
+uint32_t table_call_14_as_is(uint32_t pc)
+{
+    switch (pc) {
+    case 0:
+        frame_in(0x18, 0x10, 0);
+        CALL_AT(TABLE_ENTRY(0x14), 4, 8004B580);
+        return frame_out(0x18, 0x10, 0);
+    default:
+        return leave_it(pc);
+    }
+}
+uint32_t table_call_10(uint32_t pc)
+{
+    switch (pc) {
+    case 0:
+        frame_in(0x18, 0x10, 0);
+        CALL_AT(TABLE_ENTRY(0x10), 4, 8004B5B0);
+        return frame_out(0x18, 0x10, 0);
+    default:
+        return leave_it(pc);
+    }
+}
+uint32_t table_call_18(uint32_t pc)
+{
+    switch (pc) {
+    case 0:
+        frame_in(0x18, 0x10, 0);
+        CALL_AT(TABLE_ENTRY(0x18), 4, 8004B5E0);
+        return frame_out(0x18, 0x10, 0);
+    default:
+        return leave_it(pc);
+    }
+}
+
+/* The interrupt mask as it is (USA 8004B600), and where timer a0 has got to, 0 for one of 3 or more (80048D74). */
+int interrupt_mask_read(void) { R[V0] = mem_r16_slow(r32(MASK_AT)); SPARE(COMPILED); return 1; }
+int timer_value_read(void)
+{
+    uint32_t t = R[A0] & 0xFFFF;
+    R[V0] = t < 3 ? mem_r16_slow(r32(TIMERS) + t * 16) : 0;
+    SPARE(COMPILED);
+    return 1;
+}
+
 /* A half word of the library's, handed out (USA 8004B5F0). */
 int graphics_flag_read(void) { R[V0] = mem_r16(0x8005E2CA); SPARE(COMPILED); return 1; }
 

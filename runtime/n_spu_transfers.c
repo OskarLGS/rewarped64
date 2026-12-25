@@ -295,14 +295,8 @@ uint32_t kernel_handler_patched(uint32_t pc)
         DEAD(NO_V0);
         CALL(80048C38, 0, 8004F924);
         R[T2] = 0xB0; R[T1] = 0x56; /* the kernel's call number 0x56: where the table is */
-#ifndef R64_SMALL
-        if (native_check) { R[RA] = 0x8004F930u; bios_call(0xB0); goto told; } /* the comparison has no stop at the kernel's door */
-#endif
         DEAD(NO_V0);
         CALL_AT(0xB0, 0, 8004F930);
-#ifndef R64_SMALL
-    told:
-#endif
         to = or_low(r32(or_low(R[V0] + 0x18)));
         for (i = 0; i < 14; i++) w32(to + i * 4, r32(0x8004F97Cu + i * 4));
         DEAD(NO_V0);
@@ -314,4 +308,21 @@ uint32_t kernel_handler_patched(uint32_t pc)
     default:
         return leave_it(pc);
     }
+}
+
+/* The chip's memory from the place a1 on read into a0, a2 blocks of 64 bytes, all in one call: the copier the other way
+ * round (USA 8004FF10, which falls into 8004FF18). Nobody was seen calling it. */
+int chip_memory_read(void)
+{
+    chip_w16(chip() + TRANSFER, R[A1]);
+    short_delay();
+    chip_w16(chip() + CONTROL, chip_r16(chip() + CONTROL) | HOW);
+    short_delay();
+    dma_control_started_linked();
+    chip_w32(r32(COPY_FROM), R[A0]);
+    chip_w32(r32(COPY_BLOCKS), R[A2] << 16 | 0x10);
+    w32(READING, 1);
+    chip_w32(r32(COPY_GO), 0x01000200);
+    SPARE(COMPILED | NO_V0);
+    return 1;
 }

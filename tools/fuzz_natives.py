@@ -9,9 +9,11 @@ compares it with the original. A line per function that differed, with how many 
 With levels=build/<disc>/recomp_levels_hands.c, instead, the places of the level files' code (runtime/level_natives.txt):
 an address is then the piece's number and the place in it, as R64_NATIVE=check writes them (000C0694).
 
-With fix=16+1C0:100,200 (levels= only; register in decimal, offset and values in hex) a word of memory at that register plus
+With fix=16+1C0:100,200 (register in decimal, offset and values in hex) a word of memory at that register plus
 that offset is set in each of the 200 situations of a run, taking the values in turn: it reaches the branch of a comparison with
-one exact value, which nonsense hardly ever gives. Up to four words, separated by /: fix=16+198:5/16+194:5,6 sets two. Register 16 (s0) is the object of a script's stretch.
+one exact value, which nonsense hardly ever gives. Up to forty words, set one after the other, separated by /: fix=16+198:5/16+194:5,6 sets two. Register 16 (s0) is the object of a script's stretch.
+For a function of the executable, whose every situation is a run of its own, one of the values is taken by chance; there register 0 means an address
+(fix=0+8005F400:1,2) and 32 and more the register itself, plus the offset (fix=36+0:0,1 sets a0, number 4).
 
 A difference has to be read, not counted: nonsense makes some functions write over the program or walk
 memory for ever, a register that no caller reads may differ, functions that count on gp being the game's give
@@ -64,6 +66,7 @@ def main():
     trace, exe, image = (os.path.abspath(a) for a in sys.argv[1:4])
     with open(os.path.join(HERE, "..", "runtime", "natives.txt"), encoding="utf-8") as f:
         lines = [l.split() for l in f if re.match(r"8[0-9A-F]{7} ", l)]
+    lines = [[a, *l[1:4]] for l in lines for a in ([l[0], *l[4:]] if "doors" in l[3:4] else [l[0]]) if "data" not in l[3:4]]
     addresses = [l[0] for l in lines if (l[0] in only if only else not {"cd", "hw", "scenery"} & set(l))]
     if "levels" in options:
         with open(options["levels"], encoding="utf-8") as f:
@@ -88,7 +91,7 @@ def main():
         if address in bad:
             print(f"{address}: {len(bad[address])} of {len(seeds)} differ: {bad[address][0]}")
     print(f"{len(addresses)} functions, {len(seeds)} situations each: {len(bad)} functions with a difference; "
-          f"{sum(late.values())} runs in {len(late)} functions did not end")
+          f"{sum(late.values())} runs in {len(late)} functions did not end" + ": " * bool(late) + " ".join(late))
 
 
 if __name__ == "__main__":

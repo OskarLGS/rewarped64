@@ -366,6 +366,9 @@ class Function:
             if ways:
                 out.append(f"    if (block_enter(pc)) return interp_leave;\n    return {parts[0]}(pc);")
             out.append("}\n#else")
+        if self.start in DOORS:
+            # A door to the kernel: all share one way in (door_opened, with the tables), each with its address.
+            out.append(f"#ifdef R64_SMALL\nuint32_t {name}(uint32_t pc) {{ return door_opened(pc, 0x{self.start:08X}u); }}\n#else")
         if hand and hand[4]:
             # One that always does the whole job: on the N64 its translated body is left out, which frees the
             # room it took. Coming in anywhere but at its start can only be a jump into its middle, which the
@@ -428,6 +431,8 @@ class Function:
                     skip = "pc != 1 && " if pc == self.start else ""
                     ask = f"    {{ uint32_t t; if ({skip}native_on && native_part({here[0]}, 0x{pc:08X}u, {int(here is parts and pc == self.start)}, &t)) return t; }}"
                     out.append(f"#ifndef R64_SMALL\n{ask}\n#endif" if here[2] else ask) if here is parts or here[2] else out.append(f"#ifdef R64_SMALL\n    return {here[0]}(0x{pc:08X}u); /* the N64 asks nobody */\n#else\n{ask}\n#endif")
+                if pc == self.start and pc in DOORS:
+                    out.append(f"    {{ uint32_t t; if (native_on && native_part({DOORS[pc]}, 0x{pc:08X}u, 0, &t)) return t; }}")
             if pc in self.middles:
                 out.append(f"M_{pc:08X}:;")
             w = exe.word(pc)
@@ -491,7 +496,7 @@ class Function:
         if falls:
             out.append("    " + go(prev + 4))
         out.extend(hooks.values())
-        out.append("}\n#endif\n" if hand and hand[4] or parts and not parts[2] or self.start in DROPPED or self.start in WAYS_ONLY or self.start in SCENERY_WHOLE else "}\n")
+        out.append("}\n#endif\n" if hand and hand[4] or parts and not parts[2] or self.start in DROPPED or self.start in WAYS_ONLY or self.start in SCENERY_WHOLE or self.start in DOORS else "}\n")
         if self.start in ABSENT:
             out.append("#endif\n")
 
@@ -561,11 +566,14 @@ def natives():
     the places of them that have lines of their own: the N64 has those ways in and nothing else of them; on a "cd" or "hw" line, that
     only that library's own calls get to those, by ours or not: with no such hardware the N64 goes without them; "scenery" is the routine that world.c does itself, found by
     how it begins (is_scenery) and compared there: the line says that on this disc it is never left to the original, so that
-    the N64 build does without it and without the functions after the word, which only it reaches (they are in the sum too)."""
+    the N64 build does without it and without the functions after the word, which only it reaches (they are in the sum too);
+    "doors" are the pieces that enter the kernel (runtime/n_kernel_doors.c), all in one line and all in its sum, each told its own
+    address; "data", in the same way, is what the analysis took for code and is not: the N64 goes without it."""
     path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "runtime", "natives.txt")
     lines = [l.split() for l in open(path) if l.strip() and not l.startswith("#")]
     SCENERY.update({int(p[0], 16): (p[1], [int(x, 16) for x in p[4:]]) for p in lines if p[3:4] == ["scenery"]})
-    lines = [p for p in lines if p[3:4] != ["scenery"]]
+    GROUPS.update({int(p[0], 16): (p[1], p[2], p[3], [int(x, 16) for x in p[4:]]) for p in lines if p[3:4] in (["doors"], ["data"])})
+    lines = [p for p in lines if p[3:4] not in (["scenery"], ["doors"], ["data"])]
     drops = {int(p[0], 16): [int(x, 16) for x in p[p.index("drops") + 1:]] for p in lines if "drops" in p}
     lines = [p[:p.index("drops")] if "drops" in p else p for p in lines]
     return {int(p[0], 16): (p[1], p[2], next((int(x) for x in p[3:] if x.isdigit() and len(x) <= 2), 31), "pc" in p[3:], "whole" in p[3:],
@@ -574,6 +582,8 @@ def natives():
 
 SCENERY = {}  # the line marked "scenery": address -> (sum, the functions only it reaches)
 SCENERY_WHOLE = set()  # its address, if it is that routine on this disc: filled in main()
+GROUPS = {}  # the lines marked "doors" and "data": address -> (sum, name, which of the two, the other addresses)
+DOORS = {}  # address -> name, for those of this disc: filled in main()
 NATIVES = natives()
 IN_PARTS_AT = {}  # address -> (name, the places it comes in again, PC only), for the lines marked "parts": filled in main() too
 HAND_OK = {}  # address -> (name, link register, pc only, whole), for the lines of natives.txt whose sum matches: filled in main()
@@ -628,6 +638,18 @@ def hand_ok(good):
             else:
                 SCENERY_WHOLE.add(pc)
                 DROPPED.update(others)
+    for pc, (want, fn, kind, others) in GROUPS.items():
+        group = [pc, *others]
+        if all(a in by_start for a in group):
+            sum_ = hashlib.md5(b"".join(by_start[a].exe.word(x).to_bytes(4, "little") for a in group for x in sorted(by_start[a].addrs))).hexdigest()
+            if sum_ != want:
+                print(f"runtime/natives.txt: {pc:08X} and the others in its line are not those here (their sum is {sum_})")
+            elif any(a in NATIVES for a in group):
+                raise SystemExit(f"runtime/natives.txt: one of those in the line of {pc:08X} has a line of its own")
+            elif kind == "doors":
+                DOORS.update({a: fn for a in group})
+            else:
+                DROPPED.update(group)
     for f in good:
         for pc in sorted(f.leaders | f.middles):
             if pc not in NATIVES:
@@ -940,6 +962,8 @@ def main():
         if f.start in HAND_OK and HAND_OK[f.start][3]:
             DROPPED.update(NATIVES[f.start][5])
     hand_decls = [f"int {n}(void);" for n in sorted({v[0] for v in HAND_OK.values()})] + [f"uint32_t {n}(uint32_t pc);" for n, _, _ in IN_PARTS_AT.values()]
+    if DOORS:
+        hand_decls += [f"uint32_t {n}(uint32_t at);" for n in sorted(set(DOORS.values()))] + ["uint32_t door_opened(uint32_t pc, uint32_t at);"]
     reached = set()  # places inside a function that others jump to
     for f in good:
         f.reached = reached
@@ -965,6 +989,18 @@ def main():
                                "uint32_t recomp_goto(uint32_t t)", "{",
                                "    unsigned code = recomp_code(t);",
                                "    return code && code != 255 && !(recomp_index[(t - recomp_base) >> 2] & RECOMP_RETURN) ? recomp_run(t) : recomp_jump(t);", "}", ""]
+
+    if DOORS:
+        out += hand_decls[-2:]
+        out.append(f"""#ifdef R64_SMALL
+uint32_t door_opened(uint32_t pc, uint32_t at) /* every door to the kernel, on the N64: its three instructions charged as any block, then ours */
+{{
+    if (pc <= 1) {{ if ((countdown -= 3) <= 0 && block_slow(at)) return interp_leave; }}
+    else if (pc != at) {{ interp_force = 1; return pc; }}
+    else if (block_enter(pc)) return interp_leave;
+    return {next(iter(DOORS.values()))}(at);
+}}
+#endif""")
 
     # The map: one byte per instruction of the image. 0 = not compiled (the interpreter runs it
     # and charges time per instruction), 255 = inside a compiled block, otherwise the length of

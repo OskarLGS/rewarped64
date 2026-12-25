@@ -44,14 +44,14 @@ uint32_t slot_wait_set(uint32_t pc)
 /* An eased step (8001FD58): a0 is cut to 12 bits (an angle), a1 the length of the whole move, a2 its size. The angle's whole
  * multiples of the length are kept; the rest is turned into a place in the length, a sine of it (a half turn up) gives a
  * curve from -0x1000 to 0x1000 scaled by a2, cut to those, taken to 0..0x2000 and shifted down (by 2 when the length is over
- * 0xFFFF, so as not to overflow) times the length; answers the multiples plus that. Dividing by 0 is left to the original. */
+ * 0xFFFF, so as not to overflow) times the length; answers the multiples plus that. No move of the game has a length of 0. */
 int eased_step(void)
 {
     int32_t s1 = (int32_t)(R[A0] & 0xFFFu), len = (int32_t)R[A1], size = (int32_t)R[A2], a, v, shift, base, part;
     uint32_t t;
 
     SPARE(COMPILED);
-    if (len == 0) return 0;
+    if (len == 0) return NOT_OURS("a move of no length");
     a = quotient((int32_t)((uint32_t)(len == -1 ? 0 : s1 % len) << 11), len);
     shift = 0xFFFF < len ? 2 : 0;
     v = (int32_t)((uint32_t)sine_of((uint32_t)a - 0x400u) * (uint32_t)size) >> 12;

@@ -59,3 +59,7 @@ uint32_t program_main(uint32_t pc)
         return leave_it(pc);
     }
 }
+
+/* What the compiler has a C++ program do before main: its list of functions, called one by one. This one's list has none, so
+ * nothing is left to do (USA 80048B10, which falls into 80048B18; nobody calls it). */
+int starters_called(void) { SPARE(COMPILED | NO_V0); return 1; }

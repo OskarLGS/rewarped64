@@ -649,3 +649,55 @@ uint32_t voice_pitch_bent(uint32_t pc)
         return leave_it(pc);
     }
 }
+
+/* A note whose instrument is not a recording but the chip's noise: voice a0 (low byte) set going with it (USA 80058CB4,
+ * which falls into 80058CBC). How loud in each ear: the track's two volumes by the note's and by the instrument's, then moved to
+ * one side three times: by the tone, by the instrument and by the note. In mono both are as the louder. No tune of the
+ * game's was seen to use it. The words of bits at 0x8006E078 and 0x8006E778 are voices to start and to stop, a half for the
+ * first sixteen and another for the rest; those at 0x8006E07C, which have the reverb. */
+static void to_one_side(uint32_t *left, uint32_t *right, uint32_t pan) /* 0x3F or 0x40 is the middle */
+{
+    if (pan < 0x40) *right = *right * pan / 63;
+    else *left = *left * (0x7F - pan) / 63;
+}
+static void bits_put(uint32_t at, uint32_t bits, int on) { mem_w16(at, on ? h16(at) | bits : h16(at) & ~bits); }
+int chip_level_set(void);
+uint32_t noise_note_started(uint32_t pc)
+{
+    uint32_t track, voice, left, right, low, high, i;
+    switch (pc) {
+    case 0:
+        frame_in(0x30, 0x18, 4);
+        R[S3] = R[A0];
+        track = h16(WORK + 0x16);
+        track = r32(PLAYERS + (track & 0xFF) * 4) + (track >> 8) * 0xB0;
+        left = h16(track + 0x58) * 129 * byte_at(WORK + 0xA) / 127 * byte_at(WORK + 0xD) / 127;
+        right = h16(track + 0x5A) * 129 * byte_at(WORK + 0xA) / 127 * byte_at(WORK + 0xD) / 127;
+        to_one_side(&left, &right, byte_at(WORK + 0xE));
+        to_one_side(&left, &right, byte_at(WORK + 0xB));
+        to_one_side(&left, &right, byte_at(WORK + 5));
+        if (h16(0x8006E860u) == 1) left = right = left < right ? right : left;
+        R[S1] = right; R[S2] = left;
+        R[A0] = (byte_at(WORK + 2) - byte_at(WORK + 0x10)) & 0x3F;
+        chip_level_set();
+        voice = R[S0] = R[S3] & 0xFF;
+        mem_w16(0x8006E5B2u + voice * 16, right);
+        mem_w16(0x8006E5B0u + voice * 16, left);
+        mem_w8(0x8006E590u + voice, byte_at(0x8006E590u + voice) | 3);
+        low = voice < 16 ? 1u << voice : 0;
+        high = voice < 16 ? 0 : 1u << ((voice - 16) & 31);
+        mem_w16(VOICE_RECORD + 4 + voice * 54, 10);
+        for (i = 0; i < byte_at(VOICE_COUNT); i++) mem_w8(VOICE_RECORD + 0x1D + i * 54, byte_at(VOICE_RECORD + 0x1D + i * 54) & 1);
+        mem_w8(VOICE_RECORD + 0x1D + voice * 54, 2);
+        bits_put(0x8006E078u, low, 1); bits_put(0x8006E07Au, high, 1);
+        bits_put(0x8006E778u, h16(0x8006E078u), 0); bits_put(0x8006E77Au, h16(0x8006E07Au), 0);
+        bits_put(0x8006E07Cu, low, byte_at(WORK + 0x14) & 4); bits_put(0x8006E07Eu, high, byte_at(WORK + 0x14) & 4);
+        R[A0] = 1; R[A1] = (high & 0xFF) << 16 | s16(low);
+        DEAD(NO_V0);
+        CALL(80057AB0, 2, 80059170);
+        SPARE(COMPILED | NO_V0);
+        return frame_out(0x30, 0x18, 4);
+    default:
+        return leave_it(pc);
+    }
+}

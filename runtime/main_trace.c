@@ -120,18 +120,18 @@ int main(int argc, char **argv)
             for (i = 0; i < 11; i++) hw_raise((int)i);
             for (i = 0; i < 8; i++) { a = 1 + NEXT % 31; cpu.r[a] = 0x1F801074u - 4 * (NEXT % 16); }
         }
+        struct { uint32_t reg, off, val[16], n; } fix[40] = {{0}}; /* R64_FIX=register,offset,value,value.../register,offset,...: words fixed in each situation */
+        int fixes = 0;
+        for (char *p = getenv("R64_FIX"); p && *p && fixes < 40; fixes++) {
+            fix[fixes].reg = (uint32_t)strtoul(p, &p, 10) & 63;
+            fix[fixes].off = *p == ',' ? (uint32_t)strtoul(p + 1, &p, 16) : 0;
+            while (*p == ',' && fix[fixes].n < 16) fix[fixes].val[fix[fixes].n++] = (uint32_t)strtoul(p + 1, &p, 16);
+            if (*p == '/') p++;
+        }
         if (unit != ~0u && native_check && home != 0x8006EB2Cu) { /* a stretch of a script by hand (level_natives.txt): many situations at
             * once, with registers and an object such as it finds, and among the values the numbers written near it */
             const uint32_t from = (interp_pc - home) / 4, first = from > 60 ? from - 60 : 0, last = from + 60 < level_units[unit].count ? from + 60 : level_units[unit].count;
             const uint32_t pc = interp_pc;
-            struct { uint32_t reg, off, val[16], n; } fix[4] = {{0}}; /* R64_FIX=register,offset,value,value.../register,offset,...: words fixed in each situation, the values in turn */
-            int fixes = 0;
-            for (char *p = getenv("R64_FIX"); p && *p && fixes < 4; fixes++) {
-                fix[fixes].reg = (uint32_t)strtoul(p, &p, 10) & 31;
-                fix[fixes].off = *p == ',' ? (uint32_t)strtoul(p + 1, &p, 16) : 0;
-                while (*p == ',' && fix[fixes].n < 16) fix[fixes].val[fix[fixes].n++] = (uint32_t)strtoul(p + 1, &p, 16);
-                if (*p == '/') p++;
-            }
             for (int again = 0; again < 200; again++) {
                 for (i = 0; i < 1024; i += 4) mem_w32(0x1F800000u + i, likely(&x, level_units[unit].words + first, last - first));
                 for (a = 0x80140000u; a < 0x80142000u; a += 4) mem_w32(a, likely(&x, level_units[unit].words + first, last - first));
@@ -140,13 +140,18 @@ int main(int argc, char **argv)
                 mem_w32(0x1F800054u, NEXT % 0x800); mem_w32(0x1F800058u, 0x80141800u);
                 cpu.r[16] = 0x80140000u; cpu.r[23] = 0x80140200u; cpu.r[22] = 0x80140230u; cpu.r[30] = 0x1F800000u;
                 cpu.r[SP] = 0x801FF000u; cpu.r[RA] = RETURN_TO_HOST;
-                for (int k = 0; k < fixes; k++) if (fix[k].n) mem_w32(cpu.r[fix[k].reg] + fix[k].off, fix[k].val[again % fix[k].n]);
+                for (int k = 0; k < fixes; k++) if (fix[k].n) mem_w32(cpu.r[fix[k].reg & 31] + fix[k].off, fix[k].val[again % fix[k].n]);
                 hw_irq = 0;
                 level_call(pc);
             }
         }
         cpu.r[SP] = 0x801FF000u;
         cpu.r[RA] = RETURN_TO_HOST;
+        if (unit == ~0u) /* here one of the values by chance; register 0 is for a fixed address, 32 and on for the register itself */
+            for (i = 0; (int)i < fixes; i++) if (fix[i].n) {
+                a = fix[i].val[NEXT % fix[i].n];
+                if (fix[i].reg & 32) cpu.r[fix[i].reg & 31] = a + fix[i].off; else mem_w32((fix[i].reg ? cpu.r[fix[i].reg] : 0) + fix[i].off, a);
+            }
         budget = 1; /* one video frame at most */
     }
     /* R64_CHECK_FROM=<frame>: with R64_NATIVE=check, compare only from that frame on. The check runs the original as

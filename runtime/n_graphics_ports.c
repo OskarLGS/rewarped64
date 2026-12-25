@@ -3,8 +3,8 @@
  * register in a word of memory (0x8005F4DC the data port, 0x8005F4E0 the control port and its status, then channel 2's
  * address, block and control registers, 0x8005F4FC the DMA control), so every one goes through the slow ways of r64.h and
  * chip_w32 of parts.h. The ports cannot be read back as written: while checking, natives.c compares what ours notes with
- * what the original really writes, address, size, value and order. Not here: the waits that give up with a timeout (8004EB80, 8004E660: left to the
- * original, called). Names and meanings are guesses from what the functions touch. */
+ * what the original really writes, address, size, value and order. The waits and the
+ * queue's own function (8004EB80, 8004E660) are in n_graphics_waits.c. Names and meanings are guesses from what the functions touch. */
 #include "parts.h"
 #include "n_object.h"
 

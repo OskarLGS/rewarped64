@@ -310,3 +310,56 @@ int dma_function_set(void)
     SPARE(COMPILED);
     return 1;
 }
+
+/* The library stopped: what the mask and the DMA control were is kept, no interrupt is let in, no channel left on, and the
+ * kernel goes its own way when one comes. Answers the record, or 0 if it was not started (USA 8004BA4C). And
+ * started again as it was; 0 if it was not stopped (8004BAF8). No session has run them: they are in the table of the
+ * library's calls, and nothing asks for those two. */
+uint32_t interrupts_stopped(uint32_t pc)
+{
+    switch (pc) {
+    case 0:
+        frame_in(0x18, 0x10, 1);
+        R[S0] = BASE;
+        R[V0] = 0;
+        if (mem_r16(BASE) == 0) goto out;
+        CALL(80048C38, 0, 8004BA78);
+        mem_w16(SAVED_MASK, mem_r16_slow(r32(MASK_AT)));
+        w32(SAVED_WORD, mem_r32_slow(r32(DPCR_AT)));
+        chip_w16(r32(MASK_AT), 0);
+        chip_w16(r32(STAT_AT), 0); /* the original writes the mask read back, which is 0 */
+        chip_w32(r32(DPCR_AT), mem_r32_slow(r32(DPCR_AT)) & 0x77777777);
+        DEAD(NO_V0);
+        CALL(8004BBCC, 0, 8004BADC);
+        mem_w16(BASE, 0);
+        R[V0] = R[S0];
+    out:
+        SPARE(COMPILED);
+        return frame_out(0x18, 0x10, 1);
+    default:
+        return leave_it(pc);
+    }
+}
+uint32_t interrupts_started_again(uint32_t pc)
+{
+    switch (pc) {
+    case 0:
+        frame_in(0x18, 0x10, 1);
+        R[S0] = BASE;
+        R[V0] = 0;
+        if (mem_r16(BASE) != 0) goto out;
+        R[A0] = BASE + 0x38;
+        CALL(8004BBDC, 1, 8004BB24);
+        mem_w16(BASE, 1);
+        chip_w16(r32(MASK_AT), mem_r16(SAVED_MASK));
+        chip_w32(r32(DPCR_AT), r32(SAVED_WORD));
+        DEAD(NO_V0);
+        CALL(80048C48, 0, 8004BB60);
+        R[V0] = R[S0];
+    out:
+        SPARE(COMPILED);
+        return frame_out(0x18, 0x10, 1);
+    default:
+        return leave_it(pc);
+    }
+}

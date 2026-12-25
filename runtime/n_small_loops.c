@@ -8,7 +8,7 @@
  *   half_of_two_squares (8003AE90), three_squares (8003AEEC)  sums of squares in 64 bits, for distances. */
 #include "parts.h"
 
-enum { CLOCK_STEPS = 0x8003AE8C, NO_MORE = 0x00FFFFFF };
+enum { T6 = 14, CLOCK_STEPS = 0x8003AE8C, NO_MORE = 0x00FFFFFF };
 
 int half_words_copied(void)
 {
@@ -58,5 +58,26 @@ int three_squares(void)
 {
     SPARE(COMPILED);
     R[V0] = (uint32_t)((squared(R[A0]) + squared(R[A1]) + squared(R[A2])) >> 20);
+    return 1;
+}
+
+/* Two plain copies of half-words, never seen running: the second half of a row of little pieces that lengthen a list of
+ * polygons (8003A904: at how many, t6 from, s1 to, and all three go on), and a loop like half_words_copied without its
+ * roads (8003AC1C: a2 how many). */
+int list_lengthened(void)
+{
+    uint32_t n = R[1];
+    do { R[A3] = mem_r16(R[T6]); mem_w16(R[S1], R[A3]); R[T6] += 2; R[S1] += 2; } while (--n);
+    R[1] = 0xFFFFFFFFu;
+#ifndef R64_SMALL
+    native_also = 1u << 1 | 1u << A3 | 1u << T6;
+#endif
+    return 1;
+}
+int half_words_copied_plainly(void)
+{
+    uint32_t from = R[A0], to = R[A1], n = R[A2];
+    SPARE(COMPILED | NO_V0);
+    for (; n; n--, from += 2, to += 2) mem_w16(to, mem_r16(from));
     return 1;
 }

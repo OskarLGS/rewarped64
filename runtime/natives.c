@@ -291,6 +291,7 @@ int native_part(uint32_t (*fn)(uint32_t pc), uint32_t at, int start, uint32_t *n
     hw_lines(lines, 0);
     since = clock_held();
     hw_write_seen = port_seen;
+    interp_before_kernel = t == 0xA0 || t == 0xB0 || t == 0xC0; /* ours is a door: what is behind is done once, by the original */
     for (step = 0; step < 400000; step++) {
         interp_run(pc, 1);
         pc = interp_pc;
@@ -304,7 +305,7 @@ int native_part(uint32_t (*fn)(uint32_t pc), uint32_t at, int start, uint32_t *n
         if ((int)i >= args) break;
         if (!near++) tell(bad, "argument", i, mine.r[4 + i], cpu.r[4 + i]);
     }
-    hw_write_seen = 0;
+    hw_write_seen = 0; interp_before_kernel = 0;
     if (step < 400000) bad[0] = 0;
     else if (!near) sprintf(bad, "where it goes: the original never got to %08X with sp %08X, ra %08X", (unsigned)t, (unsigned)mine.r[29], (unsigned)mine.r[31]);
     else goto out;
