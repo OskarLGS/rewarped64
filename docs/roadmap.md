@@ -136,10 +136,10 @@ Rules for each function:
 - **Counted.** A table of how many functions and instructions are still translated, kept here, so that progress can be seen.
 - **One way in** (chapter 11): `runtime/n_<name>.c`, listed in `runtime/natives.txt`, called through `native_call`.
 
-| Of the executable (USA), 24-12-2026 | Functions | Instructions |
+| Of the executable (USA), 25-12-2026 | Functions | Instructions |
 |---|---|---|
-| Rewritten, by `runtime/natives.txt` (some of its lines are ways into the middle of one) | 213 (16%) | 17,145 (22%) |
-| Left | 1,083 | 60,062 |
+| Rewritten, by `runtime/natives.txt` (some of its lines are ways into the middle of one) | 386 (30%) | 36,633 (47%) |
+| Left | 910 | 40,574 |
 | All | 1,296 | 77,207 |
 
 (Not counted: the loops of the scenery, the objects and the reflections, and the calls to the CD's and the controller's libraries, which are ours by another way in. Of what is left, 843 functions are of 50 instructions or fewer.) The code in level files, about 35,000 instructions, is all still translated.
