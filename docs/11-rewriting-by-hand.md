@@ -46,7 +46,7 @@ Each line of `runtime/natives.txt` is an address, a sum, a name and perhaps some
 | `parts` | ours calls the game's code ("Functions that call the game", below); the addresses after it are the places where those calls come back |
 | `falls` | after `parts`: the function is a few instructions that fall into the next one, and ours does both |
 | `drops` | the functions after it (the cases of a jump table, for instance) are reached by nothing else, so the N64 goes without them |
-| `spare` | by hand, with lines of their own, and nothing in the game gets to them: the N64 goes without them, and stops with a message if it is wrong ("Batch 28") |
+| `spare` | by hand, with lines of their own, and nothing in the game gets to them, or only through what the N64 has closed: it goes without them, and stops with a message if it is wrong ("Batch 28", "Batch 29") |
 | `pc` | not in the N64 build: it is no faster there |
 | `cd`, `hw` | the disc's and the controllers' libraries, answered without a drive or a serial port (chapters 8 and 6); they have switches of their own |
 | `scenery` | the routine of chapter 9, which has its own way in and its own check |
@@ -1067,3 +1067,14 @@ python3 -I tools/reach.py extracted/usa/SCUS_942.44 extracted/usa who=80020184  
 ```
 
 `played=` is the `.cov` that `tools/sweep.py` keeps and `logs=` the output of runs with `R64_NATIVE=check`; without them groups 3 and "seen running" are one.
+
+**Left out of the N64.** Of groups 1 and 2, the 72 with C of their own that were still in the ROM went to the line `spare` of `natives.txt`, which had 84 and now has 156. (The libraries of the disc and the controllers were already out, on their own lines. Five that ran on the PC, all called by those libraries, stay: they are one instruction or a door to the kernel.) What this means is as in "Batch 28": the C is not in the ROM, and should the game enter one, the console stops and says which and from where. The PC keeps them all, and no source is gone.
+
+| | Before | After |
+|---|---|---|
+| Program (`.text` and `.rodata`), bytes | 980,112 | 967,272 |
+| Memory left, in `play` and `10` | 1,799 KB | 1,799 KB |
+
+So it is 12.5 KB less in the ROM, and no memory yet: the console's copy of the PSX's memory begins at a multiple of 64 KB, and what is saved before it only counts when it adds up to the next step. The two moments run as before (1,003 ms of mean in both, 1,037 and 1,014 the worst). The gain is small because the unused code is: what is unused is mostly short.
+
+Something else is worth more, and is not done. Many functions are named only by others that ours do in one go (`hero_push_from_pad` above is one), so on the console nobody calls them although they are in use in the original. They cannot go while any function of ours may leave the rest of its work to the original (`leave_it`), because the original does call them.
