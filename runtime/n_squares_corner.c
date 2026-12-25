@@ -397,7 +397,7 @@ static uint32_t reach_in(uint32_t rec, uint32_t place, int32_t fp, int32_t c94, 
             }
             v1 = DIFF(s1, fp);
             s2++;
-            if (mirror ? s4 < v1 : v1 < s4) {
+            if (mirror ? v1 <= s4 : v1 < s4) {
                 s4 = v1;
                 s7 = (uint32_t)s5 << 8;
                 s2 = 0;
