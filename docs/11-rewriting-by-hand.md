@@ -715,7 +715,7 @@ The objects' scripts were compiled by a program of the authors that wrote part o
 
 The other 38 pieces have less than 1% each. (Piece 57's share counts the functions of the game it calls, about an eighth of it.)
 
-**What is written**, 28,712 instructions (copies of the same code counted each):
+**What is written**, all 58 pieces, 38,450 instructions (copies of the same code counted each):
 
 - `l_effects.c`: piece 0 whole. Short-lived things: puffs, rings, bits thrown about, what grows, fades or falls.
 - `l_crate.c`: piece 9 whole. How one is made and begins, which picture it shows, the ones that change.
@@ -749,7 +749,7 @@ The other 38 pieces have less than 1% each. (Piece 57's share counts the functio
 - `l_lifters.c`: something that lifts the one it watches when that one is within reach and in a band of height (piece 19, 2 places, 51 instructions); only made-up situations
 - `l_swellers.c`: something that swells a little each picture while it tilts (piece 56, 1 place, 45 instructions); only made-up situations
 - `l_colour_blends.c`: a colour brought towards a number by the script's own step (piece 33, 2 places, 18 instructions); only made-up situations
-- `l_tallies.c`: things that count the game's flags at one phase of the clock and answer whether there are enough, with the same growers as `l_growers.c` (piece 2, 14 places, 314 instructions); one place, the beginning, differs in 14 of 200 made-up situations only because the nonsense counter makes the original loop for millions of instructions, cut by the test's budget, while ours finishes; never reached in real play
+- `l_tallies.c`: things that count the game's flags at one phase of the clock and answer whether there are enough, with the same growers as `l_growers.c` (piece 2, 14 places, 314 instructions); the beginning, with a nonsense counter, makes the original loop for millions of instructions, cut by the test: with the counter set (`fix=23+C:0,1,5,1F,FFFFFFF0`) every run ends and none differs; never reached in real play
 - `l_flappers.c`: things that go through two cycles of pictures by the game's clock and tilt towards the one they watch (piece 31, 18 places, 298 instructions); only made-up situations
 - `l_sweepers.c`: things that sweep round a cycle of four parts, turning back, running up to a speed, turning forward and easing off, and steering by what they find at the place of the one they watch; one script in two copies (pieces 44 and 45, 8 and 10 places, 366 and 398 instructions); only made-up situations
 - Piece 54 (8 instructions) is the game's turn of `l_in_reach.c` again, listed for its sum; only made-up situations
@@ -763,7 +763,7 @@ The other 38 pieces have less than 1% each. (Piece 57's share counts the functio
 - `l_wobblers.c`: piece 21 whole. Things that move by a place in a cycle of two halves and a series of bands: they go about their way, blend towards the places they hold, shake, and keep their pace to a limit with the sign changed at every other turn; 21 of its 26 places compared in 1,216 real calls (one level file), the other five only with made-up situations
 - `l_bouncers.c`: piece 34 whole. Things that are thrown and fall: set-up from the game's record and what they carry, being put in step with what they ride on, the fall pulled by a gravity each picture with a half-speed bounce, and the small ones' rest; no place compared in real calls (the level files tried never ran it), all 25 only with made-up situations
 - `l_path_walkers.c`: piece 25 whole. Things that walk along a path of waypoints kept in a table, stepping on as their height crosses the next one, easing their heading a quarter of the way, and chasing something at a pace kept to its own; no place compared in real calls (the level files tried never ran it), all 15 only with made-up situations
-- `l_flag_sets.c`: piece 13 whole. Sets of forty flags kept as two words that a script goes through bit by bit, asking the game for each set one; by groups of five, a thing placed from the flag's number, and a fading glow; 10 of its 14 places compared in 947 real calls (one level file), the other four only with made-up situations. The made-up runs with nonsense loop counts differ in the stack mirror where the original is cut by a frame boundary (not seen with sane counters)
+- `l_flag_sets.c`: piece 13 whole. Sets of forty flags kept as two words that a script goes through bit by bit, asking the game for each set one; by groups of five, a thing placed from the flag's number, and a fading glow; 10 of its 14 places compared in 947 real calls (one level file), the other four only with made-up situations. Its loops too need their counters set to end (`fix=`, the words at `s7` + 0xC, 0x10, 0x1C and 0x20): so, 0 different
 - `l_slow_risers.c`: piece 27 whole. Things that rise by a height the script feeds them: three bands of height (stop, set a pace, keep the flags), waits that count down each time the script comes back, a pace kept between nothing and a limit, and the lift at the end; no place compared in real calls (the level files tried never ran it), all 30 only with made-up situations
 
 One thing the original does wrong and ours repeats: where a crate changes, the authors' compiler kept a value in one word of the stack and reads it back from the next.

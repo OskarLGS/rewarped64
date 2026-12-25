@@ -436,7 +436,7 @@ def main():
         for i in u.hands:
             assert i in u.seeds or u.hands[i][1] == 2 and i in u.heads, f"runtime/level_natives.txt: nothing begins at {i * 4:05X} of {sums[n]:016X}"
         if small and u.hands:
-            print(f"piece {n}: {u.only_the_rest()} of its instructions are written by hand")
+            print(f"piece {n}: {u.only_the_rest()} of its instructions are written by hand, {len(u.code | u.slots)} are not")
 
     out = [HEADER.replace("tools/recomp.py from the game's executable", "tools/recomp_levels.py from the game's level files"), EXTRA]
     for n, u in enumerate(units):

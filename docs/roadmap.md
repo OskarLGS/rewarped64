@@ -138,11 +138,11 @@ Rules for each function:
 
 | Of the executable (USA), 25-12-2026 | Functions | Instructions |
 |---|---|---|
-| Rewritten, by `runtime/natives.txt`: a line of their own, or part of one that has it (`parts`, `drops`, `falls`) | 918 (71%) | 66,592 (86%) |
-| Left | 378 | 10,615 |
+| Rewritten, by `runtime/natives.txt`: a line of their own, or part of one that has it (`parts`, `drops`, `falls`) | 959 (74%) | 68,776 (89%) |
+| Left | 337 | 8,431 |
 | All | 1,296 | 77,207 |
 
-(Until that day only the lines' own functions were counted here, 688 and 56,241; the same way they are 689 and 56,629. Not counted: the calls to the CD's and the controller's libraries, which are ours by another way in.) Of the code in level files, about 35,000 instructions, 28,712 are by hand (`runtime/level_natives.txt`, chapter 11).
+(Until that day only the lines' own functions were counted here, 688 and 56,241; the same way they are 689 and 56,629. Not counted: the disc's and the controllers' libraries, 84 functions and 3,840 instructions, which on the N64 are not needed: `n_cd.c` and `n_hw.c` answer in their place.) Of the code in level files, 38,450 instructions are by hand and 7 are not (`runtime/level_natives.txt`, chapter 11).
 
 **The interpreter stays, for tests only**: in the PC's test program it is the reference that says what the original does. The translator stays with it as a tool.
 
