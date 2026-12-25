@@ -725,3 +725,4 @@ The other 38 pieces have less than 1% each. (Piece 57's share counts the functio
 
 One thing the original does wrong and ours repeats: where a crate changes, the authors' compiler kept a value in one word of the stack and reads it back from the next.
 
+**How it was checked.** Every call compared in `level1s.rec` and in the 42 moments of the table: 990,091 calls, none different, and 145 of the 243 places seen. The other 98 have only been run with made-up situations, 1,600 for each stretch, without differences (that found the one mistake there was, a question read the wrong way round). Of the extra code file's functions one place still differs with nonsense in its registers, which the game never puts there. The check bites: forty copies with one number changed, all forty noticed. On the N64 only that five moments run at full speed; its states were not compared with the PC's.
