@@ -492,3 +492,71 @@ void ringed_slide(uint32_t at, uint32_t base)
     }
     DONE;
 }
+
+/* ---- Fourth part: riding on its maker and the push it gives ---- */
+
+/* It sits where what made it sits, a swing of 15 pictures sets how far over it leans, and the push it gives is worked out from
+ * how far it is from the middle of the lane */
+void swayer_rides(uint32_t at, uint32_t base)
+{
+    IN_A_SCRIPT;
+    uint32_t v, a, b, c, d, e, f, who;
+    switch (at) {
+    case 0x1580:
+        if (get(O_IS_NOW) & 0x20) { put(0x6C, 0); put(0x70, 0); put(0x74, 0); }
+        who = get(0x50);
+        a = r32(who + 0x60); b = r32(who + 0x64); c = r32(who + 0x68);
+        put(0x60, a); put(0x64, b); put(0x68, c);
+        GO(0x15D4);
+    case 0x15DC:
+        who = get(0x50);
+        v = r32(who + 0x118);
+        a = divide(0x1000 * remainder_of(r32(R[FP] + 0x50), 0xF), 0xF);
+        put(0x118, v); put(0x1AC, a);
+        stack_moves(-1);
+        if (!((int32_t)a < 0x800)) put(0x1AC, 0x1000 - a);
+        a = get(0x1AC) + 0x800;
+        who = r32(R[FP] + LEVEL_THINGS);
+        b = sar(get(0x60) - r32(who + 0x94), 8);
+        c = sar(get(0x68) - r32(who + 0x9C), 8);
+        d = 0u - r32(who + 0xA4);
+        put(0x1B0, 0); put(0x1AC, a); put(0x1B4, 0);
+        w32(OWN(0), b); w32(OWN(1), c); w32(OWN(3), 0); w32(OWN(2), d);
+        stack_moves(4);
+        GO(0x16C8);
+    case 0x16D0:
+        v = r32(TOP);
+        w32(TOP, sar(r32(OWN(0)) * v, 4));
+        GO(0x16F4);
+    case 0x16FC:
+        v = sar(r32(OWN(1)) * r32(TOP), 4);
+        a = r32(R[S6] - 8) - v;
+        put(O_NEAR, a); w32(OWN(3), a);
+        stack_moves(-2);
+        if ((int32_t)a >= 0) {
+            b = a - 0x12C000; if ((int32_t)b < 0) b = 0;
+            put(O_NEAR, b);
+            if ((int32_t)b <= 0x15E000) put(0x1B4, divide(sar(0x15E000 - b, 8) * 0xA00, 0x15E0));
+            b = a - 0x64000; if ((int32_t)b < 0) b = 0;
+            put(O_NEAR, b);
+            if ((int32_t)b <= 0x12C000) put(0x1B0, divide(sar(0x12C000 - b, 8) << 10, 0x12C0));
+        }
+        v = sar(a, 13);
+        b = sar(get(0x1AC) * get(0x1B0), 12);
+        c = sar(get(0x1AC) * get(0x1B4), 12);
+        put(0x118, get(0x118) - v + 0x18);
+        put(0x1B0, b); put(0x1B4, c);
+        stack_moves(-4);
+        if (b | c) GO(0x1880);
+        DONE;
+    case 0x188C:
+        v = r32(TOP); a = 0u - get(0x60); b = a << 1;
+        c = divide(b + sar(b, 2), 0xC);
+        d = 0u - get(0x64); e = d << 1;
+        f = divide(e + sar(e, 2), 0xC);
+        stack_moves(-1);
+        put(0x1B8, v); put(0x88, f); put(0x84, c);
+        DONE;
+    }
+    DONE;
+}
