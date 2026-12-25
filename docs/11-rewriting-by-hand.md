@@ -746,6 +746,9 @@ The other 38 pieces have less than 1% each. (Piece 57's share counts the functio
 `l_keepers.c`: things that keep to a stretch of depth beside the one they watch, taking a new mark when they leave it (piece 39, 12 places, 90 instructions); compared in real play (level 14, 7 places) and with made-up situations
 `l_copies.c`: things that copy the look of the one that made them and are put where it is, moved aside by how far a counter has gone (piece 11, 5 places, 92 instructions); compared in real play (level 03, 5 places)
 `l_cycle_runs.c`: things that follow a cycle of the clock of their own length and start, taking a share of a limit (piece 28, 3 places, 86 instructions); only made-up situations
+`l_mirrored.c`: things that may be drawn the wrong way round, a size taken as it comes on one axis and without its sign on the next (piece 10, 6 places, 63 instructions); compared in real play (level 03, 5 places)
+`l_lifters.c`: something that lifts the one it watches when that one is within reach and in a band of height (piece 19, 2 places, 51 instructions); only made-up situations
+`l_swellers.c`: something that swells a little each picture while it tilts (piece 56, 1 place, 45 instructions); only made-up situations
 
 One thing the original does wrong and ours repeats: where a crate changes, the authors' compiler kept a value in one word of the stack and reads it back from the next.
 

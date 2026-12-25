@@ -334,3 +334,9 @@ A5AB2D7EACBAB8B3 copy_counts 00154
 21E67C6FC2894553 cycle_run_begins 00000
 21E67C6FC2894553 cycle_run_ends 00118
 21E67C6FC2894553 cycle_run_height 00140
+# Things that may be drawn the wrong way round (l_mirrored.c), in one level file
+F06D2BAD1D62CA98 mirrored_stretch 00000 00030 00098 000A8 000BC 000EC
+# Something that lifts the one it watches (l_lifters.c), in one level file
+7BDD0DFFC4129C6D lifter_asks 00000 000C4
+# Something that swells while it tilts (l_swellers.c), in one level file
+C80C085EC1C6B3EE sweller_each_picture 00000
