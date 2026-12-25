@@ -284,7 +284,7 @@ Checked with `tools/samepicture.py` over all 42 USA level files. The worst diffe
 
 ### Choosing the polygons: what stays on the main processor
 
-The RSP is idle three quarters of the time inside level 1, and choosing the scenery's polygons for its lists (`hand_over` in `world.c`) looked like work it could take: the same few sums for every polygon. Before moving anything, each step was timed on the console itself (the processor's cycle counter read between the steps, added up over 60 video frames). Inside level 1 (frames 5,040 to 5,100 of the recorded session), in milliseconds of the 2,245 those frames took:
+The RSP was idle three quarters of the time inside level 1 then (on 25-12-2026 it is busy 70% of it: chapter 6, "How busy each processor is"), and choosing the scenery's polygons for its lists (`hand_over` in `world.c`) looked like work it could take: the same few sums for every polygon. Before moving anything, each step was timed on the console itself (the processor's cycle counter read between the steps, added up over 60 video frames). Inside level 1 (frames 5,040 to 5,100 of the recorded session), in milliseconds of the 2,245 those frames took:
 
 | Step | ms |
 |---|---|

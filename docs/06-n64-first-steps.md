@@ -1195,28 +1195,79 @@ What this does not count: the chip, the main processor, the sound and the screen
 
 ## How busy each processor is
 
-The N64 has three workers. The main processor (the CPU) runs the game, translated or by hand, and everything that stands in for the PSX's hardware. The second processor (the RSP) mixes the sound and turns, projects and cuts the scenery's and the objects' triangles, from lists the CPU hands it. The drawing chip (the RDP) fills the triangles with texture and colour. They work at the same time, so a picture takes as long as the busiest of them.
+The N64 has three workers. The main processor (the CPU) runs the game and everything that stands in for the PSX's hardware. The second processor (the RSP) mixes the sound and turns, projects and cuts the scenery's, the objects', the land's and the sea's triangles, from lists the CPU hands it. The drawing chip (the RDP) fills the triangles with texture and colour. They work at the same time, so a picture takes as long as the busiest of them. Is each task with the one that does it best?
 
-The profiler (`EXTRA=-DPROFILE=<frame>`; in a ROM built with `SNAPSHOT=` its 76 KB of tables do not fit, so there the objects' memory is made 96 KB instead of 192, `OBJECT_MEMORY` in `r64.h`) looks about 100 times a second at what the CPU is doing, and at the same moments whether the RSP and the RDP are working. Measured on 21-12-2026, 60 frames from the frame given:
+This page used to say that the RSP was idle three quarters of the time, and that the CPU had plenty to give it. That was on 21-12-2026. On the night of the 25th, with nearly everything written by hand, it was measured again, and **it is not true any more**.
 
-| Where | CPU | RSP | RDP |
-|---|---|---|---|
-| Level 1 (`level1b.rec`, frame 5,100) | always | 27% | 55% |
-| Level hub (`level1b.rec`, frame 3,180) | always | 14% | 10% |
-| Typing a name for a saved game (a person's game, frame 16,200) | always | 21% | 93% |
+**How it was measured.** `TASKS=1 sh tools/bench.sh 10 27s1:7140` leaves a table for each moment in `build/bench/<moment>.tasks`: a second of the CPU's time by task, with its waits for the two caches, the RSP's by program and by place in it, and what the drawing chip did. The counting is done in the emulator (`tools/cachetrace`), outside the ROM, so it costs the console nothing; the profiler inside the ROM took a tenth of its speed. Function by function, the task comes from the file it is in (`tools/cachetrace/tasks.py`).
 
-The CPU hardly waits for the others ("waiting for the queue" was 0 in all three; in level 1 of `level1s.rec`, a busier stretch, 2.4%): it is the one that sets the pace. The RSP is idle most of the time.
+Milliseconds of 60 frames, which should take 1,000. The first three are ordinary moments, the others the three heaviest known ("The heaviest moments"):
 
-The screen for a saved game's name is the exception, and it is the RDP's: 16,000 texture loads in 60 frames, where a level needs about 200, and 4,800 changes of drawing mode. `n64/draw.c` keeps one texture tile loaded at a time, and the letters on that screen come from tiles taken in turns. Looked into on 21-12-2026 (chapter 9, end of "Only the half of video memory that holds textures"): the letters' tiles are a font's 64 by 32 tile and its two halves, and almost every letter follows a list of objects that refills the RDP's texture memory with its own. Using the big tile for the halves took 15% of the loads away and changed nothing in the time: the CPU, not the RDP, sets the pace on that screen too.
+| | `play` (15,060) | `10` (6,180) | `1D` (6,180) | `13s1` (10,020) | `27s1` (7,200) | `1Cs1` (11,580) |
+|---|---|---|---|---|---|---|
+| **CPU, at work** | **625** | **750** | **650** | **1,155** | **1,020** | **985** |
+| Objects: which, their poses and matrices | 109 | 147 | 134 | 302 | 245 | 168 |
+| Objects' scripts, and code from the level's file | 103 | 110 | 104 | 212 | 199 | 209 |
+| Choosing the scenery's polygons | 151 | 172 | 144 | 1 | 2 | 148 |
+| Commands for the drawing chip | 24 | 25 | 24 | 157 | 66 | 54 |
+| Sound: the lists for the RSP | 41 | 48 | 50 | 117 | 148 | 97 |
+| Standing in for the PSX: lists walked, calls, interrupts | 72 | 77 | 68 | 98 | 84 | 95 |
+| Triangles and points still turned here | 13 | 12 | 15 | 67 | 73 | 33 |
+| Collisions and movement | 44 | 48 | 37 | 36 | 62 | 68 |
+| Textures made ready | 7 | 32 | 12 | 83 | 26 | 23 |
+| Everything else (music, camera, cartridge, land and sea, the SDK, the rest of the game) | 60 | 80 | 65 | 85 | 115 | 90 |
+| Of all of it: waiting for code / for data | 133 / 182 | 140 / 223 | 132 / 197 | 166 / 294 | 184 / 285 | 180 / 278 |
+| CPU with nothing to do | 350 | 250 | 310 | 15 | 20 | 50 |
+| **RSP, busy** | **696** | **649** | **778** | **693** | **885** | **763** |
+| Drawing the lists: scenery, and triangles ready to go | 352 | 290 | 382 | 257 | 284 | 381 |
+| Sound | 180 | 211 | 202 | 239 | 337 | 229 |
+| Objects | 158 | 145 | 187 | 89 | 158 | 64 |
+| Land or sea | - | - | - | 102 | 101 | 87 |
+| **RDP, worked out** | **485** | **516** | **498** | **379** | **491** | **443** |
 
-**What could move from the CPU to the RSP**, with its share of the CPU inside level 1 and in the hub:
+("Nothing to do" is the wait for the sound to be taken and for the screen. For `play` a few functions were put in their row by hand, for the tool still had them in another. Another 20 ms in each second are the sum of a picture that only a ROM with a recording works out.)
 
-- The rest of the 3D coprocessor's work: the game's hand-written drawing routines (sprites, particles, the talking head, the water's reflections) still ask it for one point at a time (`gte_project`, `gte_point`, `gte_multiply` and their helpers: about 5% in level 1, 10% in the hub). Rewriting those routines by hand is the moment to write them for the RSP. Counted by caller (chapter 9, "Who still asks the coprocessor"), it is a handful of small routines and the objects still drawn the old way; the biggest, the stars of the hub and the opening, is now ours, on the main processor (hub 7% faster, the opening 17%).
-- Choosing the scenery's polygons for the lists: which records, their depth and whether they are off the screen (`hand_over`, `look_up`, `take_apart`, `record`: about 14% in level 1, 6% in the hub). Looked into on 21-12-2026 (chapter 9, "Choosing the polygons"): the processor needs each depth in the same picture, so it stays here; most of the time was polygons with textures of several sizes reading their corners from the game's memory, now kept in a record (3.4% less inside level 1).
-- The sound's envelopes and voice bookkeeping (`spu_tick`: 4%; about 2.3% since "Straight to the RSP", where it is called `run`).
-- Converting textures from the PSX's layout to the N64's (`convert`: 2%).
+**Who waits for whom.** In an ordinary second, nobody: the CPU has a quarter to a third of its time to spare. In the heavy ones the CPU sets the pace, and the RSP is not far behind: 885 in `27`. The CPU hardly ever waits for the RSP: 1 to 4 ms for room in its queue. The RDP is the freest of the three. (The one known exception is the screen where a saved game is named: chapter 9, "Only the half of video memory that holds textures".)
 
-Not to the RSP: the game's logic, which is one decision after another, and the interpreter (7.5% in level 1, 8% in the hub, 15% on the name screen), which, this page used to say, goes away when the level files' code is translated. Most of it was not that: it was jumps through registers taken for returns ([chapter 4](04-translating-to-c.md), "A jump is not a return").
+**What ares does not count**, and it matters most for the RSP. Its transfers between memory and the RSP go at 8 bytes a clock with no delay at the start. Measured on a console they are slower: 3.7 bytes for each cycle of the CPU, some 350 MB a second instead of 500, "plus some small fixed overhead" ([n64brew](https://n64brew.dev/wiki/Reality_Signal_Processor/Interface)). In `27` the RSP makes 272,000 transfers of 19 MB in all: 17 ms more by speed alone, and 4 more for every clock of that overhead if it waited for each one. It does not wait for all. But a reading of 885 may be well over 900 on a console, and nobody has tried.
+
+Nor does the emulator make the RSP wait for the RDP. On paper, with the RDP taking its time, between 109 and 127 KB of commands pile up at the worst instant, and the SDK's two buffers are 128 KB: on a console the RSP will stand still there now and then. It should do no harm by itself, for the RDP ends a picture at most 9 ms after its last command.
+
+**Is it the memory?** By volume, no. In `27`, KB in that second: 27,000 of pixels, 19,400 of the RSP, 13,300 of textures, 7,800 of drawing commands read, some 22,000 of the CPU's caches (worked out from the misses) and 14,400 for the screen: a hundred megabytes of the 500 it could move at best. What hurts is that each small piece has to be waited for: 40 to 50% of the CPU's work is waiting for a line of a cache.
+
+### What could still move
+
+In order of worth. "Measured" is what the task takes now; what it would save is always **estimated**.
+
+| Task | Now | Better on | Saves (estimated) | Work | Risk |
+|---|---|---|---|---|---|
+| Objects whose fog changes from corner to corner, triangle by triangle | CPU, some 350 ms in `13s1` (measured) | RSP: `rsp_object.S` | some 300 there, 0 elsewhere; RSP 30 to 60 more | A shade per corner; 1,350 bytes of program left. Under way | Looks: picture by picture |
+| Sound: how each note fades | CPU, 41 to 148 (measured, all of the sound's lists) | RSP: `rsp_sound.S`, which has some 2 KB of program left | 40 to 80 in the heavy moments, 10 to 20 in the others | Hard: the game asks how loud a note still is, so the CPU must be able to work it out when asked | Notes that never end; and `27` is where the RSP is fullest |
+| Each object's matrices | CPU, 20 to 45 (measured: `turn_matrix`, `turned_place`, `moved`) | RSP: `rsp_object.S` | 10 to 20 | Medium: one more matrix product per object; the CPU keeps those it asks about | Low |
+| Emptying the game's drawing table, 8 KB a picture | CPU, 12 to 13 in the three heavy moments (measured) | CPU: `order_table_cleared` first reads from memory what it is about to write over; the scenery's own loop does not (`about_to_fill`) | 6 | One line | None to speak of |
+| Choosing the scenery's polygons | CPU, 144 to 172 (measured) | RSP, perhaps | 60 to 100; RSP 50 to 80 more | Very hard: below | High |
+
+**Choosing the scenery** is the biggest single task, and chapter 9 left it on the CPU because the CPU needs each depth in the same picture. Two of its reasons are weaker today: triangles made from the game's own commands also hang from a place in the table, so the RSP could split the list by itself, and each polygon's sum of corners is already kept in one entry. One is as strong as ever: the CPU has to know which textures are used, to keep them and to make the missing ones. And there is a new one against: the RSP was idle then, and has 220 to 350 ms left now, less on a console. Not worth its risk while those moments (`play`, `10`, `1D`) are at 625 to 750 of 1,000.
+
+**The other way round**, is anything on the RSP that should not be? No, but two things there would be worth making lighter if it ever becomes the slowest:
+
+- *Mixing.* 140 to 214 ms go in one loop of some 20 instructions that fetches each sample of each voice, one at a time (`Have` in `rsp_sound.S`); the sums after it are done eight at a time. A voice played at its recorded speed, or with a steady level, could skip half of that. Not tried.
+- *Triangles.* 90 to 135 ms of the drawing go in the SDK's own code that works out a triangle's edges and sends it, for 40,000 to 58,000 triangles. It is what the RSP is for, and already uses its vectors.
+
+**Waste on the RDP?** There is some, and nothing to win by it today, for it is busy half of the time. In ms: clearing the picture 31 to 33 (it could be spared where the sky covers all; some 25); textures 76 to 145, one load for every one and a half or two triangles ("What looked like waste, and was not", above: keeping four at once would save some 20); waits before a change 20 to 31; lines and corners of triangles 99 to 143. It paints each point of the screen 2.3 to 3.5 times, because the game sorts from far to near and has no depth buffer; that is how it was made, and a depth buffer would cost more memory traffic than it saves. Only 5 to 40% of the pixels are mixed, nearly all of them where the game asks for it (light, the sea, water).
+
+### What is where it belongs
+
+- **The game's logic, scripts, collisions and camera: CPU.** One decision after another, each on the answer of the last. The RSP has no cache and 4 KB of memory, and would need a transfer for each question.
+- **Turning, projecting and cutting triangles: RSP.** Eight numbers at once, and nobody else needs the result. Points still turned by the CPU are those the game itself asks about.
+- **Mixing sound: RSP.** The same.
+- **Textures and recordings from the cartridge: by DMA**, while everybody else goes on. Making a texture ready is a few per second, except in `13`, where it is the colours of the triangles of the first row of the table.
+- **Filling: RDP.** It does it alone, with half of its time free.
+- **Waiting for code, 130 to 180 ms: nobody's.** It is not a task to move. Smaller code and a better placement ("Placed from what really happens") are the remedy, and moving a task to the RSP takes its waiting along: that is why such moves have gained more than their instructions.
+
+**In short: little is left to gain by moving things.** One thing in one kind of place is big, and it is under way. After it, the heavy moments are a long list of small tasks, each where it should be; what they need is less work or fewer cache misses, not another processor. And the RSP is no longer a free helper: whatever goes there has to be weighed against 700 to 900 ms already in use.
+
+Recommended, in order: finish the shade per corner; the one line in `order_table_cleared`; the objects' matrices, if more is still wanted; and before any more sound goes to the RSP, make its fetching loop lighter. Try a real console before anything else of this kind: it is the only one who can say how much the RSP really has left. None of these estimates has been tried.
 
 ## Figures and limits from the way
 
