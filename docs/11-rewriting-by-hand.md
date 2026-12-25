@@ -740,6 +740,9 @@ The other 38 pieces have less than 1% each. (Piece 57's share counts the functio
 `l_in_reach.c`: things that ask whether the one they watch is within reach in height and distance (piece 24, 7 places, 124 instructions)
 `l_thrown.c`: things sent off by another object, given a speed and a start, moving by it (piece 15, 11 places, 181 instructions)
 `l_sinkers.c`: things set up from the script's arguments that go down by a fixed amount until below a height (piece 35, 12 places, 151 instructions); not reached by the two level files' recordings, only by made-up situations
+`l_carriers.c`: things that carry another object: a picture counter running backwards round a cycle, a wait for the load to be gone, a limit on the carried one's pace (piece 23, 9 places, 120 instructions)
+`l_growers.c`: things that grow up to a size they hold, at the place of the one they watch (piece 18, 5 places, 95 instructions)
+`l_flat_shadow.c`: the shadow that only follows its owner over the ground, the same walk as `l_shadow.c` with its fields elsewhere (piece 42, 3 places, 119 instructions); only made-up situations
 
 One thing the original does wrong and ours repeats: where a crate changes, the authors' compiler kept a value in one word of the stack and reads it back from the next.
 

@@ -310,3 +310,14 @@ D34D77A53FF43DBB stepper_matches 00384 00418
 3A9A7706033480DA sinker_shows 000FC 00218
 3A9A7706033480DA sinker_waits 0013C
 3A9A7706033480DA sinker_goes_down 00280
+# Things that carry another object and keep it in check (l_carriers.c), in two level files
+FE626E0A13E0971E carrier_counts 00000 00010 00044 00078 0008C
+FE626E0A13E0971E carrier_waits 000A4 000C8 000E4
+FE626E0A13E0971E carrier_limits 00124
+# Things that grow up to a size they hold, at their owner's place (l_growers.c), in one level file
+D91C568554F53F51 grower_begins 00000
+D91C568554F53F51 grower_sized 000B8 000F0
+D91C568554F53F51 grower_is_there 00134
+D91C568554F53F51 grower_follows 001CC
+# The shadow that only follows its owner over the ground (l_flat_shadow.c), in two level files
+DCEDC5A21F92B6A0 flat_shadow_each_picture 00000 00070 00120
