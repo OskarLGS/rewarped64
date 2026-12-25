@@ -80,7 +80,8 @@ uint32_t recomp_call(uint32_t t);
 
 /* Leaves the rest to the original from pc on: the start, or a place where a block of it begins, with all that is still
  * to be read as the original has it. On the N64 there is no translated original: the interpreter does it, until
- * something it calls comes back to one of the places where ours comes in. For what hardly ever happens. */
+ * something it calls comes back to one of the places where ours comes in. No function does it on purpose any more: only one entered
+ * at a place that is not on its list (tools/comesback.py), as a snapshot taken in the middle of the original may ask. */
 static inline uint32_t leave_it(uint32_t pc)
 {
 #ifndef R64_SMALL
@@ -158,4 +159,25 @@ static inline void chip_w32(uint32_t a, uint32_t v)
     kept_countdown = interp_until_tick;
 #endif
 }
+/* For a loop in which time has to pass (n_frame_wait.c). A turn of it begins at "at", a block of n instructions: charged, and the clock asked. 1: the game goes on at
+ * interp_leave (an interrupt, or the picture's end). "skips": it is the loop that interp_wait_turns knows. */
+static inline int turn_begins(uint32_t at, int n, int skips)
+{
+    int leaves;
+#ifdef N64
+    interp_until_tick = kept_countdown;
+#endif
+    if (skips) interp_wait_turns(~0ull);
+    interp_until_tick -= n;
+    leaves = interp_until_tick <= 0 && block_slow(at);
+#ifdef N64
+    kept_countdown = interp_until_tick;
+#endif
+    return leaves;
+}
+#ifndef R64_SMALL /* while checking no time passes: each turn is compared by itself, as if it were a call */
+#define TURN(at, n, skips) do { if (native_check) return native_stopped = 0, (at); if (turn_begins(at, n, skips)) return interp_leave; } while (0)
+#else
+#define TURN(at, n, skips) do { if (turn_begins(at, n, skips)) return interp_leave; } while (0)
+#endif
 #endif

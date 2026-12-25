@@ -715,7 +715,7 @@ uint64_t interp_run(uint32_t pc, uint64_t budget)
             }
             interp_force = 0;
 #ifdef R64_ALL_OURS
-            /* No function of the program is translated, and hardly anything leaves its rest to the original (leave_it, parts.h).
+            /* No function of the program is translated, and nothing leaves its rest to the original but from a snapshot (leave_it, parts.h).
              * It is run here all the same, right but slow, and said once for each place where such a stretch begins. */
             if (!code && pc - recomp_base < recomp_words * 4) {
                 static uint32_t goes_on;

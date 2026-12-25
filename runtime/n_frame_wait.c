@@ -43,28 +43,6 @@ static void charge(int n)
 #endif
 }
 
-/* A turn of a loop begins at "at", a block of n instructions: charged, and the clock asked. 1: the game goes on at
- * interp_leave (an interrupt, or the picture's end). "skips": it is the loop that interp_wait_turns knows. */
-static int turn_begins(uint32_t at, int n, int skips)
-{
-    int leaves;
-#ifdef N64
-    interp_until_tick = kept_countdown;
-#endif
-    if (skips) interp_wait_turns(~0ull);
-    interp_until_tick -= n;
-    leaves = interp_until_tick <= 0 && block_slow(at);
-#ifdef N64
-    kept_countdown = interp_until_tick;
-#endif
-    return leaves;
-}
-#ifndef R64_SMALL /* while checking no time passes: each turn is compared by itself, as if it were a call */
-#define TURN(at, n, skips) do { if (native_check) return native_stopped = 0, (at); if (turn_begins(at, n, skips)) return interp_leave; } while (0)
-#else
-#define TURN(at, n, skips) do { if (turn_begins(at, n, skips)) return interp_leave; } while (0)
-#endif
-
 /* Until the counter gets to a0, or a1 * 32,768 turns: then it complains, and has the interrupts asked for again (USA 8004B3F0). */
 uint32_t picture_awaited(uint32_t pc)
 {

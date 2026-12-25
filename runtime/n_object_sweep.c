@@ -249,14 +249,15 @@ int state_asked_for(void)
  * a3 the record that is given the box: its +0x1020 is the six numbers of the box, for 8003BD18 to look up with; the fifth
  * and sixth arguments are an answer's place and a number the lookup is given). The first argument on the stack is how
  * many pictures the box is made for: the box reaches its square of 38,400 units (0x9600 over it, in each direction) from the
- * object, a little wider than 0xC80 where the number is larger. A request for 0 pictures is left to the original, which stops. */
+ * object, a little wider than 0xC80 where the number is larger. For 0 pictures the original divides by 0 and
+ * stops the machine, and so does ours; the only one who asks (n_floor_probe.c) always says 8. */
 uint32_t object_box_looked_up(uint32_t pc)
 {
     switch (pc) {
     case 0: {
         uint32_t o, p, at, buf, lo, hi, n, sp, top, box;
         n = r32(R[SP] + 0x10u);
-        if (n == 0) return leave_it(0x8002B394u);
+        if (n == 0) fatal("a box for 0 pictures (8002B394)");
         frame_in(0x28, 0x20, 0);
         sp = R[SP];
         o = R[A0]; p = R[A1]; at = R[A2]; buf = R[A3];

@@ -346,15 +346,25 @@ out:    return frame_out(0x20, 0x10, 2);
     }
 }
 
-/* So many pictures (a0) are let go by. 80071448 */
-uint32_t pictures_waited(uint32_t pc)
+/* So many ticks (a0) of the clock that the game keeps in a word of its own (8003AE8C) were to be let go by; but the difference
+ * is taken the wrong way round, so the first tick ends any wait. Nobody calls it. 80071448 */
+uint32_t ticks_waited(uint32_t pc)
 {
-    SPARE(COMPILED | NO_V0);
-    if (!pc) {
+    switch (pc) {
+    case 0:
         R[A1] = 0x80040000; R[V1] = r32(0x8003AE8C);
-        if (R[A0]) return leave_it(0x80071450); /* the time has to go by: the original's loop */
+        do {
+#ifndef R64_SMALL
+            native_also = 1u << V1; /* kept from turn to turn */
+#endif
+            TURN(0x80071450u, 6, 0);
+            __attribute__((fallthrough));
+    case 0x80071450: ;
+        } while (R[V1] - r32(0x8003AE8C) < R[A0]);
+        SPARE(COMPILED | NO_V0);
+        return R[RA];
+    default: return leave_it(pc);
     }
-    return pc ? leave_it(pc) : R[RA];
 }
 
 /* A picture's step of what is being done with the card. 8006F9B8 */

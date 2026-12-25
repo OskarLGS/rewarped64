@@ -147,7 +147,7 @@ Rules for each function:
 | Left: data taken for code, and pieces of one or two instructions that nothing reaches | 68 | 390 |
 | All | 1,296 | 77,207 |
 
-(Until that day only the lines' own functions were counted here, 688 and 56,241; the same way they are 689 and 56,629.) Of the code in level files, 38,450 instructions are by hand and 7 are not (`runtime/level_natives.txt`, chapter 11).
+(Until that day only the lines' own functions were counted here, 688 and 56,241; the same way they are 689 and 56,629.) Of the code in level files, all 38,457 instructions are by hand (`runtime/level_natives.txt`, chapter 11).
 
 **The interpreter stays, for tests only**: in the PC's test program it is the reference that says what the original does. The translator stays with it as a tool.
 
