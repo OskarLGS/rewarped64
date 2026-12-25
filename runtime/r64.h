@@ -146,7 +146,7 @@ static inline void cop0_restore(void) { cpu.cop0[12] = (cpu.cop0[12] & ~0xFu) | 
  * for the 16-byte lines that lie wholly inside. */
 static inline void about_to_fill(uint8_t *p, uint32_t n)
 {
-#if defined __mips__ && !defined NO_FILL_HINT
+#ifdef __mips__
     uint8_t *line = (uint8_t *)(((uintptr_t)p + 15) & ~(uintptr_t)15), *end = p + n;
     for (; line + 16 <= end; line += 16) __asm__ volatile ("cache 0x0D, 0(%0)" : : "r" (line) : "memory"); /* create dirty exclusive */
 #else

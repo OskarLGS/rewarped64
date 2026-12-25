@@ -874,7 +874,7 @@ static RARE SMALL int sil_draw(uint32_t edge)
             n_drawn++;
             { /* one more in the packet at hand (GPU_SILHOUETTE), which hangs in front of the ones before it when it is full */
                 uint8_t *op = MEM_AT(out);
-#if defined __mips__ && !defined NO_FILL_HINT
+#ifdef __mips__
                 if ((out & 15) != 4) __asm__ volatile ("cache 0x0D, 0(%0)" : : "r" (((uintptr_t)op + 15) & ~(uintptr_t)15) : "memory"); /* the line that begins here or in the next two words: about_to_fill */
 #endif
                 ram_w32(op, a_xy);
