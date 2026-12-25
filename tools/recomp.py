@@ -348,7 +348,7 @@ class Function:
                 out.append("    switch (pc) {" + "".join(f" case 0x{a:08X}u:" for a, _ in ways) + " break; default: interp_force = 1; return pc; }")
                 out.append("    if (block_enter(pc)) return interp_leave;")
                 if at_start:
-                    out.append(f"    goto B;\nslow: if (block_slow(0x{self.start:08X}u)) return interp_leave;\n    goto B;")
+                    out.append(f"    goto B;\nslow: if (block_slow(0x{self.start:08X}u)) return interp_leave;\n    pc = 0x{self.start:08X}u; goto B;")  # BLOCK left its own number in pc
                     out.append(f"L: BLOCK(0, {self.block_length(self.start)}); pc = 0x{self.start:08X}u; B:")
                 out.append("    switch (pc) {" + "".join(f" case 0x{a:08X}u: if ({h[0]}()) return {onward(h[1])}; break;" for a, h in ways) + " }")
                 out.append("    interp_force = 1; return pc;\n}\n#else")
