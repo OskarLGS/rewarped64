@@ -281,3 +281,7 @@ C0E55154A17C0019 attend_height_given 017B0
 FB9537B3A81DA415 trailer_begins 00000 00074 0009C
 FB9537B3A81DA415 trailer_asks 000B8 000E4 00114 00144 001D0
 FB9537B3A81DA415 trailer_drifts 00268 002F0
+# Things that go on at a pace and slow down when near something (l_drifters.c), in thirty-eight level files
+E40A39D7D1F02CA3 drifter_begins 00000 00050 00080 000B0
+E40A39D7D1F02CA3 drifter_moves 002EC
+E40A39D7D1F02CA3 drifter_slows 003EC
