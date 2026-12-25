@@ -22,6 +22,8 @@ def main():
     of, missing = collections.defaultdict(lambda: [0] * 5), collections.Counter()
     with open(sys.argv[1]) as f:
         for p in map(str.split, f):
+            if p[0] in "RB":  # tasks.py's
+                continue
             if p[0] == "D":
                 missing[data[bisect.bisect_right(starts[1], int(p[1], 16)) - 1][1]] += int(p[2])
             else:
