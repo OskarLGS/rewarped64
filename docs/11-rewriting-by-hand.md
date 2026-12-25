@@ -754,6 +754,7 @@ The other 38 pieces have less than 1% each. (Piece 57's share counts the functio
 - `l_sweepers.c`: things that sweep round a cycle of four parts, turning back, running up to a speed, turning forward and easing off, and steering by what they find at the place of the one they watch; one script in two copies (pieces 44 and 45, 8 and 10 places, 366 and 398 instructions); only made-up situations
 - Piece 54 (8 instructions) is the game's turn of `l_in_reach.c` again, listed for its sum; only made-up situations
 - `l_bearers.c`: piece 8 whole (872). Things that bear up to four companions, set them out beside themselves when they begin (which ones, by flags of the game's record) and carry them along whenever they move; 11 of its 19 places compared in 445 real calls, the rest only with made-up situations
+- `l_lane_wanderers.c`: piece 30 whole (804). Things that wander along a lane inside a box, turn about at its edges, wait out timed phases and keep their height near what they follow; 41 of its 43 places compared in 47,642 real calls, the other two (`0598`, `0E54`) only with made-up situations
 
 One thing the original does wrong and ours repeats: where a crate changes, the authors' compiler kept a value in one word of the stack and reads it back from the next.
 
