@@ -419,7 +419,7 @@ How we know it gives the same sound: `runtime/spu_list.h` does in C what a list 
 | Inside level 1 (4,800 to 5,400) | 2.74 | 2.59 |
 | The whole session up to 5,400 | 2.68 | 2.60 |
 
-The memory it takes came from the copy of the memory card that used to be kept there ("Saving", below). So now the RSP mixes, and `EXTRA=-DSOUND_CPU` is the old way. The lesson is the usual one here: a measurement says which is faster *today*, and the answer is worth asking again when the rest has changed.
+The memory it takes came from the copy of the memory card that used to be kept there ("Saving", below). So now the RSP mixes, and mixing on the main processor (`EXTRA=-DSOUND_CPU` for some days) was taken out on 25-12-2026. The lesson is the usual one here: a measurement says which is faster *today*, and the answer is worth asking again when the rest has changed.
 
 ### And unpacked by it
 
@@ -784,7 +784,7 @@ The machine code inside level files, 57 pieces on the USA disc, is 1.6 MB once t
 | Level 1 (4,800-5,400) | 22,500 | 6 |
 | Name of a saved game (16,200-16,380 of the author's third game) | 157,500 | 6 |
 
-The pieces each place needs add up to 90 to 175 KB compiled: none of the three fits whole, and loading them per level from the cartridge would not change that. But a few small pieces carry most of the work. Four were chosen: three that level 1 runs often (8, 6 and 4 KB) and one, 28 KB, that is two thirds of all the level code at the name screen. They are listed by their sums in `n64/Makefile` (`LEVEL_CODE_usa`); `tools/recomp_levels.py ... module=<sum>,<sum>` translates only those, and prints every piece's sum.
+The pieces each place needs add up to 90 to 175 KB compiled: none of the three fits whole, and loading them per level from the cartridge would not change that. But a few small pieces carry most of the work. Four were chosen: three that level 1 runs often (8, 6 and 4 KB) and one, 28 KB, that is two thirds of all the level code at the name screen. They are listed by their sums in `n64/Makefile` (`LEVEL_CODE_usa` then; since "All of it, from the cartridge", below, only the second game has such a list, `LEVEL_CODE_usa2`); `tools/recomp_levels.py ... module=<sum>,<sum>` translates only those, and prints every piece's sum.
 
 The first ROM with them was *slower*, and finding out why gave more than the pieces themselves. A piece found in memory was checked again, whole, every time memory might have changed, and that "might" was every DMA and every kernel call: some 23 times a frame. Each check went over every piece, once for each of its entry points, and also over pieces that were only candidates because an interpreted instruction had the same word as one of their entry points. On the PC trace that was 12 million words compared per 60 frames at the name screen. Three changes brought it down to 0.7 million:
 
@@ -858,7 +858,7 @@ Milliseconds per 60 frames, the worse of the two moments of each level file:
 
 (Before: the ROM of the evening, without the rarest word. The new placement of the functions is in it too, some 5% in most files.) Of the 84 moments one was slower, `03` at frame 9,120, by 2.6%. The interpreter did not run a thing there: the lists of misses said that the corners of the object at hand (`kept`, `model` and `pose` in `objects.c`) had fallen, with everything that moved, on the places of our own stack in the data cache. They are now beside the other busy data (`n64/data.ld`): 7% less in that file, 4.6% in the second game's river. In the planes the interpreter is now 3% of the time and the slowest thing is drawing. The slowest file is now `05` (2,366), and a seventh of its time is textures converted again and again, some 3,500 pieces a second: chapter 9, "A full shelf", has why and the cure.
 
-Level 1 takes 1,044 ms (1,061 before: its pieces are the same as always, but now `tools/cachetrace` knows where they are and keeps the rest of the program out of their way), with the same pictures and the same 384 KB left. The least that any level leaves is 352 KB, as before. The states of the machine every 60 frames were compared with those of the ROM as it was (`LINKED_LEVELS=1`): in a plane level the seven are equal; in one that goes back to the hub, six. In the other three words of memory differ, just past the last drawing command of a picture: whoever writes a command tells the data cache not to fetch the line it is about to fill (`about_to_fill`), and the end of the last line keeps what the cache had there, which depends on where our own code is. Nobody reads it. On the PC, with those pieces translated or interpreted, all of memory is the same.
+Level 1 takes 1,044 ms (1,061 before: its pieces are the same as always, but now `tools/cachetrace` knows where they are and keeps the rest of the program out of their way), with the same pictures and the same 384 KB left. The least that any level leaves is 352 KB, as before. The states of the machine every 60 frames were compared with those of the ROM as it was (an option of then, `LINKED_LEVELS=1`): in a plane level the seven are equal; in one that goes back to the hub, six. In the other three words of memory differ, just past the last drawing command of a picture: whoever writes a command tells the data cache not to fetch the line it is about to fill (`about_to_fill`), and the end of the last line keeps what the cache had there, which depends on where our own code is. Nobody reads it. On the PC, with those pieces translated or interpreted, all of memory is the same.
 
 Only for the American disc of the third game: the others have no list of what runs where. The first game has no use for it; the second links five pieces.
 
@@ -1131,3 +1131,14 @@ With the sound on the RSP too, that evening: 1.65 on average from 600 to 1,560 (
 **The states of the build without questions.** With `FEW=1` (chapter 4) `level1s.rec` ends in another state than in the usual build, the same in both engines. It changes whenever a function is added to `natives.txt`, because a function with a way in for ours keeps its question: `907616F8DC455ADB`, `CA11A6E85877A8BE` and `C4E25436DB54F812` were three of them.
 
 **A snapshot that lands elsewhere.** The snapshot of the screen for a name was made from the first 16,390 frames of a session played by hand. Another made from the same session at frame 16,140 gets to the level hub on the console. Not looked into.
+
+**Small ones.**
+
+- On a console with the bytes in the other order, the compiler at `-Os` turned each four-byte read of the game's memory into calls to `memcpy` and `__bswapsi2`. Reading byte by byte in our own code was quicker, until memory was kept in the console's own order.
+- `console_init` with automatic drawing redraws the whole screen for each line printed.
+- The ROM says every 60 frames how many accesses to memory went the long way ("Memory without a call"): some 3,100 in level 1 at that time, up to 7,800 in other levels. Many times that means that the translator missed a function that talks to the hardware.
+- The quick road of the sound mixed all of the 15.5 million samples of `level1b.rec`; the loudest value was often 32,768, the most there is, so it clips now and then. Not looked into.
+- The most entries a list of sound needed at half rate was 552 over one session and 1,230 over another. The ROM prints how many did not fit.
+- The interpreter ran 58,000 instructions of level code in 60 frames of level 1, before any of that code was linked in.
+- To try on the PC the pages of sound that come without their recordings, as the console asks for them: `make SOUND_CART=1 CC="gcc -DNO_SAMPLES"`.
+- The other regions' ROMs: `make -C n64 REGION=eur DRIVE=1 BUILD_DIR=../build/n64eur IMAGE=../build/eur/es.pack`, `make -C n64 REGION=usa1 BUILD_DIR=../build/n64usa1 IMAGE=../build/usa1/disc.pack`. A folder for each, or the objects of the other disc are used again; and no hyphen in its name, or it does not link.

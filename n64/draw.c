@@ -2124,11 +2124,6 @@ static int surface_draw(Scene *s, const Surface *o)
         if (i == (int)sizeof b / 8) from = (o->sea ? (const Eight *)(const void *)o->coast : (const Eight *)(const void *)patterns) - i;
         ((Eight *)(void *)(object_hooks.memory + (at - PhysicalAddr(object_hooks.memory))))[i] = from[i];
     }
-#ifdef TIME_SURFACE
-    { static int once; if (once++ < 6) { uint32_t t0; rspq_syncpoint_t sp = rspq_syncpoint_new(); do rspq_flush(); while (!rspq_syncpoint_check(sp)); t0 = C0_COUNT();
-      rspq_write(surface_overlay[o->sea], 0, at); sp = rspq_syncpoint_new(); do rspq_flush(); while (!rspq_syncpoint_check(sp));
-      debugf("surface took %lu\n", C0_COUNT() - t0); return 1; } }
-#endif
 #ifdef CHECK_SURFACE
     {
         Ready *from = (Ready *)(void *)(ready + (s->turn & 1) * (HEADS_BYTES + READY_BYTES) + HEADS_BYTES) + q->first;
@@ -2167,8 +2162,7 @@ void draw_scenes(void)
         c[2] = 0xFC000000 | ((uint32_t)(colour >> 32) & 0xFFFFFF); c[3] = (uint32_t)colour;
         c[4] = 0xEF000000 | ((uint32_t)(other >> 32) & 0xFFFFFF); c[5] = (uint32_t)other;
     }
-#ifndef NO_RUNS /* the commands' triangles one by one through the queue, as before */
-    {
+    { /* the commands' triangles in runs */
         View *v = malloc_uncached_aligned(16, sizeof *v);
         uint16_t *heads = malloc_uncached_aligned(16, 2 * RUN * 2);
         run = malloc_uncached_aligned(16, 2 * RUN * sizeof *run); /* (for a place that shares no line of the cache with anything else) */
@@ -2181,13 +2175,11 @@ void draw_scenes(void)
         shadow_view = v; /* the shadows' begin as this one */
         run_view = PhysicalAddr(v); run_overlay = scene_overlay;
     }
-#endif
-#ifndef NO_OBJECTS /* the objects' geometry by the main processor, as before */
     object_overlay = rspq_overlay_register(&rsp_object);
     object_hooks.memory = malloc_uncached(OBJECT_MEMORY);
     ready = malloc_uncached(2 * (HEADS_BYTES + READY_BYTES));
     if (!object_hooks.memory || !ready) fatal("no memory for the objects");
-#if !defined R64_FIRST_GAMES && !defined NO_RUNS && !defined NO_SHADOW_LIST /* the shadow's corners turned by the main processor, as before */
+#ifndef R64_FIRST_GAMES
     {
         View *v = malloc_uncached_aligned(16, 2 * sizeof *v + sizeof *shadow_heads * 2 + sizeof *shadow_texture);
         if (!v) fatal("no memory for the shadows");
@@ -2206,14 +2198,11 @@ void draw_scenes(void)
 #ifndef R64_FIRST_GAMES
     surface_overlay[0] = rspq_overlay_register(&rsp_land);
     surface_overlay[1] = rspq_overlay_register(&rsp_sea);
-#ifndef NO_SURFACE /* the land and the sea as commands, as before */
     object_hooks.surface = surface_draw;
-#endif
 #endif
 #ifdef R64_FIRST_GAMES
     extern void first_obj_init(uint8_t *, uint32_t, void (*)(int16_t *, const int32_t *, uint32_t),
                                void (*)(ObjectTexture *, uint32_t, const uint32_t *, uint32_t, uint32_t *)) __attribute__((weak));
     if (first_obj_init) first_obj_init(ready, HEADS_BYTES + READY_BYTES, view_of, object_texture);
-#endif
 #endif
 }

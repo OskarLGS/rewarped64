@@ -193,17 +193,12 @@ static __attribute__((noinline, noreturn)) void run_all(void)
     rdpq_init();
     longer_queue();
 
-#ifndef NATIVE
-#define NATIVE 1 /* -DNATIVE=0: the game's own routines, to measure what ours gain */
-#endif
-    native_on = NATIVE; /* our own drawing routines instead of the game's, where there are any */
+    native_on = 1; /* our own drawing routines instead of the game's, where there are any */
     gpu_draw = draw_command;
     gpu_shadow = draw_shadow;
     gpu_silhouette = draw_silhouette;
     gpu_written = draw_written;
-#ifndef NO_SCENES /* the scenery's geometry by the main processor, as before */
     draw_scenes();
-#endif
 #ifndef NO_PREPARE
     gpu_prepare = draw_prepare;
     gpu_prepared = draw_prepared;
@@ -219,9 +214,7 @@ static __attribute__((noinline, noreturn)) void run_all(void)
     guest_map();
     kernel_init();
     spu_init();
-#ifndef SOUND_CPU /* mixed by the second processor; -DSOUND_CPU: by this one, the same sound (docs/06) */
-    sound_open();
-#endif
+    sound_open(); /* mixed by the second processor (docs/06) */
     interp_pc = load_exe("rom:/game.exe");
 #ifdef LEVEL /* go into that level file from a new game (-DLEVEL=0x23, USA; REC= one of tools/autoplay.py's), as R64_POKE in the trace */
     interp_poke[0] = 0x80014BC8; interp_poke[1] = 5; interp_poke[2] = LEVEL; interp_poke[3] = 1;
@@ -274,16 +267,7 @@ static __attribute__((noinline, noreturn)) void run_all(void)
         t = C0_COUNT();
         /* The frame's sound. While the game runs slower than the real thing there is not enough of it,
          * and it comes out in bursts with silence between: nothing to do about that but run faster. */
-#ifndef SOUND_CPU
         sound_frame();
-#else
-        {
-            int i, taken = audio_push(spu_out, spu_out_n / 2, true);
-            for (i = 0; i < spu_out_n; i++) if (abs(spu_out[i]) > sound_peak) sound_peak = abs(spu_out[i]);
-            sound_made += (unsigned)spu_out_n / 2; sound_taken += (unsigned)taken;
-            spu_out_n = 0;
-        }
-#endif
         t_sound += C0_COUNT() - t;
         t = C0_COUNT();
         if (gpu_flips != flips) { /* the game shows the buffer it has just drawn: so do we */
