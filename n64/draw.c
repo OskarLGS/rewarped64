@@ -80,6 +80,9 @@ static int busy;                    /* primitives sent since the last wait for t
 static uint32_t texpage;            /* the current texture page, as the game last set it */
 static int bl;                      /* the primitive being drawn is see-through */
 static int screen_w, screen_h;
+#ifdef LIGHT_LAYER
+static int layer_cells;             /* squares of 64 by 16 added in this picture (light_layer.h) */
+#endif
 static int top, window_h;           /* the rows of the screen the game's picture takes; window_h 0: not known yet */
 uint32_t draw_stat[6]; /* for the speed report: processor ticks spent here, primitives, tiles converted, tiles loaded, mode changes */
 static void picture_done(surface_t *next), run_turn(void);
@@ -94,6 +97,9 @@ void draw_begin(surface_t *fb)
     int i;
     if (sh_active) shadow_end();
     picture_done(fb);
+#ifdef LIGHT_LAYER
+    layer_cells = 0;
+#endif
     if (!pool) {
         /* The game's memory starts at a multiple of 64 KB, and what is left free before it changes with every build: as many
          * of the big tiles as fit go there (docs/06, "Gaps closed"). It is 0 to 61 KB that nobody else can have. */
@@ -238,6 +244,12 @@ static __attribute__((noinline)) void copy_into(const uint32_t *f, int clip_x, i
 
 static int sx11(uint32_t v) { return ((int)(v & 0x7FF) ^ 0x400) - 0x400; }
 
+#ifdef LIGHT_LAYER
+#include "light_ramp.h"
+#else
+enum { ramp = 0, layer_on = 0, RAMP_KEY = 0 };
+#define layer_end() ((void)0)
+#endif
 /* A pixel of the original (5 bits each of red, green, blue from the low end) as this hardware wants it. All zeros is see-through.
  * dark 1: for a primitive that adds to the picture, a black texel changes nothing: leave it out.
  * dark 2: for one that takes from the picture, what matters is how much: the texel becomes
@@ -259,6 +271,9 @@ static uint16_t pixel(uint32_t p, int dark, uint32_t pale)
             uint32_t l = r < g ? (r < b ? r : b) : (g < b ? g : b);
             l = l * 255 / m;
             white = l > pale ? (l - pale) * 255 / (255 - pale) : 0;
+#ifdef LIGHT_GREYS
+            if (pale > 240) white = 0; /* greys, each rounded to five bits its own way: the corners' colour, or a red light through them is white */
+#endif
         }
         m = m << 3 | m >> 2;
         if (dark == 4) m = m > 127 ? 255 : m * 2;
@@ -316,6 +331,9 @@ static void convert(Tile *t, int tx, int ty, int cu, int cv, int s, int cx, int 
             if ((c >> 10 & 31) > bb) bb = c >> 10 & 31;
         }
         t->solid = solid_only ? 1 : plain > marked;
+#ifdef LIGHT_LAYER
+        if (dark == RAMP) t->solid = plain > marked || (plain && is_mixed_tile(colours, depth, w, h, tx, ty, cu, cv, s, cx)); /* then it is not only light */
+#endif
         if (allow_mixed && dark > 0 && plain && marked && is_mixed_tile(colours, depth, w, h, tx, ty, cu, cv, s, cx)) {
             t->solid = 2; /* two-pass: solid twin first, then marked texels blended here */
             t->twice = orig_twice;
@@ -327,6 +345,9 @@ static void convert(Tile *t, int tx, int ty, int cu, int cv, int s, int cx, int 
             uint16_t px;
             if (solid_only && (c & 0x8000)) px = 0;
             else if (t->solid == 2 && !(c & 0x8000)) px = 0;
+#ifdef LIGHT_LAYER
+            else if (dark == RAMP) px = ramp_pixel(c, t);
+#endif
             else px = pixel(c, t->solid == 2 ? orig_dark : dark, t->pale);
             v = v << 16 | px;
             if ((i & 3) == 3) t->palette[i >> 2] = v;
@@ -354,6 +375,9 @@ static void convert(Tile *t, int tx, int ty, int cu, int cv, int s, int cx, int 
                 if ((c & 31) > br) br = c & 31;
                 if ((c >> 5 & 31) > bg) bg = c >> 5 & 31;
                 if ((c >> 10 & 31) > bb) bb = c >> 10 & 31;
+#ifdef LIGHT_LAYER
+                if (dark == RAMP) v = v << 16 | ramp_pixel(c, t); else
+#endif
                 v = v << 16 | pixel(c, dark, t->pale);
             }
             if (((i + 1) << (2 + depth) & 63) == 0) *out++ = v;
@@ -374,6 +398,10 @@ static void convert(Tile *t, int tx, int ty, int cu, int cv, int s, int cx, int 
 static __attribute__((noinline)) void light_of(Tile *t, int depth, int tx, int ty, int cx, int cy, int u0, int v0, int u1, int v1)
 {
     uint32_t sum[3] = { 0, 0, 0 }, most = 0, brightest = 0;
+#ifdef LIGHT_LAYER
+    uint16_t seen[81];
+    int n = 0;
+#endif
 #ifdef R64_FIRST_GAMES
     uint32_t each = 0, strongest; /* the strongest channel of every texel: with a single hue it is always the same one */
 #endif
@@ -384,6 +412,9 @@ static __attribute__((noinline)) void light_of(Tile *t, int depth, int tx, int t
         if (depth == 0) c = colours[(cx + ((c >> ((u & 3) * 4)) & 15)) & (VW - 1)];
         else if (depth == 1) c = colours[(cx + ((c >> ((u & 1) * 8)) & 255)) & (VW - 1)];
         if (!(c & 0x8000)) continue; /* this one does not add */
+#ifdef LIGHT_LAYER
+        if (n < 81) seen[n++] = (uint16_t)c;
+#endif
 #ifdef R64_FIRST_GAMES
         strongest = c & 31;
         if ((c >> 5 & 31) > strongest) strongest = c >> 5 & 31;
@@ -401,6 +432,9 @@ static __attribute__((noinline)) void light_of(Tile *t, int depth, int tx, int t
     t->pale = t->hue[0] < t->hue[1] ? t->hue[0] : t->hue[1];
     if (t->hue[2] < t->pale) t->pale = t->hue[2];
     t->twice = brightest <= 16;
+#ifdef LIGHT_LAYER
+    if (ramp) ramp_of(t, seen, n);
+#endif
 #ifdef R64_FIRST_GAMES
     /* Several hues have no colour in common to give to the corners. As the blender wants a texel's amount or its colour, not both,
      * the colour is chosen: nearly solid (MANY_ALPHA), without its darkest texels, which would add next to nothing. */
@@ -627,7 +661,7 @@ static const Tile *tile_for(uint32_t page, uint32_t clut, int u0, int v0, int u1
             if (u1 < cu + w && v1 < cv + h) break;
         }
     }
-    key = (page & 0x19F) | (depth < 2 ? clut << 9 : 0) | (uint32_t)dark << 30 | (allow_mixed && dark && depth < 2 ? 1u << 28 : 0);
+    key = (page & 0x19F) | (depth < 2 ? clut << 9 : 0) | (uint32_t)dark << 30 | (allow_mixed && dark && depth < 2 ? 1u << 28 : 0) | (ramp ? RAMP_KEY : 0);
     patch = (uint32_t)cu | (uint32_t)cv << 8 | (uint32_t)s << 16 | (uint32_t)kind << 20;
 #ifdef R64_FIRST_GAMES
     /* not a rectangle's: its palette is not after its texels, where rsp_scene.S looks for a triangle's */
@@ -658,6 +692,9 @@ static const Tile *tile_for(uint32_t page, uint32_t clut, int u0, int v0, int u1
     if (dark == 3) light_of(t, depth, tx, ty, t->px0, t->py, u0, v0, u1, v1);
 #ifdef R64_FIRST_GAMES
     if (t->many) dark = MANY;
+#endif
+#ifdef LIGHT_LAYER
+    if (ramp) { convert(t, tx, ty, cu, cv, s, t->px0, t->py, RAMP); return t; }
 #endif
     convert(t, tx, ty, cu, cv, s, t->px0, t->py, dark + t->twice);
     return t;
@@ -716,7 +753,7 @@ static void use(const Tile *t)
     uint32_t bytes = kinds[t->kind].bytes;
     if (t == loaded) return;
     draw_stat[3]++;
-    if (kinds[t->kind].depth < 2 && !(loaded && ((loaded->page ^ t->page) & ~0x7Fu) == 0 && loaded->twice == t->twice && loaded->pale == t->pale)) /* the palette too, unless the last tile had the same one */
+    if (kinds[t->kind].depth < 2 && !(loaded && ((loaded->page ^ t->page) & ~0x7Fu) == 0 && loaded->twice == t->twice && loaded->pale == t->pale && !(t->page & RAMP_KEY))) /* the palette too, unless the last tile had the same one */
         rspq_write(RDPQ_OVL_ID, RDPQ_CMD_SYNC_LOAD, 0, 0, CMD(RDPQ_CMD_SYNC_PIPE), 0,
                    CMD(RDPQ_CMD_SET_TEXTURE_IMAGE) | FMT_RGBA16 << 19 | 255, PhysicalAddr(t->palette),
                    CMD(RDPQ_CMD_LOAD_TLUT), LOAD_PALETTE << 24 | (kinds[t->kind].depth ? 255 : 15) << 14,
@@ -772,7 +809,11 @@ static __attribute__((noinline)) void send_run(void)
     run[run_next - 1].next = 0;
     data_cache_hit_writeback(&run[run_open], (unsigned long)(run_next - run_open) * sizeof *run);
     if (mode == 1) set_mode(0); /* as in scene_draw */
+#ifdef LIGHT_LAYER
+    rspq_write(run_overlay, 0, layer_on ? light_run_view : run_view, 0, 0, 0, pair(run_open - 1, run_open));
+#else
     rspq_write(run_overlay, 0, run_view, 0, 0, 0, pair(run_open - 1, run_open));
+#endif
     mode = -1;
     busy = 1;
     loaded = 0;
@@ -788,12 +829,17 @@ static void run_turn(void)
 static int run_room(void) { return run_next + 2 <= run_end; } /* a polygon is one or two */
 /* mode, as set_mode has it; tag: which palette, 0x7FFF: load it whatever was there */
 static int mode_code(int m) { return m == 26 ? 2 : m == 30 ? 6 : m == 34 ? 8 : m == 38 ? 9 : m >> 1 & 7; }
+#ifdef LIGHT_LAYER
+#define CODE(m, t) ((t) && (t)->page & RAMP_KEY ? light_code(t) : mode_code(m))
+#else
+#define CODE(m, t) mode_code(m)
+#endif
 static void run_add(int m, const Tile *t, uint32_t tag, const uint32_t *xy, const uint32_t *rgba, const uint32_t *st, int k0)
 {
     Ready *r = &run[run_next++];
     about_to_fill((uint8_t *)r, sizeof *r);
     r->xy0 = xy[k0]; r->xy1 = xy[1]; r->xy2 = xy[2];
-    r->tag_how = tag << 17 | (t ? 0xCE00u | t->kind : 0xCC00u) | (uint32_t)mode_code(m) << 3;
+    r->tag_how = tag << 17 | (t ? 0xCE00u | t->kind : 0xCC00u) | (uint32_t)CODE(m, t) << 3;
     r->tile = t ? PhysicalAddr(t->texels) : 0;
     r->rgba[0] = rgba[k0]; r->rgba[1] = rgba[1]; r->rgba[2] = rgba[2];
     r->st[0] = st[k0]; r->st[1] = st[1]; r->st[2] = st[2];
@@ -930,6 +976,10 @@ static void box(int x, int y, int w, int h, uint32_t c)
     rdpq_fill_rectangle(x, y, x + w, y + h);
 }
 
+#ifdef LIGHT_LAYER
+void draw_done(void) { if (layer_on) layer_end(); draw_flush(); } /* before a picture is handed over */
+#endif
+
 /* A number in the top left corner, in digits of seven bars like a clock's: the pictures shown
  * last second. No font, so no memory. */
 void draw_counter(unsigned n)
@@ -938,6 +988,7 @@ void draw_counter(unsigned n)
     static const int8_t at[7][4] = { {1,0,4,1}, {5,1,1,4}, {5,6,1,4}, {1,10,4,1}, {0,6,1,4}, {0,1,1,4}, {1,5,4,1} };
     int digits = n >= 100 ? 3 : n >= 10 ? 2 : 1, d, b, x0 = 8, y0 = top + 8, k = 2; /* k: size of one unit, in pixels */
 
+    if (layer_on) layer_end();
     draw_flush();
     rdpq_set_scissor(0, 0, screen_w, screen_h);
     busy = 1; mode = -1; /* whatever the second processor left set up */
@@ -1134,6 +1185,7 @@ static __attribute__((noinline, optimize("Os"))) void shadow_end(void)
 
 static __attribute__((optimize("Os"))) void shadow_begin(void)
 {
+    if (layer_on) layer_end();
     draw_flush(); /* the triangles waiting are the picture's */
     if (busy) rdpq_sync_pipe();
     rdpq_set_color_image(&shadow_surf);
@@ -1432,6 +1484,10 @@ static void command(const uint32_t *f, int n, int off_x, int off_y, int clip_x, 
     int op = (int)(f[0] >> 24), textured = op & 4;
 
     if (sh_active) shadow_end();
+#ifdef LIGHT_LAYER
+    if ((op & 0xE6) == 0x26 && light_command(f, off_x - clip_x, off_y + top - clip_y)) { here_x = clip_x; here_y = clip_y; return; }
+#endif
+    if (layer_on && op != 0xE1) layer_end();
     bl = op >= 0x20 && op < 0x80 && (op & 2);
     here_x = clip_x; here_y = clip_y;
     off_x -= clip_x; off_y += top - clip_y; /* from places in video memory to places on the screen */
@@ -1599,6 +1655,7 @@ static void remake(Tile *t)
 static void prepared(const uint32_t *f, int corners, uint32_t dx, uint32_t dy)
 {
     uint32_t what = (f[3] >> 16 & 0xFF00) | f[6] >> 24, how;
+    if (layer_on) layer_end();
     Tile *t = &tiles[what & 511];
     if (t->turn != (what >> 9 & 31)) { draw_stat[5]++; return; } /* its place was given away since: only when one picture needs more tiles than there are */
     if (!t->live) remake(t);
@@ -1735,6 +1792,7 @@ static void scene_draw(Scene *s, int end, int slot, int off_x, int off_y)
     static View views[3] __attribute__((aligned(16)));
     static int turn;
     uint32_t t = C0_COUNT();
+    if (layer_on) layer_end();
     draw_flush();
     if (!s->begun) {
         View *v;
@@ -1785,7 +1843,13 @@ static void object_texture(ObjectTexture *o, uint32_t code, const uint32_t *uv, 
 #ifndef R64_FIRST_GAMES
     doubled_later = 1;
 #endif
+#ifdef LIGHT_LAYER
+    ramp = true_light = code >> 9 & 1; /* hand_object: for the layer */
+#endif
     t = make_up(f, 3, step, p, &m);
+#ifdef LIGHT_LAYER
+    ramp = true_light = 0;
+#endif
 #ifndef R64_FIRST_GAMES
     doubled_later = 0;
 #endif
@@ -1793,11 +1857,14 @@ static void object_texture(ObjectTexture *o, uint32_t code, const uint32_t *uv, 
     for (k = 0; k < 3; k++) o->st[k] = p[k].st;
     o->far = p[0].rgba;
     o->tints = bl && (texpage & 0x20) && !MANY_OF(t) ? 0 : ~0u; /* light: paint has put how much there is in "a" and left the colour at its brightest. Fog on both would dim it twice */
-    w = (uint32_t)(!t ? 0 : code & 2 ? 0x7FFF << 1 : (uv[0] >> 16 & 0x7FFF) << 1) << 16 | (t ? TEXTURED | t->kind : SHADED) | (uint32_t)mode_code(m) << 3 | LATER;
+    w = (uint32_t)(!t ? 0 : code & 2 ? 0x7FFF << 1 : (uv[0] >> 16 & 0x7FFF) << 1) << 16 | (t ? TEXTURED | t->kind : SHADED) | (uint32_t)CODE(m, t) << 3 | LATER;
     o->tag = (uint16_t)(w >> 16); o->how = (uint16_t)w;
     o->tile = t ? PhysicalAddr(t->texels) : 0;
     o->what = t ? (uint32_t)(t - tiles) | (uint32_t)t->turn << 9 : ~0u;
     *tint = !bl ? 0 : !t ? 1 : MANY_OF(t) ? 3 << 28 : 1 | (uint32_t)t->twice << 1 | (texpage >> 5 & 3) << 2 | (uint32_t)(t->hue[0] >> 1) << 4 | (uint32_t)t->hue[1] << 11 | (uint32_t)t->hue[2] << 19;
+#ifdef LIGHT_LAYER
+    if (code & 0x200 && !(t && t->page & RAMP_KEY && t->pale)) *tint = 0; /* solid texels in it: not only light */
+#endif
     if (t) tiles[t - tiles].used = now + 1;
     texpage = page;
 }
@@ -1818,12 +1885,18 @@ static void object_paint(uint32_t *rgba, const uint32_t *colors, uint32_t code, 
     doubled_later = 1;
 #endif
 #endif
+#ifdef LIGHT_LAYER
+    true_light = code >> 9 & 1;
+#endif
     if (colors[0] == colors[1] && colors[1] == colors[2]) rgba[0] = rgba[1] = rgba[2] = paint(colors[0], (int)(code & 4), t);
     else {
         for (k = 0; k < 3; k++) p[k].rgba = paint(colors[k], (int)(code & 4), t);
         same_light(p, 3);
         for (k = 0; k < 3; k++) rgba[k] = p[k].rgba;
     }
+#ifdef LIGHT_LAYER
+    true_light = 0;
+#endif
 #ifndef R64_FIRST_GAMES
     doubled_later = 0;
 #endif
@@ -1841,7 +1914,9 @@ static __attribute__((unused)) uint32_t shadow_list(Scene *s) /* its number, fro
 {
     static uint32_t turn, n;
     unsigned i;
+#ifndef LIGHT_LAYER /* the lists are the lights' too */
     if (!shadow_fits) return 0;
+#endif
     if (!s->objects) { ObjectCall none; memset(&none, 0, sizeof none); if (!object_draw(s, &none)) return 0; s->objects++; } /* it empties the table */
     if (turn != s->turn) { turn = s->turn; n = 0; for (i = 0; i < sizeof *shadow_heads / 8; i++) ((Eight *)(void *)shadow_heads[turn & 1])[i] = 0; }
     if (n == SHADOWS - 1) return 0;
@@ -1859,6 +1934,10 @@ static __attribute__((unused)) void shadow_out(uint32_t list, int off_x, int off
     busy = 1;
     loaded = 0;
 }
+
+#ifdef LIGHT_LAYER
+#include "light_layer.h"
+#endif
 
 /* One colour for the whole triangle: the third game's polished things, some 300 a picture. What object_paint does, without leaving
  * anything in memory for paint to find */
@@ -1886,18 +1965,33 @@ static int object_draw(Scene *s, const ObjectCall *o)
     for (i = 0; i < 3; i++) if (far_away[i] != (int16_t)far_away[i]) return 0;
     for (i = 0; i < 5; i++) view[i] = (int32_t)gte_read(32 + i);
     view[5] = (int32_t)gte_read(32 + 26); view[6] = (int32_t)gte_read(32 + 24); view[7] = (int32_t)gte_read(32 + 25);
-    view_of(block, view, o->screen);
+#ifdef LIGHT_LAYER
+    uint32_t screen = o->screen;
+    if (o->light) { /* half as wide: light_layer.h */
+        view[0] = (int32_t)(((uint32_t)view[0] & 0xFFFF0000) | (uint16_t)((int16_t)view[0] >> 1));
+        view[0] = (view[0] >> 17 << 16) | (view[0] & 0xFFFF);
+        view[1] = (int32_t)(((uint32_t)view[1] & 0xFFFF0000) | (uint16_t)((int16_t)view[1] >> 1));
+        far_away[0] >>= 1; view[6] >>= 1; screen = (screen & 0xFFFF0000) | (screen & 0xFFFF) >> 1;
+    }
+#else
+#define screen o->screen
+#endif
+    view_of(block, view, screen);
     for (i = 0; i < 3; i++) { block[16 + i] = (int16_t)far_away[i]; block[19 + i] = (int16_t)o->origin[i]; }
     block[22] = (int16_t)(o->average << 5);
     block[23] = (int16_t)(o->fog > 0xFFF ? 0xFFFF : o->fog << 4);
     w[0] = (uint32_t)o->base[0]; w[1] = (uint32_t)o->base[1];
     block[14] = (int16_t)o->level;
-    w[2] = o->side; w[3] = o->screen << 18 | (o->screen >> 14 & 0xFFFC);
+    w[2] = o->side; w[3] = screen << 18 | (screen >> 14 & 0xFFFC);
+#undef screen
     at = PhysicalAddr(object_hooks.memory);
     w[4] = at + o->pose[0]; w[5] = at + o->pose[1]; w[6] = at + o->faces; w[7] = at + o->textures;
     w[8] = PhysicalAddr(ready + (s->turn & 1) * (HEADS_BYTES + READY_BYTES)); w[9] = w[8] + HEADS_BYTES;
     w[10] = (uint32_t)(o->n_corners + 7) / 8; w[11] = (uint32_t)o->n_faces;
     w[12] = !s->objects;
+#ifdef LIGHT_LAYER
+    if (o->light) { w[0] = w[1] = o->light & 255; w[8] = PhysicalAddr(shadow_heads[o->light >> 8]); block[22] = 0; }
+#endif
     if (o->shadow) { w[0] = w[1] = o->shadow & 255; w[7] = PhysicalAddr(shadow_texture); w[8] = PhysicalAddr(shadow_heads[o->shadow >> 8]); }
     w[13] = (uint32_t)(o->cut != 0) << 16 | (OBJECT_DRAWN - (s->turn - surface_turn < 3 ? surface_most : 0)); /* CUT and MOST: the land or the sea has the rest */
     w[14] = (uint32_t)(uint16_t)o->up[0] << 16 | (uint16_t)o->up[1]; w[15] = (uint32_t)(uint16_t)o->up[2] << 16;
@@ -2197,6 +2291,10 @@ void draw_scenes(void)
         memset(shadow_texture, 0, sizeof *shadow_texture);
         shadow_texture->tints = ~0u; shadow_texture->how = SHADED; shadow_texture->what = ~0u;
         object_hooks.shadow = shadow_list; object_hooks.shadow_out = shadow_out;
+#ifdef LIGHT_LAYER
+        object_hooks.shadow = own_shadow;
+        layer_init(v, (const View *)UncachedAddr((void *)(uintptr_t)(run_view | 0x80000000u)));
+#endif
     }
 #endif
     object_hooks.texture = object_texture;

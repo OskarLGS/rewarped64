@@ -508,6 +508,9 @@ static APART int by_ours(const uint32_t *w, int n)
         return 1;
     }
     if (w[0] == GPU_SHADOW_LIST && object_hooks.shadow_out) { object_hooks.shadow_out(w[1], off_x, off_y, clip_x0, clip_y0, clip_x1, clip_y1); return 1; }
+#ifdef LIGHT_LAYER
+    if (w[0] == GPU_LIGHT_LIST && object_hooks.light_out) { object_hooks.light_out(w[1], off_x - clip_x0, off_y - clip_y0); return 1; }
+#endif
     if (w[0] != GPU_SILHOUETTE) return 0;
     w++; n /= 3;
     if (gpu_silhouette && clip_y0 >= disp_y + disp_h && !set_mask && !check_mask && gpu_silhouette(w, n, off_x, off_y, clip_x0, clip_y0, clip_x1, clip_y1)) return 1;

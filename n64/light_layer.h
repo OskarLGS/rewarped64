@@ -1,0 +1,209 @@
+/* Light that adds, kept apart until it can be added (docs/09, "Light on a layer of its own"). Part of draw.c, only in a build with
+ * EXTRA=-DLIGHT_LAYER; without it, everything is as the comment of paint says.
+ *
+ * What goes wrong when a big light is mixed straight into the picture is that one amount serves for red, green and blue: a red that
+ * is full takes the ground's green and blue away with it. So the big lights are drawn on a second picture that starts black, where
+ * there is nothing to take away, and then that one is added to the picture in one go, by the part of the hardware that does stop at
+ * white in each colour: the one that puts textures together (the combiner), with both pictures as textures.
+ *
+ * Only the squares of 64 by 16 pixels that a light touches are cleared and added. The layer is open while lights follow one another;
+ * whatever else is to be drawn closes it (layer_end) and goes on top.
+ * The layer has half the picture's columns: light is soft, and the chip that paints has half the pixels to go through for every light. */
+#ifndef LIGHT_CELLS
+#define LIGHT_CELLS 150
+#endif
+enum { LAYER_W = 256, LAYER_H = 240, CELL_W = 64 /* of the picture; half of it on the layer */, CELL_H = 16, LAYER_ROWS = LAYER_H / CELL_H,
+       LAYER_SMALL = 2000,   /* pixels: a smaller light does not open it */
+       LAYER_CELLS = LIGHT_CELLS };  /* squares in a picture; from there on, the game's own commands stay out of it */
+static surface_t layer;
+static uint8_t covered[LAYER_ROWS];     /* a bit for each square of a row */
+static uint32_t light_modes[10][6];     /* modes, for a list or a run that is for the layer: 1 to 6 are its own (light_code) */
+
+/* Black, and to be added at the end: the squares under these places of the picture (the last ones included). */
+static void layer_cover(int x0, int y0, int x1, int y1)
+{
+    int row, x;
+    if (x0 < 0) x0 = 0;
+    if (y0 < top) y0 = top;
+    if (x1 >= screen_w) x1 = screen_w - 1;
+    if (y1 >= top + window_h) y1 = top + window_h - 1;
+    if (x0 > x1) return;
+    for (row = y0 / CELL_H; row <= y1 / CELL_H; row++) {
+        uint32_t want = ((2u << x1 / CELL_W) - 1) & ~((1u << x0 / CELL_W) - 1) & ~(uint32_t)covered[row];
+        if (!want) continue;
+        covered[row] |= (uint8_t)want;
+        draw_flush();
+        for (x = 0; x < LAYER_W * 2 / CELL_W; x++) if (want >> x & 1) {
+            int from = x;
+            while (want >> (x + 1) & 1) x++;
+            box(from * CELL_W / 2, row * CELL_H, (x + 1 - from) * CELL_W / 2, CELL_H, 0);
+            layer_cells += x + 1 - from;
+        }
+    }
+}
+
+static void layer_target(const surface_t *s, int w)
+{
+    if (busy) rdpq_sync_pipe();
+    rdpq_set_color_image(s);
+    if (window_h) __rdpq_set_scissor((uint32_t)(top * 4), (uint32_t)((w * 4) << 12) | (uint32_t)((top + window_h) * 4));
+    mode = -1;
+    loaded = 0;
+    busy = 0;
+}
+
+static __attribute__((noinline, optimize("Os"))) void layer_begin(void)
+{
+    draw_flush(); /* the triangles waiting are the picture's */
+    layer_target(&layer, screen_w / 2);
+    rdpq_set_env_color(RGBA32(ramp_ends[1][0], ramp_ends[1][1], ramp_ends[1][2], 255));
+    rdpq_set_prim_color(RGBA32(ramp_ends[2][0], ramp_ends[2][1], ramp_ends[2][2], 255));
+    memset(covered, 0, sizeof covered);
+    layer_on = 1;
+}
+
+/* The sum. A texture's colour and another's, added, may pass one and a half, and there the combiner goes round to black, as the blender
+ * does past one. So it is done in two steps that cannot: first the picture and 0.45 of the light, 1.45 at most; and then that goes
+ * towards white by the light (from over white it comes back). Against min(1, picture + light) it is a little more in the dark and a little less near
+ * white; on the way through the layer lights that pile up have lost a little, so it even suits. */
+#define LAYER_SUM RDPQ_COMBINER2((TEX1, 0, ENV, TEX0), (0, 0, 0, 1), (1, COMBINED, TEX1, COMBINED), (0, 0, 0, 1))
+static __attribute__((noinline, optimize("Os"))) void layer_end(void)
+{
+    int row, x;
+    draw_flush();
+    layer_on = 0;
+    layer_target(drawing, screen_w);
+    rdpq_set_mode_standard();
+    rdpq_mode_combiner(LAYER_SUM);
+    rdpq_mode_filter(FILTER_BILINEAR); /* between two columns of the layer; the picture's pixels fall on its texels' very places and stay as they are */
+    rdpq_set_env_color(RGBA32(115, 115, 115, 255));
+    rdpq_set_tile(TILE2, FMT_RGBA16, 0, CELL_W * 2, NULL);
+    rdpq_set_tile(TILE3, FMT_RGBA16, 2048, CELL_W, &(rdpq_tileparms_t){ .s.clamp = true, .t.clamp = true, .s.shift = 1 });
+    for (row = 0; row < LAYER_ROWS; row++) for (x = 0; covered[row] >> x; x++) if (covered[row] >> x & 1) {
+        uint32_t s = (uint32_t)x * CELL_W, t = (uint32_t)row * CELL_H, from = s << 14 | t << 2, to = (s + CELL_W - 1) << 14 | (t + CELL_H - 1) << 2,
+                 from_2 = s << 13 | t << 2, to_2 = (s / 2 + CELL_W / 2 - 1) << 14 | (t + CELL_H - 1) << 2;
+        rspq_write(RDPQ_OVL_ID, RDPQ_CMD_SYNC_LOAD, 0, 0, CMD(RDPQ_CMD_SYNC_TILE), 0,
+                   CMD(RDPQ_CMD_SET_TEXTURE_IMAGE) | FMT_RGBA16 << 19 | (uint32_t)(drawing->width - 1), PhysicalAddr(drawing->buffer),
+                   CMD(RDPQ_CMD_LOAD_TILE) | from, 2u << 24 | to);
+        rspq_write(RDPQ_OVL_ID, RDPQ_CMD_SET_TEXTURE_IMAGE, FMT_RGBA16 << 19 | (LAYER_W - 1), PhysicalAddr(layer.buffer),
+                   CMD(RDPQ_CMD_LOAD_TILE) | from_2, 3u << 24 | to_2);
+        rdpq_texture_rectangle(TILE2, (int)s, (int)t, (int)s + CELL_W, (int)t + CELL_H, (int)s, (int)t);
+    }
+    rspq_write(RDPQ_OVL_ID, RDPQ_CMD_SYNC_TILE, 0, 0);
+    rdpq_set_tile(TILE2, kinds[2].format, 0, kinds[2].pitch, NULL); /* back as the tiles want them */
+    rdpq_set_tile_size(TILE2, 0, 0, kinds[2].w, kinds[2].h);
+    rdpq_set_tile(TILE3, kinds[3].format, 0, kinds[3].pitch, NULL);
+    rdpq_set_tile_size(TILE3, 0, 0, kinds[3].w, kinds[3].h);
+    rdpq_sync_pipe();
+    rdpq_set_env_color(RGBA32(255, 255, 255, 255)); /* as draw_begin leaves it */
+    mode = -1;
+    loaded = 0;
+    busy = 1;
+}
+
+/* The objects that are nothing but light and big (hand_object). Like the hero's shadow, their triangles go to lists of their
+ * own; each list is drawn on the layer when the game's order comes to it. Between two lists there may be something else to draw, and then
+ * each is a sum of its own: so once the lists of a picture could take LAYER_CELLS squares, a light goes with the one nearest to it. */
+enum { GROUPS = 10, BOXES = 6 };
+typedef struct { uint32_t list; int far, n; int16_t box[BOXES][4]; } LightGroup;
+static LightGroup groups[2][GROUPS];
+static int cells_of(const int *box)
+{
+    int x0 = box[0] < 0 ? 0 : box[0], x1 = box[2] >= screen_w ? screen_w - 1 : box[2], y0 = box[1] < 0 ? 0 : box[1], y1 = box[3] >= LAYER_H ? LAYER_H - 1 : box[3];
+    return x0 > x1 || y0 > y1 ? 0 : (x1 / CELL_W - x0 / CELL_W + 1) * (y1 / CELL_H - y0 / CELL_H + 1);
+}
+static uint32_t light_list(Scene *s, int far, const int *box, int *fresh)
+{
+    static uint32_t turn;
+    static int n, cells;
+    LightGroup *g = groups[s->turn & 1], *best = 0;
+    int i, k, more = cells_of(box);
+    if (turn != s->turn) { turn = s->turn; n = cells = 0; }
+    for (i = 0; i < n; i++) { /* the nearest to it of those behind it, or, with none, of all: a light seen through a thing in front of it is worse than one covered */
+        int d = far - g[i].far, was = best ? far - best->far : 0;
+        if (!best || (d <= 0 ? was > 0 || d > was : was > 0 && d < was)) best = &g[i];
+    }
+    *fresh = 0;
+    if (!best || (abs(best->far - far) > 1 && n < GROUPS && cells + more <= LAYER_CELLS)) {
+        uint32_t list = shadow_list(s);
+        if (list) { best = &g[n++]; best->list = list; best->far = far; best->n = 0; *fresh = 1; }
+        else if (!best) return 0;
+    }
+    cells += more;
+    if (best->n < BOXES) { for (k = 0; k < 4; k++) best->box[best->n][k] = (int16_t)box[k]; best->n++; }
+    else for (k = 0; k < 4; k++) if (k < 2 ? box[k] < best->box[BOXES - 1][k] : box[k] > best->box[BOXES - 1][k]) best->box[BOXES - 1][k] = (int16_t)box[k];
+    return best->list;
+}
+static void light_out(uint32_t list, int off_x, int off_y)
+{
+    const LightGroup *g = groups[list >> 8];
+    int i, n = (int)(list & 255);
+    for (i = 0; i < GROUPS && g[i].list != list; i++) {}
+    if (i == GROUPS) return;
+    if (!layer_on) layer_begin();
+    off_y += top;
+    for (g += i, i = 0; i < g->n; i++) layer_cover(g->box[i][0] + off_x, g->box[i][1] + off_y, g->box[i][2] + off_x, g->box[i][3] + off_y);
+    draw_flush();
+    if (mode == 1) set_mode(0); /* as in scene_draw */
+    rspq_write(run_overlay, 0, PhysicalAddr(&shadow_view[list >> 8]), 0, 0, pair(off_x * 2, off_y * 4), pair(n - 1, n));
+    mode = -1;
+    busy = 1;
+    loaded = 0;
+}
+
+/* A command: a polygon with a texture that adds, if it is big or the layer is open anyway. 0: not one for the layer. */
+static __attribute__((noinline)) int light_command(const uint32_t *f, int off_x, int off_y)
+{
+    int op = (int)(f[0] >> 24), corners = op & 8 ? 4 : 3, step = 2 + (op >> 4 & 1), x0 = 9999, y0 = 9999, x1 = -9999, y1 = -9999, k, was = (int)texpage;
+    uint32_t page = f[2 + step] >> 16 & 0x1FF, xy[4], rgba[4], st[4];
+    Corner p[4];
+    const Tile *t;
+    if ((page & 0x60) != 0x20 || (page & 0x180) >= 0x100 || !run || !window_h) return 0;
+    for (k = 0; k < corners; k++) {
+        int x = sx11(f[1 + k * step]) + off_x, y = sx11(f[1 + k * step] >> 16) + off_y;
+        if (x < x0) x0 = x;
+        if (x > x1) x1 = x;
+        if (y < y0) y0 = y;
+        if (y > y1) y1 = y;
+        xy[k] = pair(x * 2, y * 4); /* quarters of a pixel, and half the columns */
+    }
+    if (!layer_on && ((x1 - x0) * (y1 - y0) < LAYER_SMALL || layer_cells > LAYER_CELLS)) return 0;
+    if (x1 < 0 || y1 < top || x0 >= screen_w || y0 >= top + window_h) return 1; /* not in the picture */
+    ramp = true_light = 1;
+    t = make_up(f, corners, step, p, &k);
+    ramp = true_light = 0;
+    if (!t->pale || !run_room()) { texpage = (uint32_t)was; return 0; } /* solid texels in it: not only light */
+    if (!layer_on) layer_begin();
+    layer_cover(x0, y0, x1, y1);
+    for (k = 0; k < corners; k++) { rgba[k] = p[k].rgba; st[k] = p[k].st; }
+    for (; k < 3; k++) xy[k] = rgba[k] = st[k] = 0;
+    run_add(26, t, 0x7FFF, xy, rgba, st, 0);
+    if (corners == 4) run_add(26, t, 0x7FFF, xy, rgba, st, 3);
+    return 1;
+}
+
+static uint32_t own_shadow(Scene *s) { return shadow_fits ? shadow_list(s) : 0; }
+
+/* Once: the layer and the modes. Of a texel, how far to go from the corner's colour to the end's, and the amount. */
+static void layer_init(View *shadows, const View *of_runs)
+{
+    static const rdpq_combiner_t to_end[3] = { RDPQ_COMBINER1((1, SHADE, TEX0, SHADE), (TEX0, 0, SHADE, 0)),
+                                               RDPQ_COMBINER1((ENV, SHADE, TEX0, SHADE), (TEX0, 0, SHADE, 0)),
+                                               RDPQ_COMBINER1((PRIM, SHADE, TEX0, SHADE), (TEX0, 0, SHADE, 0)) };
+    View *v = malloc_uncached_aligned(16, sizeof *v);
+    void *px = malloc_uncached_aligned(64, LAYER_W * LAYER_H * 2);
+    int i;
+    if (!v || !px) fatal("no memory for the light");
+    layer = surface_make(px, FMT_RGBA16, LAYER_W, LAYER_H, LAYER_W * 2);
+    memcpy(light_modes, modes, sizeof light_modes);
+    for (i = 0; i < 6; i++) {
+        memcpy(light_modes[1 + i], modes[mode_code(i < 3 ? 26 : 30)], sizeof light_modes[0]);
+        light_modes[1 + i][2] = 0xFC000000 | ((uint32_t)(to_end[i % 3] >> 32) & 0xFFFFFF);
+        light_modes[1 + i][3] = (uint32_t)to_end[i % 3];
+    }
+    *v = *of_runs;
+    memcpy(v->modes, light_modes, sizeof v->modes);
+    light_run_view = PhysicalAddr(v);
+    for (i = 0; i < 2; i++) memcpy(shadows[i].modes, light_modes, sizeof v->modes); /* the shadows use mode 0, which is the same */
+    object_hooks.light = light_list; object_hooks.light_out = light_out;
+}

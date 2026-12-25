@@ -34,6 +34,9 @@ typedef uint32_t __attribute__((may_alias)) Word;
 /* The routines the registers may point to, from the start of the loop. The same in every disc. */
 enum { ONE_POSE = 0x474, TWO_POSES = 0x1474, NORMAL = 0x3E30, TWO_BASES = 0x3E14, SILHOUETTE = 0x2F90, SHINY = 0xE14, SHINY_2 = 0x1C40, GLOWING = 0x1E14, FADING = 0x2E14 };
 #define VEILED ((uint32_t)-0x164) /* the one before the loop */
+#ifdef LIGHT_LAYER
+enum { LIGHT_BIG = 2000 }; /* pixels of the screen that hold a light worth the layer */
+#endif
 enum { GLOWS = 1, GLASS = 0x40000000 }; /* to hand_object, where the table of glints would be: all of it adds its light to what is behind. With the table's address: SHINY_2 */
 enum { SLOTS = 0x800 };
 #ifdef R64_FIRST_GAMES
@@ -217,6 +220,9 @@ typedef struct {
     uint8_t shiny;             /* 2: it glows. 1, polished (3: glass): its colours are directions, and its triangles, kept with the number of theirs, are coloured at every call (hand_object) */
     uint8_t apart;             /* it goes back to corners too far behind for one part to hold: those are written again where they are asked for (again_at) */
     uint16_t n_again; uint32_t again_at;
+#ifdef LIGHT_LAYER
+    uint8_t light;             /* 1: all its textures add light; 2: and it has been big: it goes to a list for the layer (n64/light_layer.h), with colours made for that; 0: neither, or not only light */
+#endif
     uint8_t small;             /* in parts that can be cut along the water (OBJECT_CUT_CORNERS); 2: tried, and they were too many */
     /* The other processor has room for OBJECT_CORNERS corners: a bigger model goes in parts, one behind another.
      * Of each: its first triangle (an even number: 20 bytes each, and that processor reads from multiples of 8) and
@@ -261,6 +267,12 @@ uint32_t object_passing(uint32_t turn, uint32_t bytes)
 void objects_forget(void) { memset(models, 0, sizeof models); memset(poses, 0, sizeof poses); } /* after a snapshot is loaded */
 
 static uint32_t loads_at(uint32_t a, uint32_t b, uint32_t c) { return cd_loaded[a >> 16 & 31] | (uint32_t)cd_loaded[b >> 16 & 31] << 8 | (uint32_t)cd_loaded[c >> 16 & 31] << 16; }
+
+#ifdef LIGHT_LAYER
+#define FOR_LAYER(m) ((m)->light == 2 ? 0x200u : 0u) /* to the platform, with a command's code */
+#else
+#define FOR_LAYER(m) 0u
+#endif
 
 static struct Again { uint16_t to, from; } repeats[64]; /* corners walk found again far from where they were: their new number, and the one they had */
 #if !defined R64_SMALL || !defined R64_FIRST_GAMES
@@ -367,7 +379,7 @@ static RARE SMALL int walk(Model *m, uint32_t word, int two_bases, uint32_t shif
                 colors[0] = (mem_r32(m->colors + 4 * color_1) >> (shift & 31)) & mask;
                 colors[1] = color_2 == color_1 ? colors[0] : (mem_r32(m->colors + 4 * color_2) >> (shift & 31)) & mask;
                 colors[2] = color_3 == color_2 ? colors[1] : (mem_r32(m->colors + 4 * color_3) >> (shift & 31)) & mask;
-                k = texture_words(m, id, uv, 0); object_hooks.paint(f.rgba, colors, k, uv, t); }
+                k = texture_words(m, id, uv, 0) | FOR_LAYER(m); object_hooks.paint(f.rgba, colors, k, uv, t); }
             for (k = 0; k < sizeof f / 4; k++) ((Word *)&out[faces])[k] = ((const Word *)&f)[k];
         }
     written:
@@ -559,6 +571,51 @@ static RARE uint32_t unchanged(const Model *m, uint32_t k, uint32_t time)
     return k;
 }
 
+#ifdef LIGHT_LAYER
+/* Do all its textures add light? As the game says it: that some have solid texels too is found when they are made. */
+static RARE SMALL int only_light(const Model *m, uint32_t time)
+{
+    uint32_t k, uv[3];
+    for (k = 0; k < m->n_textures; k++) {
+        uint32_t id = texture(KEPT(State, m->states)[k].id >> 16, m->series, time);
+        if (!id || texture_words(m, id, uv, 0) != 0x36 || (uv[1] & 0x600000) != 0x200000) return 0;
+    }
+    return m->n_textures != 0;
+}
+
+/* Where on the screen an object can be, from the smallest and the biggest of its corners' numbers. Returns the depth of its middle, 0
+ * if some of it is too near to say. */
+static RARE SMALL uint32_t light_box(const Model *m, const ObjectCall *o, int *box)
+{
+    uint8_t low[3] = { 255, 255, 255 }, high[3] = { 0, 0, 0 };
+    int32_t from[3], to[3];
+    uint32_t k, i, j, xy, z;
+    for (k = 0; k < m->n_corners; k += 8) for (i = 0; i < (uint32_t)model.poses; i++) for (j = 0; j < 3; j++) {
+        const uint64_t eight = KEPT(uint64_t, o->pose[i])[k / 8 * 3 + j];
+        uint32_t n = m->n_corners - k < 8 ? m->n_corners - k : 8, h;
+        for (h = 0; h < n; h++) {
+            uint8_t v = ((const uint8_t *)&eight)[h];
+            if (v < low[j]) low[j] = v;
+            if (v > high[j]) high[j] = v;
+        }
+    }
+    for (j = 0; j < 3; j++) { from[j] = low[j] * 32 + o->origin[j]; to[j] = high[j] * 32 + o->origin[j]; }
+    box[0] = box[1] = 9999; box[2] = box[3] = -9999;
+    for (k = 0; k < 8; k++) {
+        int x, y;
+        gte_point(((uint32_t)(k & 1 ? to[0] : from[0]) & 0xFFFF) | (uint32_t)(k & 2 ? to[1] : from[1]) << 16, (uint32_t)(k & 4 ? to[2] : from[2]), &xy, &z);
+        if (z < 200) return 0;
+        x = (int16_t)xy; y = (int32_t)xy >> 16;
+        if (x - 2 < box[0]) box[0] = x - 2;
+        if (x + 2 > box[2]) box[2] = x + 2;
+        if (y - 2 < box[1]) box[1] = y - 2;
+        if (y + 2 > box[3]) box[3] = y + 2;
+    }
+    gte_point(((uint32_t)((from[0] + to[0]) / 2) & 0xFFFF) | (uint32_t)((from[1] + to[1]) / 2) << 16, (uint32_t)((from[2] + to[2]) / 2), &xy, &z);
+    return z;
+}
+#endif
+
 static RARE int hand_object(int two_bases, uint32_t average, uint32_t screen, int mirror, uint32_t shift, uint32_t mask, uint32_t level_2, const int32_t *water, int turn_it, uint32_t glints)
 {
     const uint32_t *r = cpu.r;
@@ -625,8 +682,22 @@ static RARE int hand_object(int two_bases, uint32_t average, uint32_t screen, in
         for (k = 0; k < m->n_again; k++) KEPT(struct Again, m->again_at)[k] = repeats[k];
         m->at = object_given;
         for (k = 0; k < m->n_textures; k++) KEPT(State, m->states)[k].id = (uint32_t)order[k] << 16 | 0xFFFF;
+#ifdef LIGHT_LAYER
+        m->light = object_hooks.light && !look && !water && !mirror && only_light(m, time);
+#endif
         n_walked++;
     }
+#ifdef LIGHT_LAYER
+    if (m->light == 1 && !water && !mirror) { /* the first time it is big, for good */
+        const Pose was[2] = { pose[0], pose[1] };
+        int box[4];
+        for (k = 0; k < (uint32_t)model.poses; k++) o.pose[k] = unpacked((int)k, r[GP], m->n_corners, m);
+        pose[0] = was[0]; pose[1] = was[1];
+        o.origin[0] = (int16_t)model.origin_xy; o.origin[1] = origin_y; o.origin[2] = (int16_t)model.origin_z;
+        if (!light_box(m, &o, box) || (box[2] - box[0]) * (box[3] - box[1]) >= LIGHT_BIG) { m->light = 2; again = 1; }
+    }
+textures:
+#endif
     for (k = 0; (k = far == m->far ? unchanged(m, k, time) : k) < m->n_textures; k++) { /* what each shows now, and whether the platform still has it */
         State *st = &KEPT(State, m->states)[k];
         ObjectTexture *t = &KEPT(ObjectTexture, m->textures)[k];
@@ -636,7 +707,10 @@ static RARE int hand_object(int two_bases, uint32_t average, uint32_t screen, in
             t = &KEPT(ObjectTexture, m->textures)[k];
             taken = 2;
         }
-        object_hooks.texture(t, texture_words(m, tex, uv, id >> 16 & FAR_SIDE), uv, far, &tint);
+        object_hooks.texture(t, texture_words(m, tex, uv, id >> 16 & FAR_SIDE) | FOR_LAYER(m), uv, far, &tint);
+#ifdef LIGHT_LAYER
+        if (m->light == 2 && !tint) { m->light = 0; again = 1; m->far = ~far; goto textures; } /* it was not all light: all of it the usual way */
+#endif
         if ((id & 0xFFFF) == 0xFFFF) again = 1;
         else if (tint != st->tint) { /* an animated light, for one: its triangles, and no others, are painted again */
             if (!some) memset(paint_these, 0, m->n_textures);
@@ -673,6 +747,9 @@ static RARE int hand_object(int two_bases, uint32_t average, uint32_t screen, in
     o.average = (int32_t)average;
     o.cut = water != 0;
     o.shadow = 0;
+#ifdef LIGHT_LAYER
+    o.light = 0;
+#endif
     o.level = water ? *water : 0;
     o.up[0] = 0; o.up[1] = 4096; o.up[2] = 0;
     if (turn_it) { o.up[0] = (int16_t)(gte_read(32 + 9) >> 16); o.up[1] = (int16_t)gte_read(32 + 10); o.up[2] = (int16_t)(gte_read(32 + 10) >> 16); }
@@ -717,6 +794,21 @@ static RARE int hand_object(int two_bases, uint32_t average, uint32_t screen, in
         o.side = flags & 0x80000000;
     }
     if (turn_it) WHERE(turns[1]);
+#ifdef LIGHT_LAYER
+    if (m->light == 2) {
+        int box[4], fresh;
+        uint32_t z = light_box(m, &o, box);
+        int32_t down = (int32_t)(3 * (z * (uint32_t)average >> 11) >> 6), slot = o.base[0] - down;
+        if (!z) { box[0] = box[1] = 0; box[2] = (int)(screen & 0xFFFF); box[3] = (int)(screen >> 16); }
+        o.light = object_hooks.light(s, down, box, &fresh);
+        if (o.light && fresh) {
+            uint32_t out = ram_r32(PAD(P_OUT)), at = r[FP] + TABLE + 4 * (uint32_t)(slot < 0 ? 0 : slot > 0x7FF ? 0x7FF : slot);
+            ram_w32(MEM_AT(out), ram_r32(MEM_AT(at)) | 2 << 24); ram_w32(MEM_AT(out + 4), GPU_LIGHT_LIST); ram_w32(MEM_AT(out + 8), o.light);
+            PUT(at, out & 0xFFFFFF);
+            ram_w32(PAD(P_OUT), out + 12);
+        }
+    }
+#endif
     for (k = 0; k < m->n_parts; k++) {
         uint32_t i, ahead = m->part[k].corner / 8 * 24u - (k ? m->part[k - 1].corner / 8 * 24u : 0);
         for (i = 0; i < 2; i++) o.pose[i] += ahead;
