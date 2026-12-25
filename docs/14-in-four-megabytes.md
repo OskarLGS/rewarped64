@@ -87,7 +87,7 @@ Two things stand in the way, both measured:
 | What | KB | Time it costs | Risk |
 |---|---|---|---|
 | Smaller room for level code: 208 KB to 128 | 80 (m) | none (m) | none seen; **done** |
-| Generated ways in, and their tables | 131 (m) + 220 (e) | none, perhaps a gain | small; under way in another branch |
+| Generated ways in, and their tables | 131 (m) + 220 (e) | none, perhaps a gain | small; **done** |
 | Half the room for the scenery's polygons and for objects | 448 (m) | 4 to 55 ms of each second of the game's work (m) | small: pictures not compared yet |
 | Our own variables in the holes of the original's code | 288 (e; untouched: m) | none | medium: any road left to the original's code must be found first |
 | Pictures of 216 rows | 72 (e) | none | small: our own setting of the video registers |
@@ -108,7 +108,10 @@ Why some are the size they are:
 - **Code by pieces.** Inside levels nearly all the game's code runs: 277 KB of its 366 are called in one level file or another, 23 only at the start and in menus, 66 never in our runs (m). So overlays (code that takes turns in one room) give little.
 - **Unpacked twice.** Only the page being unpacked (64 KB) and the pages kept ahead between levels, which are a luxury.
 
-## The step that is done
+## The steps that are done
+
+Both were done apart from each other, and the tables above are from before them. Together they give 512 KB: 1,351 KB free in level 1 became about 1,800. The room for level code ended at 104 KB, because the ways in that lived inside the pieces went too (chapter 11, "Batch 28"). What follows is the first of them, measured alone.
+
 
 The code of the level files is 58 pieces, 373 KB. They take turns in a room, and it had 208 KB. No level uses more than 117, and the tool that gives each piece its place (`tools/levelcode.py`) finds one for all in 128 KB with practically nothing thrown out to come back: 5 instructions over all the runs, against 11,000 with 112 KB. One number in `n64/Makefile`, `LEVEL_ROOM_KB`. What it gives is 80 KB, and 128 in practice, because the gap before the game's memory got smaller at the same time.
 
@@ -124,8 +127,8 @@ Each step is of use by itself in the 8 MB build. What is needed starts at 6,841 
 
 | Step | KB | Needed after it |
 |---|---|---|
-| 1. Room for level code | 80 (m) | 6,761 |
-| 2. Ways in and their tables | 351 (131 m, 220 e) | 6,410 |
+| 1. Room for level code (done) | 80 (m) | 6,761 |
+| 2. Ways in and their tables (done) | 351 (131 m, 220 e) | 6,410 |
 | 3. Half the room for scenery and objects | 448 (m) | 5,962 |
 | 4. Pictures of 216 rows | 72 (e) | 5,890 |
 | 5. Messages out, sound ring, drawing buffer, gaps | 244 (e) | 5,646 |
