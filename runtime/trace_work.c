@@ -13,7 +13,7 @@ static uint64_t steps;
 static unsigned long polygons, objects, faces, commands, surfaces;
 
 void __sanitizer_cov_trace_pc(void);
-/* R64_WORK_WHERE=<from>,<to>: at the end, how many of the steps between those frames were in each 16 bytes of this program (heavy.py where) */
+/* R64_WORK_WHERE=<from>,<to>: at the end, how many of the steps between those frames were in each 16 bytes of this program (tools/heavy.py where) */
 static uint32_t *where;
 extern char __executable_start[], etext[];
 void __sanitizer_cov_trace_pc(void)

@@ -6,9 +6,11 @@ Usage (the trace built with make WORK=1; docs/06, "The heaviest moments"):
   python3 -I tools/heavy.py fit <folder with <moment>.txt> <folder with <moment>.log>   what each count is worth in milliseconds: the same moments counted and timed (tools/bench.sh)
   python3 -I tools/heavy.py rank <folder> [top=40] [each=2]   the heaviest stretches of 60 frames by that; at most so many of a level file
   python3 -I tools/heavy.py snap <folder> <pack> <moment> ...   a snapshot and a recording of each for tools/bench.sh, two seconds before: 10s2:7320 (level, run with seed 2, frame), 10v5:6540 (visit 5), of its frame
+  python3 -I tools/heavy.py where <output of the trace with R64_WORK_WHERE>   in which of our functions those steps were
 
 A stretch where pages arrive from the disc is left out: that is a level being loaded or a fall, and not play.
 """
+import bisect
 import collections
 import concurrent.futures
 import glob
@@ -157,6 +159,20 @@ def rank(folder, top, each):
             break
 
 
+def where(path):
+    """The lines of R64_WORK_WHERE, added up by function."""
+    names = [w.split() for w in subprocess.run(["nm", "-n", f"{ROOT}/build/pc-work/trace"], capture_output=True, text=True).stdout.splitlines()]
+    names = [(int(w[0], 16), w[2]) for w in names if len(w) == 3 and w[1] in "tT"]
+    starts, sums = [a for a, _ in names], collections.Counter()
+    with open(path) as f:
+        for line in f:
+            if line.startswith("where "):
+                _, at, n = line.split()
+                sums[names[bisect.bisect_right(starts, int(at, 16) + 8) - 1][1]] += int(n)
+    for name, n in sums.most_common(20):
+        print(f"{n / 1e6:6.2f} M  {name}")
+
+
 def main():
     options = dict(a.split("=", 1) for a in sys.argv[2:] if "=" in a)
     plain = [a for a in sys.argv[2:] if "=" not in a]
@@ -166,6 +182,8 @@ def main():
         fit(folder, plain[1])
     elif sys.argv[1] == "rank":
         rank(folder, int(options.get("top", 40)), int(options.get("each", 2)))
+    elif sys.argv[1] == "where":
+        where(folder)
     elif sys.argv[1] == "visits":
         os.makedirs(folder, exist_ok=True)
         for level in plain[1:] or files():

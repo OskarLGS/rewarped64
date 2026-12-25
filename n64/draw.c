@@ -33,7 +33,12 @@ static const struct { uint8_t w, h, depth, pitch; uint16_t bytes, format; } kind
     { 32, 32, 0, 16, 512, FMT_CI4 }, { 32, 32, 1, 32, 1024, FMT_CI8 }, { 32, 32, 2, 64, 2048, FMT_IA16 },
 };
 /* The cache has small places, for kind 3 (the most common by far), and big ones for all others: texels, then palette. */
-enum { SMALL = 256, TILES = SMALL + 96, SMALL_TEXELS = 512, SMALL_BYTES = 512 + 32, BIG_TEXELS = 2048, BIG_BYTES = 2048 + 512 };
+#ifdef R64_FIRST_GAMES
+enum { BIG = 96 }; /* their memory is tighter */
+#else
+enum { BIG = 128 }; /* with 96 a level with several moving textures made 130 to 170 again every second; the 32 more are 80 KB */
+#endif
+enum { SMALL = 256, TILES = SMALL + BIG, SMALL_TEXELS = 512, SMALL_BYTES = 512 + 32, BIG_TEXELS = 2048, BIG_BYTES = 2048 + 512 };
 
 typedef struct {
     uint32_t page, patch;           /* texture page and palette; corner of the patch, how much it is shrunk and its kind */
@@ -421,20 +426,23 @@ void draw_wait(void)
 
 /* A place for a new tile, small or big. The hardware runs behind the processor, so a tile of
  * this picture or the last may not have been read yet, and writing over it would put the new
- * texture where the old one belongs (a stretch of stone wall once came out as grass). So: the next
- * one, round and round, that has not been needed since. If there is none, a small tile goes in a big place (texels first
+ * texture where the old one belongs (a stretch of stone wall once came out as grass). So: one, taken by
+ * chance, that has not been needed since. Not in turns: a moving texture asks for its pictures in turns too, and with a
+ * few tiles more than places each was given away just before it was wanted again, all of them, always: some 14 made
+ * again every second picture (docs/06, "The heaviest moments"). If there is none, a small tile goes in a big place (texels first
  * and palette after them, as in its own), and if there is none there either: wait until everything sent has been drawn,
  * and take those of the last picture that this one has not asked for. After a wait any would do, but the
  * ones already asked for in this picture are needed in the next one too: with them given away as well, a level that uses
  * 166 small tiles a picture made nearly all of them again in each, and waited in each, and never got out of it. */
 static __attribute__((noinline)) int next_free(int small, uint32_t before)
 {
-    static int hand[2] = { SMALL, 0 };
-    int from = small ? 0 : SMALL, to = small ? SMALL : TILES, n;
+    static uint32_t chance = 1; /* always the same series: a run can be repeated */
+    int from = small ? 0 : SMALL, to = small ? SMALL : TILES, n, i;
+    chance = chance * 1664525 + 1013904223;
+    i = from + (int)((chance >> 16) * (uint32_t)(to - from) >> 16);
     for (n = to - from; n; n--) {
-        int i = hand[small];
-        if (++hand[small] == to) hand[small] = from;
         if (tiles[i].used < before) return i;
+        if (++i == to) i = from;
     }
     return -1;
 }

@@ -1063,6 +1063,60 @@ No level left less than 702 KB of memory, 1,180 on the 24th. (File `3C` was not 
 
 Only pictures beside the original's, level by level, found the last two. That is now part of joining branches: times say nothing of what is on the screen.
 
+### The heaviest moments
+
+On 25-12-2026 nearly every level file was within the target, 30 pictures a second, at the one moment it was timed at: eight seconds from frame 6,000 of the automatic player's run. That says little of the worst second of a level, and the console's emulator is far too slow to time whole runs: some 80 seconds of a PC for eight of play. So the PC looks for the heavy moments, and the console is asked only about those.
+
+**What the figures mean.** The ROM prints a line every 60 frames, which should take 1,000 ms. The total says little while it holds: it reads about 1,000 with much to spare or with none. The figure to look at is `game`, the work: up to 800 leaves room, and the total passes 1,000 when the work, the sound and the showing of the picture no longer fit together. As always, the emulator **does not count what the drawing chip takes to paint**.
+
+**Counting instead of timing.** A PC cannot say how long the console will take, and its own clock changes with whatever else it is doing. But it can count. In a trace built with `make WORK=1` the compiler puts a call at the start of every stretch of our code without a jump in it, and each adds one (`runtime/trace_work.c`). The same run gives the same number, always. With `R64_WORK=60` there is a line every 60 frames with those steps and with what was handed over to be drawn: polygons, objects, triangles, commands.
+
+Which of them tells how long the console takes? 43 seconds of play were counted and timed (`heavy.py fit`). Steps alone go best with the time (correlation 0.74; 1 would be perfect, 0 nothing to do with each other), then objects (0.50); polygons of scenery hardly do (0.14). All of them together, each worth so many milliseconds, are off by 58 ms typically and 178 at worst, out of 500 to 1,200. Enough to choose what to time, not to replace timing it.
+
+```sh
+make WORK=1
+python3 -I tools/heavy.py runs build/heavy build/usa/nodemo.pack      # the automatic player, whole runs
+python3 -I tools/heavy.py visits build/heavy                          # the hero put beside the things of each level (chapter 11)
+python3 -I tools/heavy.py rank build/heavy                            # the heaviest, in milliseconds expected
+python3 -I tools/heavy.py snap build/heavy build/usa/nodemo.pack 13s1:10080
+PROF=1 sh tools/bench.sh 13s1:9960                                    # timed, and where the worst second goes
+```
+
+A moment is named by its level file, `s` and the run's number or `v` and the visit's, and its frame. `snap` says which name to give `bench.sh`: two seconds before, for the caches to fill.
+
+**What came out.** Over two runs of each level file and part of a third, 7,473 seconds of play in 39 of them: 804 are expected over 800 ms of work and 21 over 1,000. 24 moments were timed, at most two per level file. Work in milliseconds per 60 frames, mean and worst second of the seven after the snapshot, before and after the two changes below:
+
+| Moment | Before | After | | Moment | Before | After |
+|---|---|---|---|---|---|---|
+| `13s1:9960` | 804, 1,205 | 816, 1,216 | | `0Ev18:6240` | 688, 905 | 664, 796 |
+| `27s1:7140` | 860, 1,105 | 875, 1,120 | | `0Bv28:6300` | 815, 936 | 731, 834 |
+| `1Cs1:11520` | 687, 1,047 | 690, 1,054 | | `0Cv24:6300` | 813, 879 | 718, 761 |
+| `04s2:2400` | 840, 1,012 | 706, 801 | | `1Dv9:6240` | 768, 840 | 690, 755 |
+| `0Es1:10440` | 754, 929 | 764, 940 | | `0Fv9:6240` | 766, 836 | 684, 745 |
+| `0Fs1:10500` | 783, 934 | 781, 935 | | `12s1:11820` | 590, 733 | 574, 664 |
+| `02s2:10380` | 717, 875 | 714, 875 | | `10s1:4020` | 800, 847 | 797, 843 |
+| `03s1:5160` | 667, 861 | 689, 885 | | `1Ds1:5220` | 741, 835 | 735, 836 |
+
+The rest (`3Bs1:3600`, `0As1:2280`, `24s1:3600`, `1Fs1:8040`, `1Bs1:2760`, `29s1:8640`, `28s1:2400`) are at 810 or less in their worst second. Only three seconds pass 1,000 in all, by 116 to 262 ms: those of `13`, `27` and `1C`. Differences of 1 or 2%, up or down, are where the code happened to fall ("How much a measurement is worth", above).
+
+`bench.sh 10:9000` had read 1,253 ms on average. It is not play: at that moment the player leaves the level, and the hub and then the level are loaded, one second of 2,284. In the seconds without loading its work is 516 on average and 702 at worst. `bench.sh` now gives the work apart, without the seconds in which pages arrive, and says how many those were.
+
+**First change: the plan of what is solid.** In the visits one thing stood out: the plan the game draws around each thing that moves (chapter 11, `n_plan.c`): 32 by 32 squares of floor, one bit each, on which walls are stamped as discs and rectangles, and in which it then looks for a free square. Ours did it as the original, a call for each row or each square. `runtime/n_plan.h` has them written out in place, whole rows at once, and the search looks at the bits of a square without a call, and gives up at once if none is free. Some 80 ms on average in four of the five visits and 110 in the worst second of the other, and nothing that can be measured in ordinary play, where few things move near many walls. Some of the visits are heavier than play can be: the hero is put where the thing is, at times probably inside something solid, and then the plan is full.
+
+It was compared with the original at those five moments, over a million calls, with no difference. Comparing every function is slow, so there is a new switch: `R64_NATIVE=objects R64_CHECK_ONLY=<address>,...` compares only the ones named. The turned boxes (`n_plan_boxes.c`) were left as they were.
+
+**Second change: a place taken by chance.** `04` has walls that move: each of their textures is really several pictures that take turns. In its bad seconds it made 210 to 250 pieces of texture ("tiles") again every second, some 180 ms of work, although nothing new was in sight. Two out of three were pieces it had made eight pictures before. The shelf for big tiles had 96 places, and those still in use plus the ones waiting for their turn were a few more than that. A new tile took the next place that was not in use, round and round, so each was thrown out just before it was wanted again: with 100 things that take turns and 96 places in turns too, not four are missed but nearly all of them. It is a well-known trap of this kind of cache.
+
+Now the place is taken by chance among the ones not in use (`next_free` in `n64/draw.c`; always the same series of numbers, so a run can be repeated). Work went from 840 to 782 on average and from 1,012 to 923 at worst. With 128 big places in place of 96, 80 KB of the 1,947 that were left, to 706 and 801. At another moment of the same level file (`04:3600`) the tiles made again went from 594 in its six seconds to 385, and with more places its work is 671 on average. Whoever needs those 80 KB (chapter 14) has the number in one place, `BIG`.
+
+**What is left, and why it was left.**
+
+- `13`, 1,216: a place where hardly anything can be seen, and each corner of an object gets darker the farther it is. The second processor's program for objects knows one fog for each object, not one for each corner, so these go triangle by triangle through the main processor: some 10,000 in that second, about 400 ms. A shade for each corner in `rsp_object.S` would give most of it back. It is one kind of place in one level file, 8 of its 326 seconds, and the program for it has to be compared picture by picture, so it is work of its own.
+- `27` (1,120) and `1C` (1,054): no single thing. The profile is a long list of functions with 10 to 30 ms each. What they share is **waiting for code**, 250 to 280 ms of that second, because a second full of different things runs through more code than the 16 KB of the cache. That is a matter of where functions are placed (`tools/cachetrace/again.sh`), and it is done from the moments given to it: these seconds were not among them. Worth adding: `13s1` at 10,020, `27s1` at 7,200, `1Cs1` at 11,580, `04s2` at 2,520.
+- What is dear everywhere has been gone over before: choosing the scenery's polygons (`hand_over`, 100 to 140 ms in the open levels, chapter 9) and the voices (`run_voice_list`, 20 to 70). Both were looked at again, with nothing new to try.
+
+**What this does not say.** The automatic player does not get everywhere, and each visit is only five seconds long: a boss's last phase, or the end of a level, may be heavier. And the pictures were not compared with the original's again: `test_draw.c` compares the drawing commands and the tiles, and passes.
+
 ## Memory given back
 
 Chapter 14 (a study of the console without its Expansion Pak) lists what could be taken out. What follows is the part of it that costs nothing and serves the 8 MB build too. Times are of `tools/bench.sh`: level 1 from the recording, level file `03`, and `10` from frame 9,000, which is a slow place on purpose.

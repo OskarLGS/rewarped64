@@ -1,7 +1,7 @@
 #!/bin/sh
 # Times moments of the USA disc's levels on the console, all at once, after one build:
 #   sh tools/bench.sh 10 10:9000 03 play      level files (hexadecimal) from a frame (6000 if none); play: level1s.rec, from 14,820
-#   PROF=1 sh tools/bench.sh 10               and where one second of each went: build/bench/<moment>.prof (tools/cachetrace/misses.py)
+#   PROF=1 sh tools/bench.sh 10               and where the worst second of each went (PROF_AT=240: the one so many frames on): build/bench/<moment>.prof (tools/cachetrace/misses.py)
 # A moment made by tools/heavy.py snap (10v25:6220) is named in the same way: its snapshot is in build/bench, with its recording.
 # One line per moment: mean, worst second, the same of the work alone (`game`, in the seconds when no page of a level arrives), memory left, change since the last run with SAVE=1. BAD: the program stopped; its log says where.
 # PACK=<file>: with that pack instead of build/usa/quick.pack. Snapshots are made once and kept in build/bench. Wants N64_INST and CT, the cachetrace program (tools/cachetrace/build.sh).
@@ -29,7 +29,8 @@ done
 [ -z "$PROF" ] || mips64-elf-nm -n build/n64/rewarped64.elf > "$b/syms"
 for n in $names; do echo "$n"; done | xargs -P "$jobs" -I{} sh -c '
   n={}; f=${n#*-}; b='"$b"'; timeout 1500 "$CT" $b/$n.z64 - $((f + 60)) $((f + 480)) > $b/$n.log 2>&1
-  [ -z "$PROF" ] || { timeout 1500 "$CT" $b/$n.z64 $b/$n.report $((f + ${PROF_AT:-240})) $((f + ${PROF_AT:-240} + 60)) > /dev/null 2>&1; python3 -I tools/cachetrace/misses.py $b/$n.report $b/syms 60 > $b/$n.prof; rm -f $b/$n.report; }
+  [ -z "$PROF" ] || { at=$((f + ${PROF_AT:-0})); [ -n "$PROF_AT" ] || at=$(awk -v s=$f "/ms for 60/{f=\$2+0}/  ms: game/&&f>s+60&&\$3>w{w=\$3;a=f}END{print a-60}" $b/$n.log)
+    timeout 1500 "$CT" $b/$n.z64 $b/$n.report $at $((at + 60)) > /dev/null 2>&1; python3 -I tools/cachetrace/misses.py $b/$n.report $b/syms 60 > $b/$n.prof; echo "the 60 frames from $at" >> $b/$n.prof; rm -f $b/$n.report; }
   rm -f $b/$n.z64'
 for n in $names; do
   if grep -aq '^FATAL' "$b/$n.log"; then echo "BAD  $n: $(grep -a '^FATAL' "$b/$n.log" | head -1)"; continue; fi
