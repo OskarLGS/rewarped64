@@ -56,7 +56,7 @@ if [ "$want" != pc ] && [ -n "$N64_INST" ] && ! skip "$rom" N64; then
     rm -f n64/rewarped64.z64 # the three games write the same file, and make would keep the one of the game before
     make -C n64 -j"$jobs" REGION=$2 BUILD_DIR=$d IMAGE="$data/$3" SNAPSHOT="$data/$4" REC="$data/$5" EXTRA= > $log/rom-$1.log 2>&1 || { line BAD "ROM $1 does not build"; return; }
     [ -n "$CT" ] || { line ok "ROM $1 builds"; return; }
-    cp n64/rewarped64.z64 $log/$1.z64; ( "$CT" $log/$1.z64 - $6 $7 > $log/time-$1.log 2>&1; rm $log/$1.z64 ) & }
+    cp n64/rewarped64.z64 $log/$1.z64; ( timeout 900 "$CT" $log/$1.z64 - $6 $7 > $log/time-$1.log 2>&1; rm $log/$1.z64 ) & }
   tell() { [ -n "$CT" ] || return; m=$(awk -v b=$2 '/ms for 60/&&$2+0>b{s+=$3;c++}END{if(c)printf "%.0f",s/c}' $log/time-$1.log); l=$(sed -n 's/.*memory left: //p' $log/time-$1.log | sort -n | head -1)
     [ -n "$m" ] && [ "$m" -le $3 ] && line ok "$1: $m ms, $l left" || line BAD "$1: ${m:-nothing} ms (at most $3), $l left"; }
   time_of level1 usa usa/quick.pack usa/frame14820-n64.snap level1s.rec 14880 15300

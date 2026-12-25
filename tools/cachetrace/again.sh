@@ -32,7 +32,7 @@ if [ "$3" = usa1 ] || [ "$3" = usa2 ]; then
   exit
 fi
 rom() { make -C n64 -j3 LAYOUT=hand SNAPSHOT="$1" REC="$2" IMAGE="$pack" > "$tmp/make.txt" 2>&1 || { tail -30 "$tmp/make.txt"; exit 1; }; }
-look() { RUNS="$tmp/$2" "$tool/cachetrace" n64/rewarped64.z64 "$tmp/report" "$1" $(($1 + 60)) > /dev/null; }
+look() { RUNS="$tmp/$2" timeout 1200 "$tool/cachetrace" n64/rewarped64.z64 "$tmp/report" "$1" $(($1 + 60)) > /dev/null || { echo "again.sh: $2 stopped or never got to its frame"; exit 1; }; }
 rom "$snap" "$rec"
 look 14940 level1a; look 15180 level1b
 python3 -I tools/autoplay.py "$tmp/auto.rec" 12000 1
