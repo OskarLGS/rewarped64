@@ -5,10 +5,10 @@
  * a frame or two late. With only two, this processor had to stand and wait for the drawing. All of it is written and read past the cache: nothing here is read twice, and
  * the other processor does not look into our cache.
  *
- * The lists share one ring of entries: a frame's list starts where the one before ended, or back at the start
- * when that leaves it more room (begin). Most lists are short (about 100 entries in
- * level 1, the longest seen 1,230), so the ring holds two of the longest instead of each turn keeping that
- * much for itself: 40 KB less.
+ * The lists share one ring of entries: a frame's list starts where the one before ended, and one that gets to the end goes
+ * on at the start; both processors know how (spu_list_end in runtime/spu.c, TO_END in rsp_sound.S). So all of the ring serves,
+ * whatever the lengths. Most lists are short (about 100 entries in level 1, 560 in the busiest place, the longest seen
+ * 1,275), and the ring holds two of the longest, or three of 850.
  *
  * With -DSOUND_CHECK every list is mixed here as well, in C, and the two results compared; and a sum of all that was
  * played is printed, to compare two ROMs. */
@@ -23,11 +23,7 @@
 #ifndef TURNS
 #define TURNS 3
 #endif
-#ifdef SOUND_CART
-enum { RING = 3 * LIST_STRETCHES }; /* the ends of the lines of recordings are entries too, and a level with 550 a frame lost a few; now none up to 900 */
-#else
-enum { RING = 2 * LIST_STRETCHES };
-#endif
+enum { RING = spu_list_back, EIGHT = 8 }; /* the other processor brings eight entries at a time: every list starts at a multiple */
 enum { OUT = 2 * 1024 }; /* values in a frame's output: a frame is 368 pairs, and a list may hold a little more */
 static struct {
     int16_t out[OUT] __attribute__((aligned(16))); /* the other processor writes 8 bytes at a time */
@@ -38,9 +34,13 @@ static struct {
     int asked;             /* handed to the other processor */
 #endif
 } turn[TURNS] __attribute__((aligned(16)));
-static Stretch ring[RING] __attribute__((aligned(16))); /* written and read past the cache, like the outputs */
+static struct {
+    int16_t pcm[24][32];   /* the second processor's own: the block every voice is in, expanded */
+    Stretch ring[RING];    /* written and read past the cache, like the outputs. Right after pcm: that is how rsp_sound.S finds its start */
+} store __attribute__((aligned(16)));
+_Static_assert(offsetof(__typeof__(store), ring) == 0x600, "rsp_sound.S has this figure");
+#define ring store.ring
 static int now;            /* the one being written */
-static int16_t pcm[24][32] __attribute__((aligned(16))); /* the second processor's own: the block every voice is in, expanded */
 static uint32_t overlay;
 unsigned sound_made, sound_taken;
 int sound_peak;
@@ -83,33 +83,29 @@ uint32_t sound_fetched(void) { return done; }
 
 static void begin(void)
 {
-    int before = (now + TURNS - 1) % TURNS, at = turn[before].at + turn[before].n, room = RING - at, start = RING, i;
-    /* Two places it can go: after the last list, up to the end or to a list not mixed yet that lies ahead; or
-     * back at the start, up to the first list not mixed yet. The larger one. (Going back as soon as fewer than
-     * a whole list's worth were left at the end threw that end away, and a list of the frame before could
-     * still be at the start: at 50 frames a second, with lists of 900 entries, whole frames went unheard.)
+    int before = (now + TURNS - 1) % TURNS, at = turn[before].at + ((turn[before].n + EIGHT - 1) & -EIGHT), room = RING, i;
+    /* All that the lists not mixed yet leave, from the oldest of them to the last one.
      * Nobody waits for a list to be mixed: that would be waiting for the drawing (see "Waiting for nothing", docs/06). */
+    if (at >= RING) at -= RING;
     for (i = 1; i < TURNS; i++) {
         int t = (now + i) % TURNS;
-        if (!turn[t].made) continue;
-        if (turn[t].at >= at && turn[t].at - at < room) room = turn[t].at - at;
-        if (turn[t].at < start) start = turn[t].at;
+        if (turn[t].made || room < RING) room -= (turn[t].n + EIGHT - 1) & -EIGHT;
     }
-    if (room < LIST_STRETCHES && start > room) at = 0, room = start;
     turn[now].at = at;
     spu_list_start(UncachedAddr(&ring[at]));
+    spu_list_end = RING - at;
     spu_list_room = room < LIST_STRETCHES ? room : LIST_STRETCHES; /* what does not fit is not heard (spu_list_lost) */
     spu_out = UncachedAddr(turn[now].out);
     spu_out_max = OUT;
     spu_out_n = 0;
 }
 
-void sound_mix(const SoundList *l, int n, int16_t *out)
+void sound_mix(const Stretch *l, int n, int16_t *out)
 {
     static int open;
     if (!open++) { /* the other processor's pool: our cache must not hold lines of it that could be written back over its work */
         overlay = rspq_overlay_register(&rsp_sound);
-        data_cache_hit_writeback_invalidate(pcm, sizeof pcm);
+        data_cache_hit_writeback_invalidate(store.pcm, sizeof store.pcm);
     }
 #ifndef SOUND_CART
     if (spu_dirty_lo < spu_dirty_hi) { /* recordings uploaded since the last list: the other processor reads them from memory */
@@ -117,7 +113,7 @@ void sound_mix(const SoundList *l, int n, int16_t *out)
         spu_dirty_lo = sizeof spu_ram; spu_dirty_hi = 0;
     }
 #endif
-    rspq_write(overlay, 0, PhysicalAddr(l->stretch), n, PhysicalAddr(pcm), PhysicalAddr(out));
+    rspq_write(overlay, 0, PhysicalAddr(l), (l >= ring && l < ring + RING ? (uint32_t)(ring + RING - l) / EIGHT << 16 : 0) | (uint32_t)n, PhysicalAddr(store.pcm), PhysicalAddr(out));
 }
 
 void sound_open(void)
@@ -144,7 +140,9 @@ static void compare(int k)
     static uint32_t sum = 2166136261u; /* of all that was played, to compare two ROMs: FNV, 16 bits at a time */
     const int16_t *there = UncachedAddr(turn[k].out);
     int i;
-    spu_list_mix(UncachedAddr(&ring[turn[k].at]), turn[k].n, here);
+    static SoundList whole; /* in one piece */
+    for (i = 0; i < turn[k].n; i++) whole.stretch[i] = ((Stretch *)UncachedAddr(ring))[(turn[k].at + i) % RING];
+    spu_list_mix(&whole, turn[k].n, here);
     for (i = 0; i < turn[k].made; i++) if (here[i] == there[i]) same++; else if (!wrong++) debugf("sound: value %d is %d, should be %d\n", i, there[i], here[i]);
     for (i = 0; i < turn[k].made; i++) sum = (sum ^ (uint16_t)there[i]) * 16777619u;
     values += (unsigned long)turn[k].made;
@@ -185,7 +183,7 @@ static void hand_over(int all)
             sound_stood++;
             while ((int32_t)(done - turn[k].needs) < 0) {}
         }
-        sound_mix((const SoundList *)&ring[turn[k].at], turn[k].n, turn[k].out);
+        sound_mix(&ring[turn[k].at], turn[k].n, turn[k].out);
         turn[k].sent = rspq_syncpoint_new();
         turn[k].asked = 1;
         rspq_flush();
@@ -207,7 +205,7 @@ void sound_frame(void)
     hand_over(turn[k].made && !turn[k].asked);
 #else
     if (spu_out_n) {
-        sound_mix((const SoundList *)&ring[turn[now].at], spu_list_n, turn[now].out);
+        sound_mix(&ring[turn[now].at], spu_list_n, turn[now].out);
         turn[now].sent = rspq_syncpoint_new();
         rspq_flush();
     }

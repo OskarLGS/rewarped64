@@ -40,6 +40,7 @@ FILTERS: .half 0, 0,  60 << 8, 0,  115 << 8, -52 << 9,  98 << 8, -55 << 9,  122 
 
 	.bss
 	.align 4
+TO_END:  .ds.b 16                 # (two bytes: what follows must start at a multiple of 16) fetches left up to the end of the ring
 ENTRIES: .ds.b STRETCH * FETCHED
 BLOCK:   .ds.b 80                 # the voice's 64 bytes from the pool, and what Cross writes past the end
 PACKED:  .ds.b 32                 # a block of a recording as it is stored
@@ -91,9 +92,13 @@ OUT:     .ds.b PLACES * 4
 #define v_one       $v24
 #define v_other     $v25
 
-	# a0: list   a1: entries in it   a2: the voices' blocks   a3: where the output goes
+	# a0: list   a1: entries in it, and above them how many eights there are up to the end of the ring (0: it is in none)   a2: the voices'
+	# blocks, and right after them the start of the ring   a3: where the output goes
 	.func Sound_Mix
 Sound_Mix:
+	srl t0, left, 16
+	andi left, 0xFFFF
+	sh t0, %lo(TO_END)
 	li t0, %lo(ONES)
 	lqv v_ones, 0x00,t0
 	li t0, %lo(SUMS)
@@ -119,8 +124,13 @@ Next:
 	move s0, a0
 	jal DMAIn
 	li s4, %lo(ENTRIES)
+	lh t1, %lo(TO_END)
 	addiu a0, STRETCH * FETCHED
-	li entry, %lo(ENTRIES)
+	addiu t1, -1
+	bnez t1, 1f
+	sh t1, %lo(TO_END)
+	addiu a0, pool, 24 * 64         # the end of the ring: on from its start
+1:	li entry, %lo(ENTRIES)
 	li entries_end, %lo(ENTRIES) + STRETCH * FETCHED
 Have:
 	addiu left, -1
