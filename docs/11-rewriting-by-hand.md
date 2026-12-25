@@ -552,3 +552,15 @@ Names are guesses, as always; the numbers are the address range `800259A0` to `8
 - `n_squares_messages.c`: the little queue of orders the rest of the game posts for the camera (eight at most), the function that runs one order, the settings an order asks for, the camera's turn each picture (which camera movement runs, by two words of the game's state), the check of a followed object against the square's ranges, the walls' boxes put in a list, and which piece of an entry touches a place.
 - Checked as before. Two mistakes found by the check or the fuzz test: a result left in `v0` by a comparison instead of the value one would guess, and a search that subtracted before comparing, which overflows on nonsense where the original compares. The first leg after a call that is never taken in a recorded game was caught on a snapshot (a register that the original had loaded for the next call).
 - Not done: `80021E94`, the 898-instruction function that sets up a level's settings (some twenty reads of rows, thirty small tables of function addresses and a dozen calls to the game, with registers carried from block to block): it needs a session of its own.
+
+## Batch 6, fourth round: moving, sweeping and putting down (25-12-2026)
+
+Names are guesses, as always; the range is `80028ED8` to `8002BFF8`, plus the camera's reset.
+
+- `n_object_sweep.c`: an object moved through the level: the move is cut into steps along the way, each step asked of the wall test, the target remembered, the speeds worked out from angle and distance, and a message or event sent by the object's state. Also the small switch that sets an object's state and its flag bits.
+- `n_object_floor.c`: the height an object stands at (the best answer of the pieces under it, kept only if it passes the object's tests) and the check of which pieces it meets.
+- `n_piece_top.c`: the top of one piece of the level at a point: a slab, a box with six faces (each face tried, the nearest kept) or nothing for other kinds. A register that the original reads back from the stack after a call must be read back by ours as well.
+- `n_point_sweep.c`: a point moved through the level's box tree. A leaf is passed to its far face, a solid reflects the speed component of the face it entered by, and a node splits into its eight children and recurses. The axis variable starts as whatever the caller left in a register; the made-up situations found that.
+- `n_floor_for_point.c`: what an object stands on at a point, and the function that puts an object down on a piece.
+- `n_camera_reset.c`: the camera's state put back to its start and the small function that asks for it.
+- Checked: the recording gives 0 differences for the functions it calls; the others by snapshots of other levels or only by made-up situations (see the report of the batch). The made-up situations still show differences in two functions that were already ours (`walls_around`, `property_value`) when reached through these.
