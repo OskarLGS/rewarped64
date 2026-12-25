@@ -47,13 +47,14 @@
    cpu.busWriteBurst<DCache>(tag | index, words);
 --- a/ares/n64/n64.hpp
 +++ b/ares/n64/n64.hpp
-@@ -39,6 +39,10 @@
+@@ -39,6 +39,11 @@
  #include <gb/gb.hpp>
  #endif
  
 +extern bool trace_on;
 +void trace_code(unsigned at), trace_data(unsigned at, unsigned pc), trace_back(unsigned pc), trace_step(unsigned pc, unsigned clocks);
 +void trace_draw(unsigned long long command);
++void trace_rsp(unsigned pc, unsigned clocks, bool halted, bool moving), trace_moved(unsigned who, unsigned bytes, unsigned clocks);
 +
  namespace ares::Nintendo64 {
    auto enumerate() -> std::vector<string>;
@@ -81,3 +82,41 @@
    cpu.main();
  }
  
+--- a/ares/n64/rsp/rsp.cpp
++++ b/ares/n64/rsp/rsp.cpp
+@@ -33,6 +33,8 @@
+ auto RSP::main() -> void {
+   while(Thread::clock < 0) {
+     auto clock = Thread::clock;
++    unsigned trace_pc = ipu.pc;
++    bool trace_halted = status.halted;
+ 
+     if(status.halted) {
+       step(128);
+@@ -40,6 +42,7 @@
+       instruction();
+     }
+ 
++    trace_rsp(trace_pc, Thread::clock - clock, trace_halted, dma.busy.any());
+     dmaStep(Thread::clock - clock);
+   }
+ }
+--- a/ares/n64/rsp/dma.cpp
++++ b/ares/n64/rsp/dma.cpp
+@@ -22,6 +22,7 @@
+ }
+ 
+ auto RSP::dmaTransferStep() -> void {
++  trace_moved(0, dma.current.length + 8, 0);
+   if(dma.busy.read) {
+     if constexpr(Accuracy::RSP::Recompiler) {
+       if(dma.current.pbusRegion) {
+--- a/ares/n64/pi/dma.cpp
++++ b/ares/n64/pi/dma.cpp
+@@ -100,5 +100,6 @@
+   cycles += (bsd.pulseWidth + 1 + bsd.releaseDuration + 1) * len / 2;
+   cycles += numBuffers * 28;
+   cycles += partialBytes * 1;
++  trace_moved(1, len, cycles * 3);
+   return cycles * 3;
+ }
