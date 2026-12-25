@@ -73,9 +73,9 @@ $(OUT)/explore$(EXE_EXT): $(RT_OBJS) $(GENERATED) runtime/main_explore.c runtime
 	$(CC) $(CFLAGS) -o $@ $(RT_OBJS) $(GENERATED) runtime/main_explore.c -lm
 
 # The boot trace: no window, runs a fixed number of instructions and reports.
-$(OUT)/trace$(EXE_EXT): $(RT_OBJS) $(GENERATED) runtime/main_trace.c runtime/r64.h runtime/spu_list.h
+$(OUT)/trace$(EXE_EXT): $(RT_OBJS) $(GENERATED) runtime/main_trace.c runtime/trace_pool.c runtime/trace_pool.h runtime/r64.h runtime/spu_list.h
 	mkdir -p $(OUT)
-	$(CC) $(CFLAGS) -o $@ $(RT_OBJS) $(GENERATED) runtime/main_trace.c
+	$(CC) $(CFLAGS) -o $@ $(RT_OBJS) $(GENERATED) runtime/main_trace.c runtime/trace_pool.c
 
 $(OUT)/rt_%.o: runtime/%.c $(wildcard runtime/*.h)
 	@mkdir -p $(OUT)

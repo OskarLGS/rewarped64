@@ -32,6 +32,7 @@ void cd_landed(uint32_t addr, uint32_t bytes) /* for world.c and objects.c: what
 }
 
 #ifndef R64_SMALL
+int (*cd_landing)(uint32_t to, uint32_t lba, uint32_t size);
 void cd_data_log(uint32_t addr, const uint8_t *p, uint32_t n) /* R64_CDDATA: what arrived where, to compare the two ways */
 {
     static int on = -1;
@@ -97,6 +98,7 @@ int cd_lib_read(void)
         if (!data) continue; /* the texels of a page of textures, which nobody reads there (r64.h, NO_TEXELS) */
 #ifndef R64_SMALL
         cd_data_log(to, data, size);
+        if (cd_landing && cd_landing(to, where + i, size)) continue;
 #endif
         if (MEM_FAST(to) && MEM_WRITABLE && (to & (RAM_SIZE - 1)) + size <= RAM_SIZE) mem_put(to, data, size);
         else { uint32_t k; for (k = 0; k < size; k++) mem_w8(to + k, data[k]); }

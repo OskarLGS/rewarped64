@@ -6,11 +6,18 @@
  * The input recording is what rewarped.exe writes to build/pc/input.rec: the 16 button
  * bits of every video frame. Nothing here depends on real time, so replaying a
  * recording repeats a played session exactly. */
+#if defined __linux__ && defined __x86_64__ /* for R64_TOUCHED */
+#define _GNU_SOURCE
+#include <signal.h>
+#include <ucontext.h>
+#include <sys/mman.h>
+#endif
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include "spu_list.h"
 #include "scene_ref.h"
+#include "trace_pool.h"
 
 static uint32_t fuzz_unit = ~0u, fuzz_home; /* the piece of level-file code under test, and where it was put */
 static uint8_t original[RAM_SIZE]; /* memory as the executable was loaded, to see at the end whether it changed its own code */
@@ -83,6 +90,87 @@ static void call_over(void)
     interp_pc = 0x80012CBCu;
     calling = 0;
 }
+
+#if defined __linux__ && defined __x86_64__
+/* R64_TOUCHED=<from>,<step>: from that frame on, which 4 KB of the game's 2 MB are read or written in each stretch of that
+ * many frames. The host's own protection says so: all of it is closed, and the first access to each piece ends in a
+ * signal that opens it. One character a piece: r read, w written, b read and then written, . neither. And the level
+ * pages' places (n_page_slots.c): state, references and page of each. tools/touched.py adds it up (docs/14). */
+enum { PIECES = RAM_SIZE >> 12 };
+static char touched[PIECES + 1];
+/* R64_READERS=<first>,<last> (hex, with the other): in that stretch every access is noted, not only the first to a piece, and
+ * each pair of address and place in this program is printed once (addr2line -f -e build/pc/trace <place>). The piece is
+ * opened for one instruction, which the processor's step by step says when it is over. */
+static uint32_t readers_from, readers_to, opened;
+extern char __executable_start[];
+static void touch_again(int sig, siginfo_t *info, void *context)
+{
+    (void)sig; (void)info;
+    ((ucontext_t *)context)->uc_mcontext.gregs[REG_EFL] &= ~0x100;
+    mprotect(ram + opened, 4096, PROT_NONE);
+}
+static void reader(uint32_t a, uint32_t from)
+{
+    static uint32_t seen[0x40000][2];
+    uint32_t k = (a * 2654435761u ^ from * 40503u) & 0x3FFFF;
+    while (seen[k][1] && (seen[k][0] != a || seen[k][1] != from)) k = (k + 1) & 0x3FFFF;
+    if (seen[k][1]) return;
+    seen[k][0] = a; seen[k][1] = from;
+    printf("reader %08X by %X\n", 0x80000000u + a, from);
+}
+static void touch(int sig, siginfo_t *info, void *context)
+{
+    size_t at = (size_t)((uint8_t *)info->si_addr - ram) >> 12;
+    int write = ((ucontext_t *)context)->uc_mcontext.gregs[REG_ERR] >> 1 & 1;
+    if ((uint8_t *)info->si_addr < ram || at >= PIECES) { signal(sig, SIG_DFL); return; } /* a real mistake: again, and this time it ends */
+    touched[at] = !write ? 'r' : touched[at] == 'r' ? 'b' : 'w';
+    if (at << 12 >= readers_from && at << 12 < readers_to) {
+        reader((uint32_t)((uint8_t *)info->si_addr - ram), (uint32_t)((char *)((ucontext_t *)context)->uc_mcontext.gregs[REG_RIP] - __executable_start));
+        opened = (uint32_t)at << 12;
+        mprotect(ram + opened, 4096, PROT_READ | PROT_WRITE);
+        ((ucontext_t *)context)->uc_mcontext.gregs[REG_EFL] |= 0x100;
+        return;
+    }
+    mprotect(ram + (at << 12), 4096, write ? PROT_READ | PROT_WRITE : PROT_READ);
+}
+static void touch_step(void) /* before each frame */
+{
+    static unsigned long from, step;
+    static int on;
+    if (!step && sscanf(getenv("R64_TOUCHED"), "%lu,%lu", &from, &step) != 2) step = 60;
+    if (hw_frames < from || (hw_frames - from) % step) return;
+    if (on) {
+        uint32_t i, m = 0x80061030u, words = 0, moved = 0;
+        mprotect(ram, RAM_SIZE, PROT_READ | PROT_WRITE);
+        printf("touched %lu level %X %s\nslots %08X", hw_frames, (unsigned)mem_r32(0x80060ABCu), touched, (unsigned)mem_r32(m + 0x2C));
+        for (i = 0; i < mem_r32(m + 0x28) && i < 32; i++) {
+            printf(" %X,%d,%d,%X", (unsigned)mem_r16(m + i * 0x2C + 0x30), (int8_t)mem_r8(m + i * 0x2C + 0x3B), (int8_t)mem_r8(m + i * 0x2C + 0x3A), (unsigned)mem_r32(m + i * 0x2C + 0x40));
+            if (step >= 60 && mem_r16(m + i * 0x2C + 0x30) == 0x14) { /* and which of its sixteen pieces are not as on the disc any more: addresses made, or something written */
+                uint32_t to = mem_r32(m + 0x2C) + i * 0x10000, lba = mem_r32(0x80061050u) + (mem_r32(m + i * 0x2C + 0x40) >> 1) * 32, k, other = 0;
+                static uint8_t raw[2352];
+                for (k = 0; k < 32; k++) {
+                    const uint8_t *was = disc_data(lba + k, raw);
+                    uint32_t j;
+                    for (j = 0; j < 2048; j += 4) if (le_r32(was + j) != mem_r32(to + k * 2048 + j)) { other |= 1u << k / 2; words++; if (mem_r32(to + k * 2048 + j) - to < 0x10000) moved++; }
+                }
+                printf(",%X", (unsigned)other);
+            }
+        }
+        if (step >= 60) printf("\nnot as on the disc: %u words, of which %u are addresses in their own page", (unsigned)words, (unsigned)moved);
+        printf("\n");
+    } else {
+        struct sigaction a = { 0 };
+        a.sa_sigaction = touch; a.sa_flags = SA_SIGINFO | SA_NODEFER;
+        sigaction(SIGSEGV, &a, 0);
+        a.sa_sigaction = touch_again;
+        sigaction(SIGTRAP, &a, 0);
+        if (getenv("R64_READERS")) { sscanf(getenv("R64_READERS"), "%x,%x", &readers_from, &readers_to); readers_from &= RAM_SIZE - 1; readers_to &= RAM_SIZE - 1; }
+        on = 1;
+    }
+    memset(touched, '.', PIECES);
+    mprotect(ram, RAM_SIZE, PROT_NONE);
+}
+#endif
 
 int main(int argc, char **argv)
 {
@@ -201,6 +289,8 @@ int main(int argc, char **argv)
         if (sticks) fseek(sticks, 5L * (long)hw_frames, SEEK_SET);
         printf("started from %s at frame %lu\n", getenv("R64_SNAPSHOT_IN"), hw_frames);
     }
+    pages_even = getenv("R64_EVEN") != NULL;
+    if (getenv("R64_POOL")) pool_open(getenv("R64_POOL"), argv[2]); /* R64_POOL=<KB>: the level pages in a pool of pieces (trace_pool.c, docs/14) */
     while (n < budget && interp_pc != RETURN_TO_HOST) { /* same stepping as the window, frame by frame */
         unsigned long frame = hw_frames;
         if (check_from && hw_frames >= check_from) native_check = 1, check_from = 0;
@@ -243,6 +333,10 @@ int main(int argc, char **argv)
             printf("snapshot of frame %lu written to %s\n", hw_frames, getenv("R64_SNAPSHOT_OUT"));
             break;
         }
+#if defined __linux__ && defined __x86_64__
+        if (getenv("R64_TOUCHED")) touch_step();
+#endif
+        if (getenv("R64_POOL")) pool_step();
         pad_buttons = 0xFFFF;
         if (rec) {
             if (fread(b, 1, 2, rec) != 2) break; /* the recorded session ends here */
@@ -282,20 +376,24 @@ int main(int argc, char **argv)
         }
         if (wav) fwrite(spu_out, 2, (size_t)spu_out_n, wav);
         spu_out_n = 0;
-        if (getenv("R64_SUMS") && hw_frames % strtoul(getenv("R64_SUMS"), 0, 10) == 0) printf("sum %lu %016llX\n", hw_frames, (unsigned long long)state_hash()); /* R64_SUMS=<n>: the state every n frames, pictures in video memory included */
+        if (getenv("R64_SUMS") && hw_frames % strtoul(getenv("R64_SUMS"), 0, 10) == 0) { if (getenv("R64_POOL")) pool_whole(); printf("sum %lu %016llX\n", hw_frames, (unsigned long long)state_hash()); if (getenv("R64_POOL")) pool_go_on(); } /* R64_SUMS=<n>: the state every n frames, pictures in video memory included */
         if (getenv("R64_PICTURES")) { /* R64_PICTURES=1: each picture shown: when, how much of it is not black, and a sum to tell it from the one before */
             static unsigned long shown;
             if (gpu_flips != shown) {
-                int x, y, w, h, i, j;
+                int x, y, w, h, i, j, first = -1, last = -1;
                 unsigned lit = 0;
                 uint32_t sum = 0;
                 gpu_display(&x, &y, &w, &h);
-                for (j = y; j < y + h; j++) for (i = x; i < x + w; i++) { uint16_t c = gpu_row(j & 511)[i & 1023] & 0x7FFF; lit += c != 0; sum = (sum ^ c) * 16777619u; }
-                printf("picture %lu frame %lu: %u%% lit, sum %08X\n", shown = gpu_flips, hw_frames, lit * 100 / (unsigned)(w * h | 1), (unsigned)sum);
+                for (j = y; j < y + h; j++) for (i = x; i < x + w; i++) { uint16_t c = gpu_row(j & 511)[i & 1023] & 0x7FFF; if (c) { lit++; if (first < 0) first = j - y; last = j - y; } sum = (sum ^ c) * 16777619u; }
+                printf("picture %lu frame %lu: %u%% lit, rows %d to %d of %d, sum %08X\n", shown = gpu_flips, hw_frames, lit * 100 / (unsigned)(w * h | 1), first, last, h, (unsigned)sum);
             }
         }
         if (hw_frames % 600 == 0) printf("frame %lu: the game has swapped buffers %lu times\n", hw_frames, gpu_flips);
     }
+    if (getenv("R64_POOL")) pool_report();
+#if defined __linux__ && defined __x86_64__
+    mprotect(ram, RAM_SIZE, PROT_READ | PROT_WRITE);
+#endif
     interp_flush_load(); /* a value still on its way into a register belongs to the state */
     printf("\nran %llu instructions; stopped at %08X (ra %08X, sp %08X)\n",
            (unsigned long long)n, interp_pc, cpu.r[RA], cpu.r[SP]);

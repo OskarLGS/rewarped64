@@ -92,6 +92,6 @@ flowchart TD
 
 ## Where to read next
 
-- **Want to follow the story in order?** Start at [1. The disc](01-the-disc.md) and continue to the last, [13. Progress videos](13-progress-videos.md). [10. Two consoles](10-two-consoles.md) also works by itself as a summary of how it stood on 20-12-2026, and [11. Rewriting by hand](11-rewriting-by-hand.md) is where most of the work is now.
+- **Want to follow the story in order?** Start at [1. The disc](01-the-disc.md) and continue to the last, [14. In four megabytes?](14-in-four-megabytes.md). [10. Two consoles](10-two-consoles.md) also works by itself as a summary of how it stood on 20-12-2026, and [11. Rewriting by hand](11-rewriting-by-hand.md) is where most of the work is now.
 - **Want to know what is shared across platforms?** Read [7. A map for porting](07-porting-map.md).
 - **Want to know what is left to do?** Read the [roadmap](roadmap.md) and [decisions](decisions.md).
