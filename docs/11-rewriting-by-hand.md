@@ -731,6 +731,7 @@ The other 38 pieces have less than 1% each. (Piece 57's share counts the functio
 - `l_cycles.c`: piece 29 whole (252), with `stretch_divide.h` (the processor's division, for the pieces that divide by what an object holds). Things that go round on a cycle of the clock: a turn once round in it, a wave of the same length, a tilt that follows the hero.
 - `l_animation_kinds.c`: piece 6 whole (282). What takes one of a few kinds of animation, counted round in fives, and steps through its pictures; two copies of that for two animations.
 - `l_pulls.c`: piece 38 whole (463). Things drawn in towards a point of the game's: how strong the pull is, how fast, of what kind and size, and the copy that follows its maker.
+- `l_attendants.c`: piece 53 whole (1,426). Things that wait on the object that made them: they claim a place, keep near it in height, spring, take their kind, step, turn and animation from it, and answer what the script asks, in two phases.
 
 One thing the original does wrong and ours repeats: where a crate changes, the authors' compiler kept a value in one word of the stack and reads it back from the next.
 

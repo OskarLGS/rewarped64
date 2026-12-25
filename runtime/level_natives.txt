@@ -224,3 +224,41 @@ F4A9CF8A80B7D282 height_is_far 004C4
 960F84EE8D936856 pull_size 004A0
 960F84EE8D936856 pull_copies_its_maker 00658
 960F84EE8D936856 pull_moves 006BC
+# Things that wait on the object that made them, first phase (l_attendants.c), in one level file
+C0E55154A17C0019 attend_goes_on 00000 000F4 0009C 000B4 00380 0179C 017E4 01804
+C0E55154A17C0019 attend_length_given 00010
+C0E55154A17C0019 attend_answered 000CC
+C0E55154A17C0019 attend_near_first 00104
+C0E55154A17C0019 attend_waited_first 001A0 00218
+C0E55154A17C0019 attend_claim_answered 002EC 00310 00B38 00B5C
+C0E55154A17C0019 attend_kind_given 00390
+C0E55154A17C0019 attend_step_given 003C4 00430
+C0E55154A17C0019 attend_step_taken 0045C
+C0E55154A17C0019 attend_way_to_go 004A0
+C0E55154A17C0019 attend_number_kept 004E0
+C0E55154A17C0019 attend_turn_given_first 0050C
+C0E55154A17C0019 attend_near_second 0056C
+C0E55154A17C0019 attend_waited_second 00608 00690
+C0E55154A17C0019 attend_count_given 006BC
+C0E55154A17C0019 attend_side_given 006E4
+C0E55154A17C0019 attend_reach_first 00774 008C8 00944
+# The same, second phase (l_attendants.c)
+C0E55154A17C0019 attend_colour 00C10 00C84 00CD8
+C0E55154A17C0019 attend_animation_begins 00CC0
+C0E55154A17C0019 attend_sizes_asked 00CEC
+C0E55154A17C0019 attend_speed_given 00D14
+C0E55154A17C0019 attend_length_stepped 00D38 00DA4
+C0E55154A17C0019 attend_rises 00E10
+C0E55154A17C0019 attend_reach_second 00EF4 01048 010C4
+C0E55154A17C0019 attend_angle_given 01120
+C0E55154A17C0019 attend_near_third 011D8
+C0E55154A17C0019 attend_waited_third 01274 012FC
+C0E55154A17C0019 attend_count_given_second 01328
+C0E55154A17C0019 attend_side_given_second 01350
+C0E55154A17C0019 attend_asked_answered 013BC 01410
+C0E55154A17C0019 attend_way_to_go_second 01464
+C0E55154A17C0019 attend_number_kept_second 014A4
+C0E55154A17C0019 attend_turn_given_second 014D0
+C0E55154A17C0019 attend_spring_second 01528
+C0E55154A17C0019 attend_claim_answered 01708 0172C
+C0E55154A17C0019 attend_height_given 017B0
