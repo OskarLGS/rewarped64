@@ -36,8 +36,8 @@ PARTS = 0 1 2 3 4 5 6 7 # the translated functions, in parts compiled side by si
 OBJS = $(BUILD_DIR)/main.o $(BUILD_DIR)/splash.o $(BUILD_DIR)/draw.o $(BUILD_DIR)/sound.o $(BUILD_DIR)/rsp_sound.o $(BUILD_DIR)/rsp_scene.o $(BUILD_DIR)/rsp_object.o $(if $(filter usa1 usa2,$(REGION)),,$(BUILD_DIR)/rsp_land.o $(BUILD_DIR)/rsp_sea.o) $(if $(filter usa1,$(REGION)),$(BUILD_DIR)/first_obj.o $(BUILD_DIR)/rsp_first_obj.o) $(BUILD_DIR)/mem.o $(BUILD_DIR)/guest.o $(RUNTIME:%=$(BUILD_DIR)/rt_%.o) $(BUILD_DIR)/recomp.o $(PARTS:%=$(BUILD_DIR)/recomp_p%.o) $(BUILD_DIR)/recomp_module.o $(if $(CARTRIDGE_LEVELS),$(BUILD_DIR)/levels.o)
 PYTHON ?= $(firstword $(wildcard /c/Python3*/python.exe) python3)
 # All the level files' code translated and in the cartridge, a level's at a time in memory (below; docs/06, "Code from level
-# files"). LINKED_LEVELS=1: only the pieces of LEVEL_CODE, always in memory, as the other discs still do.
-CARTRIDGE_LEVELS = $(if $(LINKED_LEVELS),,$(filter usa,$(REGION)))
+# files"). The other discs have only the pieces of LEVEL_CODE, always in memory.
+CARTRIDGE_LEVELS = $(filter usa,$(REGION))
 N64_CFLAGS += $(if $(CARTRIDGE_LEVELS),-DR64_CARTRIDGE_LEVELS)
 # The runtime is small and hot: -O2. The translated code is big, and memory is what the console lacks: -Os
 # (all of it at -O2 takes 128 KB more and is not faster: 0 to 1%, measured on 22-12-2026).
@@ -99,8 +99,6 @@ $(BUILD_DIR)/recomp_p%.o: ../build/$(REGION)/recomp_p%.c ../runtime/r64.h $(BUIL
 # All of it is 1.6 MB compiled for this console: no room. Chosen by what runs most for the
 # memory it takes (R64_UNITS in the trace; docs/06, "Code from level files").
 LEVEL_CODE ?= $(LEVEL_CODE_$(REGION))
-# USA: the pieces that run most in level 1 and at the name screen for the memory they take (128 KB the last two)
-LEVEL_CODE_usa = CA97828C857AB33D,1E05AD9BF2584824,C2ACB4F64055B621,F350BCAA6FD08697,3DA5FD489A65704B,9960B547BA8BF882
 # Second game (USA): the pieces that run most in the river demo (second1.rec frames 8,520-8,880)
 LEVEL_CODE_usa2 = BD03D2000AEB1F23,6AA42A2AE2D8587B,09500265BF23D465,EE40ADAA5F75527A,57D55E77A1EC89CB
 ifeq (,$(CARTRIDGE_LEVELS))
