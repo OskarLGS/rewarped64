@@ -314,14 +314,7 @@ uint32_t library_asked_for_zero(uint32_t pc)
     }
 }
 
-/* A halfword of the program's variables (0x8006E818) put to 0 (80057650) or to 2 (80057660). */
-int switch_put_to_zero(void)
-{
-    mem_w16(0x8006E818u, 0);
-    SPARE(COMPILED);
-    return 1;
-}
-
+/* A halfword of the program's variables (0x8006E818) put to 2 (80057660; to 0 it is counter_cleared's work). */
 int switch_put_to_two(void)
 {
     mem_w16(0x8006E818u, 2);
