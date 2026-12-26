@@ -35,7 +35,7 @@ RUNTIME = interp bios hw $(if $(DRIVE),cdrom) pack $(if $(filter usa1,$(REGION))
 ALL_OURS = $(if $(DRIVE)$(HW),,$(filter usa,$(REGION)))
 N64_CFLAGS += $(if $(ALL_OURS),-DR64_ALL_OURS)
 PARTS = $(if $(ALL_OURS),,0 1 2 3 4 5 6 7) # the translated functions, in parts compiled side by side (tools/recomp.py)
-OBJS = $(BUILD_DIR)/main.o $(BUILD_DIR)/print.o $(BUILD_DIR)/splash.o $(BUILD_DIR)/draw.o $(BUILD_DIR)/sound.o $(BUILD_DIR)/rsp_sound.o $(BUILD_DIR)/rsp_scene.o $(BUILD_DIR)/rsp_object.o $(if $(filter usa1 usa2,$(REGION)),,$(BUILD_DIR)/rsp_land.o $(BUILD_DIR)/rsp_sea.o) $(if $(filter usa1,$(REGION)),$(BUILD_DIR)/first_obj.o $(BUILD_DIR)/rsp_first_obj.o) $(BUILD_DIR)/mem.o $(BUILD_DIR)/guest.o $(RUNTIME:%=$(BUILD_DIR)/rt_%.o) $(BUILD_DIR)/recomp.o $(PARTS:%=$(BUILD_DIR)/recomp_p%.o) $(BUILD_DIR)/recomp_module.o $(if $(CARTRIDGE_LEVELS),$(BUILD_DIR)/levels.o)
+OBJS = $(BUILD_DIR)/main.o $(BUILD_DIR)/page.o $(BUILD_DIR)/print.o $(BUILD_DIR)/splash.o $(BUILD_DIR)/draw.o $(BUILD_DIR)/sound.o $(BUILD_DIR)/rsp_sound.o $(BUILD_DIR)/rsp_scene.o $(BUILD_DIR)/rsp_object.o $(if $(filter usa1 usa2,$(REGION)),,$(BUILD_DIR)/rsp_land.o $(BUILD_DIR)/rsp_sea.o) $(if $(filter usa1,$(REGION)),$(BUILD_DIR)/first_obj.o $(BUILD_DIR)/rsp_first_obj.o) $(BUILD_DIR)/mem.o $(BUILD_DIR)/guest.o $(RUNTIME:%=$(BUILD_DIR)/rt_%.o) $(BUILD_DIR)/recomp.o $(PARTS:%=$(BUILD_DIR)/recomp_p%.o) $(BUILD_DIR)/recomp_module.o $(if $(CARTRIDGE_LEVELS),$(BUILD_DIR)/levels.o)
 PYTHON ?= $(firstword $(wildcard /c/Python3*/python.exe) python3)
 # All the level files' code translated and in the cartridge, a level's at a time in memory (below; docs/06, "Code from level
 # files"). The other discs have only the pieces of LEVEL_CODE, always in memory.
@@ -78,6 +78,9 @@ $(BUILD_DIR)/main.o: $(BUILD_DIR)/shot
 $(BUILD_DIR)/main.o: CFLAGS += $(if $(SHOT),-DDUMP_PICTURE=$(SHOT))
 $(BUILD_DIR)/first_obj.o: CFLAGS += -DHAND
 $(BUILD_DIR)/main.o $(BUILD_DIR)/draw.o $(BUILD_DIR)/first_obj.o $(BUILD_DIR)/guest.o: CFLAGS += -I../runtime
+$(BUILD_DIR)/page.o: CFLAGS += -I../runtime -Os
+# Our page of options over the game's pause (page.c): only where it is known how this disc's game says that it is paused.
+$(BUILD_DIR)/main.o $(BUILD_DIR)/page.o: CFLAGS += $(if $(filter usa,$(REGION)),-DPAUSED_AT=0x8006087C)
 $(BUILD_DIR)/rt_n_%.o: R64_CFLAGS += -DHAND # functions rewritten by hand: straight to the game's memory (r64.h)
 # Called once a picture for each object, and by then gone from the instruction cache: what they cost is being brought in, so small
 # is fast (docs/11). These stay as the rest of the runtime:
@@ -149,7 +152,7 @@ N64_MKDFS_ROOT = $(BUILD_DIR)/filesystem
 $(BUILD_DIR)/files: FORCE
 	@mkdir -p $(BUILD_DIR)
 	@[ "$$(cat $@ 2>/dev/null)" = "$(IMAGE) $(REC) $(SNAPSHOT)" ] || echo "$(IMAGE) $(REC) $(SNAPSHOT)" > $@
-$(BUILD_DIR)/rewarped64.dfs: $(EXE) ../assets/logo.png ../tools/splash.py $(BUILD_DIR)/files
+$(BUILD_DIR)/rewarped64.dfs: $(EXE) ../assets/logo.png ../tools/splash.py ../tools/page.py $(BUILD_DIR)/files
 	@mkdir -p $(N64_MKDFS_ROOT)
 	$(if $(SOUND_CART),@tail -c 16 "$(IMAGE)" | grep -aq R64O || { echo 'IMAGE has no recordings apart: make it with tools/pack.py <image> <out> nodemo sounds (or build with SOUND_CART=)'; exit 1; })
 	$(if $(TEXTURE_CART),@tail -c 32 "$(IMAGE)" | grep -aq R64T || { echo 'IMAGE has no textures apart: make it with tools/pack.py <image> <out> nodemo sounds textures'; exit 1; })
@@ -158,6 +161,9 @@ $(BUILD_DIR)/rewarped64.dfs: $(EXE) ../assets/logo.png ../tools/splash.py $(BUIL
 	rm -f $(N64_MKDFS_ROOT)/snap.bin
 	if [ -n "$(SNAPSHOT)" ]; then cp "$(SNAPSHOT)" $(BUILD_DIR)/snap.bin && $(N64_BINDIR)/mkasset -c 1 -o $(N64_MKDFS_ROOT) $(BUILD_DIR)/snap.bin; fi
 	$(PYTHON) -I ../tools/splash.py ../assets/logo.png $(N64_MKDFS_ROOT)/logo.bin 208 144
+	# what our page of options is painted with (page.c): the letters are the disc's own
+	rm -f $(N64_MKDFS_ROOT)/page.bin
+	$(if $(filter usa,$(REGION)),$(PYTHON) -I ../tools/page.py ../assets/logo.png $(dir $(EXE))S0/S0000002.NSF $(N64_MKDFS_ROOT)/page.bin)
 	cp "$(EXE)" $(N64_MKDFS_ROOT)/game.exe
 	cp "$(IMAGE)" $(N64_MKDFS_ROOT)/disc.bin
 	# REC=<recording>: a pad recording the ROM plays instead of reading the controller (for looking at a level without hands)

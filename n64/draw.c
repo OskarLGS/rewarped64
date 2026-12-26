@@ -124,6 +124,7 @@ static uint8_t *shadow_px;
 static surface_t shadow_surf FAR_AREA;
 static void shadow_end(void);
 
+void (*draw_under)(void); /* what is to be in a picture before the game draws in it (page.c) */
 void draw_begin(surface_t *fb)
 {
     int i;
@@ -172,6 +173,7 @@ void draw_begin(surface_t *fb)
     }
     rdpq_attach(fb, NULL);
     screen_w = fb->width * 4 / draw_wide; screen_h = fb->height / draw_tall;
+    if (draw_under) { draw_under(); rdpq_sync_pipe(); rdpq_sync_tile(); rdpq_sync_load(); } /* before the tiles are set up: it may use them */
     if (cleared) window_h = cleared; /* of the last picture: it may have been a lower one than those before */
     cleared = 0;
     if (window_h) set_window(window_h);
@@ -251,6 +253,37 @@ static void picture_done(surface_t *next)
     drawing = next;
     here_x = -1;
 }
+
+/* With the game paused, what was on the screen stays in a corner of it: the game does not draw there any more, and each picture has it since
+ * before. Our page of options goes over those pictures, and the player may change their size. So before the first thing of ours a clean
+ * picture is put aside, and when the page is closed it goes back under each of them (page.c). */
+static struct { uint16_t *px; int stride; } clean;
+void draw_let_go(void) { if (clean.px) { draw_wait(); free_uncached(clean.px); clean.px = 0; } }
+/* 0: there is none. */
+int draw_back(void)
+{
+    surface_t s;
+    if (!clean.px) return 0;
+    s = surface_make(clean.px, FMT_RGBA16, (uint16_t)clean.stride, (uint16_t)(screen_h * draw_tall), (uint16_t)(clean.stride * 2));
+    rdpq_set_mode_copy(false);
+    rdpq_tex_blit(&s, 0, 0, 0);
+    return 1;
+}
+static __attribute__((noinline, optimize("Os"))) void clean_from(const uint16_t *from, int stride, int wide, int tall)
+{
+    const int across = screen_w * draw_wide / 4, down = screen_h * draw_tall;
+    uint16_t *px = malloc_uncached_aligned(64, (size_t)(across * down * 2)), *to = px;
+    int x, y;
+    if (px) for (y = 0; y < down; y++, to += across) {
+        const uint16_t *line = from + y * tall / draw_tall * stride;
+        if (wide == draw_wide) memcpy(to, line, (size_t)across * 2);
+        else for (x = 0; x < across; x++) to[x] = line[x * wide / draw_wide];
+    }
+    draw_let_go();
+    clean.px = px; clean.stride = across; /* without memory, black */
+}
+/* The picture as it is now, all but what is ours. */
+void draw_keep(void) { if (!clean.px) { draw_wait(); clean_from(drawing->buffer, drawing->stride / 2, draw_wide, draw_tall); } }
 
 /* The newest picture, other than the one being drawn, that covers that place of video memory (x0, y0 included, x1, y1 not), or 0. */
 static const Shown *shown_at(int x0, int y0, int x1, int y1)
@@ -1032,6 +1065,16 @@ static void box(int x, int y, int w, int h, uint32_t c)
 void draw_done(void) { if (layer_on) layer_end(); draw_flush(); } /* before a picture is handed over */
 #endif
 
+/* For what goes over a finished picture, anywhere on the screen (page.c). */
+void draw_on_top(void)
+{
+    OPEN();
+    if (layer_on) layer_end();
+    draw_flush();
+    rdpq_set_scissor(0, 0, screen_w * draw_wide / 4, screen_h * draw_tall);
+    busy = 1; mode = -1; /* whatever the second processor left set up */
+}
+
 /* A number in the top left corner, in digits of seven bars like a clock's: the pictures shown
  * last second. No font, so no memory. */
 void draw_counter(unsigned n)
@@ -1041,10 +1084,7 @@ void draw_counter(unsigned n)
     static const int8_t at[7][4] = { {1,0,4,1}, {5,1,1,4}, {5,6,1,4}, {1,10,4,1}, {0,6,1,4}, {0,1,1,4}, {1,5,4,1} };
     int digits = n >= 100 ? 3 : n >= 10 ? 2 : 1, d, b, x0 = 8, y0 = top + 8, k = 2; /* k: size of one unit, in pixels */
 
-    if (layer_on) layer_end();
-    draw_flush();
-    rdpq_set_scissor(0, 0, screen_w, screen_h);
-    busy = 1; mode = -1; /* whatever the second processor left set up */
+    draw_on_top();
     box(x0 - k, y0 - k, digits * 8 * k + k, 13 * k, 0x000000);
     for (d = digits - 1; d >= 0; d--, n /= 10)
         for (b = 0; b < 7; b++)
@@ -2303,18 +2343,29 @@ static int surface_draw(Scene *s, const Surface *o)
 }
 #endif
 
+/* From the next picture on, they are that much bigger. Nothing may be waiting to be drawn. The program for the scenery and all the triangles
+ * grows their places by itself: the numbers are in its data, after the two that say where a place is cut, and that data is
+ * read again every time another program has been running, as happens in each picture. */
+void draw_size(int wide, int tall)
+{
+    int16_t *d = (int16_t *)rsp_scene.data, *end = (int16_t *)rsp_scene.data_end;
+    int i, wide_was = draw_wide, tall_was = draw_tall;
+    while (d < end && (d[0] != -4096 || d[1] != 4092)) d += 8;
+    if (d >= end) fatal("rsp_scene.S has changed: where are its numbers?");
+    draw_wide = wide; draw_tall = tall;
+    d[4] = (int16_t)((wide - 4) << 14); d[6] = (int16_t)tall;
+    for (i = 0; i < 3; i++) { d[8 + 2 * i] = d[4]; d[17 + 2 * i] = d[6]; }
+    data_cache_hit_writeback(d, 64);
+    memset(shown, 0, sizeof shown); /* those are gone */
+    if (clean.px && (wide != wide_was || tall != tall_was)) clean_from(clean.px, clean.stride, wide_was, tall_was);
+    drawing = 0;
+}
+
 void draw_scenes(void)
 {
     static const uint8_t used[] = { 0, 8, 2, 6, 10, 14, 26, 30, 34, 38 };
     unsigned i;
-    if (draw_wide != 4 || draw_tall != 1) { /* its program grows the places too: the numbers are in its data, after the two that say where a place is cut */
-        int16_t *d = (int16_t *)rsp_scene.data, *end = (int16_t *)rsp_scene.data_end;
-        while (d < end && (d[0] != -4096 || d[1] != 4092)) d += 8;
-        if (d == end) fatal("rsp_scene.S has changed: where are its numbers?");
-        d[4] = (int16_t)((draw_wide - 4) << 14); d[6] = (int16_t)draw_tall;
-        for (i = 0; i < 3; i++) { d[8 + 2 * i] = d[4]; d[17 + 2 * i] = d[6]; }
-        data_cache_hit_writeback(d, 64);
-    }
+    draw_size(draw_wide, draw_tall);
     scene_overlay = rspq_overlay_register(&rsp_scene);
     scene_hooks.records = malloc_uncached_aligned(64, SCENE_RECORDS * sizeof(SceneRecord));
     if (!scene_hooks.records) fatal("no memory for the scenery's records");

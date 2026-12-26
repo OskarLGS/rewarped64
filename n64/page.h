@@ -1,0 +1,15 @@
+/* What the player can choose (page.c), and what that needs from the others. */
+#include <stdint.h>
+enum { SIZES = 3 }; /* of the picture: main.c says which */
+extern int picture_size, picture_wanted;
+extern const char *const size_names[SIZES], *const size_words[SIZES];
+void options_load(void), options_save(void), options_draw(void);
+int size_fits(int size);
+uint16_t options_pad(uint16_t pad);
+const uint8_t *load_sector(unsigned sector); /* main.c: the cartridge's memory for saved games */
+void save_sector(unsigned sector, const uint8_t *data);
+void draw_on_top(void), draw_wait(void); /* draw.c */
+extern int draw_wide, draw_tall;
+void draw_keep(void), draw_let_go(void);
+int draw_back(void);
+extern void (*draw_under)(void);

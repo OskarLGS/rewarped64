@@ -10,7 +10,9 @@
 #include "sound.h"
 
 void draw_begin(surface_t *fb);
-extern int picture_size, draw_wide, draw_tall; /* splash.c: what the player chose; draw.c */
+#include "page.h"
+extern int draw_wide, draw_tall; /* draw.c */
+void draw_size(int wide, int tall);
 #ifndef SCREEN_PICTURES
 #define SCREEN_PICTURES 3 /* of 240 KB each; 2: see picture_close */
 #endif
@@ -83,25 +85,28 @@ static void vibrate(void)
  * it holds the card as it is, sector by sector. */
 enum { SAVE_MEMORY = 0x08000000, CARD_SECTOR = 128, CARD_SECTORS = 1024 };
 static uint8_t sector_buf[CARD_SECTOR] __attribute__((aligned(16))); /* the cartridge's port copies whole cache lines */
-static void save_sector(unsigned sector, const uint8_t *data)
+void save_sector(unsigned sector, const uint8_t *data)
 {
     memcpy(sector_buf, data, CARD_SECTOR);
     data_cache_hit_writeback(sector_buf, CARD_SECTOR);
     dma_write_raw_async(sector_buf, SAVE_MEMORY + sector * CARD_SECTOR, CARD_SECTOR);
     dma_wait();
 }
-static const uint8_t *load_sector(unsigned sector) /* nothing of the card stays in memory: those 128 KB are needed */
+const uint8_t *load_sector(unsigned sector) /* nothing of the card stays in memory: those 128 KB are needed */
 {
     data_cache_hit_writeback_invalidate(sector_buf, CARD_SECTOR);
     dma_read_raw_async(sector_buf, SAVE_MEMORY + sector * CARD_SECTOR, CARD_SECTOR);
     dma_wait();
     return sector_buf;
 }
-static void open_saves(void)
+static void reach_saves(void)
 {
     volatile uint32_t *pi = (volatile uint32_t *)0xA4600000;
-    unsigned i, used = 0;
     pi[9] = 5; pi[10] = 12; pi[11] = 13; pi[12] = 2; /* how slow that memory is, against the rest of the cartridge */
+}
+static void open_saves(void)
+{
+    unsigned i, used = 0;
     card_fetch = load_sector;
     card_written = save_sector;
     card_open(0); /* formats it the first time */
@@ -182,8 +187,47 @@ static void picture_next(void)
     draw_begin(fb);
 }
 void picture_open(void) { reopened++; picture_next(); }
-static void picture_close(void) { draw_flush(); rdpq_detach_show(); draw_closed = 1; }
+#ifdef PAUSED_AT
+static int page_on; /* not over a recording's pictures: they are compared */
+#define picture_topped() do { if (page_on) options_draw(); draw_flush(); } while (0)
+#else
+#define picture_topped() draw_flush()
+#endif
+static void picture_close(void) { picture_topped(); rdpq_detach_show(); draw_closed = 1; }
 static void list_sent(void) { if (++lists == 2 && !draw_closed) picture_close(); }
+
+/* The size the player chose (page.c names them). The big ones have twice the lines, one half in each turn of the screen, and
+ * give the drawing chip 1.6 and 1.8 times as much work (docs/14); there is room for two of those. */
+static const resolution_t sizes[SIZES] = { { 512, 240, false }, { 512, 480, true }, { 640, 480, true } };
+static int pictures; /* how many there are */
+static void pictures_made(void)
+{
+    pictures = picture_size ? 2 : SCREEN_PICTURES;
+    display_init(sizes[picture_size], DEPTH_16_BPP, (uint32_t)pictures, GAMMA_NONE, FILTERS_DISABLED);
+    gpu_list_sent = pictures < 3 ? list_sent : 0;
+}
+#ifdef PAUSED_AT
+static int room_for(int size)
+{
+    void *one = malloc((size_t)(sizes[size].width * sizes[size].height * 2 + 64)), *two = one ? malloc((size_t)(sizes[size].width * sizes[size].height * 2 + 64)) : 0;
+    free(two); free(one);
+    return two != 0;
+}
+/* Another size, between one picture and the next: the screen goes black for a moment. */
+static void pictures_change(void)
+{
+    int i, was = picture_size;
+    draw_wait();
+    for (i = 1; i < pictures; i++) while (!display_try_get()) rspq_flush(); /* all but the one on the screen are ours: none is on its way there */
+    display_close();
+    picture_size = room_for(picture_wanted) ? picture_wanted : was; /* what was there before fits */
+    picture_wanted = -1;
+    pictures_made();
+    draw_size(picture_size == 2 ? 5 : 4, picture_size ? 2 : 1);
+    options_save();
+    debugf("picture %s, frame %lu\n", size_names[picture_size], hw_frames);
+}
+#endif
 
 static __attribute__((noinline, noreturn)) void run_all(void)
 {
@@ -207,12 +251,12 @@ static __attribute__((noinline, noreturn)) void run_all(void)
     debugf("rewarped64: %d MB\n", get_memory_size() >> 20);
     if (dfs_init(DFS_DEFAULT_LOCATION) != DFS_ESUCCESS) { debugf("no files in the ROM\n"); for (;;) {} }
     joypad_init();
+    reach_saves();
+    options_load();
     splash(); /* stays there when the console lacks the memory: nothing below would work */
     /* three pictures: one on screen, one waiting for the screen's next turn, one to draw in; with two, every picture waited for that turn */
-    static const resolution_t sizes[3] = { { 512, 240, false }, { 512, 480, true }, { 640, 480, true } }; /* as splash.c names them */
     draw_wide = picture_size == 2 ? 5 : 4; draw_tall = picture_size ? 2 : 1;
-    const int pictures = picture_size ? 2 : SCREEN_PICTURES;
-    display_init(sizes[picture_size], DEPTH_16_BPP, pictures, GAMMA_NONE, FILTERS_DISABLED);
+    pictures_made();
     rdpq_init();
     longer_queue();
 
@@ -234,6 +278,7 @@ static __attribute__((noinline, noreturn)) void run_all(void)
     if (rec) rewind(rec);
     sticks = fopen("rom:/pad.sticks", "rb"); /* STICKS=: with it, 5 bytes a frame as the PC writes them (pad_kind, pad_sticks) */
     open_saves();
+    options_save();
     guest_map();
     kernel_init();
     spu_init();
@@ -257,7 +302,6 @@ static __attribute__((noinline, noreturn)) void run_all(void)
     }
 #endif
     picture_next();
-    if (pictures < 3) gpu_list_sent = list_sent;
     then = get_ticks_ms();
     while (interp_pc != RETURN_TO_HOST) {
         unsigned long frame = hw_frames;
@@ -271,6 +315,28 @@ static __attribute__((noinline, noreturn)) void run_all(void)
 #endif
             if (hi != EOF && sticks) { int kind = fgetc(sticks); if (kind != EOF && fread(pad_sticks, 1, 4, sticks) == 4) pad_kind = kind; }
         }
+#ifdef PAUSED_AT
+#ifdef PAGE_TEST /* a person's hands, for a script. 1: from a snapshot, with a recording: pause, L, right twice, A, down twice, B, pause.
+                  * 2: from the start: to the title's menu, its third line, right, A, B, up, X */
+        {
+            static const struct { uint16_t at, button; } hands[] = {
+#if PAGE_TEST == 2
+                { 700, 3 }, { 1000, 3 }, { 2400, 6 }, { 2430, 6 }, { 2520, 14 }, { 2600, 5 }, { 2640, 14 }, { 2760, 15 }, { 2820, 4 }, { 2880, 14 },
+#else
+                { 60, 3 }, { 150, 10 }, { 180, 5 }, { 200, 5 }, { 220, 14 }, { 320, 6 }, { 380, 6 }, { 400, 15 }, { 520, 3 },
+#endif
+            };
+            static unsigned long began;
+            unsigned i;
+            if (!began && PAGE_TEST != 2) began = hw_frames;
+            pad_buttons = 0xFFFF; page_on = 1;
+            for (i = 0; i < sizeof hands / sizeof *hands; i++) if (hw_frames - began - hands[i].at < 5) pad_buttons &= (uint16_t)~(1u << hands[i].button);
+        }
+#else
+        page_on = !replaying;
+#endif
+        if (page_on) pad_buttons = options_pad(pad_buttons);
+#endif
         { /* for a script: what the game is being told, and from which frame on. tools/padlog.py turns these
            * lines into a recording that the PC and this ROM play again exactly (a person's game, to look at again) */
             static uint8_t was[7];
@@ -316,7 +382,7 @@ static __attribute__((noinline, noreturn)) void run_all(void)
             int dump = 0;
 #endif
             lists = 0;
-            if (!draw_closed) draw_flush();
+            if (!draw_closed) picture_topped();
             if ((replaying && flips % 30 == 0) || dump) { /* (never in a person's game: it takes 10 ms) now and then, look at what was drawn: lit pixels, for a script that cannot see the screen */
                 const uint16_t *px = fb->buffer;
                 unsigned lit = 0, i;
@@ -341,6 +407,9 @@ static __attribute__((noinline, noreturn)) void run_all(void)
             } else if (!draw_closed) rdpq_detach_show();
 #ifdef PACK_AHEAD
             { static uint32_t run_then; pack_ahead(t_run - run_then < 14 * 46875); run_then = t_run; }
+#endif
+#ifdef PAUSED_AT
+            if (picture_wanted >= 0) pictures_change();
 #endif
             picture_next();
         }
