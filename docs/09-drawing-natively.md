@@ -844,6 +844,14 @@ Mean difference to the original in steps of 31. Time per 60 frames: `03` from 1,
 
 **What stays.** An explosion is salmon and not red and yellow: a tile that adds keeps only how much each texel adds and how white it is, not its colour.
 
+### A photograph made of light
+
+The first logo of the opening, a globe, came out nearly grey, with a different tint in each square. It is a photograph cut into squares of 64 by 64 texels, with 8 or 15 bits a texel, and the game draws it as *light*, added to a black screen. Our light has room for one hue in each tile, the average of its texels: fine for a flame, useless for blue sea, green land and white letters in one square.
+
+But light added to black is just the light. So those squares are drawn solid, in their own colours, and now look like the original's. What remains is that each is drawn from half its texels in each direction, as any texture too big for the hardware's 4 KB, so the letters are a little coarser.
+
+The first rule tried was "light with 8 or 15 bits a texel", and it was wrong: a run through the 42 level files on the PC, listing every such light, found true ones in many of them, and drawn solid they would hide what is behind. A rule by size (whole squares of 64) still caught lights in levels `05` and `13`. So the rule also asks for the opening's level file, `3C`, where nothing but the globe fits it (`tile_for` in `n64/draw.c`).
+
 ## Light on a layer of its own (a trial, off)
 
 `make -C n64 ... EXTRA=-DLIGHT_LAYER`. Without it the program is instruction for instruction the one before. (25-12-2026.)

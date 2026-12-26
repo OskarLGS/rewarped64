@@ -660,6 +660,13 @@ static const Tile *tile_for(uint32_t page, uint32_t clut, int u0, int v0, int u1
     Tile *t;
 
     if (depth > 2) depth = 2;
+#ifndef R64_FIRST_GAMES
+    /* The publisher's globe at the start: a photograph drawn as light, in squares of 64 by 64, over black. As light it came out grey, for a tile has
+     * room for one hue only; over black the light is the picture itself, so it is drawn solid, in its own colours (docs/09, "A photograph made of
+     * light"). Only there: the levels have true lights of that size, and solid they would hide what is behind. (0x80060ABC: the level's number, USA.) */
+    int photograph = dark == 3 && depth && u1 - u0 == 63 && v1 - v0 == 63 && *(const uint32_t *)(const void *)(ram + 0x60ABC) == 0x3C;
+    if (photograph) dark = 1;
+#endif
     if (depth < 2 && ((u0 ^ u1) | (v0 ^ v1)) < 32) { kind = 3 + depth; cu = u0 & ~31; cv = v0 & ~31; }
     else {
         kind = depth == 2 && dark == 3 ? 5 : depth;
@@ -705,6 +712,9 @@ static const Tile *tile_for(uint32_t page, uint32_t clut, int u0, int v0, int u1
     if (ramp) { convert(t, tx, ty, cu, cv, s, t->px0, t->py, RAMP); return t; }
 #endif
     convert(t, tx, ty, cu, cv, s, t->px0, t->py, dark + t->twice);
+#ifndef R64_FIRST_GAMES
+    if (photograph) t->solid = 1;
+#endif
     return t;
 }
 

@@ -574,8 +574,15 @@ def natives():
     lines = [p for p in lines if p[3:4] not in (["scenery"], ["doors"], ["data"], ["spare"])]
     drops = {int(p[0], 16): [int(x, 16) for x in p[p.index("drops") + 1:]] for p in lines if "drops" in p}
     lines = [p[:p.index("drops")] if "drops" in p else p for p in lines]
-    return {int(p[0], 16): (p[1], p[2], next((int(x) for x in p[3:] if x.isdigit() and len(x) <= 2), 31), "pc" in p[3:], "whole" in p[3:],
-                               [int(x, 16) for x in p[3:] if len(x) == 8], "cd" in p[3:], "hw" in p[3:], "parts" in p[3:], "falls" in p[3:], drops.get(int(p[0], 16), [])) for p in lines}
+    table = {}
+    for p in lines:  # an address may have a line for each disc (another game's function at the same place): the first stays here,
+        entry = (p[1], p[2], next((int(x) for x in p[3:] if x.isdigit() and len(x) <= 2), 31), "pc" in p[3:], "whole" in p[3:],
+                               [int(x, 16) for x in p[3:] if len(x) == 8], "cd" in p[3:], "hw" in p[3:], "parts" in p[3:], "falls" in p[3:], drops.get(int(p[0], 16), []))
+        if int(p[0], 16) in table:  # and hand_ok() takes instead the one whose sum is this disc's
+            ALTERNATIVES.setdefault(int(p[0], 16), []).append(entry)
+        else:
+            table[int(p[0], 16)] = entry
+    return table
 
 
 SCENERY = {}  # the line marked "scenery": address -> (sum, the functions only it reaches)
@@ -583,6 +590,7 @@ SCENERY_WHOLE = set()  # its address, if it is that routine on this disc: filled
 GROUPS = {}  # the lines marked "doors", "data" and "spare": address -> (sum, name, which of the three, the other addresses)
 SPARE = set()  # functions by hand that nothing in the game gets to: filled in main()
 DOORS = {}  # address -> name, for those of this disc: filled in main()
+ALTERNATIVES = {}  # address -> the other lines of natives.txt for it
 NATIVES = natives()
 IN_PARTS_AT = {}  # address -> (name, the places it comes in again, PC only), for the lines marked "parts": filled in main() too
 HAND_OK = {}  # address -> (name, link register, pc only, whole), for the lines of natives.txt whose sum matches: filled in main()
@@ -625,6 +633,10 @@ def hand_ok(good):
     one on this disc and still does not get hooked is a mistake, not another disc: it stops the translation."""
     owner_of = {a: f for f in good for a in f.leaders}
     by_start = {f.start: f for f in good}
+    for pc, others in ALTERNATIVES.items():
+        for entry in others if pc in by_start else []:
+            if hashlib.md5(b"".join(by_start[pc].exe.word(x).to_bytes(4, "little") for x in native_words(by_start[pc], entry, by_start, owner_of))).hexdigest() == entry[0]:
+                NATIVES[pc] = entry
     seen = set()
     for pc, (want, others) in SCENERY.items():
         if pc in by_start and all(a in by_start for a in others):

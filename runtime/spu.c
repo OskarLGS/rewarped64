@@ -887,6 +887,10 @@ uint32_t spu_read(uint32_t off)
     int v = (int)(off >> 4);
     if (off < 0x180 && (off & 0xC) == 0xC) sync_voices(1u << v); /* what moves by itself: only this voice */
     else if (off == 0x19C || off == 0x19E) sync_voices(0xFFFFFFu);
+    /* Still at 0 in its attack: told to sound a moment ago, and no sample made since (the first one always raises it). On the
+     * real chip some time goes by before the program can look; here a function by hand takes none, and the game took the 0 for
+     * a sound that had ended and let go of it: effects were missing on the N64 (docs/06, "Effects cut before they began"). */
+    if (off < 0x180 && (off & 0xF) == 0xC && voice[v].phase == ATTACK && !voice[v].level) return 1;
     if (off < 0x180 && (off & 0xF) == 0xC) return (uint32_t)voice[v].level; /* current envelope level */
     if (off < 0x180 && (off & 0xF) == 0xE) return voice[v].loop >> 3;
     if (off == 0x19C) return endx & 0xFFFF;

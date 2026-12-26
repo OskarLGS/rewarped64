@@ -28,6 +28,8 @@ Two things went wrong in step 2, both for the same reason: the PC compiler here 
 
 Neither touches what runs on the console.
 
+To build the ROM, put the toolchain's `bin` at the **end** of the `PATH` (`export PATH=$PATH:$N64_INST/bin`), not at the front: it brings a `make` of its own, and with that one the build breaks.
+
 ## Installing on Linux
 
 Everything can live in one folder without touching the system (`~/n64` below):
@@ -578,6 +580,16 @@ The start of level 1 is quicker, because a page of sound no longer has to be unp
 
 Not done: the first two games still keep the 512 KB. They share the page format, so the same way should serve, but their uploads have not been looked at.
 
+### Effects cut before they began
+
+Played by ear at last (26-12-2026), effects were missing in the menu and in the game, though every check of the mixing said our sound was the original's. The mixing was right. The effects never got to it.
+
+The game keeps a table of which of the sound chip's 24 voices are free. For each voice it asks the chip how loud it is at this moment, and one that it has switched on and that answers 0 has ended: it can be let go. On the PSX some time goes by between switching a voice on and asking, and the voice has already begun to rise. In our console build the functions by hand take no time at all on the game's clock: the voice was switched on, asked in the same instant before a single sample had been made, answered 0, and was switched off.
+
+In the same recording, some 50 seconds long, 17 effects were cut like that, the one for pressing Start among them. The PC's comparisons did not show it: there the same question never came so early.
+
+The repair is one line in `spu_read` (`runtime/spu.c`): a voice that is starting and has not made its first sample answers 1, the least there is, and not 0. That is what the real chip would say a moment later. Now none of the 17 is cut, and `runtime/test_spu.c` fails if the line is taken away.
+
 ### The textures stay in the cartridge
 
 After the recordings, the other 512 KB: the bottom half of the PSX's video memory, where its textures are ([chapter 9](09-drawing-natively.md#only-the-half-of-video-memory-that-holds-textures)). The console never draws with it. It is where `n64/draw.c` reads from when a primitive needs a piece of texture that is not ready, and makes a *tile* of it: a small square, with its palette, in the form the console's drawing chip wants. Tiles are kept, so the same half megabyte is read a lot when a level starts and hardly at all afterwards. The third game can now do without it (`runtime/gpu_cart.c`, `TEXTURE_CART`).
@@ -687,6 +699,8 @@ The line about the Expansion Pak is the important one, because without it the ga
 What such a console does not have is anything to hand out: the memory that `malloc` gives begins after those tables, above the 4 MB, and the SDK asks for it to show a picture, to find files and to attend the controller. So there it is lent some: the table that would be the original's video memory lies below the 4 MB, and nobody will use it because the game will not start. Two attempts failed before that worked. Doing without the SDK crashed, because opening the ROM's files asks for memory too. Lending it at the start of `main` hung forever waiting for the controller: the SDK asks for memory *before* `main`, to note who attends each interrupt, got none, and said nothing. So it is done in `sbrk`, the function where every request ends, and the linker is told to put ours in front of the SDK's (`--wrap sbrk`).
 
 `n64/splash.c` is all of it, and `tools/splash.py` shrinks the logo to 208 x 144 points when the ROM is built. Checked in ares with 8 and with 4 MB (`--setting Nintendo64/ExpansionPak=false`), with both accessories, and with both buttons pressed by a script.
+
+It was drawn again without a pause at first, in case something was plugged in meanwhile, and as it went away black stripes were seen over the logo: in a recording of ares' window, 35 pictures had rows missing. Now it is drawn only when what it says changes, and the same recording has none.
 
 ## On a flashcart
 

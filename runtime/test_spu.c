@@ -256,6 +256,20 @@ static void extras(void)
     printf("extras checks passed (voice ends after %d samples plain, %d bent)\n", plain, bent);
 }
 
+/* A program that looks at a voice in the same instant it started it must not find it silent (it would take the sound for one
+ * that has ended). Let go of, it is. */
+static void just_started(void)
+{
+    upload(0x1000, 2, 1);
+    spu_write(0x16, 0x1000 >> 3); spu_write(0x14, 0x1000);
+    spu_write(0x18, 0x7F0F); spu_write(0x1A, 0); /* voice 1: the slowest attack */
+    spu_write(0x188, 2);
+    check(spu_read(0x1C) != 0, "a voice just started is not silent");
+    spu_write(0x18C, 2);
+    check(spu_read(0x1C) == 0, "a voice let go says 0");
+    printf("a voice just started: checks passed\n");
+}
+
 int main(void)
 {
     /* The "room" setting of the console's sound library: delays in units of 8 bytes, strengths as
@@ -288,6 +302,7 @@ int main(void)
     check(peak > 100 && peak < 16000, "the echo is audible and quieter than the click");
     check(late < peak / 20, "the echo dies away");
     printf("reverb checks passed (first echo after %d steps, peak %d, level after five seconds %d)\n", first, peak, late);
+    just_started();
     extras();
     roads();
     lots();

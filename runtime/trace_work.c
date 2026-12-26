@@ -15,6 +15,9 @@ static unsigned long polygons, objects, faces, commands, surfaces;
 void __sanitizer_cov_trace_pc(void);
 /* R64_WORK_WHERE=<from>,<to>: at the end, how many of the steps between those frames were in each 16 bytes of this program (tools/heavy.py where) */
 static uint32_t *where;
+#ifdef _WIN32
+#define __executable_start __ImageBase /* what the Windows linker calls the start of the program */
+#endif
 extern char __executable_start[], etext[];
 void __sanitizer_cov_trace_pc(void)
 {

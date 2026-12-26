@@ -61,7 +61,7 @@ void splash(void)
     const uint32_t logo = dfs_rom_addr("/logo.bin");
     const char *said = 0, *now;
     uint32_t start, passed;
-    int stopped = 0, y;
+    int stopped = 0, changed = 1, y;
     char text[64];
     surface_t *s;
 
@@ -71,11 +71,8 @@ void splash(void)
     snprintf(text, sizeof text, expanded ? "Expansion Pak: found (%d MB)" : "Expansion Pak: NOT FOUND (%d MB)", get_memory_size() >> 20);
     debugf("splash: %s; %s; %s; %s\n", version, disc, options, text);
     start = get_ticks_ms();
-    do { /* made again every time: something may be plugged in meanwhile */
+    do { /* made again only when it says something else: made without a pause, black stripes were seen over the logo (docs/06, "The first screen") */
         joypad_buttons_t b;
-        s = display_get();
-        graphics_fill_screen(s, 0);
-        for (y = 0; logo && y < LOGO_H; y++) dma_read((uint8_t *)s->buffer + (LOGO_Y + y) * s->stride + (W - LOGO_W), logo + y * LOGO_W * 2, LOGO_W * 2);
         joypad_poll();
         b = joypad_get_buttons(JOYPAD_PORT_1);
         passed = (uint32_t)get_ticks_ms() - start;
@@ -83,7 +80,17 @@ void splash(void)
         if (passed >= 1000) b.SPLASH_PRESS = 1;
 #endif
         now = plugged();
-        if (now != said) debugf("splash: %s\n", said = now);
+        if (now != said) { debugf("splash: %s\n", said = now); changed = 1; }
+        if (b.b && !stopped && expanded) { stopped = changed = 1; debugf("splash: stopped after %lu ms\n", (unsigned long)passed); }
+        if (b.a && expanded) break;
+#ifdef DUMP_SPLASH
+        { static int once; if (passed >= 1500 && !once++) changed = 1; }
+#endif
+        if (!changed) { wait_ms(5); continue; }
+        changed = 0;
+        s = display_get();
+        graphics_fill_screen(s, 0);
+        for (y = 0; logo && y < LOGO_H; y++) dma_read((uint8_t *)s->buffer + (LOGO_Y + y) * s->stride + (W - LOGO_W), logo + y * LOGO_W * 2, LOGO_W * 2);
         line(s, 158, white, version);
         line(s, 171, grey, disc);
         line(s, 182, grey, options);
@@ -99,8 +106,6 @@ void splash(void)
           } }
 #endif
         display_show(s);
-        if (b.b && !stopped && expanded) { stopped = 1; debugf("splash: stopped after %lu ms\n", (unsigned long)passed); }
-        if (b.a && expanded) break;
     } while (stopped || !expanded || passed < 3000);
     debugf("splash: over after %lu ms\n", (unsigned long)passed);
     display_close();

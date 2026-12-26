@@ -161,6 +161,8 @@ Other levels' pages, at their start and in play, gain only what the budget gave 
 
 Of what is left over a normal second, some 100 ms are the copy into the game's memory with its bytes turned round, 30 the level's own code from the cartridge, and the rest the game setting up the room.
 
+**The opening too (26-12-2026).** Watching the opening in ares, the author noticed it hitch. It loads pages of its level file while things move on the screen, and unpacking them took 598 ms in one second and 666 in another: those seconds lasted 1,605 and 1,665 ms. So that file (`S000003C`) joined the ones `quick` leaves uncompressed. It costs 567 KB, taken from what other files had, so the pack is no bigger. The first of those two seconds now lasts 1,029 ms, and none of the first twenty is over 1,031.
+
 ### Does anybody see it?
 
 With everything else at full speed, those two are the only moments still over: 1,365 ms the worst second leaving `18` (1,049 on average), 1,223 leaving `1B` (1,033). Before taking more off, a question that should have come first: what is on the screen meanwhile? A second of 1,365 ms says nothing of that. So the trace now says of each picture when it is shown and how much of it is not black (`R64_PICTURES=1`), and the ROM how long each single frame took (`EXTRA=-DFRAME_TIMES=<n>`, the first n; it also gives `cachetrace` a place to start and stop at every frame).

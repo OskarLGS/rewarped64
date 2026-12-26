@@ -191,9 +191,10 @@ def unaplib(z, size):
     return bytes(out[:size])
 
 
-# The two level files read again and again: the room between levels, and the scene shown on the way there and when a life is
-# lost. With LZMA the console stood still 2 to 3 seconds for the first and 0.6 for the second (docs/08).
-OFTEN = ("S0000002.NSF", "S000003B.NSF")
+# The level files read while somebody is watching: the room between levels, the scene shown on the way there and when a life is
+# lost, and the opening with its title. With LZMA the console stood still 2 to 3 seconds for the first, 0.6 for the second, and
+# 0.6 twice in the middle of the third (docs/08).
+OFTEN = ("S0000002.NSF", "S000003B.NSF", "S000003C.NSF")
 QUICK_SIZE = 61_400_000  # the ROM is some 3 MB more and must not pass 66,977,792; with a snapshot in it (tools/bench.sh) another 2.2
 
 
