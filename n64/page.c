@@ -15,34 +15,52 @@ const char *const size_names[SIZES] = { "512X240", "512X480", "640X480" }, *cons
 /* Kept in a sector of the saved games' card that its format leaves unused for ever: 56 to 62 of its first block. */
 enum { SECTOR = 62 };
 static const uint8_t mark[4] = { 'R', '6', '4', 'O' };
-/* The big sizes need the Expansion Pak: without it they cannot be chosen, and one chosen before goes back to the original's. */
-int size_fits(int size) { return !size || is_memory_expanded(); }
+/* The big sizes need the Expansion Pak: without it they cannot be chosen, and one chosen before goes back to the original's. And they need the memory
+ * that a disc's version gains by leaving its textures in the cartridge: only the USA's does. */
+int size_fits(int size)
+{
+#if defined TEXTURE_CART && !defined NO_PAK /* -DNO_PAK: to see the page as a console without it would show it */
+    return !size || is_memory_expanded();
+#else
+    return !size;
+#endif
+}
+static int language = -1; /* as the game numbers them (European disc); -1: not chosen yet */
 void options_load(void)
 {
 #if PICTURE_SIZE == 0
     const uint8_t *s = load_sector(SECTOR);
     if (!memcmp(s, mark, 4) && s[4] < SIZES && s[5] == (uint8_t)~s[4]) picture_size = s[4];
+    if (!memcmp(s, mark, 4) && s[7] == (uint8_t)~s[6]) language = (int8_t)s[6];
 #endif
     if (!size_fits(picture_size)) picture_size = 0;
 }
 void options_save(void)
 {
-    uint8_t s[128];
-    const uint8_t *was = load_sector(SECTOR);
-    if (!memcmp(was, mark, 4) && was[4] == picture_size && was[5] == (uint8_t)~was[4]) return;
-    memset(s, 0, sizeof s);
-    memcpy(s, mark, 4); s[4] = (uint8_t)picture_size; s[5] = (uint8_t)~s[4];
-    save_sector(SECTOR, s);
+    uint8_t s[128] = { 0 };
+    memcpy(s, mark, 4); s[4] = (uint8_t)picture_size; s[5] = (uint8_t)~s[4]; s[6] = (uint8_t)language; s[7] = (uint8_t)~s[6];
+    if (memcmp(load_sector(SECTOR), s, sizeof s)) save_sector(SECTOR, s);
 }
 
-#ifdef PAUSED_AT /* where this disc's game says that it is paused (Makefile) */
+#ifdef OUR_PAGE /* the discs whose addresses are known: USA; and Europe, with LANGUAGES */
 enum { START = 1 << 3, UP = 1 << 4, RIGHT = 1 << 5, DOWN = 1 << 6, LEFT = 1 << 7, L = 1 << 10, CROSS = 1 << 14, SQUARE = 1 << 15 }; /* of the original's pad */
-enum { PICTURE, BACK, ROWS };
+enum { PICTURE, LANGUAGE, BACK };
+#ifdef LANGUAGES
+static const uint8_t rows[] = { LANGUAGE, BACK };
+#else
+static const uint8_t rows[] = { PICTURE, BACK };
+#endif
+enum { ROWS = sizeof rows };
 static int paused, open, choice, row, letting_go, covered; /* paused: for how many frames; covered: pictures that still have the page in them */
 enum { SETTLED = 30 }; /* frames after which the game has its own pause on the screen */
 
 /* What tools/page.py made, as it lies in the cartridge. In memory only while it is needed. */
-enum { SKY_W = 64, SKY_H = 48, LOGO_W = 192, LOGO_H = 136, FIRST = 32, GLYPHS = 64 };
+enum { SKY_W = 64, SKY_H = 48, FIRST = 32, GLYPHS = 64 };
+#ifdef LANGUAGES
+enum { LOGO_W = 160, LOGO_H = 90 }; /* that version has some 160 KB to spare in the title, and no picture bigger than that; also in the Makefile */
+#else
+enum { LOGO_W = 192, LOGO_H = 136 };
+#endif
 typedef struct { uint8_t w, h, step, none; uint32_t at; } Glyph;
 typedef struct { uint8_t sky[SKY_H * SKY_W * 4], logo[LOGO_H * LOGO_W * 4]; Glyph font[2][GLYPHS]; uint8_t dots[]; } Art;
 static Art *art;
@@ -57,23 +75,62 @@ static void art_in(void)
 static void art_out(void) { if (art) { draw_wait(); free_uncached(art); art = 0; } }
 
 /* The title's menu. Its page comes from the disc to one of the places the game has for pages, 64 KB each; in it are the texts of the lines, one behind
- * another, and the third is that of the other game's demo, which the pack leaves out. A word of the game's says whether that line is
- * shown: it is looked at when the menu appears. */
-enum { PAGES = 0x8006AC4C, TEXTS = 0xF754, THIRD = TEXTS + 19, THIRD_LONG = 21, THIRD_SHOWN = 0x800691EC, MENU = 0xCA74, END = 0x80200000 };
+ * another. The third is ours: on the USA's disc it was that of the other game's demo, which the pack leaves out, and a word of the
+ * game's says whether it is shown (it is looked at when the menu appears); on the European one it was the language, which our page has instead.
+ * MENU: the object that is the menu is one whose code is at that place of the page; it has the line chosen in its stack, times 256. */
+#ifdef LANGUAGES
+enum { PAGES = 0x8006AE58, TEXTS = 0x7C6C, TEXTS_LONG = 226, FIRST_WORD = 0x56554F4E, SECOND_WORD = 0x454C4C45, MENU = 0x4AD4, LANGUAGE_AT = 0x80069304, LANGUAGE_COUNT = 5 };
+static const char *const names[LANGUAGE_COUNT] = { "ENGLISH", "ESPANOL", "FRANCAIS", "DEUTSCH", "ITALIANO" };
+static const char *const headings[LANGUAGE_COUNT] = { "OPTIONS", "OPCIONES", "OPTIONS", "OPTIONEN", "OPZIONI" }, *const backs[LANGUAGE_COUNT] = { "BACK", "VOLVER", "RETOUR", "ZURUCK", "INDIETRO" };
+static const char *const languages[LANGUAGE_COUNT] = { "LANGUAGE", "IDIOMA", "LANGUE", "SPRACHE", "LINGUA" };
+static const uint8_t order[LANGUAGE_COUNT] = { 2, 3, 1, 4, 0 }; /* of the texts in the page */
+static unsigned kept; /* the languages that this cartridge has, a bit each: the last line of the pack (tools/pack.py) */
+static int now_in(void) { unsigned n = mem_r32(LANGUAGE_AT) >> 8; return n < LANGUAGE_COUNT ? (int)n : 0; }
+static void languages_known(void)
+{
+    static int asked;
+    static uint8_t end[16] __attribute__((aligned(16)));
+    if (asked) return;
+    asked = 1;
+    data_cache_hit_writeback_invalidate(end, sizeof end);
+    dma_read(end, dfs_rom_addr("disc.bin") + (unsigned)dfs_rom_size("disc.bin") - 16, 16);
+    if (memcmp(end, "R64L", 4)) return; /* only one, or all of them */
+    kept = end[4];
+    if (language < 0 || !(kept >> language & 1)) language = end[8];
+}
+#else
+enum { PAUSED_AT = 0x8006087C, PAGES = 0x8006AC4C, TEXTS = 0xF754, TEXTS_LONG = 40, FIRST_WORD = 0x2057454E, SECOND_WORD = 0x454D4147, MENU = 0xCA74, THIRD_SHOWN = 0x800691EC };
+static const char *const headings[1] = { "OPTIONS" }, *const backs[1] = { "BACK" };
+static const uint8_t order[1] = { 0 };
+static int now_in(void) { return 0; }
+#endif
+enum { END = 0x80200000 };
 static uint32_t title_page(void)
 {
     uint32_t p;
     for (p = PAGES; p + 0x10000 <= END; p += 0x10000)
-        if (mem_r32(p + TEXTS) == 0x2057454E && mem_r32(p + TEXTS + 4) == 0x454D4147) return p;
+        if (mem_r32(p + TEXTS) == FIRST_WORD && mem_r32(p + TEXTS + 4) == SECOND_WORD) return p;
     return 0;
 }
-/* Is the third line the one chosen? The object that is the menu is one whose code is that place of the page; it has the line in its stack, times 256.
- * All the memory is looked through (some 30 ms): only when the button is pressed. */
+/* The third of the three texts of each language becomes ours, with spaces up to where it ended: the game takes them away. */
+static void third_named(uint32_t page)
+{
+    uint32_t a = page + TEXTS, end = a + TEXTS_LONG;
+    int n = 0;
+    for (; a < end && n < 3 * (int)sizeof order; n++) {
+        const char *ours = n % 3 == 2 ? headings[order[n / 3]] : 0;
+        for (; a < end && mem_r8(a); a++) if (ours) mem_w8(a, *ours ? (uint8_t)*ours++ : ' ');
+        a++;
+    }
+}
+/* Is the third line the one chosen? All the memory is looked through (some 30 ms): only when a button is pressed. */
 static int third_chosen(uint32_t page)
 {
-    uint32_t a;
-    for (a = 0x80070000; a < END - 0x100; a += 4)
-        if (mem_r32(a) == 1 && mem_r32(a + 0xC) == page + MENU && mem_r32(a + 0xE4) == 2 << 8) return 1;
+    static uint32_t menu = 0x80070000;
+#define CHOSEN(a) (mem_r32(a) == 1 && mem_r32((a) + 0xC) == page + MENU && mem_r32((a) + 0xE4) == 2 << 8)
+    if (CHOSEN(menu)) return 1; /* where it was the last time */
+    for (menu = 0x80070000; menu < END - 0x100; menu += 4) if (CHOSEN(menu)) return 1;
+    menu = 0x80070000;
     return 0;
 }
 
@@ -82,31 +139,50 @@ uint16_t options_pad(uint16_t pad)
 {
     static unsigned before;
     static uint32_t title;
-    static const char ours[THIRD_LONG + 1] = "OPTIONS";
-    unsigned down = (uint16_t)~pad, fresh, i;
+    unsigned down = (uint16_t)~pad, fresh;
     uint32_t was = title;
+    int step;
+#ifdef LANGUAGES
+    static unsigned turn;
+    static int sideways; /* pressed on that line, and not let go yet */
+    languages_known();
+    if (!(kept & (kept - 1))) return pad; /* nothing to choose */
+    title = title_page();
+    if (!open && now_in() != language) mem_w32(LANGUAGE_AT, (uint32_t)language << 8); /* before the menu appears; and after loading a game saved in another */
+#else
     paused = mem_r32(PAUSED_AT) == 1 ? paused + (paused <= SETTLED) : 0;
     if (!paused) draw_let_go();
     title = title_page();
-    if (title) {
-        mem_w32(THIRD_SHOWN, 1);
-        if (title != was || mem_r8(title + THIRD) != 'O') for (i = 0; i < THIRD_LONG; i++) mem_w8(title + THIRD + i, (uint8_t)ours[i]);
-    } else if (was) mem_w32(THIRD_SHOWN, 0);
+    if (title) mem_w32(THIRD_SHOWN, 1);
+    else if (was) mem_w32(THIRD_SHOWN, 0);
+#endif
+    if (title && title != was) third_named(title);
     if (pad_kind && (paused || title || open)) down |= (pad_sticks[2] < 64 ? LEFT : pad_sticks[2] > 192 ? RIGHT : 0) | (pad_sticks[3] < 64 ? UP : pad_sticks[3] > 192 ? DOWN : 0);
     fresh = down & ~before;
     before = down;
+    step = fresh & RIGHT ? 1 : fresh & LEFT ? -1 : 0;
     if (!open) {
         if ((paused > SETTLED && (fresh & L)) || (title && (fresh & (CROSS | START)) && third_chosen(title))) {
             art_in();
-            if (art) { open = 1; choice = picture_size; row = PICTURE; }
+            if (art) { open = 1; choice = picture_size; row = 0; }
             letting_go = 1; /* and without memory for the page, that line does nothing */
         }
-    } else if ((fresh & (L | SQUARE | START)) || (row == BACK && (fresh & CROSS))) { open = 0; letting_go = 1; }
+    } else if ((fresh & (L | SQUARE | START)) || (rows[row] == BACK && (fresh & CROSS))) { open = 0; letting_go = 1; options_save(); }
     else if (fresh & (UP | DOWN)) row = (row + (fresh & DOWN ? 1 : ROWS - 1)) % ROWS;
-    else if (row == PICTURE && (fresh & (LEFT | RIGHT))) choice = (choice + (fresh & RIGHT ? 1 : SIZES - 1)) % SIZES;
-    else if (row == PICTURE && (fresh & CROSS) && choice != picture_size && size_fits(choice)) picture_wanted = choice;
+    else if (rows[row] == PICTURE && step) choice = (choice + SIZES + step) % SIZES;
+    else if (rows[row] == PICTURE && (fresh & CROSS) && choice != picture_size && size_fits(choice)) picture_wanted = choice;
+#ifdef LANGUAGES
+    else if (rows[row] == LANGUAGE && step && now_in() == language) do language = (language + LANGUAGE_COUNT + step) % LANGUAGE_COUNT; while (!(kept >> language & 1));
+#endif
     if (!open) { if (paused > SETTLED) art_in(); else art_out(); }
     if (letting_go && !down) letting_go = 0; /* the button that opened or closed it is not for the game's menu */
+#ifdef LANGUAGES
+    /* The game's own menu changes the language, and writes its lines again: it is told that somebody presses left or right on its third line,
+     * once for each language on the way. (Its word changed from outside would leave the lines as they were.) */
+    if (open && title && now_in() != language) { memset(pad_sticks, 128, sizeof pad_sticks); return turn++ % 8 < 3 ? (uint16_t)~(now_in() < language ? RIGHT : LEFT) : 0xFFFF; }
+    if (!open && title && (down & (LEFT | RIGHT)) && ((sideways = sideways || third_chosen(title)))) { pad |= LEFT | RIGHT; pad_sticks[2] = 128; } /* that is done in our page now */
+    if (!(down & (LEFT | RIGHT))) sideways = 0;
+#endif
     if (open || letting_go) { memset(pad_sticks, 128, sizeof pad_sticks); return 0xFFFF; }
     return paused ? pad | L : pad;
 }
@@ -186,7 +262,9 @@ static void put_back(void)
 void options_draw(void)
 {
     static unsigned now;
-    char line[32];
+    char line[40];
+    int i, in;
+    float y;
     if (!art || (!open && paused <= SETTLED)) return;
     if (paused) draw_keep();
     draw_on_top();
@@ -203,12 +281,23 @@ void options_draw(void)
     rdpq_mode_blender(RDPQ_BLENDER_MULTIPLY);
     picture(art->logo, LOGO_W, LOGO_H, 256 - 102, 14, 204, 90);
     letters();
-    middle(1, 110, 26, 26, &BLUE, "OPTIONS");
-    text(0, 104, 148, 16, 16, row == PICTURE ? &ORANGE : &BROWN, "PICTURE");
-    snprintf(line, sizeof line, "< %s >", size_names[choice]);
-    text(0, 408 - length(0, 16, line), 148, 16, 16, row == PICTURE ? &ORANGE : &BROWN, line);
-    middle(0, 166, 11, 12, &BLUE, size_fits(choice) ? size_words[choice] : "NEEDS THE EXPANSION PAK");
-    middle(0, 186, 16, 16, row == BACK ? &ORANGE : &BROWN, "BACK");
-    middle(0, 212, 11, 12, &BROWN, row == BACK ? "A: BACK" : choice == picture_size ? "IN USE     B: BACK" : !size_fits(choice) ? "B: BACK" : "A: USE IT     B: BACK");
+    in = now_in();
+    middle(1, 110, 26, 26, &BLUE, headings[in]);
+    for (i = 0, y = 148; i < ROWS; i++) {
+        const Ink *ink = i == row ? &ORANGE : &BROWN;
+        const char *label = "PICTURE", *value = size_names[choice], *more = size_fits(choice) ? size_words[choice] : "NEEDS THE EXPANSION PAK";
+        if (rows[i] == BACK) { middle(0, 188, 16, 16, ink, backs[in]); continue; }
+#ifdef LANGUAGES
+        if (rows[i] == LANGUAGE) { label = languages[in]; value = names[in]; more = ""; }
+#endif
+        text(0, 88, y, 16, 16, ink, label);
+        snprintf(line, sizeof line, "< %s >", value);
+        text(0, 424 - length(0, 16, line), y, 16, 16, ink, line);
+        middle(0, y + 18, 11, 12, &BLUE, more);
+        y += 34;
+    }
+    if (rows[row] == PICTURE && choice != picture_size && size_fits(choice)) snprintf(line, sizeof line, "A: USE IT     B: %s", backs[in]);
+    else snprintf(line, sizeof line, rows[row] == PICTURE && choice == picture_size ? "IN USE     B: %s" : "B: %s", backs[in]);
+    middle(0, 212, 11, 12, &BROWN, line);
 }
 #endif

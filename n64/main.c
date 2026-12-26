@@ -187,7 +187,7 @@ static void picture_next(void)
     draw_begin(fb);
 }
 void picture_open(void) { reopened++; picture_next(); }
-#ifdef PAUSED_AT
+#ifdef OUR_PAGE
 static int page_on; /* not over a recording's pictures: they are compared */
 #define picture_topped() do { if (page_on) options_draw(); draw_flush(); } while (0)
 #else
@@ -206,7 +206,7 @@ static void pictures_made(void)
     display_init(sizes[picture_size], DEPTH_16_BPP, (uint32_t)pictures, GAMMA_NONE, FILTERS_DISABLED);
     gpu_list_sent = pictures < 3 ? list_sent : 0;
 }
-#ifdef PAUSED_AT
+#ifdef OUR_PAGE
 static int room_for(int size)
 {
     void *one = malloc((size_t)(sizes[size].width * sizes[size].height * 2 + 64)), *two = one ? malloc((size_t)(sizes[size].width * sizes[size].height * 2 + 64)) : 0;
@@ -315,12 +315,14 @@ static __attribute__((noinline, noreturn)) void run_all(void)
 #endif
             if (hi != EOF && sticks) { int kind = fgetc(sticks); if (kind != EOF && fread(pad_sticks, 1, 4, sticks) == 4) pad_kind = kind; }
         }
-#ifdef PAUSED_AT
+#ifdef OUR_PAGE
 #ifdef PAGE_TEST /* a person's hands, for a script. 1: from a snapshot, with a recording: pause, L, right twice, A, down twice, B, pause.
                   * 2: from the start: to the title's menu, its third line, right, A, B, up, X */
         {
             static const struct { uint16_t at, button; } hands[] = {
-#if PAGE_TEST == 2
+#if defined LANGUAGES /* and there: the third line, right (the other language), B */
+                { 700, 3 }, { 1000, 3 }, { 2250, 6 }, { 2280, 6 }, { 2340, 14 }, { 2430, 5 }, { 2580, 15 },
+#elif PAGE_TEST == 2
                 { 700, 3 }, { 1000, 3 }, { 2400, 6 }, { 2430, 6 }, { 2520, 14 }, { 2600, 5 }, { 2640, 14 }, { 2760, 15 }, { 2820, 4 }, { 2880, 14 },
 #else
                 { 60, 3 }, { 150, 10 }, { 180, 5 }, { 200, 5 }, { 220, 14 }, { 320, 6 }, { 380, 6 }, { 400, 15 }, { 520, 3 },
@@ -408,7 +410,7 @@ static __attribute__((noinline, noreturn)) void run_all(void)
 #ifdef PACK_AHEAD
             { static uint32_t run_then; pack_ahead(t_run - run_then < 14 * 46875); run_then = t_run; }
 #endif
-#ifdef PAUSED_AT
+#ifdef OUR_PAGE
             if (picture_wanted >= 0) pictures_change();
 #endif
             picture_next();

@@ -1,6 +1,6 @@
 """What our own page of options is painted with (n64/page.c, docs/14): a sky, the project's logo and the game's letters.
 
-python -I tools/page.py assets/logo.png <a level file of the disc: extracted/usa/S0/S0000002.NSF> <out> [<preview.png>]
+python -I tools/page.py assets/logo.png <a level file of the disc: extracted/usa/S0/S0000002.NSF> <out> <logo's width> <height> [<preview.png>]
 
 The sky is made here, from numbers. The letters are the game's: they are looked for in the player's own disc when the ROM is
 made, and nothing of them is in this repo. A level file has pages of 64 KB; one kind holds pictures (512 bytes a line, 128 lines),
@@ -8,7 +8,7 @@ another the entries, and among these are the two fonts: a word with how many gly
 pictures, and a record of 20 bytes for each character from the space on: colour, four corners in the picture with the palette's
 place and the column, how far the next one goes, how high it stands (runtime/n_text_layout.c reads them).
 
-Out, high byte first: the sky, SKY_W x SKY_H of 4 bytes; the logo, LOGO_W x LOGO_H of 4 bytes; and for each font, 64 lines of
+Out, high byte first: the sky, SKY_W x SKY_H of 4 bytes; the logo, as wide and high as asked, of 4 bytes; and for each font, 64 lines of
 8 bytes (width, height, how far the next one goes in 1/16 of a letter, 0, where its dots start), and after both the dots, a
 byte each: brightness and how solid it is, 4 bits each. The sizes are also in n64/page.c."""
 import math, os, random, struct, sys
@@ -16,7 +16,7 @@ sys.path[:] = [p for p in sys.path if os.path.abspath(p or ".") != os.path.dirna
 sys.path.append(os.path.dirname(os.path.abspath(__file__)))
 import splash  # noqa: E402
 
-SKY_W, SKY_H, LOGO_W, LOGO_H, FIRST, GLYPHS = 64, 48, 192, 136, 32, 64
+SKY_W, SKY_H, FIRST, GLYPHS = 64, 48, 32, 64
 WANTED = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789!%'+,-.:?/<>_"
 
 
@@ -42,18 +42,18 @@ def sky():
     return bytes(out)
 
 
-def logo(path):
+def logo(path, across, down):
     """As tools/splash.py, but keeping how solid each dot is, with the colour of what is solid in it."""
     w, h, rows = splash.read_png(open(path, "rb").read())
     ys = [y for y in range(h) if max(rows[y][3::4]) > 64]
     xs = [x for x in range(w) if any(rows[y][x * 4 + 3] > 64 for y in ys)]
     x0, y0, cw, ch = xs[0], ys[0], xs[-1] + 1 - xs[0], ys[-1] + 1 - ys[0]
     out = bytearray()
-    for y in range(LOGO_H):
-        for x in range(LOGO_W):
+    for y in range(down):
+        for x in range(across):
             t, n = [0, 0, 0, 0], 0
-            for v in range(y0 + y * ch // LOGO_H, max(y0 + (y + 1) * ch // LOGO_H, y0 + y * ch // LOGO_H + 1)):
-                for u in range(x0 + x * cw // LOGO_W, max(x0 + (x + 1) * cw // LOGO_W, x0 + x * cw // LOGO_W + 1)):
+            for v in range(y0 + y * ch // down, max(y0 + (y + 1) * ch // down, y0 + y * ch // down + 1)):
+                for u in range(x0 + x * cw // across, max(x0 + (x + 1) * cw // across, x0 + x * cw // across + 1)):
                     r, g, b, a = rows[v][u * 4:u * 4 + 4]
                     n += 1
                     t = [t[0] + r * a, t[1] + g * a, t[2] + b * a, t[3] + a]
@@ -95,7 +95,7 @@ def glyph(data, at, page):
 
 
 def main():
-    if len(sys.argv) < 4:
+    if len(sys.argv) < 6:
         sys.exit(__doc__.split("\n\n")[1])
     tables, dots = b"", b""
     for font in fonts(open(sys.argv[2], "rb").read()):
@@ -103,15 +103,16 @@ def main():
             w, h, step, d = font.get(chr(FIRST + i), (0, 0, 16, b""))
             tables += struct.pack(">4BI", w, h, step, 0, len(dots))
             dots += d
-    above, mark = sky(), logo(sys.argv[1])
+    size = int(sys.argv[4]), int(sys.argv[5])
+    above, mark = sky(), logo(sys.argv[1], *size)
     with open(sys.argv[3], "wb") as f:
         f.write(above + mark + tables + dots)
-    if len(sys.argv) > 4:
+    if len(sys.argv) > 6:
         from PIL import Image
         im = Image.frombytes("RGBA", (SKY_W, SKY_H), above).resize((640, 480), Image.BILINEAR)
-        m = Image.frombytes("RGBA", (LOGO_W, LOGO_H), mark)
+        m = Image.frombytes("RGBA", size, mark)
         im.paste(m, (224, 20), m)
-        im.save(sys.argv[4])
+        im.save(sys.argv[6])
     print(f"page of options: {len(above + mark + tables + dots) // 1024} KB")
 
 

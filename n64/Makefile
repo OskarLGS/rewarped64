@@ -80,7 +80,7 @@ $(BUILD_DIR)/first_obj.o: CFLAGS += -DHAND
 $(BUILD_DIR)/main.o $(BUILD_DIR)/draw.o $(BUILD_DIR)/first_obj.o $(BUILD_DIR)/guest.o: CFLAGS += -I../runtime
 $(BUILD_DIR)/page.o: CFLAGS += -I../runtime -Os
 # Our page of options over the game's pause (page.c): only where it is known how this disc's game says that it is paused.
-$(BUILD_DIR)/main.o $(BUILD_DIR)/page.o: CFLAGS += $(if $(filter usa,$(REGION)),-DPAUSED_AT=0x8006087C)
+$(BUILD_DIR)/main.o $(BUILD_DIR)/page.o: CFLAGS += $(if $(filter usa,$(REGION)),-DOUR_PAGE) $(if $(filter eur,$(REGION)),-DOUR_PAGE -DLANGUAGES)
 $(BUILD_DIR)/rt_n_%.o: R64_CFLAGS += -DHAND # functions rewritten by hand: straight to the game's memory (r64.h)
 # Called once a picture for each object, and by then gone from the instruction cache: what they cost is being brought in, so small
 # is fast (docs/11). These stay as the rest of the runtime:
@@ -163,7 +163,7 @@ $(BUILD_DIR)/rewarped64.dfs: $(EXE) ../assets/logo.png ../tools/splash.py ../too
 	$(PYTHON) -I ../tools/splash.py ../assets/logo.png $(N64_MKDFS_ROOT)/logo.bin 208 144
 	# what our page of options is painted with (page.c): the letters are the disc's own
 	rm -f $(N64_MKDFS_ROOT)/page.bin
-	$(if $(filter usa,$(REGION)),$(PYTHON) -I ../tools/page.py ../assets/logo.png $(dir $(EXE))S0/S0000002.NSF $(N64_MKDFS_ROOT)/page.bin)
+	$(if $(filter usa eur,$(REGION)),$(PYTHON) -I ../tools/page.py ../assets/logo.png $(dir $(EXE))S0/S0000002.NSF $(N64_MKDFS_ROOT)/page.bin $(if $(filter eur,$(REGION)),160 90,192 136))
 	cp "$(EXE)" $(N64_MKDFS_ROOT)/game.exe
 	cp "$(IMAGE)" $(N64_MKDFS_ROOT)/disc.bin
 	# REC=<recording>: a pad recording the ROM plays instead of reading the controller (for looking at a level without hands)

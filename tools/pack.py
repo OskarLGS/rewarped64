@@ -1,9 +1,10 @@
 """Packs a disc image into a small file the programs can read in place of the image.
 
-Usage: python -I tools/pack.py <image>.bin <out>.pack [nodemo | only=en|es|fr|de|it] [fast | quick[=<bytes>]] [sounds] [textures]
+Usage: python -I tools/pack.py <image>.bin <out>.pack [nodemo | only=en|es|fr|de|it[+...]] [fast | quick[=<bytes>]] [sounds] [textures]
 
 nodemo also closes the hidden way into the other game's demo, whose files are left out anyway.
-only= does that too and keeps one language of the European disc (see one_language below).
+only= does that too and keeps one language of the European disc (see one_language below), or some: only=en+es keeps two, all that a
+cartridge has room for, and the N64's page of options chooses between them (n64/page.c). The first is the one it starts in.
 fast stores entries with aPLib instead of LZMA: about a fifth bigger (USA 62 MB instead of 52), and
 unpacked many times faster, which the N64 needs (a page of LZMA took it 155 ms). It compresses with
 libdragon's mkasset (found through N64_INST, or in C:/n64/toolchain).
@@ -35,6 +36,7 @@ Layout (little-endian words): "R64P", sectors on the disc, extents, pages, entri
 With sounds, the last entries are the recordings, starting at a multiple of 16 bytes, and after them the index, a
   line for each in order of sum: the sum (two words, high half first), its place among them and its length (both in
   blocks of 16 bytes); and at the very end "R64O", where the recordings start, where the index does, how many
+With more than one language of the European disc, the very end is "R64L", which ones (a bit each, in the game's order), the first, 0
 With textures, the pages of textures come before the recordings, not compressed but in another order (in_blocks, below;
   settings 254): one behind another at a multiple of 16 bytes. Before the last line ("R64O" or nothing) there is another:
   "R64T", where they start, where their index does, how many. The index: the second and the fourth word of each page, its
@@ -399,7 +401,8 @@ def places(page):
 
 
 def one_language(pages, lang):
-    """The pages of a level file with only that language in them; every entry keeps its size and place."""
+    """The pages of a level file with only that language in them ("es"), or those ("en+es"); every entry keeps its size and place."""
+    langs = lang.split("+")
     spoken = {}  # what is said -> the letters it is said in. Not everything is speech in five
     for p in pages:  # languages: the opening's, one file per language, and some of the title's
         for a, _ in places(p) if p[2] == SPEECH else []:
@@ -414,9 +417,9 @@ def one_language(pages, lang):
                 said = spoken[name & 0x1FFFFFF]
                 if others < said:
                     assert len(said) == 5, "speech in other languages than the five known"
-                    if letter(name) != LETTERS.get(lang, *said - others):
+                    if letter(name) not in [LETTERS.get(x, *said - others) for x in langs]:
                         new[a:b] = hush(p[a:b])
-            elif kind == SCRIPT:
+            elif kind == SCRIPT and len(langs) == 1:  # with more, the scripts go on asking
                 code, end = struct.unpack_from("<2I", p, a + 20)  # the second item
                 for i in range(a + code, a + end, 4):
                     if p[i:i + 4] == ASK:
@@ -432,7 +435,8 @@ def main():
     args = sys.argv[:3] + [a for a in sys.argv[3:] if a not in ("fast", "sounds", "textures") and a[:5] != "quick"]
     option = args[3] if len(args) > 3 else ""
     lang = option[5:] if option.startswith("only=") else ""
-    if len(args) > 4 or option not in ("", "nodemo") and lang not in LANGUAGES or fast and quick:
+    langs = lang.split("+")
+    if len(args) > 4 or option not in ("", "nodemo") and not (set(langs) <= set(LANGUAGES) and len(set(langs)) == len(langs)) or fast and quick:
         sys.exit(__doc__.split("\n\n")[1])
     changed = {}
 
@@ -469,13 +473,14 @@ def main():
         title = title.replace(QUESTION, NEVER)
         if lang:
             assert title.count(THIRD_LINE[0]) == 4 and title.count(LAST_LINE[0]) == 1, "not the European disc, the one with five languages"
-            title = title.replace(*THIRD_LINE).replace(*LAST_LINE)
+            if len(langs) == 1:
+                title = title.replace(*THIRD_LINE).replace(*LAST_LINE)
         change(lba, [title[i:i + PAGE] for i in range(0, len(title), PAGE)])
     if lang:
         where = {name[-12:]: (lba, n) for name, lba, n in game}
-        openings = [where[f"S00000{x}.NSF"] for x in OPENINGS.values()]
+        openings = [where[f"S00000{x}.NSF"] for which, x in OPENINGS.items() if which not in langs[1:]]
         assert len(set(n for _, n in openings)) == 1
-        kept = read_pages(*where[f"S00000{OPENINGS[lang]}.NSF"])
+        kept = read_pages(*where[f"S00000{OPENINGS[langs[0]]}.NSF"])
         for lba, _ in openings:  # the five indexes are equal already
             change(lba, kept)
         for lba, n in levels:
@@ -568,6 +573,8 @@ def main():
         out += b"".join(names)
         out += struct.pack("<4s3I", b"R64T", pos - sum(map(len, bare)) - PAGE * len(sheets), where, len(sheets))
     out += end_line
+    if len(langs) > 1:
+        out += struct.pack("<4s3I", b"R64L", sum(1 << LANGUAGES[x] for x in langs), LANGUAGES[langs[0]], 0)
 
     # Proof: every entry unpacked once (all cores) against the entry it came from; then every sector
     # below the game's end, rebuilt from the recipes and those entries, against the image.

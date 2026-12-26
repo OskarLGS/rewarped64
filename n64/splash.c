@@ -83,7 +83,7 @@ void splash(void)
 #ifdef SPLASH_PRESS /* for a script, which has no hands: -DSPLASH_PRESS=a, that button from the first second on */
         if (passed >= 1000) b.SPLASH_PRESS = 1;
 #endif
-        if (expanded && !held && (b.d_left || b.d_right)) { /* choosing takes its time: the clock stops */
+        if (size_fits(1) && !held && (b.d_left || b.d_right)) { /* choosing takes its time: the clock stops */
             picture_size = (picture_size + (b.d_right ? 1 : SIZES - 1)) % SIZES;
             stopped = 1;
             debugf("splash: picture %s\n", size_names[picture_size]);
@@ -96,8 +96,8 @@ void splash(void)
         line(s, 176, grey, options);
         line(s, 187, expanded ? green : red, text);
         line(s, 197, grey, now);
-        if (expanded) { char size[COLUMNS + 1]; snprintf(size, sizeof size, "Picture:  < %s%s >", size_names[picture_size], picture_size ? "" : ", original"); line(s, 209, white, size); }
-        line(s, 221, white, !expanded ? "The game needs the Expansion Pak." : stopped ? "A: go on    Left, right: picture" : "A: go on    B: stop here");
+        if (size_fits(1)) { char size[COLUMNS + 1]; snprintf(size, sizeof size, "Picture:  < %s%s >", size_names[picture_size], picture_size ? "" : ", original"); line(s, 209, white, size); }
+        line(s, 221, white, !expanded ? "The game needs the Expansion Pak." : stopped ? size_fits(1) ? "A: go on    Left, right: picture" : "A: go on" : "A: go on    B: stop here");
 #ifdef DUMP_SPLASH /* as text: to look at it without a screen */
         { static int dumped; int x;
           if (passed >= 1500 && !dumped++) for (y = 0; y < s->height; y++) {
