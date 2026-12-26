@@ -661,7 +661,7 @@ static RARE Known *new_place(Known *e, uint32_t key)
 }
 static inline Known *look_up(uint32_t key)
 {
-    Known *e = &known[(key * 2654435761u >> 21) * 2];
+    Known *e = &known[(key * 2654435761u >> 21) * 2 % SCENE_KEPT];
     if (e->key == key) return e;
     if (e[1].key == key) return e + 1;
     return new_place(e, key);

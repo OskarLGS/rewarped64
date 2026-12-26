@@ -35,10 +35,18 @@ static const struct { uint8_t w, h, depth, pitch; uint16_t bytes, format; } kind
 /* The cache has small places, for kind 3 (the most common by far), and big ones for all others: texels, then palette. */
 #ifdef R64_FIRST_GAMES
 enum { BIG = 96 }; /* their memory is tighter */
+#elif defined BIG_TILES /* to try others: EXTRA="-DBIG_TILES=64 -DSMALL_TILES=128 -DRUN_ROOM=512" (docs/14) */
+enum { BIG = BIG_TILES };
 #else
 enum { BIG = 128 }; /* with 96 a level with several moving textures made 130 to 170 again every second; the 32 more are 80 KB */
 #endif
-enum { SMALL = 256, TILES = SMALL + BIG, SMALL_TEXELS = 512, SMALL_BYTES = 512 + 32, BIG_TEXELS = 2048, BIG_BYTES = 2048 + 512 };
+#ifndef RUN_ROOM
+#define RUN_ROOM 1024
+#endif
+#ifndef SMALL_TILES
+#define SMALL_TILES 256
+#endif
+enum { SMALL = SMALL_TILES, TILES = SMALL + BIG, SMALL_TEXELS = 512, SMALL_BYTES = 512 + 32, BIG_TEXELS = 2048, BIG_BYTES = 2048 + 512 };
 
 typedef struct {
     uint32_t page, patch;           /* texture page and palette; corner of the patch, how much it is shrunk and its kind */
@@ -90,7 +98,23 @@ static int layer_cells;             /* squares of 64 by 16 added in this picture
 #endif
 static int top, window_h;           /* the rows of the screen the game's picture takes; window_h 0: not known yet */
 uint32_t draw_stat[6]; /* for the speed report: processor ticks spent here, primitives, tiles converted, tiles loaded, mode changes */
+static int cleared;                 /* down to which row this picture has been cleared, from the top of the game's */
+static void set_window(int h)
+{
+    window_h = h;
+    top = (screen_h - window_h) / 2;
+    rdpq_set_scissor(0, top, screen_w, top + window_h);
+}
 static void picture_done(surface_t *next), run_turn(void);
+/* The picture was handed to the screen before the game asked for it to be shown (main.c, "Two pictures"). If the game draws again
+ * all the same, that goes in the next one. */
+int draw_closed;
+void picture_open(void);
+#define OPEN() do { if (draw_closed) picture_open(); } while (0)
+#ifdef COUNT_ROOM
+unsigned room_used[3];
+static int run_next, run_end;
+#endif
 
 static int sh_x, sh_y, sh_valid, sh_active;
 static uint8_t *shadow_px;
@@ -102,6 +126,16 @@ void draw_begin(surface_t *fb)
     int i;
     if (sh_active) shadow_end();
     picture_done(fb);
+#ifdef COUNT_ROOM /* how many tiles two pictures in a row need, small and big, and triangles of the commands one: the most in each 60 frames (main.c) */
+    {
+        extern unsigned room_used[3];
+        unsigned n[2] = { 0, 0 };
+        for (i = 0; i < TILES; i++) if (tiles[i].live && tiles[i].used + 1 >= now) n[i >= SMALL]++;
+        for (i = 0; i < 2; i++) if (n[i] > room_used[i]) room_used[i] = n[i];
+        n[0] = run_end ? (unsigned)(run_next - (run_end - RUN_ROOM)) : 0;
+        if (n[0] > room_used[2]) room_used[2] = n[0];
+    }
+#endif
 #ifdef LIGHT_LAYER
     layer_cells = 0;
 #endif
@@ -135,7 +169,9 @@ void draw_begin(surface_t *fb)
     }
     rdpq_attach(fb, NULL);
     screen_w = fb->width; screen_h = fb->height;
-    if (window_h) rdpq_set_scissor(0, top, screen_w, top + window_h);
+    if (cleared) window_h = cleared; /* of the last picture: it may have been a lower one than those before */
+    cleared = 0;
+    if (window_h) set_window(window_h);
     for (i = 0; i < KINDS; i++) {
         rdpq_set_tile((rdpq_tile_t)i, kinds[i].format, 0, kinds[i].pitch, NULL);
         rdpq_set_tile_size((rdpq_tile_t)i, 0, 0, kinds[i].w, kinds[i].h);
@@ -806,7 +842,7 @@ static void polygon(uint32_t how, const Corner *p, int corners)
  * That program finds chains by a table with one for each place: here a table that never changes, in which place n
  * has the chain that begins at triangle n. */
 typedef struct { uint32_t xy0, xy1, tag_how, tile, rgba[3], xy2, st[3], next; } Ready;
-enum { RUN = 1024 }; /* triangles in a picture; the rest go through the queue. Two pictures' worth: see scene_draw */
+enum { RUN = RUN_ROOM }; /* triangles in a picture; the rest go through the queue. Two pictures' worth: see scene_draw */
 static Ready *run;                     /* 0: this way is closed */
 static int run_open, run_next, run_end; /* the first of the run at hand, the next free one, the end of this picture's half */
 static uint32_t run_overlay, run_view;
@@ -992,6 +1028,7 @@ void draw_done(void) { if (layer_on) layer_end(); draw_flush(); } /* before a pi
  * last second. No font, so no memory. */
 void draw_counter(unsigned n)
 {
+    OPEN();
     static const uint8_t bars[10] = { 0x3F, 0x06, 0x5B, 0x4F, 0x66, 0x6D, 0x7D, 0x07, 0x7F, 0x6F }; /* a top, b c right, d bottom, e f left, g middle */
     static const int8_t at[7][4] = { {1,0,4,1}, {5,1,1,4}, {5,6,1,4}, {1,10,4,1}, {0,6,1,4}, {0,1,1,4}, {1,5,4,1} };
     int digits = n >= 100 ? 3 : n >= 10 ? 2 : 1, d, b, x0 = 8, y0 = top + 8, k = 2; /* k: size of one unit, in pixels */
@@ -1206,6 +1243,7 @@ static __attribute__((optimize("Os"))) void shadow_begin(void)
 static int shadow_fits;                    /* the last one was of the kind that is drawn there (sh_x...): the first is told by its commands */
 __attribute__((optimize("Os"))) int draw_shadow(const uint32_t *f, int n, int off_x, int off_y, int clip_x0, int clip_y0, int clip_x1, int clip_y1)
 {
+    OPEN();
     int op;
     if (!n) { if (sh_active) shadow_end(); return 1; }
     if (!shadow_px) return 0;
@@ -1245,6 +1283,7 @@ __attribute__((optimize("Os"))) int draw_shadow(const uint32_t *f, int n, int of
 /* The same triangles, many at once (GPU_SILHOUETTE, r64.h). */
 __attribute__((optimize("Os"))) int draw_silhouette(const uint32_t *f, int n, int off_x, int off_y, int clip_x0, int clip_y0, int clip_x1, int clip_y1)
 {
+    OPEN();
     static const uint32_t white[3] = { ~0u, ~0u, ~0u }, none[3];
     if (!shadow_px || !run || !sh_valid || clip_x0 != sh_x || clip_y0 != sh_y || clip_x1 != sh_x + 63 || clip_y1 != sh_y + 63) return 0;
     if (run_next + n > run_end) return 0; /* no room left for them in this picture */
@@ -1554,12 +1593,11 @@ static void command(const uint32_t *f, int n, int off_x, int off_y, int clip_x, 
         int x = (int)(f[1] & 0x3F0) - clip_x, y = (int)((f[1] >> 16) & 0x1FF) - clip_y;
         int w = (int)(((f[2] & 0x3FF) + 15) & ~15u), h = (int)((f[2] >> 16) & 0x1FF);
         /* A picture may be cleared in two stretches (ground and sky: e.g. levels 03, 0D, 19 and the first game):
-         * take its height from the one that reaches the bottom, and never shrink it for a short band. */
+         * its height is where the lowest ends. The upper one may come last and end low too (a horizon at row 182 of 216, seen
+         * in 0F: the picture shrank, with black bars): so it grows at once, and shrinks only after a whole picture (draw_begin). */
         if (!x && y >= 0 && w >= screen_w && y + h >= 128) {
-            int full_h = y + h;
-            window_h = full_h < screen_h ? full_h : screen_h;
-            top = (screen_h - window_h) / 2;
-            rdpq_set_scissor(0, top, screen_w, top + window_h);
+            if (y + h > cleared) cleared = y + h < screen_h ? y + h : screen_h;
+            if (cleared > window_h) set_window(cleared);
         }
         box(x, y + top, w, h, f[0]);
     } else if (op >= 0x60 && op < 0x80) { /* rectangle: upright, one texel per pixel */
@@ -1692,6 +1730,7 @@ static void prepared(const uint32_t *f, int corners, uint32_t dx, uint32_t dy)
 }
 void draw_prepared(const uint32_t *f, int corners, int off_x, int off_y)
 {
+    OPEN();
     uint32_t t = C0_COUNT();
     prepared(f, corners, (uint32_t)off_x << 18, (uint32_t)(off_y + top) * 4);
     draw_stat[0] += C0_COUNT() - t;
@@ -1700,6 +1739,7 @@ void draw_prepared(const uint32_t *f, int corners, int off_x, int off_y)
 
 void draw_command(const uint32_t *f, int n, int off_x, int off_y, int clip_x, int clip_y)
 {
+    OPEN();
     uint32_t t = C0_COUNT();
     command(f, n, off_x, off_y, clip_x, clip_y);
     draw_stat[0] += C0_COUNT() - t;
@@ -1794,6 +1834,7 @@ static uint8_t *ready;
 
 static void scene_draw(Scene *s, int end, int slot, int off_x, int off_y)
 {
+    OPEN();
     /* One for each list on its way. Nobody asks whether the second processor has read the oldest, and nobody needs to: there are
      * three pictures in memory, and the one this list is for was only free once an older one was on the screen, so all of
      * that one's list had been read. True as long as a picture has one list of scenery; the lists in world.c count on it too. */
@@ -1932,6 +1973,7 @@ static __attribute__((unused)) uint32_t shadow_list(Scene *s) /* its number, fro
 }
 static __attribute__((unused)) void shadow_out(uint32_t list, int off_x, int off_y, int clip_x0, int clip_y0, int clip_x1, int clip_y1)
 {
+    OPEN();
     int n = (int)(list & 255);
     if (!shadow_px || !sh_valid || clip_x0 != sh_x || clip_y0 != sh_y || clip_x1 != sh_x + 63 || clip_y1 != sh_y + 63) { shadow_fits = 0; return; }
     if (!sh_active) shadow_begin();

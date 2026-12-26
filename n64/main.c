@@ -10,6 +10,9 @@
 #include "sound.h"
 
 void draw_begin(surface_t *fb);
+#ifndef SCREEN_PICTURES
+#define SCREEN_PICTURES 3 /* of 240 KB each; 2: see picture_close */
+#endif
 void draw_counter(unsigned n);
 void draw_command(const uint32_t *words, int n, int off_x, int off_y, int clip_x, int clip_y);
 int draw_shadow(const uint32_t *words, int n, int off_x, int off_y, int clip_x0, int clip_y0, int clip_x1, int clip_y1);
@@ -165,12 +168,27 @@ static void longer_queue(void)
     rspq_ctx->words = QUEUE;
 }
 
+/* Two pictures: the game sends each of them whole, in two lists, and asks for it to be shown some 30 ms later. Handed to the screen then, it
+ * waited for the screen's next turn, and until that turn there was nowhere to draw the next one, unless there was a third. Handed to the screen
+ * as soon as its second list is sent, it has been on it for a while when the game asks, and the one before is free. */
+static surface_t *fb;
+static int lists, reopened; /* sent since the last picture was asked for; pictures the game drew on after they were closed */
+extern int draw_closed;
+static void picture_next(void)
+{
+    while (!(fb = display_try_get())) rspq_flush(); /* not display_get: it wakes the second processor once, and that can be missed (see draw_wait) */
+    draw_closed = 0;
+    draw_begin(fb);
+}
+void picture_open(void) { reopened++; picture_next(); }
+static void picture_close(void) { draw_flush(); rdpq_detach_show(); draw_closed = 1; }
+static void list_sent(void) { if (++lists == 2 && !draw_closed) picture_close(); }
+
 static __attribute__((noinline, noreturn)) void run_all(void)
 {
     static stdio_t out = { 0, to_debug, 0 };
     unsigned long flips = 0, frames_then = 0;
     uint32_t then;
-    surface_t *fb;
     uint32_t t_run = 0, t_show = 0, t_sound = 0, t;
     uint16_t pad_before = 0xFFFF;
     FILE *rec, *sticks;
@@ -190,7 +208,7 @@ static __attribute__((noinline, noreturn)) void run_all(void)
     joypad_init();
     splash(); /* stays there when the console lacks the memory: nothing below would work */
     /* three pictures: one on screen, one waiting for the screen's next turn, one to draw in; with two, every picture waited for that turn */
-    display_init(RESOLUTION_512x240, DEPTH_16_BPP, 3, GAMMA_NONE, FILTERS_DISABLED);
+    display_init(RESOLUTION_512x240, DEPTH_16_BPP, SCREEN_PICTURES, GAMMA_NONE, FILTERS_DISABLED);
     rdpq_init();
     longer_queue();
 
@@ -234,7 +252,12 @@ static __attribute__((noinline, noreturn)) void run_all(void)
         }
     }
 #endif
-    draw_begin(fb = display_get());
+    picture_next();
+#if SCREEN_PICTURES < 3
+    gpu_list_sent = list_sent;
+#else
+    (void)list_sent;
+#endif
     then = get_ticks_ms();
     while (interp_pc != RETURN_TO_HOST) {
         unsigned long frame = hw_frames;
@@ -292,12 +315,13 @@ static __attribute__((noinline, noreturn)) void run_all(void)
 #else
             int dump = 0;
 #endif
-            draw_flush();
+            lists = 0;
+            if (!draw_closed) draw_flush();
             if ((replaying && flips % 30 == 0) || dump) { /* (never in a person's game: it takes 10 ms) now and then, look at what was drawn: lit pixels, for a script that cannot see the screen */
                 const uint16_t *px = fb->buffer;
                 unsigned lit = 0, i;
                 uint32_t sum = 0; /* and a sum of all of it, to tell two builds' pictures apart */
-                rdpq_detach();
+                if (!draw_closed) rdpq_detach();
                 draw_wait();
                 for (i = 0; i < (unsigned)(fb->stride / 2 * fb->height); i++) { lit += (px[i] & 0xFFFE) != 0; sum = (sum ^ (px[i] & 0xFFFE)) * 16777619u; }
                 debugf("picture %lu: %u of %u pixels lit, sum %08lX, frame %lu\n", flips, lit, (unsigned)(fb->width * fb->height), (unsigned long)sum, hw_frames);
@@ -313,13 +337,12 @@ static __attribute__((noinline, noreturn)) void run_all(void)
                     }
                 }
 #endif
-                display_show(fb);
-            } else rdpq_detach_show();
+                if (!draw_closed) display_show(fb);
+            } else if (!draw_closed) rdpq_detach_show();
 #ifdef PACK_AHEAD
             { static uint32_t run_then; pack_ahead(t_run - run_then < 14 * 46875); run_then = t_run; }
 #endif
-            while (!(fb = display_try_get())) rspq_flush(); /* not display_get: it wakes the second processor once, and that can be missed (see draw_wait) */
-            draw_begin(fb);
+            picture_next();
         }
         t_show += C0_COUNT() - t;
 #ifdef FRAME_TIMES /* -DFRAME_TIMES=<n>: how long each of the first n frames took, in tenths of a millisecond, printed when they are over: one line of a second hides a halt among its good frames */
@@ -365,8 +388,13 @@ static __attribute__((noinline, noreturn)) void run_all(void)
             debugf("  textures: %u blocks and %u pieces of palettes from the cartridge in %lu ms; pages not known so far %u, blocks in memory %u\n", tex_blocks, tex_pieces, (unsigned long)(tex_ticks / 46875), tex_unknown, tex_own); tex_blocks = tex_pieces = tex_ticks = 0;
 #endif
             debugf("  memory accesses done the long way: %lu\n", guest_faults); /* (guest.c) many: some function talks to the hardware and the translator did not see it */
+#ifdef COUNT_ROOM
+            { extern unsigned room_used[3]; debugf("  room used: %u small tiles, %u big, %u triangles of the commands\n", room_used[0], room_used[1], room_used[2]); memset(room_used, 0, sizeof room_used); }
+#endif
             { heap_stats_t h; sys_get_heap_stats(&h); debugf("  memory left: %d KB\n", (h.total - h.used) >> 10); }
             guest_faults = 0;
+            if (reopened) debugf("  pictures drawn on after they were shown: %d\n", reopened);
+            reopened = 0;
             sound_made = sound_taken = 0; sound_peak = 0;
 #ifdef SHOW_STATE /* to compare two builds: -DSHOW_STATE */
             { uint64_t h = state_hash(); debugf("  state %08lX%08lX\n", (unsigned long)(h >> 32), (unsigned long)h); }

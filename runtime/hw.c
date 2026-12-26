@@ -235,6 +235,7 @@ static __attribute__((noinline)) void draw_list(uint32_t addr)
     }
     if (!scene && scene_hooks.make) scene = scene_at(slot); /* a list with nothing else in it */
     if (scene) { gpu_scene(scene, scene->end, 0x7FF); scene_done(); }
+    if (gpu_list_sent) gpu_list_sent();
 }
 
 static void dma_run(int ch)

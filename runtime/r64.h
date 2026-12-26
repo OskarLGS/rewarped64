@@ -376,6 +376,7 @@ void cd_dma(uint32_t addr, uint32_t bytes);
 /* A platform with graphics hardware takes the drawing commands itself (fills, polygons, lines,
  * rectangles), as the game sent them, with the drawing offset and the corner of the drawing
  * area in video memory. Video memory is then no longer drawn to. */
+extern void (*gpu_list_sent)(void); /* a whole drawing list has gone through gpu_draw and the hooks of scenery and objects */
 extern void (*gpu_draw)(const uint32_t *words, int n, int off_x, int off_y, int clip_x, int clip_y);
 extern int (*gpu_shadow)(const uint32_t *words, int n, int off_x, int off_y, int clip_x0, int clip_y0, int clip_x1, int clip_y1);
 /* A short cut between our own drawing routines and the platform's graphics hardware (0 = none). An opaque
@@ -441,7 +442,13 @@ extern struct SceneHooks {     /* all zero: this platform takes commands */
     int (*still)(uint32_t what); /* is what make prepared still good? It will be used in this picture */
     void (*draw)(Scene *s, int end, int slot, int off_x, int off_y);
 } scene_hooks;
-enum { SCENE_KEPT = 4096, SCENE_PASSING = 2048, SCENE_RECORDS = SCENE_KEPT + SCENE_PASSING };
+#ifndef SCENE_ROOM /* to try less: EXTRA="-DSCENE_ROOM=2048 -DOBJECT_ROOM=0x40000" (docs/14) */
+#define SCENE_ROOM 4096
+#endif
+#ifndef OBJECT_ROOM
+#define OBJECT_ROOM 0x80000
+#endif
+enum { SCENE_KEPT = SCENE_ROOM, SCENE_PASSING = SCENE_ROOM < 4096 ? 2304 : 2048 /* three pictures' worth: with fewer kept more are made for the occasion, seen 2,059 (1,056 with 4,096) */, SCENE_RECORDS = SCENE_KEPT + SCENE_PASSING };
 Scene *scene_at(uint32_t addr); /* the list still to be drawn whose table has that place in it, or 0 */
 int first_hand_over(uint32_t list, uint32_t n, uint32_t table, uint32_t bias, uint32_t moves, uint32_t uvs, uint32_t *last, uint32_t *lowest); /* the first game's scenery as a list (n_first_scenery.c); 0: no */
 #ifdef R64_FIRST_GAMES
@@ -484,7 +491,7 @@ enum { OBJECT_CORNERS = 448, OBJECT_CUT_CORNERS = 296 /* rsp_object.S */, OBJECT
 #if defined R64_FIRST_GAMES && defined R64_SMALL /* their textures are still in memory: no room for more */
     OBJECT_MEMORY = 0x30000, OBJECT_PASSING = 0 };
 #else
-    OBJECT_MEMORY = 0x80000, OBJECT_PASSING = 0x20000 /* of it, the end: for what is written anew for every picture (object_passing) */ };
+    OBJECT_MEMORY = OBJECT_ROOM, OBJECT_PASSING = OBJECT_ROOM / 4 /* of it, the end: for what is written anew for every picture (object_passing) */ };
 #endif
 #endif /* at most: corners in a part of an object, parts, triangles of all the objects in a picture, and those of them that are drawn (the rest look away or are outside: measured, one in four at least) */
 /* The land under the levels flown over, or the sea (n_surface.c, which explains it): a grid of 48 by 48 cells of which the platform

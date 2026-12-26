@@ -71,6 +71,7 @@ static int check_mask, dma_dir, display_off;
 static int disp_x, disp_y, disp_w = 320, disp_h = 240;
 static unsigned long n_unknown FAR_AREA, n_polygons FAR_AREA, n_lines FAR_AREA, n_rects FAR_AREA, n_loads FAR_AREA, n_fills FAR_AREA;
 unsigned long gpu_flips;
+void (*gpu_list_sent)(void);
 static int lines = 240, tall;
 
 const uint16_t *gpu_vram(void) { return vram; }
