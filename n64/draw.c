@@ -103,7 +103,11 @@ static void set_window(int h)
 {
     window_h = h;
     top = (screen_h - window_h) / 2;
+#ifdef HIGH
+    rdpq_set_scissor(0, top * 2, 640, (top + window_h) * 2);
+#else
     rdpq_set_scissor(0, top, screen_w, top + window_h);
+#endif
 }
 static void picture_done(surface_t *next), run_turn(void);
 /* The picture was handed to the screen before the game asked for it to be shown (main.c, "Two pictures"). If the game draws again
@@ -168,7 +172,11 @@ void draw_begin(surface_t *fb)
         memset(first, -1, sizeof first);
     }
     rdpq_attach(fb, NULL);
+#ifdef HIGH /* everything is worked out for 512 by 240, and grows at the last moment */
+    screen_w = 512; screen_h = 240;
+#else
     screen_w = fb->width; screen_h = fb->height;
+#endif
     if (cleared) window_h = cleared; /* of the last picture: it may have been a lower one than those before */
     cleared = 0;
     if (window_h) set_window(window_h);
@@ -264,6 +272,9 @@ static const Shown *shown_at(int x0, int y0, int x1, int y1)
  * ponytail: from anywhere else (a texture onto the picture) it is not drawn. */
 static __attribute__((noinline)) void copy_into(const uint32_t *f, int clip_x, int clip_y)
 {
+#ifdef HIGH
+    return; /* a trial: not written for it */
+#endif
     int sx = (int)(f[1] & 0x3FF), sy = (int)(f[1] >> 16 & 0x1FF), dx = (int)(f[2] & 0x3FF) - clip_x, dy = (int)(f[2] >> 16 & 0x1FF) - clip_y + top;
     int w = (int)(((f[3] - 1) & 0x3FF) + 1), h = (int)((((f[3] >> 16) - 1) & 0x1FF) + 1), y;
     const Shown *p = shown_at(sx, sy, sx + w, sy + h);
@@ -815,13 +826,25 @@ static void use(const Tile *t)
  * our own drawing routines will know. */
 typedef struct { uint32_t xy, rgba, st, w, inv_w; } Corner; /* xy in quarters of a pixel, st in 1/32 of a texel; w with 16 bits of fraction */
 static uint32_t pair(int hi, int lo) { return (uint32_t)hi << 16 | (lo & 0xFFFF); }
+#ifdef HIGH
+static uint32_t high(uint32_t xy) { int x = (int32_t)xy >> 16, y = (int16_t)xy; return sh_active ? xy : pair(x + (x >> 2), y * 2); }
+#else
+#define high(xy) (xy)
+#endif
+#ifdef HIGH
+#define WIDER(x) ((float)(x) * 1.25f)
+#define TALLER(y) ((float)(y) * 2)
+#else
+#define WIDER(x) (x)
+#define TALLER(y) (y)
+#endif
 
 /* The second processor keeps three corners, in places 0, 1 and 2, and is told to draw them. */
 static void triangle(uint32_t how, const Corner *a, const Corner *b, const Corner *c)
 {
-    rspq_write(RDPQ_OVL_ID, RDPQ_CMD_TRIANGLE_DATA, 0, a->xy, 0, a->rgba, a->st, a->w, a->inv_w);
-    rspq_write(RDPQ_OVL_ID, RDPQ_CMD_TRIANGLE_DATA, 32, b->xy, 0, b->rgba, b->st, b->w, b->inv_w);
-    rspq_write(RDPQ_OVL_ID, RDPQ_CMD_TRIANGLE_DATA, 64, c->xy, 0, c->rgba, c->st, c->w, c->inv_w,
+    rspq_write(RDPQ_OVL_ID, RDPQ_CMD_TRIANGLE_DATA, 0, high(a->xy), 0, a->rgba, a->st, a->w, a->inv_w);
+    rspq_write(RDPQ_OVL_ID, RDPQ_CMD_TRIANGLE_DATA, 32, high(b->xy), 0, b->rgba, b->st, b->w, b->inv_w);
+    rspq_write(RDPQ_OVL_ID, RDPQ_CMD_TRIANGLE_DATA, 64, high(c->xy), 0, c->rgba, c->st, c->w, c->inv_w,
                CMD(RDPQ_CMD_TRIANGLE) | how);
 }
 /* Three or four corners, already set up for (see set_mode, use). The fourth makes a second
@@ -830,7 +853,7 @@ static void polygon(uint32_t how, const Corner *p, int corners)
 {
     triangle(how, &p[0], &p[1], &p[2]);
     if (corners == 4)
-        rspq_write(RDPQ_OVL_ID, RDPQ_CMD_TRIANGLE_DATA, 0, p[3].xy, 0, p[3].rgba, p[3].st, p[3].w, p[3].inv_w,
+        rspq_write(RDPQ_OVL_ID, RDPQ_CMD_TRIANGLE_DATA, 0, high(p[3].xy), 0, p[3].rgba, p[3].st, p[3].w, p[3].inv_w,
                    CMD(RDPQ_CMD_TRIANGLE) | how);
     busy = 1;
 }
@@ -1017,6 +1040,9 @@ static void box(int x, int y, int w, int h, uint32_t c)
         rdpq_set_mode_fill(colour);
     } else if (filling != c) rdpq_set_fill_color(colour); /* stars and sparks come hundreds in a row */
     filling = c;
+#ifdef HIGH
+    if (!sh_active) { int x1 = (x + w) * 5 / 4, y1 = (y + h) * 2; x = x * 5 / 4; y *= 2; w = x1 - x; h = y1 - y; }
+#endif
     rdpq_fill_rectangle(x, y, x + w, y + h);
 }
 
@@ -1140,6 +1166,9 @@ static inline int quarters(float v) { return (int)(v * 4.0f + 8192.5f) - 8192; }
 #endif
 static __attribute__((noinline)) int from_picture(const uint32_t *f, int step, int off_x, int off_y)
 {
+#ifdef HIGH
+    return 0;
+#endif
     const uint32_t *q = f + 1;
     uint32_t page = q[step + 1] >> 16 & 0x1FF, colour;
     int tx = (int)(page & 15) * 64, u[4], v[4], k, umin = 255, umax = 0, vmin = 255, vmax = 0, s0, t0, s, t;
@@ -1222,6 +1251,10 @@ static __attribute__((noinline, optimize("Os"))) void shadow_end(void)
     sh_active = 0;
     if (busy) rdpq_sync_pipe();
     rdpq_set_color_image(drawing);
+#ifdef HIGH
+    if (window_h) __rdpq_set_scissor((uint32_t)(top * 8), (uint32_t)((640 * 4) << 12) | (uint32_t)((top + window_h) * 8));
+    else
+#endif
     if (window_h) __rdpq_set_scissor((uint32_t)(top * 4), (uint32_t)((screen_w * 4) << 12) | (uint32_t)((top + window_h) * 4));
     mode = -1;
     loaded = 0;
@@ -1421,7 +1454,7 @@ static int first_rect_quad(const uint32_t *f, int off_x, int off_y)
         use(t);
         overbright = 0;
         rdpq_set_prim_color(color_from_packed32(paint(f[0], op & 5, t)));
-        rdpq_texture_rectangle_scaled((rdpq_tile_t)t->kind, x0, ys, x1, ye, s0, r0, s0 + (float)du * k, r1);
+        rdpq_texture_rectangle_scaled((rdpq_tile_t)t->kind, WIDER(x0), TALLER(ys), WIDER(x1), TALLER(ye), s0, r0, s0 + (float)du * k, r1);
         busy = 1;
         vs = ve;
     }
@@ -1618,7 +1651,7 @@ static void command(const uint32_t *f, int n, int off_x, int off_y, int clip_x, 
             set_mode(tex_mode(t, 3));
             use(t);
             rdpq_set_prim_color(color_from_packed32(paint(f[0], op & 5, t)));
-            rdpq_texture_rectangle_scaled((rdpq_tile_t)t->kind, x, y, x + w, y + h, s, r, s + (float)w * k, r + (float)h * k);
+            rdpq_texture_rectangle_scaled((rdpq_tile_t)t->kind, WIDER(x), TALLER(y), WIDER(x + w), TALLER(y + h), s, r, s + (float)w * k, r + (float)h * k);
             busy = 1;
         } else if (bl) {
             Corner p[4];
@@ -1722,10 +1755,10 @@ static void prepared(const uint32_t *f, int corners, uint32_t dx, uint32_t dy)
     set_mode(kinds[t->kind].depth == 2 ? 6 : 2);
     use(t);
     how = TEXTURED | t->kind;
-    rspq_write(RDPQ_OVL_ID, RDPQ_CMD_TRIANGLE_DATA, 0, AT(0), 0, f[0] << 8 | 255, f[2], 0x10000, 0x10000);
-    rspq_write(RDPQ_OVL_ID, RDPQ_CMD_TRIANGLE_DATA, 32, AT(1), 0, f[3] << 8 | 255, f[5], 0x10000, 0x10000);
-    rspq_write(RDPQ_OVL_ID, RDPQ_CMD_TRIANGLE_DATA, 64, AT(2), 0, f[6] << 8 | 255, f[8], 0x10000, 0x10000, CMD(RDPQ_CMD_TRIANGLE) | how);
-    if (corners == 4) rspq_write(RDPQ_OVL_ID, RDPQ_CMD_TRIANGLE_DATA, 0, AT(3), 0, f[9] << 8 | 255, f[11], 0x10000, 0x10000, CMD(RDPQ_CMD_TRIANGLE) | how);
+    rspq_write(RDPQ_OVL_ID, RDPQ_CMD_TRIANGLE_DATA, 0, high((AT(0))), 0, f[0] << 8 | 255, f[2], 0x10000, 0x10000);
+    rspq_write(RDPQ_OVL_ID, RDPQ_CMD_TRIANGLE_DATA, 32, high((AT(1))), 0, f[3] << 8 | 255, f[5], 0x10000, 0x10000);
+    rspq_write(RDPQ_OVL_ID, RDPQ_CMD_TRIANGLE_DATA, 64, high((AT(2))), 0, f[6] << 8 | 255, f[8], 0x10000, 0x10000, CMD(RDPQ_CMD_TRIANGLE) | how);
+    if (corners == 4) rspq_write(RDPQ_OVL_ID, RDPQ_CMD_TRIANGLE_DATA, 0, high((AT(3))), 0, f[9] << 8 | 255, f[11], 0x10000, 0x10000, CMD(RDPQ_CMD_TRIANGLE) | how);
     busy = 1;
 }
 void draw_prepared(const uint32_t *f, int corners, int off_x, int off_y)
@@ -1979,7 +2012,11 @@ static __attribute__((unused)) void shadow_out(uint32_t list, int off_x, int off
     if (!sh_active) shadow_begin();
     draw_flush();
     if (mode == 1) set_mode(0); /* as in scene_draw */
-    rspq_write(run_overlay, 0, PhysicalAddr(&shadow_view[list >> 8]), 0, 0, pair((off_x - sh_x) * 4, (off_y - sh_y) * 4), pair(n - 1, n));
+    rspq_write(run_overlay, 0, PhysicalAddr(&shadow_view[list >> 8]), 0, 0, 
+#ifdef HIGH
+        1 + /* these stay as they are (rsp_scene.S) */
+#endif
+        pair((off_x - sh_x) * 4, (off_y - sh_y) * 4), pair(n - 1, n));
     mode = -1;
     busy = 1;
     loaded = 0;

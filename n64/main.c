@@ -208,7 +208,11 @@ static __attribute__((noinline, noreturn)) void run_all(void)
     joypad_init();
     splash(); /* stays there when the console lacks the memory: nothing below would work */
     /* three pictures: one on screen, one waiting for the screen's next turn, one to draw in; with two, every picture waited for that turn */
+#ifdef HIGH
+    display_init(RESOLUTION_640x480, DEPTH_16_BPP, SCREEN_PICTURES, GAMMA_NONE, FILTERS_DISABLED);
+#else
     display_init(RESOLUTION_512x240, DEPTH_16_BPP, SCREEN_PICTURES, GAMMA_NONE, FILTERS_DISABLED);
+#endif
     rdpq_init();
     longer_queue();
 
@@ -331,7 +335,7 @@ static __attribute__((noinline, noreturn)) void run_all(void)
                     dumped++;
                     debugf("dump picture %lu, frame %lu\n", flips, hw_frames);
                     for (y = 0; y < fb->height; y++) {
-                        static char line[512 * 4 + 1];
+                        static char line[640 * 4 + 1];
                         for (x = 0; x < fb->width; x++) sprintf(line + x * 4, "%04X", px[y * (fb->stride / 2) + x]);
                         debugf("px %s\n", line);
                     }
