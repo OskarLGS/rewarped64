@@ -10,6 +10,7 @@
 #include "sound.h"
 
 void draw_begin(surface_t *fb);
+extern int picture_size, draw_wide, draw_tall; /* splash.c: what the player chose; draw.c */
 #ifndef SCREEN_PICTURES
 #define SCREEN_PICTURES 3 /* of 240 KB each; 2: see picture_close */
 #endif
@@ -208,11 +209,10 @@ static __attribute__((noinline, noreturn)) void run_all(void)
     joypad_init();
     splash(); /* stays there when the console lacks the memory: nothing below would work */
     /* three pictures: one on screen, one waiting for the screen's next turn, one to draw in; with two, every picture waited for that turn */
-#ifdef HIGH
-    display_init(RESOLUTION_640x480, DEPTH_16_BPP, SCREEN_PICTURES, GAMMA_NONE, FILTERS_DISABLED);
-#else
-    display_init(RESOLUTION_512x240, DEPTH_16_BPP, SCREEN_PICTURES, GAMMA_NONE, FILTERS_DISABLED);
-#endif
+    static const resolution_t sizes[3] = { { 512, 240, false }, { 512, 480, true }, { 640, 480, true } }; /* as splash.c names them */
+    draw_wide = picture_size == 2 ? 5 : 4; draw_tall = picture_size ? 2 : 1;
+    const int pictures = picture_size ? 2 : SCREEN_PICTURES;
+    display_init(sizes[picture_size], DEPTH_16_BPP, pictures, GAMMA_NONE, FILTERS_DISABLED);
     rdpq_init();
     longer_queue();
 
@@ -257,11 +257,7 @@ static __attribute__((noinline, noreturn)) void run_all(void)
     }
 #endif
     picture_next();
-#if SCREEN_PICTURES < 3
-    gpu_list_sent = list_sent;
-#else
-    (void)list_sent;
-#endif
+    if (pictures < 3) gpu_list_sent = list_sent;
     then = get_ticks_ms();
     while (interp_pc != RETURN_TO_HOST) {
         unsigned long frame = hw_frames;

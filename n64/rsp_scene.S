@@ -33,15 +33,10 @@
 
 	.align 4
 LIMITS:  .half -4096, 4092        # where the original cuts a place on the screen, in quarters of a pixel
-#ifdef HIGH
-#define HIGHER v_limits
-DELTA:   .half 0, 0, 0x4000, 1, 0, 0
-	.align 4
-HIGH_BY: .half 0x4000, 0, 0x4000, 0, 0x4000, 0, 0, 0
-         .half 1, 2, 1, 2, 1, 2, 1, 2
-#else
-DELTA:   .half 0, 0, 0, 0, 0, 0   # from there to the picture being drawn
-#endif
+DELTA:   .half 0, 0               # from there to the picture being drawn
+	.half 0, 1, 1, 0                # how much bigger that one is: across, a fraction and 1; down. draw_scenes writes these and the next
+GROW:    .half 0, 0, 0, 0, 0, 0, 0, 0 # the same for places in pairs, x and y: the fractions, and the whole
+	.half 1, 1, 1, 1, 1, 1, 1, 1
 
 	# place (2), depth and flags (nothing to clip), colour, texture coordinate, distance and its inverse: both 1
 VERTICES:
@@ -321,11 +316,9 @@ Placed:
 
 	vadd v_x, v_x, v_limits.e2
 	vadd v_y, v_y, v_limits.e3
-#ifdef HIGH                      # 640 by 480: 5/4 across, twice down
-	vmudm v__, v_x, HIGHER.e4
-	vmadh v_x, v_x, HIGHER.e5
-	vadd v_y, v_y, v_y
-#endif
+	vmudm v__, v_x, v_limits.e4     # as much bigger as the picture is
+	vmadh v_x, v_x, v_limits.e5
+	vmudh v_y, v_y, v_limits.e6
 	ssv v_x.e0, 0,t0
 	ssv v_y.e0, 2,t0
 	ssv v_x.e1, 24,t0
@@ -447,17 +440,15 @@ Object:
 	li t0, %lo(VERTICES)
 	vaddc v_x, v_x, v_y
 	vadd v__, vzero, vzero          # no carry left over
-#ifdef HIGH
 	lbu t1, %lo(MOVE) + 3
 	andi t1, 1                      # the shadow's: as they are
 	bnez t1, 1f
-	li t1, %lo(HIGH_BY)
+	li t1, %lo(GROW)
 	lqv v_y, 0x00,t1
 	lqv v_z, 0x10,t1
 	vmudm v__, v_x, v_y
 	vmadh v_x, v_x, v_z
 1:
-#endif
 	slv v_x.e0, VERTEX * 0,t0
 	slv v_x.e2, VERTEX * 1,t0
 	j Colours

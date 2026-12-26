@@ -2,7 +2,7 @@
  * the Expansion Pak, without which the game cannot run, and what is plugged into the controller.
  *
  * Three seconds, unless the player says otherwise: A goes on at once, B stops the clock so that
- * everything can be read (and then A goes on). */
+ * everything can be read (and then A goes on). Left and right choose how big the picture is. */
 #include <libdragon.h>
 #include "r64.h"
 #include "build.h" /* made by the Makefile: BUILD_VERSION, BUILD_DISC, BUILD_OPTIONS */
@@ -54,6 +54,14 @@ static const char *plugged(void)
     }
 }
 
+/* How big the game's picture is made. The two big ones have twice the lines, one half of them in each turn of the screen, and give the
+ * drawing chip 2 and 2.5 times as much to paint (docs/14). */
+#ifndef PICTURE_SIZE
+#define PICTURE_SIZE 0
+#endif
+int picture_size = PICTURE_SIZE;
+static const char *const size_names[3] = { "Picture:  < 512x240, original >", "Picture:  < 512x480, sharper >", "Picture:  < 640x480, sharpest >" };
+
 /* Needs the files of the ROM and the controllers ready. Returns only if there is memory enough to go on. */
 void splash(void)
 {
@@ -61,7 +69,7 @@ void splash(void)
     const uint32_t logo = dfs_rom_addr("/logo.bin");
     const char *said = 0, *now;
     uint32_t start, passed;
-    int stopped = 0, y;
+    int stopped = 0, y, held = 1;
     char text[64];
     surface_t *s;
 
@@ -82,14 +90,21 @@ void splash(void)
 #ifdef SPLASH_PRESS /* for a script, which has no hands: -DSPLASH_PRESS=a, that button from the first second on */
         if (passed >= 1000) b.SPLASH_PRESS = 1;
 #endif
+        if (expanded && !held && (b.d_left || b.d_right)) { /* choosing takes its time: the clock stops */
+            picture_size = (picture_size + (b.d_right ? 1 : 2)) % 3;
+            stopped = 1;
+            debugf("splash: %s\n", size_names[picture_size]);
+        }
+        held = b.d_left || b.d_right;
         now = plugged();
         if (now != said) debugf("splash: %s\n", said = now);
-        line(s, 158, white, version);
-        line(s, 171, grey, disc);
-        line(s, 182, grey, options);
-        line(s, 195, expanded ? green : red, text);
-        line(s, 206, grey, now);
-        line(s, 220, white, !expanded ? "The game needs the Expansion Pak." : stopped ? "Stopped. A: go on" : "A: go on    B: stop here");
+        line(s, 154, white, version);
+        line(s, 166, grey, disc);
+        line(s, 176, grey, options);
+        line(s, 187, expanded ? green : red, text);
+        line(s, 197, grey, now);
+        if (expanded) line(s, 209, white, size_names[picture_size]);
+        line(s, 221, white, !expanded ? "The game needs the Expansion Pak." : stopped ? "A: go on    Left, right: picture" : "A: go on    B: stop here");
 #ifdef DUMP_SPLASH /* as text: to look at it without a screen */
         { static int dumped; int x;
           if (passed >= 1500 && !dumped++) for (y = 0; y < s->height; y++) {

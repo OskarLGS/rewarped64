@@ -92,6 +92,9 @@ static uint32_t filling;            /* in mode 1: with which colour */
 static int busy;                    /* primitives sent since the last wait for the hardware's pipeline: it must drain before its set-up changes */
 static uint32_t texpage;            /* the current texture page, as the game last set it */
 static int bl;                      /* the primitive being drawn is see-through */
+/* Everything here is worked out for a screen as wide and tall as the game's (screen_w, screen_h), and grows at the last moment, on
+ * its way to the hardware: that many quarters as wide, that many times as tall. Set before draw_scenes. */
+int draw_wide = 4, draw_tall = 1;
 static int screen_w, screen_h;
 #ifdef LIGHT_LAYER
 static int layer_cells;             /* squares of 64 by 16 added in this picture (light_layer.h) */
@@ -103,11 +106,7 @@ static void set_window(int h)
 {
     window_h = h;
     top = (screen_h - window_h) / 2;
-#ifdef HIGH
-    rdpq_set_scissor(0, top * 2, 640, (top + window_h) * 2);
-#else
-    rdpq_set_scissor(0, top, screen_w, top + window_h);
-#endif
+    rdpq_set_scissor(0, top * draw_tall, screen_w * draw_wide / 4, (top + window_h) * draw_tall);
 }
 static void picture_done(surface_t *next), run_turn(void);
 /* The picture was handed to the screen before the game asked for it to be shown (main.c, "Two pictures"). If the game draws again
@@ -172,11 +171,7 @@ void draw_begin(surface_t *fb)
         memset(first, -1, sizeof first);
     }
     rdpq_attach(fb, NULL);
-#ifdef HIGH /* everything is worked out for 512 by 240, and grows at the last moment */
-    screen_w = 512; screen_h = 240;
-#else
-    screen_w = fb->width; screen_h = fb->height;
-#endif
+    screen_w = fb->width * 4 / draw_wide; screen_h = fb->height / draw_tall;
     if (cleared) window_h = cleared; /* of the last picture: it may have been a lower one than those before */
     cleared = 0;
     if (window_h) set_window(window_h);
@@ -272,9 +267,6 @@ static const Shown *shown_at(int x0, int y0, int x1, int y1)
  * ponytail: from anywhere else (a texture onto the picture) it is not drawn. */
 static __attribute__((noinline)) void copy_into(const uint32_t *f, int clip_x, int clip_y)
 {
-#ifdef HIGH
-    return; /* a trial: not written for it */
-#endif
     int sx = (int)(f[1] & 0x3FF), sy = (int)(f[1] >> 16 & 0x1FF), dx = (int)(f[2] & 0x3FF) - clip_x, dy = (int)(f[2] >> 16 & 0x1FF) - clip_y + top;
     int w = (int)(((f[3] - 1) & 0x3FF) + 1), h = (int)((((f[3] >> 16) - 1) & 0x1FF) + 1), y;
     const Shown *p = shown_at(sx, sy, sx + w, sy + h);
@@ -291,6 +283,7 @@ static __attribute__((noinline)) void copy_into(const uint32_t *f, int clip_x, i
     if (dy + h > (window_h ? top + window_h : screen_h)) h = (window_h ? top + window_h : screen_h) - dy;
     if (w <= 0 || h <= 0) return;
     draw_wait(); /* whatever was sent before goes under it */
+    sx = sx * draw_wide / 4; dx = dx * draw_wide / 4; w = w * draw_wide / 4; sy *= draw_tall; dy *= draw_tall; h *= draw_tall;
     for (y = 0; y < h; y++) memcpy(to + (dy + y) * (drawing->stride / 2) + dx, p->px + (sy + y) * p->stride + sx, (size_t)w * 2);
 }
 
@@ -826,18 +819,9 @@ static void use(const Tile *t)
  * our own drawing routines will know. */
 typedef struct { uint32_t xy, rgba, st, w, inv_w; } Corner; /* xy in quarters of a pixel, st in 1/32 of a texel; w with 16 bits of fraction */
 static uint32_t pair(int hi, int lo) { return (uint32_t)hi << 16 | (lo & 0xFFFF); }
-#ifdef HIGH
-static uint32_t high(uint32_t xy) { int x = (int32_t)xy >> 16, y = (int16_t)xy; return sh_active ? xy : pair(x + (x >> 2), y * 2); }
-#else
-#define high(xy) (xy)
-#endif
-#ifdef HIGH
-#define WIDER(x) ((float)(x) * 1.25f)
-#define TALLER(y) ((float)(y) * 2)
-#else
-#define WIDER(x) (x)
-#define TALLER(y) (y)
-#endif
+static inline uint32_t high(uint32_t xy) { return sh_active ? xy : pair(((int32_t)xy >> 16) * draw_wide >> 2, (int16_t)xy * draw_tall); }
+#define WIDER(x) ((float)(x) * (float)draw_wide / 4)
+#define TALLER(y) ((float)(y) * (float)draw_tall)
 
 /* The second processor keeps three corners, in places 0, 1 and 2, and is told to draw them. */
 static void triangle(uint32_t how, const Corner *a, const Corner *b, const Corner *c)
@@ -1040,10 +1024,8 @@ static void box(int x, int y, int w, int h, uint32_t c)
         rdpq_set_mode_fill(colour);
     } else if (filling != c) rdpq_set_fill_color(colour); /* stars and sparks come hundreds in a row */
     filling = c;
-#ifdef HIGH
-    if (!sh_active) { int x1 = (x + w) * 5 / 4, y1 = (y + h) * 2; x = x * 5 / 4; y *= 2; w = x1 - x; h = y1 - y; }
-#endif
-    rdpq_fill_rectangle(x, y, x + w, y + h);
+    if (sh_active) rdpq_fill_rectangle(x, y, x + w, y + h);
+    else rdpq_fill_rectangle(x * draw_wide / 4, y * draw_tall, (x + w) * draw_wide / 4, (y + h) * draw_tall);
 }
 
 #ifdef LIGHT_LAYER
@@ -1166,9 +1148,6 @@ static inline int quarters(float v) { return (int)(v * 4.0f + 8192.5f) - 8192; }
 #endif
 static __attribute__((noinline)) int from_picture(const uint32_t *f, int step, int off_x, int off_y)
 {
-#ifdef HIGH
-    return 0;
-#endif
     const uint32_t *q = f + 1;
     uint32_t page = q[step + 1] >> 16 & 0x1FF, colour;
     int tx = (int)(page & 15) * 64, u[4], v[4], k, umin = 255, umax = 0, vmin = 255, vmax = 0, s0, t0, s, t;
@@ -1197,7 +1176,7 @@ static __attribute__((noinline)) int from_picture(const uint32_t *f, int step, i
 #ifdef R64_FIRST_GAMES
     if (!p->keyed) { /* once per picture */
         /* through the cache, a piece of it at a time: a word outside it is slow to read, and this is the whole picture */
-        uint64_t *w = CachedAddr((uint64_t *)(void *)(uintptr_t)p->px), *end = w + p->stride * screen_h / 4;
+        uint64_t *w = CachedAddr((uint64_t *)(void *)(uintptr_t)p->px), *end = w + p->stride * screen_h * draw_tall / 4;
         const uint64_t colour = 0xFFFEFFFEFFFEFFFEull, low = 0x7FFE7FFE7FFE7FFEull, carry = 0x7FFF7FFF7FFF7FFFull, ones = 0x0001000100010001ull;
         p->keyed = 1;
         draw_wait();
@@ -1223,16 +1202,19 @@ static __attribute__((noinline)) int from_picture(const uint32_t *f, int step, i
     if (bl) colour = (colour & ~255u) | 128; /* 16 of 32: half of each, cut as the original's (127 is 15 of 32, and picture after picture it adds up) */
     set_mode(FROM_PICTURE);
 #endif
-    for (t = 0; t < vmax - vmin; t += 32) for (s = 0; s < umax - umin; s += 32) {
-        int w = umax - umin - s < 32 ? umax - umin - s : 32, h = vmax - vmin - t < 32 ? vmax - vmin - t : 32, i;
+    const int all_w = ((umax - umin) * draw_wide + 3) / 4, all_h = (vmax - vmin) * draw_tall; /* from here on, in dots of the picture as it is */
+    const float across = 4.0f / (float)draw_wide, down = 1.0f / (float)draw_tall;
+    s0 = s0 * draw_wide / 4; t0 *= draw_tall;
+    for (t = 0; t < all_h; t += 32) for (s = 0; s < all_w; s += 32) {
+        int w = all_w - s < 32 ? all_w - s : 32, h = all_h - t < 32 ? all_h - t : 32, i;
         Corner c[4];
         rspq_write(RDPQ_OVL_ID, RDPQ_CMD_SYNC_LOAD, 0, 0, CMD(RDPQ_CMD_SYNC_TILE), 0, CMD(RDPQ_CMD_SYNC_PIPE), 0,
                    CMD(RDPQ_CMD_SET_TEXTURE_IMAGE) | FMT_RGBA16 << 19 | (uint32_t)(p->stride - 1), PhysicalAddr(p->px),
                    CMD(RDPQ_CMD_LOAD_TILE) | (uint32_t)(s0 + s) << 14 | (uint32_t)(t0 + t) << 2,
                    2u << 24 | (uint32_t)(s0 + s + w - 1) << 14 | (uint32_t)(t0 + t + h - 1) << 2); /* into kind 2's descriptor, which now starts there; beyond its last texel it clamps */
         for (i = 0; i < 4; i++) {
-            int du = umin + s + (i & 1) * w - u[0], dv = vmin + t + (i >> 1) * h - v[0];
-            c[i] = (Corner){ pair(quarters(x[0] + dux * (float)du + dvx * (float)dv), quarters(y[0] + duy * (float)du + dvy * (float)dv)),
+            float du = (float)(umin - u[0]) + (float)(s + (i & 1) * w) * across, dv = (float)(vmin - v[0]) + (float)(t + (i >> 1) * h) * down;
+            c[i] = (Corner){ pair(quarters(x[0] + dux * du + dvx * dv), quarters(y[0] + duy * du + dvy * dv)),
                              colour, pair((s0 + s + (i & 1) * w) * 32, (t0 + t + (i >> 1) * h) * 32), 0x10000, 0x10000 };
         }
         polygon(TEXTURED | 2, c, 4);
@@ -1251,11 +1233,7 @@ static __attribute__((noinline, optimize("Os"))) void shadow_end(void)
     sh_active = 0;
     if (busy) rdpq_sync_pipe();
     rdpq_set_color_image(drawing);
-#ifdef HIGH
-    if (window_h) __rdpq_set_scissor((uint32_t)(top * 8), (uint32_t)((640 * 4) << 12) | (uint32_t)((top + window_h) * 8));
-    else
-#endif
-    if (window_h) __rdpq_set_scissor((uint32_t)(top * 4), (uint32_t)((screen_w * 4) << 12) | (uint32_t)((top + window_h) * 4));
+    if (window_h) __rdpq_set_scissor((uint32_t)(top * draw_tall * 4), (uint32_t)((screen_w * draw_wide) << 12) | (uint32_t)((top + window_h) * draw_tall * 4));
     mode = -1;
     loaded = 0;
     busy = 1;
@@ -2013,10 +1991,7 @@ static __attribute__((unused)) void shadow_out(uint32_t list, int off_x, int off
     draw_flush();
     if (mode == 1) set_mode(0); /* as in scene_draw */
     rspq_write(run_overlay, 0, PhysicalAddr(&shadow_view[list >> 8]), 0, 0, 
-#ifdef HIGH
-        1 + /* these stay as they are (rsp_scene.S) */
-#endif
-        pair((off_x - sh_x) * 4, (off_y - sh_y) * 4), pair(n - 1, n));
+        (draw_wide != 4 || draw_tall != 1) /* the lowest bit: these stay as they are (rsp_scene.S) */ + pair((off_x - sh_x) * 4, (off_y - sh_y) * 4), pair(n - 1, n));
     mode = -1;
     busy = 1;
     loaded = 0;
@@ -2332,6 +2307,14 @@ void draw_scenes(void)
 {
     static const uint8_t used[] = { 0, 8, 2, 6, 10, 14, 26, 30, 34, 38 };
     unsigned i;
+    if (draw_wide != 4 || draw_tall != 1) { /* its program grows the places too: the numbers are in its data, after the two that say where a place is cut */
+        int16_t *d = (int16_t *)rsp_scene.data, *end = (int16_t *)rsp_scene.data_end;
+        while (d < end && (d[0] != -4096 || d[1] != 4092)) d += 8;
+        if (d == end) fatal("rsp_scene.S has changed: where are its numbers?");
+        d[4] = (int16_t)((draw_wide - 4) << 14); d[6] = (int16_t)draw_tall;
+        for (i = 0; i < 3; i++) { d[8 + 2 * i] = d[4]; d[17 + 2 * i] = d[6]; }
+        data_cache_hit_writeback(d, 64);
+    }
     scene_overlay = rspq_overlay_register(&rsp_scene);
     scene_hooks.records = malloc_uncached_aligned(64, SCENE_RECORDS * sizeof(SceneRecord));
     if (!scene_hooks.records) fatal("no memory for the scenery's records");
