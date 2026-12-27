@@ -206,7 +206,9 @@ Have:
 	li t0, 0x8000
 	srlv t0, t0, t8
 	mtc2 t0, v_line.e2
-	li t1, 2
+	srl t1, t9, 4
+	andi t9, 15
+	sll t1, 1
 	sllv t1, t1, t9
 	mtc2 t1, v_line.e3
 	vsubc v_l, v_nums, v_line.e0    # each place's number, counted from the first sample

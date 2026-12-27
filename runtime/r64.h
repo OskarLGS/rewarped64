@@ -601,7 +601,7 @@ typedef struct {
     uint32_t at;               /* where in it the first sample is (20.12) */
     uint16_t stride;           /* and how far apart they are */
     uint8_t to, n;             /* they are added to sums to, to + 1... n of them */
-    uint16_t level;            /* the envelope falls by 1 << down every 1 << slow units of time... */
+    uint16_t level;            /* the envelope falls by (down >> 4) << (down & 15) every 1 << slow units of time... */
     uint8_t slow, down;
     int16_t vol[4];            /* left, -1 if that is negative, right, the same */
     uint16_t gone, turn;       /* ...the first sample being at time gone, and the next ones turn apart */

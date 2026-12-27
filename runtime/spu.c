@@ -204,7 +204,7 @@ static int continues(const Stretch *d) /* whether d only carries on the stretch 
     }
 #endif
     /* a falling one: the same steps at the same times */
-    return (g & mask) == (d->gone & mask) && (int)p->level - (int)((g >> p->slow) << p->down) == (int)d->level - (int)(((uint32_t)d->gone >> p->slow) << p->down);
+    return (g & mask) == (d->gone & mask) && (int)p->level - (int)(((g >> p->slow) * (p->down >> 4)) << (p->down & 15)) == (int)d->level - (int)((((uint32_t)d->gone >> p->slow) * (p->down >> 4)) << (p->down & 15));
 }
 
 static void piece(int i, Stretch *d) /* d.at: from the voice's block */
@@ -511,7 +511,7 @@ static void run_voice_list(int i, int s0, int s1, int up, int sh, int first)
     v0 = (int16_t)vl; v1 = (int16_t)-(vl < 0); v2 = (int16_t)vr; v3 = (int16_t)-(vr < 0);
     for (s = s0; s < s1; ) {
         uint32_t pos = voice[i].pos;
-        int len, every, slow = 0, down = 0, gone, phase = voice[i].phase;
+        int len, every, slow = 0, down = 0, fall = 0, gone, phase = voice[i].phase;
 #ifdef R64_FIRST_GAMES
         int is_exp = 0;
 #endif
@@ -538,6 +538,7 @@ static void run_voice_list(int i, int s0, int s1, int up, int sh, int first)
                 int shift = hi & 31, steps;
                 down = shift < 11 ? 14 - shift : 3;
                 slow = shift > 11 ? shift - 11 : 0;
+                fall = 1 << down;
                 steps = (voice[i].level - 1) >> down;
                 if (shift < 19 && steps > 0 && len > 0 && len <= (every = 1 << slow)) len += steps * every - 1;
                 else every = 0;
@@ -553,6 +554,16 @@ static void run_voice_list(int i, int s0, int s1, int up, int sh, int first)
                 } else every = 0;
             }
 #endif
+        }
+        if (!held && phase == DECAY) { /* the slower it falls the lower it is; but in whole numbers it is a straight line for thousands of steps */
+            int shift = (reg[i * 8 + 4] >> 4) & 15, level = voice[i].level, k = level >> 12;
+            if (shift >= 11 && k) {
+                int last = level - 1 - (int)((reg[i * 8 + 4] & 15) + 1) * 0x800, line = level - (k << 12) + k; /* how far it can fall: to where envelope() moves on, to where each step is another */
+                int steps = last < line ? last : line;
+                slow = shift - 11;
+                if (steps >= k && len > 0 && len <= (every = 1 << slow)) fall = k, len += (len >= s1 - s ? 0 : steps / k * every - 1);
+                else every = 0;
+            }
         }
         if (len > room) len = room;
         if (len > s1 - s) len = s1 - s;
@@ -577,7 +588,7 @@ static void run_voice_list(int i, int s0, int s1, int up, int sh, int first)
                     d.gone = (uint16_t)(t & (every - 1)); d.turn = (uint16_t)(1 << sh);
                 } else
 #endif
-                if (every && !held) { d.slow = (uint8_t)slow; d.down = (uint8_t)down; d.gone = (uint16_t)t; d.turn = (uint16_t)(1 << sh); }
+                if (every && !held) { d.slow = (uint8_t)slow; d.down = (uint8_t)(phase == DECAY ? fall << 4 : 16 | down); d.gone = (uint16_t)t; d.turn = (uint16_t)(1 << sh); }
                 d.vol[0] = v0; d.vol[1] = v1; d.vol[2] = v2; d.vol[3] = v3;
                 d.unused = 0;
                 piece(i, &d);
@@ -596,7 +607,7 @@ static void run_voice_list(int i, int s0, int s1, int up, int sh, int first)
                 for (k = 0; k < steps; k++) voice[i].level -= voice[i].level >> down;
             } else
 #endif
-            if (!held) voice[i].level -= gone >> slow << down;
+            if (!held) voice[i].level -= (gone >> slow) * fall;
             voice[i].wait = every - (gone & (every - 1));
         } else if ((voice[i].wait -= len) <= 0) {
             int level = voice[i].level;
