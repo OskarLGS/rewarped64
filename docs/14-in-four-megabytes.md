@@ -1,6 +1,6 @@
 # 14. In four megabytes?
 
-An N64 comes with 4 MB of memory. A small box sold apart, the Expansion Pak, makes them 8, and our ROM needs it. This chapter is a study: where the 8 MB go, how much of its own memory the game really uses, what could be given back, and whether all that adds up to a ROM for a console without the box. The first two steps have been taken, and the hardest has been tried on the PC ("The experiment that decides", below). All of it is about the USA disc on 25-12-2026; what was learnt two days later is in "Two pictures at full speed" and "Smaller caches", near the end, and changes the sum.
+An N64 comes with 4 MB of memory. A small box sold apart, the Expansion Pak, makes them 8, and our ROM needs it. This chapter is a study: where the 8 MB go, how much of its own memory the game really uses, what could be given back, and whether all that adds up to a ROM for a console without the box. The first two steps have been taken, and the hardest has been tried on the PC ("The experiment that decides", below). All of it is about the USA disc on 25-12-2026; what was learnt two days later is in "Two pictures at full speed", "Smaller caches" and "The sum at the end of 27-12-2026", near the end, and changes the sum.
 
 **The short answer: no, not at the speed and with the picture we have today.** Every idea here together ends some 340 KB over. With pictures of 320 dots across instead of 512 it is still some 100 over. Only with two of those in memory instead of three does it fit, by about 40 KB, which is less than the error of the sum, and with two pictures the game slowed down by a quarter to a third (no longer: see below). But the steps are worth taking for the 8 MB build too: the first ones give more than one megabyte for better graphics.
 
@@ -221,6 +221,34 @@ That is 865 KB. In the 42 level files at most 142 small tiles and 73 big ones we
 None of the first two cuts is on: their price in time has to come down first.
 
 **And the sum?** It is less far away, and still far. A ROM for 4 MB is some 2,180 KB over today; these are 865 of them. The author has asked for it without losing anything in picture, speed or content, and says why it should be possible: the original did it with 3.5 MB. What is left has to come out of our own overhead and of the pages by pieces.
+
+## The sum at the end of 27-12-2026, and a short cut that is not one
+
+Inside level 1 the ROM leaves 1,913 KB free today (m), so it needs 6,279, and **2,183 have to go**. What is known to give them:
+
+| What | KB |
+|---|---|
+| Two pictures, smaller tiles and triangles, half the room for scenery and objects ("Smaller caches") | 865 (m) |
+| The game's pages by pieces of 4 KB, brought from the cartridge | 740 (m, on the PC) |
+| Memory for other things where the original's code and the kernel's lie unused | 288 (e) |
+| Messages out, smaller sound ring, one drawing buffer less | 184 (e) |
+| Menus and start brought when needed | 60 (e) |
+| Two pictures of 216 rows | 48 (e) |
+| **All** | **2,185** |
+
+For the first time the sum reaches, with the whole picture. But it reaches with 2 KB to spare, a quarter of it is estimated, and the smaller caches still cost up to 17% more work in the worst moments. On paper it fits; nothing more can be said.
+
+**A simpler way to the holes.** Now that all the code is ours, everything reaches the game's memory through one name, `ram`. If that name were an address that the console translates, each piece of 4 KB could have memory behind it or not, and what the holes free would go to the heap, without moving our variables one by one. It is the same machinery that the pages by pieces need. Not written yet. What it has to mind: the second processor and the cartridge do not translate addresses (the map of land and sea cells, in `n64/draw.c`), and each translation that is missing costs time.
+
+**The short cut that is not one.** With that, could the pages do without coming and going? A free place needs no memory, nor does a page of textures or sound but for its head, and a page may end before its 64 KB do. `R64_HELD=<file>` in the trace writes down for each frame how much that leaves. In the 42 level files, 6,000 frames each with the robot (m):
+
+| Memory the places need | KB |
+|---|---|
+| Half of the frames | 1,104 or more |
+| The most (level file `04`: all 21 places taken, by full pages) | 1,428 |
+| Level files that need more than 768 at some moment | 37 of 42 |
+
+No: the places are full of real pages nearly all the time, and pages of textures and sound hardly stay in them. (1,428 is more than 21 times 64 because pages do not start at a multiple of 4 KB, and touch one piece more each.) So pages by pieces, brought again from the cartridge, cannot be avoided. That needs the pack cut in blocks of 8 KB, measured above to fit.
 
 ## What this does not know
 

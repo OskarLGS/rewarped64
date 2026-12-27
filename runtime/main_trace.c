@@ -173,6 +173,27 @@ static void touch_step(void) /* before each frame */
 }
 #endif
 
+/* R64_HELD=<file>: a line for each frame: its number, the level, and of the level pages' places how many hold a page, how many
+ * of those are of textures or sound (which on the N64 have only their head in memory), and how many pieces of 4 KB
+ * the places need if free ones need none, those only their first, and the others up to where their last entry ends (docs/14). */
+static void held_step(void)
+{
+    static FILE *out;
+    uint32_t i, m = 0x80061030u, n = mem_r32(m + 0x28), to = mem_r32(m + 0x2C), pages = 0, heads = 0, pieces = 0;
+    if (!out && !(out = fopen(getenv("R64_HELD"), "w"))) fatal("cannot write R64_HELD");
+    if (n > 32 || to % 4 || to >> 24 != 0x80) return;
+    for (i = 0; i < n; i++) {
+        uint32_t p = to + i * 0x10000, h, entries, end = 0x10000;
+        if (mem_r16(m + i * 0x2C + 0x30) == 1) continue;
+        pages++;
+        h = mem_r32(p); entries = mem_r32(p + 8);
+        if ((h & 0xFFFF) == 0x1234 && (h >> 16 == 1 || (h >> 16 >= 3 && h >> 16 <= 5))) { heads++; end = 2048; }
+        else if ((h & 0xFFFF) == 0x1234 && entries < 1024) { end = mem_r32(p + 16 + entries * 4); if (end > 0x10000) end -= p; if (end > 0x10000) end = 0x10000; }
+        pieces += ((p & 4095) + end + 4095) / 4096;
+    }
+    fprintf(out, "%lu %X %u %u %u\n", hw_frames, (unsigned)mem_r32(0x80060ABCu), (unsigned)pages, (unsigned)heads, (unsigned)pieces);
+}
+
 int main(int argc, char **argv)
 {
     uint64_t budget, n = 0;
@@ -338,6 +359,7 @@ int main(int argc, char **argv)
 #if defined __linux__ && defined __x86_64__
         if (getenv("R64_TOUCHED")) touch_step();
 #endif
+        if (getenv("R64_HELD")) held_step();
         if (getenv("R64_POOL")) pool_step();
         pad_buttons = 0xFFFF;
         if (rec) {
