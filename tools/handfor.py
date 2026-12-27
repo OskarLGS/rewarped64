@@ -17,7 +17,7 @@ from otherdisc import Alignment, look, blocks  # noqa: E402
 PLACE = re.compile(r"80[01][0-9A-F]{5}$").match
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
 RUNTIME = os.path.join(ROOT, "runtime")
-TOKEN = re.compile(r"/\*.*?\*/|//[^\n]*|\"(?:\\.|[^\"\\])*\"|THERE\(\s*(\w+)\s*\)|\b(0x)?(80[01][0-9A-F]{5})(u?)\b", re.S)
+TOKEN = re.compile(r"/\*.*?\*/|//[^\n]*|\"(?:\\.|[^\"\\])*\"|THERE\(\s*(\w+)\s*\)|\b(0x|f_)?(80[01][0-9A-F]{5})(u?)\b", re.S)
 
 
 def write(path, text):
@@ -39,7 +39,7 @@ class Program:
         self.own = collections.defaultdict(list)
         for a, f in self.owner.items():
             self.own[f].append(a)
-        self.done = {(int(p[1], 16)): p[2] for p in lines_of("natives_discs.txt") if p[0] == region and len(p) == 3}
+        self.done = {int(p[1], 16): (p[2], p[4:]) for p in lines_of("natives_discs.txt") if p[0] == region}
 
     def changed(self, p):
         """Where a line's functions are not the same on both, or None."""
@@ -51,6 +51,9 @@ class Program:
             if a not in self.al.at or a + 4 in self.al.at and a + 4 in addrs and self.al.at[a + 4] != self.al.at[a] + 4:
                 return a
         return None
+
+
+GROUPS = ["spare"], ["doors"], ["data"]  # the lines of several functions
 
 
 def asked(exe, hand):
@@ -69,14 +72,23 @@ def lists(al, region, out, here, other):
     """natives.txt for the other disc. Its sums are worked out by who will ask for them: recomp.py, told a wrong one, says the right one."""
     prog = Program(al, region)
     lines, left = [], []
-    others = set(re.findall(r": ([0-9A-F]{8}) .*sum is", asked(here, None)))
-    others |= {p[0] for p in lines_of("natives.txt") if int(p[0], 16) not in prog.owner and p[3:4] not in (["data"], ["doors"])}
+    others, turns = set(), []  # turns: an address may have lines of two games, which are asked one after the other
+    for p in lines_of("natives.txt"):
+        n = 0 if p[3:4] in GROUPS else sum(p[0] == q[0] and q[3:4] not in GROUPS for t in turns for q in t)
+        if n == len(turns):
+            turns.append([])
+        turns[n].append(p)
+    for turn in turns:
+        said = asked(here, "".join(" ".join(p) + "\n" for p in turn))
+        alone, of_group = set(re.findall(r": ([0-9A-F]{8}) is .*sum is", said)), set(re.findall(r": ([0-9A-F]{8}) and .*sum is", said))
+        others |= {(p[0], p[1]) for p in turn if p[0] in (of_group if p[3:4] in GROUPS else alone)}
+    others |= {(p[0], p[1]) for p in lines_of("natives.txt") if int(p[0], 16) not in prog.owner and p[3:4] not in (["data"], ["doors"])}
     for p in lines_of("natives.txt"):
         pc = int(p[0], 16)
         if not al.here.has(pc):
             continue
         with_hold = [x for x in p if PLACE(x)]
-        if p[0] in others:
+        if (p[0], p[1]) in others:
             continue  # the first two games' lines
         bad = None if pc in prog.done else prog.changed(p)
         if bad is not None:
@@ -85,15 +97,20 @@ def lists(al, region, out, here, other):
         moved = {x: al.find(int(x, 16)) for x in with_hold}
         lines.append([f"{moved[p[0]][0]:08X}", "0" * 32, p[2]] + [f"{moved[x][0]:08X}" if x in moved else x for x in p[3:]])
         if pc in prog.done:
-            lines[-1][1] = prog.done[pc]
+            lines[-1][1], drops = prog.done[pc]
+            if drops:
+                lines[-1] += ([] if "drops" in lines[-1] else ["drops"]) + drops
     path = os.path.join(out, "natives.txt")
 
     def text():
         return "# Written by tools/handfor.py\n" + "".join(" ".join(p) + "\n" for p in lines)
     said = asked(other, text())
-    sums = dict(re.findall(r": ([0-9A-F]{8}) .*sum is ([0-9a-f]{32})\)", said))
+    sums = dict(re.findall(r": ([0-9A-F]{8}) is .*sum is ([0-9a-f]{32})\)", said))
+    groups = dict(re.findall(r": ([0-9A-F]{8}) and .*sum is ([0-9a-f]{32})\)", said))
     for p in lines:
-        if p[1] == "0" * 32:
+        if p[0] in groups and p[3:4] in GROUPS:  # of several; their first may have a line of its own too
+            p[1] = groups[p[0]]
+        elif p[1] == "0" * 32:
             p[1] = sums.get(p[0], p[1])
             if p[0] not in sums:
                 p[0] = "#" + p[0]  # another game's line, most likely

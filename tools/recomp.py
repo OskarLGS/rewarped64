@@ -574,8 +574,11 @@ def natives():
     lines = [p for p in lines if p[3:4] not in (["scenery"], ["doors"], ["data"], ["spare"])]
     drops = {int(p[0], 16): [int(x, 16) for x in p[p.index("drops") + 1:]] for p in lines if "drops" in p}
     lines = [p[:p.index("drops")] if "drops" in p else p for p in lines]
-    return {int(p[0], 16): (p[1], p[2], next((int(x) for x in p[3:] if x.isdigit() and len(x) <= 2), 31), "pc" in p[3:], "whole" in p[3:],
-                               [int(x, 16) for x in p[3:] if len(x) == 8], "cd" in p[3:], "hw" in p[3:], "parts" in p[3:], "falls" in p[3:], drops.get(int(p[0], 16), [])) for p in lines}
+    said = [(int(p[0], 16), (p[1], p[2], next((int(x) for x in p[3:] if x.isdigit() and len(x) <= 2), 31), "pc" in p[3:], "whole" in p[3:],
+                               [int(x, 16) for x in p[3:] if len(x) == 8], "cd" in p[3:], "hw" in p[3:], "parts" in p[3:], "falls" in p[3:], drops.get(int(p[0], 16), []))) for p in lines]
+    for pc, line in said:
+        TWINS.setdefault(pc, []).append(line)
+    return dict(said)
 
 
 SCENERY = {}  # the line marked "scenery": address -> (sum, the functions only it reaches)
@@ -583,6 +586,7 @@ SCENERY_WHOLE = set()  # its address, if it is that routine on this disc: filled
 GROUPS = {}  # the lines marked "doors", "data" and "spare": address -> (sum, name, which of the three, the other addresses)
 SPARE = set()  # functions by hand that nothing in the game gets to: filled in main()
 DOORS = {}  # address -> name, for those of this disc: filled in main()
+TWINS = {}  # address -> all its lines: another game may have another function of ours there
 NATIVES = natives()
 IN_PARTS_AT = {}  # address -> (name, the places it comes in again, PC only), for the lines marked "parts": filled in main() too
 HAND_OK = {}  # address -> (name, link register, pc only, whole), for the lines of natives.txt whose sum matches: filled in main()
@@ -656,12 +660,15 @@ def hand_ok(good):
             if pc not in NATIVES:
                 continue
             seen.add(pc)
-            want, fn, link, pc_only, whole = NATIVES[pc][:5]
             if pc == f.start:
-                sum_ = hashlib.md5(b"".join(f.exe.word(x).to_bytes(4, "little") for x in native_words(f, NATIVES[pc], by_start, owner_of))).hexdigest()
+                for NATIVES[pc] in TWINS[pc]:
+                    sum_ = hashlib.md5(b"".join(f.exe.word(x).to_bytes(4, "little") for x in native_words(f, NATIVES[pc], by_start, owner_of))).hexdigest()
+                    if sum_ == NATIVES[pc][0]:
+                        break
             else:
                 words = range(pc, next(x for x in range(pc, pc + 0x4000, 4) if f.exe.word(x) >> 26 == 0 and f.exe.word(x) & 63 == 8) + 8, 4)
                 sum_ = hashlib.md5(b"".join(f.exe.word(x).to_bytes(4, "little") for x in words)).hexdigest()
+            want, fn, link, pc_only, whole = NATIVES[pc][:5]
             if sum_ != want:
                 print(f"runtime/natives.txt: {pc:08X} is not that function here (its sum is {sum_})")
             elif NATIVES[pc][6] or NATIVES[pc][7]:
@@ -929,7 +936,7 @@ static inline uint32_t recomp_jump(uint32_t t)
 def ways(good, by_start):
     """Where ours can be entered in a build with nothing translated, for write_ways: address -> (kind, name, register it returns
     through). None if some function of this disc is still translated there."""
-    places = {}
+    places, left = {}, []
     for f in good:
         if f.start in DOORS:
             places[f.start] = ("door", DOORS[f.start], 31)
@@ -939,7 +946,11 @@ def ways(good, by_start):
             places[f.start] = ("asked", ABSENT[f.start][1], 31)
         elif not (f.start in DROPPED or f.start in WAYS_ONLY or f.start in ABSENT or f.start in IN_PARTS_AT and not IN_PARTS_AT[f.start][2]
                   or f.start in HAND_OK and HAND_OK[f.start][3] and not HAND_OK[f.start][2]):
-            return None
+            left.append(f.start)
+    if left:
+        if len(left) < 20:  # not one of the discs that still have most of theirs
+            print("still translated, so there is no table of the ways in to ours: " + " ".join(f"{a:08X}" for a in left))
+        return None
     for a, (name, _, _) in IN_PARTS_AT.items():
         for place in [a, *NATIVES[a][5]]:
             if places.setdefault(place, ("parts", name, 31)) != ("parts", name, 31):

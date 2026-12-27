@@ -122,13 +122,3 @@ int checksum_words(void)
     SPARE(COMPILED);
     return 1;
 }
-
-/* The European game (8001270C) and the Japanese one add up each page that has come from the disc, all its 64 KB, and ask for it again when the
- * sum is not the one it has written in its fourth word. Every sector of a pack was compared with the disc when it was made, and the pages of
- * textures and sound come without what the console reads from the cartridge: they are always right. */
-int page_is_right(void)
-{
-    R[V0] = 1;
-    SPARE(COMPILED);
-    return 1;
-}

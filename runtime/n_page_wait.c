@@ -286,9 +286,15 @@ uint32_t sectors_request(uint32_t pc)
 int checksum_words(void);
 int slot_made_loading(void);
 
-/* Is a page as it was written? Its word at +0xC is the sum of the rest, counted with that word at 0 (Europe 8001270C). */
+/* Is a page as it was written? Its word at +0xC is the sum of the rest, counted with that word at 0 (Europe 8001270C).
+ * Not asked on the console: every sector of a pack was compared with the disc when it was made, a cartridge does not misread, and the
+ * pages of textures and sound come without what is read from the cartridge later, so their sum would never be the one written. */
 static int page_is_right(uint32_t page)
 {
+#ifdef N64
+    (void)page;
+    return 1;
+#endif
     uint32_t sum = r32(page + 0xCu), counted;
     w32(page + 0xCu, 0);
     R[A0] = page; R[A1] = 0x10000;

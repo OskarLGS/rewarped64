@@ -44,7 +44,7 @@ eur 8003C3D0 a00f15c8ef962edebb82d1ee35844c6a # picture_matrix
 eur 8001E4BC a6e8ff862cccd8c0b00e7aeae0a0a5c9 # hero_push_from_pad
 eur 8001FAC8 220d576cedb7b24661bcc6ab45f3acee # angle_step_towards
 eur 8001FC40 ddffafae43c1d30f12cdc27b5367345d # angle_step_fixed
-eur 800131CC 20a962766a0a559cc1695cb78a7f40a7 # page_run_settle
+eur 800131CC 55d08cbfab427c753f7ee3d63c8d93dc drops 800126D0 8001270C # page_run_settle
 eur 80017CA8 2cc9bda618627ce3f88503608439cc2c # script_service
 eur 8002FF3C 837bfc6203972490b96caa6a03c50f71 # checkpoint_taken
 eur 80030388 45d6f16ab33653cc902f39e964827c1f # checkpoint_restored
@@ -58,7 +58,7 @@ eur 80021E94 a52f4f2c762625445746dab4f0512777 # level_settings
 eur 80014BC8 f2c5644c90e7e1b8043550e3b2199570 # level_entered
 eur 80015798 24b940fc2651bef6847149e6022fb41b # pads_read
 eur 80035D08 8520c331f13677c8c5cd0e391e01745e # script_kind_commands
-jpn 800131CC b616be181fe4497c445be0e0aa421f7d # page_run_settle
+jpn 800131CC b616be181fe4497c445be0e0aa421f7d drops 800126DC 80012718 # page_run_settle
 jpn 80017CA8 914a487f961cc6ece4ea8a83aaf17f95 # script_service
 jpn 8002FDC4 b5d5e476652764f61c8fff8fb8ae56d0 # level_pictures_reset
 jpn 8002FF3C b27eb62544231baa18fa1a453218493d # checkpoint_taken
