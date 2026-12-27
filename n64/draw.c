@@ -54,8 +54,9 @@ typedef struct {
     uint16_t px0, px1, py;          /* and its palette */
     int16_t next;                   /* the next one with the same hash, -1: none */
     uint32_t used;                  /* when it was last needed: see now */
-    uint8_t kind, live, hash;
-    uint8_t turn;                   /* how many times its place has been given away, of 32 (see draw_prepare) */
+    uint8_t kind, live;
+    uint16_t turn;                  /* how many times its place has been given away: whoever remembers a tile asks if it is the same. Of 32, as it was, one in 32 of what had not been seen for long took another's texture for its own */
+    uint8_t hash;
     uint8_t solid;                  /* most of its colours carry no see-through mark: drawn solid even by a see-through primitive */
     uint8_t twice, hue[3], pale;    /* for a primitive that adds: its amounts are doubled; the colour of its light and how near to white that is (see light_of) */
     uint8_t bright[3];              /* brightest channel (0..255) in this tile, to keep 2*TEX0*SHADE below the RDP CC wrap at 1.5 */
@@ -575,7 +576,7 @@ static Tile *place(int small)
     while (*p >= 0 && *p != i) p = &tiles[*p].next;
     if (*p >= 0) *p = t->next;
     if (loaded == t) loaded = 0;
-    t->turn = (t->turn + 1) & 31;
+    t->turn++;
     t->palette = (uint64_t *)(t->texels + (small ? SMALL_TEXELS : BIG_TEXELS));
     return t;
 }
@@ -774,6 +775,9 @@ static const Tile *tile_for(uint32_t page, uint32_t clut, int u0, int v0, int u1
     t->x0 = (uint16_t)(tx + (cu >> (2 - depth))); t->x1 = (uint16_t)(tx + ((cu + (kinds[kind].w << s)) >> (2 - depth)) + 1);
     if (t->x1 > VW + 1) { t->x0 = 0; t->x1 = VW; } /* off the right edge of video memory: it goes on from the left one */
     t->y0 = (uint16_t)(ty + cv); t->y1 = (uint16_t)(ty + cv + (kinds[kind].h << s));
+#if GPU_KEPT < 256 /* the Japanese letters, whose patch begins in the picture: or every picture would make all of them again */
+    if (t->y0 < GPU_KEPT && t->y1 > GPU_KEPT) t->y0 = GPU_KEPT;
+#endif
     live(t);
     t->twice = t->pale = 0;
 #ifdef R64_FIRST_GAMES
@@ -1759,18 +1763,18 @@ static void command(const uint32_t *f, int n, int off_x, int off_y, int clip_x, 
  * coordinates, which come from a table of the game's and are the same picture after picture.
  * In each group of three words, one per corner:
  *   the colour as the hardware wants it, red highest, in the low 24 bits. Above, for the first
- *   corner GPU_PREPARED; for the second and the third, 16 bits: the tile, its turn, the page's way of mixing;
+ *   corner GPU_PREPARED; for the second and the third, 16 bits: the tile, its turn (of 32: it is drawn soon), the page's way of mixing;
  *   the place, in quarters of a pixel (it must come with its sign in all 16 bits, as the coprocessor gives it);
  *   the texture coordinate in the tile. */
 void draw_prepare(uint32_t *f, int corners)
 {
-    static struct { uint32_t uv[4], st[4]; uint16_t what, live; } known[256], *e;
+    static struct { uint32_t uv[4], st[4]; uint16_t what, turn; } known[256], *e;
     uint32_t uv3 = corners == 4 ? f[11] & 0xFFFF : 0x10000; /* no coordinate: a triangle */
     Tile *t;
     int k;
     e = &known[((f[2] ^ f[5] << 5 ^ f[8] << 11 ^ f[8] >> 13) * 2654435761u) >> 24];
     t = &tiles[e->what & 511];
-    if (e->live && e->uv[0] == f[2] && e->uv[1] == f[5] && e->uv[2] == f[8] && e->uv[3] == uv3 && t->live && t->turn == (e->what >> 9 & 31)) t->used = now;
+    if (e->uv[0] == f[2] && e->uv[1] == f[5] && e->uv[2] == f[8] && e->uv[3] == uv3 && t->live && t->turn == e->turn) t->used = now;
     else {
         int u0 = 255, v0 = 255, u1 = 0, v1 = 0, s;
         for (k = 0; k < corners; k++) {
@@ -1786,8 +1790,8 @@ void draw_prepare(uint32_t *f, int corners)
         e->uv[0] = f[2]; e->uv[1] = f[5]; e->uv[2] = f[8]; e->uv[3] = uv3;
         for (k = 0; k < corners; k++)
             e->st[k] = pair(((int)(f[3 * k + 2] & 255) - (int)(t->patch & 255)) * 32 >> s, ((int)(f[3 * k + 2] >> 8 & 255) - (int)(t->patch >> 8 & 255)) * 32 >> s);
-        e->what = (uint16_t)((t - tiles) | t->turn << 9 | (f[5] >> 21 & 3) << 14);
-        e->live = 1;
+        e->what = (uint16_t)((t - tiles) | (t->turn & 31) << 9 | (f[5] >> 21 & 3) << 14);
+        e->turn = t->turn;
     }
     for (k = 0; k < corners; k++, f += 3) {
         uint32_t c = f[0], xy = f[1], bright = c >> 7 & 0x010101;
@@ -1815,7 +1819,7 @@ static void prepared(const uint32_t *f, int corners, uint32_t dx, uint32_t dy)
     uint32_t what = (f[3] >> 16 & 0xFF00) | f[6] >> 24, how;
     if (layer_on) layer_end();
     Tile *t = &tiles[what & 511];
-    if (t->turn != (what >> 9 & 31)) { draw_stat[5]++; return; } /* its place was given away since: only when one picture needs more tiles than there are */
+    if ((t->turn & 31) != (what >> 9 & 31)) { draw_stat[5]++; return; } /* its place was given away since: only when one picture needs more tiles than there are */
     if (!t->live) remake(t);
     t->used = now;
 #define AT(k) ((f[3 * (k) + 1] & 0xFFFF0000) + dx) | ((f[3 * (k) + 1] + dy) & 0xFFFF)
@@ -2188,14 +2192,14 @@ static const uint32_t *in_game(uint32_t a) { return (const uint32_t *)(const voi
 static const SurfacePattern *land_patterns(const Surface *o)
 {
     static SurfacePattern known[64] __attribute__((aligned(8)));
-    static struct { uint32_t uv; uint16_t what; } from[64];
+    static struct { uint32_t uv; uint16_t tile, turn; } from[64];
     const uint32_t *w = in_game(o->patterns) + (o->back + !o->along_x * 2) * 256;
     int i, k;
     bl = 0;
     for (i = 0; i < 64; i++, w += 4) {
         uint32_t uv = w[1] ^ w[2] << 3 ^ w[3] << 7 ^ w[3] >> 9;
-        Tile *t = &tiles[from[i].what & 511];
-        if (from[i].uv != uv || !t->live || t->turn != from[i].what >> 9) {
+        Tile *t = &tiles[from[i].tile];
+        if (from[i].uv != uv || !t->live || t->turn != from[i].turn) {
             uint32_t c[4] = { w[1] & 0xFFFF, w[2] & 0xFFFF, w[3] & 0xFFFF, w[3] >> 16 };
             int u0 = 255, v0 = 255, u1 = 0, v1 = 0, s;
             for (k = 0; k < 4; k++) {
@@ -2213,7 +2217,7 @@ static const SurfacePattern *land_patterns(const Surface *o)
             known[i].tile = PhysicalAddr(t->texels);
             known[i].solid = (w[1] >> 16 & 0x7FFF) << 17 | TEXTURED | t->kind | (uint32_t)mode_code(tex_mode(t, 2)) << 3;
             known[i].mixed = (w[1] >> 16 & 0x7FFF) << 17 | TEXTURED | t->kind | (uint32_t)mode_code(tex_mode(t, 2) | 8) << 3;
-            from[i].uv = uv; from[i].what = (uint16_t)((t - tiles) | t->turn << 9);
+            from[i].uv = uv; from[i].tile = (uint16_t)(t - tiles); from[i].turn = t->turn;
         }
         t->used = now + 1;
     }
@@ -2227,7 +2231,7 @@ static const SurfacePattern *land_patterns(const Surface *o)
 static const Tile *sea_tile(const Surface *o)
 {
     static Tile *t;
-    static uint8_t turn;
+    static uint16_t turn;
     const uint32_t *w = in_game(o->patterns);
     uint32_t page = w[2] >> 16 & 0x1FF, clut = w[1] >> 16, key = (page & 0x19F) | clut << 9;
     int u0 = (int)(w[1] & 255), v0 = (int)(w[1] >> 8 & 255), i, j, tx = (int)(page & 15) * 64, ty = (int)(page >> 4 & 1) * 256, cx = (int)(clut & 0x3F) * 16, cy = (int)(clut >> 6 & 0x1FF);
