@@ -12,11 +12,19 @@ What is left, in the order it should be done, written so that someone (or an age
 - **Cartridge:** the whole USA game in a ROM of 62.1 or 64.5 million bytes (chapter 8; 54.5 before recordings and textures were left uncompressed for the console to read them from there).
 - **Nobody has yet:** run it on a real console or on Project64, judged its sound, used a real gamepad. A person has played several levels in ares, with an older version.
 
-## One disc first
+## Three discs, the same game
 
-Decided by the author on 20-12-2026: work and test on the USA disc only. Europe and Japan are checked at the very end, all at once. The one open question about the European disc now is whether its five languages can be made to fit one cartridge.
+Asked by the author on 27-12-2026: the European and the Japanese versions must have absolutely all that has been done for the USA one. (Until then, since 20-12-2026: the USA disc only, the others at the very end.) That means, on the N64: neither the CD drive nor the sound chip's memory imitated, all the code by hand, recordings and textures read from the cartridge, functions placed for the cache, the page of options.
 
-Measured for that question (20-12-2026): the European pack is 79.7 million bytes, and some 65.1 fit (the program around it takes 2). Speech is 29.5 of it, 5.9 per language, so two languages fit today with nothing lost and all five need speech at half its size: from 3.5 bits a sample to 1.8. No lossless road gives that. It takes a compressor made for voices, undone when the game asks for the page and written again in the sound chip's own format, so that the game notices nothing. Not tried: how it sounds, and how long the console takes to undo a page.
+The three are nearly the same program. `tools/otherdisc.py` finds where each of our functions is in the other two, and `tools/handfor.py` makes a copy of our code with that disc's addresses, under `build/`. `runtime/natives_discs.txt` says which functions were looked at one by one. State on 27-12-2026:
+
+- **Europe:** some 58 functions of the program do something different, nearly all because of its 256 lines and 25 pictures a second in place of 216 and 30; of the level files' pieces of code 179 are the same, some 65 only moved, some 130 changed.
+- **Japan:** some 20 functions and 20 pieces changed; 297 the same, the rest moved. Its PC build does not compile yet with our code.
+- **Left:** those functions; `n64/Makefile` using the copies; the levels compared one by one as on the USA disc (`R64_NATIVE=check`); a cartridge where it all fits (below).
+
+Done when: each of the two starts a ROM without `DRIVE=1`, with nothing translated in it, its 42 level files compared with 0 different, and timed like the USA one.
+
+Whether the five European languages fit a cartridge (measured 20-12-2026): the European pack is 79.7 million bytes, and some 65.1 fit (the program around it takes 2). Speech is 29.5 of it, 5.9 per language, so two languages fit today with nothing lost and all five need speech at half its size: from 3.5 bits a sample to 1.8. No lossless road gives that. It takes a compressor made for voices, undone when the game asks for the page and written again in the sound chip's own format, so that the game notices nothing. Not tried: how it sounds, and how long the console takes to undo a page.
 
 **The choice goes to whoever makes the ROM** (the author's idea, 20-12-2026): an option of the packer, and later of the web interface, between one language at full quality (exists: `only=`), and all five with smaller voices and the game's own language menu. Two languages at full quality fit as well (done 27-12-2026: `only=en+es`, and the page of options chooses between them, chapter 15). Done when: both ROMs are under 67,108,864 bytes, the author has listened to the smaller voices, and loading a level takes no noticeably longer.
 
