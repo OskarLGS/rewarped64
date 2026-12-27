@@ -26,7 +26,7 @@ typedef struct { int x, y, u, v, r, g, b; } Vertex;
  * kept, where the game puts its textures and palettes and draws the hero's shadow. Above them, a write goes
  * nowhere (spare) and a read is black. On the PC all of it, as the original. */
 #if defined(TEXTURE_CART) && GPU_KEPT
-uint16_t gpu_kept[1]; /* nor those: the cartridge has them (gpu_cart.c) */
+uint16_t gpu_kept[VW * (256 - GPU_KEPT) + 1] __attribute__((aligned(8))); /* nor those: the cartridge has them (gpu_cart.c) */
 #else
 uint16_t gpu_kept[VW * (VH - GPU_KEPT)] __attribute__((aligned(8))); /* (draw.c reads eight bytes at a time) */
 #endif
@@ -35,8 +35,10 @@ const uint16_t gpu_black[VW] __attribute__((aligned(8)));
 static uint16_t spare[VW];
 #endif
 #define vram gpu_kept
-#if defined(TEXTURE_CART) && GPU_KEPT
+#if defined(TEXTURE_CART) && GPU_KEPT == 256
 static uint16_t *row_w(int y) { (void)y; return spare; }
+#elif defined(TEXTURE_CART) && GPU_KEPT
+static uint16_t *row_w(int y) { y &= VH - 1; return y >= GPU_KEPT ? vram + (y - GPU_KEPT) * VW : spare; }
 #elif GPU_KEPT
 static uint16_t *row_w(int y) { y &= VH - 1; if (y >= GPU_KEPT) return vram + (y - GPU_KEPT) * VW; log_once(0x69200000, "video memory written above row %d: dropped\n", GPU_KEPT); return spare; }
 #else

@@ -369,6 +369,8 @@ static __attribute__((noinline, noreturn)) void run_all(void)
             static const struct { uint16_t at, button; } hands[] = {
 #if defined LANGUAGES /* and there: the third line, right (the other language), B */
                 { 700, 3 }, { 1000, 3 }, { 2250, 6 }, { 2280, 6 }, { 2340, 14 }, { 2430, 5 }, { 2580, 15 },
+#elif defined R64_JPN /* and there, where the opening is not passed over: down through the rows, B */
+                { 2200, 6 }, { 2230, 6 }, { 2330, 14 }, { 2500, 6 }, { 2620, 6 }, { 2740, 6 }, { 2860, 15 },
 #elif PAGE_TEST == 2
                 { 700, 3 }, { 1000, 3 }, { 2400, 6 }, { 2430, 6 }, { 2520, 14 }, { 2600, 5 }, { 2640, 14 }, { 2760, 15 }, { 2820, 4 }, { 2880, 14 },
 #else

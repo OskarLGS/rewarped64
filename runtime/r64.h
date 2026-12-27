@@ -540,7 +540,9 @@ uint32_t gpu_read(void), gpu_status(void);
 void gpu_report(void);
 void gpu_dump(const char *path); /* raw video memory, for tools/vram2png.py */
 enum { GPU_VRAM_W = 1024, GPU_VRAM_H = 512 };
-#ifdef R64_SMALL
+#if defined R64_SMALL && defined R64_JPN && defined TEXTURE_CART
+#define GPU_KEPT 240  /* the Japanese disc has its own letters in the 16 rows between the pictures and the textures */
+#elif defined R64_SMALL
 #define GPU_KEPT 256  /* N64: video memory is kept only from this row down, under the pictures (gpu.c). A macro: gpu.c tests it with #if */
 #else
 #define GPU_KEPT 0
