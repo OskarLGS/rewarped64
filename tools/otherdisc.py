@@ -148,10 +148,10 @@ class Alignment:
     def find(self, a):
         """The other disc's address of a, and how it is known: "code" (that very word), "held" (an instruction of both names it),
         "between" (what is known before and after has moved the same), "near" (they have not: a guess); or None."""
-        if a in self.at and (a not in self.known or a - 8 in self.at and self.calls(a - 8)):
-            return self.at[a], "code"
-        if a - 8 in self.at and self.calls(a - 8):  # where a call comes back, with something changed right after it
+        if a - 8 in self.at and self.calls(a - 8):  # where a call comes back, whatever was changed or put right after it
             return self.at[a - 8] + 8, "code"
+        if a in self.at and a not in self.known:
+            return self.at[a], "code"
         if a in self.known:
             return self.known[a], "held" if a not in self.doubt else "doubt"
         i = bisect.bisect(self.order, a)

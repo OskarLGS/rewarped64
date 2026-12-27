@@ -233,8 +233,8 @@ int hero_push_from_pad(void)
         how_much = 0;
     }
     step = (int32_t)r32(r32(CLOCK) + 0x18u);
-    if ((uint32_t)step >= 0x67u) step = 0x66;
-    push = (int32_t)((uint32_t)r32(lim) * (uint32_t)step) / 1020;
+    if ((uint32_t)step > LONGEST_STEP) step = LONGEST_STEP;
+    push = (int32_t)((uint32_t)r32(lim) * (uint32_t)step) / SPEED_PARTS;
     push = (int32_t)((uint32_t)how_much * (uint32_t)push) >> 8;
     across = (int32_t)((uint32_t)(sine_of(way) >> 4) * (uint32_t)push) >> 8;
     ahead = (int32_t)((uint32_t)(cosine_of(way) >> 4) * (uint32_t)push) >> 8;
@@ -265,7 +265,7 @@ int hero_push_from_pad(void)
         int32_t dx = (int32_t)(r32(o + 0x60u) - r32(dest)) >> 6, dz = (int32_t)(r32(o + 0x68u) - r32(dest + 8u)) >> 6;
         root = root_of((uint32_t)(dx * dx) + (uint32_t)(dz * dz));
     }
-    pace = (root * 0xF00u) << 1;
+    pace = root * (A_SECOND * 0x100u);
     w32(o + 0x104u, pace);
     if ((int32_t)pace < 0x6400) {
         if (nothing != 8) w32(o + 0x104u, 0x6400u);
@@ -351,22 +351,22 @@ uint32_t play_started(uint32_t pc)
         rec = r32(0x80060A88u);
         w32(R[S0] + 0x204u, 2u);
         R[A0] = r32(rec + 4u);
-        w32(0x80060A60u, rec + 0xC9Cu);
+        w32(0x80060A60u, rec + PAST_HELD + 0xC9Cu);
         word_kept_in_gp();
         rec = r32(0x80060A88u);
-        w32(r32(0x80061A80u) + 0x10u, r32(rec + 0xC7Cu));
+        w32(r32(0x80061A80u) + 0x10u, r32(rec + PAST_HELD + 0xC7Cu));
         hero = r32(r32(0x80060A90u) + 8u);
         w32(R[S0] + 0x19Cu, r32(rec + 0xCu));
-        w32(hero + 0x30u, r32(rec + 0xC80u));
-        w32(hero + 0x34u, r32(rec + 0xC84u));
-        w32(hero + 0x38u, r32(rec + 0xC88u));
-        w32(hero + 0x3Cu, r32(rec + 0xC8Cu));
-        w32(hero + 0x40u, r32(rec + 0xC90u));
-        w32(hero + 0x44u, r32(rec + 0xC94u));
+        w32(hero + 0x30u, r32(rec + PAST_HELD + 0xC80u));
+        w32(hero + 0x34u, r32(rec + PAST_HELD + 0xC84u));
+        w32(hero + 0x38u, r32(rec + PAST_HELD + 0xC88u));
+        w32(hero + 0x3Cu, r32(rec + PAST_HELD + 0xC8Cu));
+        w32(hero + 0x40u, r32(rec + PAST_HELD + 0xC90u));
+        w32(hero + 0x44u, r32(rec + PAST_HELD + 0xC94u));
         R[A0] = rec + 0x10u;
         R[A1] = r32(rec + 0xCu);
-        R[A2] = r32(rec + 0xC90u);
-        R[A3] = r32(rec + 0xC94u);
+        R[A2] = r32(rec + PAST_HELD + 0xC90u);
+        R[A3] = r32(rec + PAST_HELD + 0xC94u);
         w32(R[S0] + 0x174u, 0xFFFFFFFFu);
         DEAD(NO_V0);
         CALL(80030388, 4, 800308A0);
@@ -395,7 +395,7 @@ uint32_t play_set_up(uint32_t pc)
         CALL(800142B4, 3, 800308DC);
         w32(R[S0], 0x6396347Fu);
         sp = R[SP];
-        w32(sp + 0x1Cu, 0x6400u);
+        w32(sp + 0x1Cu, PAL(0x6400u, 0x768Fu));
         w32(sp + 0x18u, 0);
         w32(sp + 0x10u, sp + 0x18u);
         w32(sp + 0x14u, 1u);

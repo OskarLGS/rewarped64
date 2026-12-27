@@ -64,14 +64,14 @@ uint32_t level_settings(uint32_t pc)
 {
     switch (pc) {
     case 0: {
-        uint32_t sp, t0 = B - 0x19C0u, hero, v;
+        uint32_t sp, t0 = 0x80065CF0u, hero, v;
         frame_in(0x78, 0x60, 4);
         sp = R[SP];
         R[S0] = B;
         w32(B, t0);
-        w32(B + 4u, B - 0x1990u);
-        w32(B + 8u, B - 0x18FCu);
-        w32(B + 0xCu, B - 0x1A00u);
+        w32(B + 4u, 0x80065D20u);
+        w32(B + 8u, 0x80065DB4u);
+        w32(B + 0xCu, 0x80065CB0u);
         w32(B + 0x384u, 3);
         R[S1] = 6;
         w32(B + 0x380u, 4);
@@ -88,7 +88,7 @@ uint32_t level_settings(uint32_t pc)
         /* the view's word from property 0x185 */
         R[S0] = P;
         v = ask(r32(P + 0xDCu), 0x185, r32(P + 0xE0u), 0, 0);
-        w32(P + 0x1D98u, v ? r32(v) : 0u);
+        w32(0x80067A28u, v ? r32(v) : 0u);
         /* a table of functions filled once; the flags choose the first pointer */
         R[S0] = B;
         w32(0x800690D4u, r32(B + 0x378u));
@@ -175,7 +175,7 @@ uint32_t level_settings(uint32_t pc)
         /* block 4: the five function pointers by the flags */
         R[S0] = B;
         if (r32(B + 0x378u) & 0x800004u) {
-            uint32_t a3, t1 = B - 0x19C0u;
+            uint32_t a3, t1 = 0x80065CF0u;
             R[S1] = P;
             ask(r32(P + 0xDCu), 0x1B7, r32(P + 0xE0u), 0, 0);
             a3 = r32(0x800690D8u);

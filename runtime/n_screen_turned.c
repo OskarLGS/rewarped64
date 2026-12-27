@@ -5,6 +5,24 @@
 #include "parts.h"
 #include "n_object.h"
 
+/* The original keeps in other registers, on the European disc, where the top edge's middle is and where the right one's, and
+ * the vector down the screen. */
+#ifdef R64_EUR
+#define ACROSS_DOWN R[S5]
+#define DOWN_DOWN R[S6]
+#define TOP_KEPT(v) w32(R[SP] + 0x14, v)
+#define TOP_Y r32(R[SP] + 0x14)
+#define RIGHT_KEPT(v) (R[S3] = (v))
+#define RIGHT_X R[S3]
+#else
+#define ACROSS_DOWN R[S3]
+#define DOWN_DOWN R[S5]
+#define TOP_KEPT(v) (R[S6] = (v))
+#define TOP_Y R[S6]
+#define RIGHT_KEPT(v) w32(R[SP] + 0x14, v)
+#define RIGHT_X r32(R[SP] + 0x14)
+#endif
+
 enum { PICTURES = 0x80061A78, SHOWN = PICTURES + 8, MADE = PICTURES + 0xC, SHOWN_AREA = 0x2034, FRONT = 0x201C };
 
 /* n bytes of the picture's room for commands. */
@@ -20,7 +38,7 @@ static uint32_t room_for(uint32_t n)
 static void quarter(uint32_t to, uint32_t page, uint32_t x1, uint32_t y1, uint32_t x2, uint32_t y2, uint32_t x3, uint32_t y3, uint32_t left, uint32_t right, uint32_t from, uint32_t down)
 {
     mem_w16(to + 0x16, page);
-    mem_w16(to + 0x08, 0x100); mem_w16(to + 0x0A, 0x6C);
+    mem_w16(to + 0x08, 0x100); mem_w16(to + 0x0A, MIDDLE_LINE);
     mem_w16(to + 0x10, x1); mem_w16(to + 0x12, y1);
     mem_w16(to + 0x18, x2); mem_w16(to + 0x1A, y2);
     mem_w16(to + 0x20, x3); mem_w16(to + 0x22, y3);
@@ -61,29 +79,29 @@ uint32_t picture_turned(uint32_t pc)
         s = R[S1] * 67; c = R[V0] * 67; /* 268 dots across, 134 down */
         R[S1] = (uint32_t)((int32_t)(c << 10) >> 20);
         R[S2] = (uint32_t)((int32_t)(s << 10) >> 20);
-        R[S3] = (uint32_t)((int32_t)(s << 9) >> 20);
-        R[S5] = (uint32_t)((int32_t)(c << 9) >> 20);
+        ACROSS_DOWN = (uint32_t)((int32_t)(s << 9) >> 20);
+        DOWN_DOWN = (uint32_t)((int32_t)(c << 9) >> 20);
         QUARTER_BEGUN(0, 80016E54);
         w32(R[SP] + 0x10, 0x100 - R[S1]); /* where the left edge's middle goes */
-        R[S8] = R[S2] + 0x6C;
-        R[S7] = 0x100 - R[S3]; R[S6] = 0x6C - R[S5]; /* and the top edge's */
-        quarter(R[S0], R[V0], r32(R[SP] + 0x10), R[S8], R[S7], R[S6], R[S7] - R[S1], R[S2] - (R[S5] - 0x6C), 0xFF, 0, 0x77, 0);
+        R[S8] = R[S2] + MIDDLE_LINE;
+        R[S7] = 0x100 - ACROSS_DOWN; TOP_KEPT(MIDDLE_LINE - DOWN_DOWN); /* and the top edge's */
+        quarter(R[S0], R[V0], r32(R[SP] + 0x10), R[S8], R[S7], TOP_Y, R[S7] - R[S1], R[S2] - (DOWN_DOWN - MIDDLE_LINE), 0xFF, 0, PAL(0x77, 0x7F), 0);
         QUARTER_PUT(80016EE4, 80016EF0, 80016F08);
         QUARTER_BEGUN(0, 80016F54);
         s = R[S8];
-        R[S8] = R[S3] + 0x100; R[S5] += 0x6C; /* the bottom edge's */
-        quarter(R[S0], R[V0], r32(R[SP] + 0x10), s, R[S8], R[S5], R[S8] - R[S1], R[S2] + R[S5], 0xFF, 0, 0x78, 0xEF);
+        R[S8] = ACROSS_DOWN + 0x100; DOWN_DOWN += MIDDLE_LINE; /* the bottom edge's */
+        quarter(R[S0], R[V0], r32(R[SP] + 0x10), s, R[S8], DOWN_DOWN, R[S8] - R[S1], R[S2] + DOWN_DOWN, 0xFF, 0, PAL(0x78, 0x80), PAL(0xEF, 0xFF));
         QUARTER_PUT(80016FCC, 80016FD8, 80016FF0);
         QUARTER_BEGUN(0x100, 80017040);
-        w32(R[SP] + 0x14, R[S1] + 0x100); R[S4] = 0x6C - R[S2]; /* the right edge's */
-        R[S3] = R[S1] - (R[S3] - 0x100);
-        quarter(R[S0], R[V0], r32(R[SP] + 0x14), R[S4], R[S7], R[S6], R[S3], R[S6] - R[S2], 0, 0xFF, 0x77, 0);
+        RIGHT_KEPT(R[S1] + 0x100); R[S4] = MIDDLE_LINE - R[S2]; /* the right edge's */
+        ACROSS_DOWN = R[S1] - (ACROSS_DOWN - 0x100);
+        quarter(R[S0], R[V0], RIGHT_X, R[S4], R[S7], TOP_Y, ACROSS_DOWN, TOP_Y - R[S2], 0, 0xFF, PAL(0x77, 0x7F), 0);
         QUARTER_PUT(800170C4, 800170D0, 800170E8);
         QUARTER_BEGUN(0x100, 80017138);
         R[S1] += R[S8];
-        s = R[S5];
-        R[S5] -= R[S2];
-        quarter(R[S0], R[V0], r32(R[SP] + 0x14), R[S4], R[S8], s, R[S1], R[S5], 0, 0xFF, 0x78, 0xEF);
+        s = DOWN_DOWN;
+        DOWN_DOWN -= R[S2];
+        quarter(R[S0], R[V0], RIGHT_X, R[S4], R[S8], s, R[S1], DOWN_DOWN, 0, 0xFF, PAL(0x78, 0x80), PAL(0xEF, 0xFF));
         QUARTER_PUT(800171B0, 800171BC, 800171D4);
         return frame_out(0x40, 0x18, 9);
     default:
@@ -91,19 +109,32 @@ uint32_t picture_turned(uint32_t pc)
     }
 }
 
-/* A black rectangle, s4: its record's four corners. */
+/* The registers again: the picture's left edge, its top (with what is left out above it), the black rectangle's record. */
+#ifdef R64_EUR
+#define LEFT_EDGE R[S4]
+#define TOP_EDGE R[S5]
+#define BAR R[S3]
+#define BAR_TOP R[S5]
+#else
+#define LEFT_EDGE R[S5]
+#define TOP_EDGE R[S1]
+#define BAR R[S4]
+#define BAR_TOP R[S3]
+#endif
+
+/* A black rectangle, BAR: its record's four corners. */
 static void black(uint32_t left, uint32_t top, uint32_t right, uint32_t bottom)
 {
-    uint32_t to = R[S4];
+    uint32_t to = BAR;
     mem_w16(to + 0x08, left); mem_w16(to + 0x0A, top); mem_w16(to + 0x0C, right); mem_w16(to + 0x0E, top);
     mem_w16(to + 0x10, left); mem_w16(to + 0x12, bottom); mem_w16(to + 0x14, right); mem_w16(to + 0x16, bottom);
     mem_w8(to + 4, 0); mem_w8(to + 5, 0); mem_w8(to + 6, 0);
 }
 #define BLACK_PUT(kind_ret, ret) \
-    R[A0] = R[S4]; \
+    R[A0] = BAR; \
     CALL(8004F2D4, 1, kind_ret); \
     R[S0] = PICTURES; \
-    R[A0] = r32(MADE) + FRONT; R[A1] = R[S4]; \
+    R[A0] = r32(MADE) + FRONT; R[A1] = BAR; \
     CALL(8004F244, 2, ret)
 
 /* The next picture drawn pushed aside by a0 steps, 12 dots and a half across and 7 and a half down each, a1 the steps of
@@ -117,25 +148,25 @@ uint32_t picture_pushed(uint32_t pc)
         frame_in(0x30, 0x10, 7);
         R[S6] = n = R[A0];
         was = R[A1];
-        R[S5] = n * 100 >> 3;
-        R[S1] = n * 60 >> 3;
-        R[S4] = room_for(0x18);
+        LEFT_EDGE = n * 100 >> 3;
+        TOP_EDGE = n * 60 >> 3;
+        BAR = room_for(0x18);
         to = r32(SHOWN);
-        mem_w16(to + SHOWN_AREA + 8, (r32(to) == 1 ? 0x200 : 0) - R[S5]);
-        mem_w16(r32(SHOWN) + SHOWN_AREA + 10, 0xC - R[S1]);
+        mem_w16(to + SHOWN_AREA + 8, (r32(to) == 1 ? 0x200 : 0) - LEFT_EDGE);
+        mem_w16(r32(SHOWN) + SHOWN_AREA + 10, LEFT_ABOVE - TOP_EDGE);
         if (n) {
-            R[S5] = was * 100 >> 3; /* the edges are where the picture shown was */
-            R[S1] = was * 60 >> 3;
-            R[S2] = R[S5] + 0x200 - n * 25;
-            R[S3] = R[S1] - 0xC;
-            R[S1] += 0xE4;
-            black(R[S2], R[S3], R[S5] + 0x200, R[S1]);
+            LEFT_EDGE = was * 100 >> 3; /* the edges are where the picture shown was */
+            TOP_EDGE = was * 60 >> 3;
+            R[S2] = LEFT_EDGE + 0x200 - n * 25;
+            BAR_TOP = TOP_EDGE - LEFT_ABOVE;
+            R[S1] = TOP_EDGE + PAL(0xE4, 0x100);
+            black(R[S2], BAR_TOP, LEFT_EDGE + 0x200, R[S1]);
             BLACK_PUT(80017960, 80017978);
-            R[S4] = room_for(0x18);
-            black(R[S5], R[S1] - R[S6] * 15, R[S2], R[S1]);
+            BAR = room_for(0x18);
+            black(LEFT_EDGE, R[S1] - R[S6] * 15, R[S2], R[S1]);
             BLACK_PUT(800179D4, 800179E4);
-            R[S4] = room_for(0x18);
-            black(R[S5], R[S3], R[S5] + (R[S6] * 9 >> 3), R[S1]);
+            BAR = room_for(0x18);
+            black(LEFT_EDGE, BAR_TOP, LEFT_EDGE + (R[S6] * 9 >> 3), R[S1]);
             BLACK_PUT(80017A3C, 80017A4C);
         }
         CALL(80025C0C, 0, 80017A54);

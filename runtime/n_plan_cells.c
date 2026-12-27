@@ -75,8 +75,12 @@ int grid_cell_visited(void)
     shift = ((uint32_t)column & 7u) << 2;
     word = r32(at);
     if (((word >> shift) & 0xF) < 0xF && !R[A3]) w32(at, word + (1u << shift));
+    #ifdef R64_EUR /* the first three times count for nothing */
+    R[V0] = (((r32(at) >> shift) & 0xF) - 3) << 8;
+#else
     R[V0] = ((r32(at) >> shift) & 0xF) << 8;
-    w32(GAME + 0x2A8, R[V0]);
+#endif
+    w32(GAME + 0x2A8, (int32_t)R[V0] < 0 ? 0 : R[V0]);
     w32(GAME + 0x2A4, (uint32_t)column);
     return 1;
 }

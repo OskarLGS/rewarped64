@@ -51,11 +51,14 @@ uint32_t level_entered(uint32_t pc) /* s3 the manager, s4 and s2 the level */
         CALL(80016234, 1, 80014C44);
 
         /* the index: its name is made in the stack, but with a disc where it is is known */
-        R[A0] = 0; R[A1] = R[S4];
+#ifdef R64_EUR /* this one there is a file of for each language */
+        if (R[S4] == 0x28 && r32(GAME + 0x2BC)) R[S2] = (r32(GAME + 0x2BC) >> 8) + 0x2C;
+#endif
+        R[A0] = 0; R[A1] = R[S2];
         CALL(80012288, 2, 80014C50);
         R[A0] = R[SP] + 0x18; R[A1] = R[V0];
         CALL(800480B0, 2, 80014C5C);
-        if (r32(R[GP] + 0x2C)) { R[A0] = FILES + R[S4] * 12; R[A2] = 1; }
+        if (r32(R[GP] + 0x2C)) { R[A0] = FILES + R[S2] * 12; R[A2] = 1; }
         else { R[A0] = R[SP] + 0x18; R[A2] = 0; }
         R[A1] = 0; R[A3] = 0;
         CALL(8001242C, 4, 80014CA0);

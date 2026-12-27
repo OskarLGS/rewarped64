@@ -302,7 +302,7 @@ uint32_t systems_start(uint32_t pc)
     case 0:
         frame_in(0x18, 0x10, 0);
         for (i = 0x3FF; (int32_t)i >= 0; i--) mem_w8(0x1F800000u | i, 0);
-        R[A0] = 0;
+        R[A0] = PAL(0, 1);
         DEAD(NO_V0);
         CALL(8004BFBC, 1, 800154D8);
         DEAD(NO_V0);
@@ -343,7 +343,7 @@ uint32_t systems_start(uint32_t pc)
         w32(R[GP] + 0x214u, R[A0]);
         DEAD(NO_V0);
         CALL(80048C18, 1, 800155D0);
-        R[A0] = 0xF2000002u; R[A1] = 0x1010; R[A2] = 0x1000;
+        R[A0] = 0xF2000002u; R[A1] = PAL(0x1010, 0xFFC); R[A2] = 0x1000;
         DEAD(NO_V0);
         CALL(80048CD8, 3, 800155E4);
         R[A0] = 0xF2000002u;
@@ -379,7 +379,7 @@ uint32_t video_lists_start(uint32_t pc)
     uint32_t sp;
     switch (pc) {
     case 0:
-        frame_in(0x38, 0x18, 6);
+        frame_in(0x38, 0x18, PAL(6, 7));
         R[A0] = 0;
         w32(0x80069034u, 0);
         DEAD(NO_V0);
@@ -390,10 +390,18 @@ uint32_t video_lists_start(uint32_t pc)
         R[S2] = 0;
         DEAD(NO_V0);
         CALL(80016048, 0, 80016118);
-        R[S5] = 0x80068E98u;
-        R[S4] = 0x80061A88u;
-        R[S3] = R[S4] - 0x10u;
-        R[S1] = R[S4];
+#ifdef R64_EUR
+#define VARIABLES R[S6]
+#define FIRST_LIST R[S5]
+        R[S4] = 0x100;
+#else
+#define VARIABLES R[S5]
+#define FIRST_LIST R[S4]
+#endif
+        VARIABLES = 0x80068E98u;
+        FIRST_LIST = 0x80061A88u;
+        R[S3] = FIRST_LIST - 0x10u;
+        R[S1] = FIRST_LIST;
         do {
             w32(0x80061A78u, 2);
             R[A0] = R[S1] + 0x2020u;
@@ -402,18 +410,22 @@ uint32_t video_lists_start(uint32_t pc)
             sp = R[SP];
             w32(R[S1], R[S2]);
             w32(R[S1] + 0x10u, 0);
-            w32(sp + 0x10u, 0xF0);
+            w32(sp + 0x10u, PAL(0xF0, 0x100));
             DEAD(NO_V0);
             CALL(8004C248, 4, 80016164);
             R[A0] = R[S1] + 0x2034u;
-            R[A1] = R[S0]; R[A2] = 0xC; R[A3] = 0x200;
+            R[A1] = R[S0]; R[A2] = LEFT_ABOVE; R[A3] = 0x200;
             sp = R[SP];
-            w32(R[S5] + 0x1CCu, 0);
+            w32(VARIABLES + 0x1CCu, 0);
             mem_w16(R[S1] + 0x2028u, 0);
-            w32(sp + 0x10u, 0xD8);
+#ifdef R64_EUR /* where on the television, and how tall */
+            mem_w16(R[S1] + 0x202Au, 0x12);
+            mem_w16(R[S1] + 0x202Eu, 0x100);
+#endif
+            w32(sp + 0x10u, TALL);
             DEAD(NO_V0);
             CALL(8004C194, 4, 80016188);
-            mem_w16(R[S1] + 0x203Eu, 0xC);
+            mem_w16(R[S1] + 0x203Eu, LEFT_ABOVE);
             mem_w16(R[S1] + 0x203Cu, R[S0]);
             mem_w8(R[S1] + 0x204Au, 1);
             mem_w8(R[S1] + 0x204Bu, 0);
@@ -423,10 +435,10 @@ uint32_t video_lists_start(uint32_t pc)
             }
             if (R[S2] == 1) w32(R[S3] + 8u, R[S1]);
             R[S2]++;
-            w32(R[S1] + 0x18u, 0x22);
+            w32(R[S1] + 0x18u, PICTURE_TIME);
             w32(R[S1] + 0x10u, r32(0x8003AE8Cu));
             R[S1] += 0x20A0u;
-        } while ((int32_t)R[S2] < i32(R[S4] - 0x10u));
+        } while ((int32_t)R[S2] < i32(FIRST_LIST - 0x10u));
         R[S0] = 0x80061A78u;
         R[A0] = r32(R[S0] + 4u) + 0x2020u;
         DEAD(NO_V0);
@@ -438,7 +450,7 @@ uint32_t video_lists_start(uint32_t pc)
         DEAD(NO_V0);
         CALL(8004C568, 1, 80016210);
         SPARE(COMPILED);
-        return frame_out(0x38, 0x18, 6);
+        return frame_out(0x38, 0x18, PAL(6, 7));
     default:
         return leave_it(pc);
     }

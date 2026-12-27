@@ -15,15 +15,18 @@ HW = 1
 N64_CFLAGS += -DR64_FIRST_GAMES$(if $(filter usa1,$(REGION)), -DR64_OLD_PAGES, -DR64_SECOND_GAME)
 N64_RSPASFLAGS += $(if $(filter usa2,$(REGION)),-DR64_SECOND_GAME) -DR64_FIRST_GAMES # rsp_object.S, rsp_sound.S
 endif
-# The European disc has two kinds of pack: with recordings and textures apart, which needs less memory, there is room for one language; without, for
-# two (docs/08, "The European disc without its machine"). The pack says which it is.
-EUR_CART := $(if $(filter eur,$(REGION)),$(shell tail -c 32 "$(IMAGE)" 2>/dev/null | grep -aq R64T && echo 1))
+# The European and the Japanese disc (docs/11, "The other two discs"): our functions by hand with their addresses, and the lists of
+# them, written by tools/handfor.py in HAND. DISCS: the ones of which everything is by hand and in the cartridge, as the USA one.
+DISCS = usa eur
+HAND = $(if $(filter eur jpn,$(REGION)),../build/$(REGION)/hand)
+LISTS = $(or $(HAND),../runtime)
+N64_CFLAGS += $(if $(filter eur,$(REGION)),-DR64_EUR) $(if $(filter jpn,$(REGION)),-DR64_JPN)
 # The sound chip without its 512 KB: the recordings are read from the cartridge as they sound (runtime/spu_cart.c, docs/06).
 # IMAGE has to be a pack made with tools/pack.py <image> <out> nodemo sounds. SOUND_CART= puts the chip's memory back.
-SOUND_CART ?= $(if $(filter test_sound.z64,$(MAKECMDGOALS)),,$(if $(filter usa,$(REGION))$(EUR_CART),1))
+SOUND_CART ?= $(if $(filter test_sound.z64,$(MAKECMDGOALS)),,$(if $(filter $(DISCS),$(REGION)),1))
 N64_CFLAGS += $(if $(SOUND_CART),-DSOUND_CART)
 # The same for the 512 KB of textures (runtime/gpu_cart.c): the pack with textures too (nodemo sounds textures). TEXTURE_CART= puts them back.
-TEXTURE_CART ?= $(if $(filter usa,$(REGION))$(EUR_CART),1)
+TEXTURE_CART ?= $(if $(filter $(DISCS),$(REGION)),1)
 N64_CFLAGS += $(if $(TEXTURE_CART),-DTEXTURE_CART)
 # The SDK fills every variable that the C leaves unset with a pattern, to show mistakes: here it is code and time
 # in the busiest places (docs/06, "What the compiler was told").
@@ -35,14 +38,14 @@ EXE := $(firstword $(wildcard ../extracted/$(REGION)/S[CL][UEP][SM]_*.* ../extra
 RUNTIME = interp bios hw $(if $(DRIVE),cdrom) pack $(if $(filter usa1,$(REGION)),pack_old) gte gpu pad cardfs spu $(if $(SOUND_CART),spu_cart) $(if $(TEXTURE_CART),gpu_cart) world objects log natives snapshot $(patsubst ../runtime/%.c,%,$(wildcard ../runtime/n_*.c))
 # Every function of the USA disc's program is written by hand: nothing translated is linked, only the table of the ways in to
 # ours (tools/recomp_ways.py, docs/11, "Batch 28"). With the drive or the controllers' port back, their libraries are the original's.
-ALL_OURS = $(if $(DRIVE)$(HW),,$(filter usa,$(REGION)))
+ALL_OURS = $(if $(DRIVE)$(HW),,$(filter $(DISCS),$(REGION)))
 N64_CFLAGS += $(if $(ALL_OURS),-DR64_ALL_OURS)
 PARTS = $(if $(ALL_OURS),,0 1 2 3 4 5 6 7) # the translated functions, in parts compiled side by side (tools/recomp.py)
 OBJS = $(BUILD_DIR)/main.o $(BUILD_DIR)/page.o $(BUILD_DIR)/print.o $(BUILD_DIR)/splash.o $(BUILD_DIR)/draw.o $(BUILD_DIR)/sound.o $(BUILD_DIR)/rsp_sound.o $(BUILD_DIR)/rsp_scene.o $(BUILD_DIR)/rsp_object.o $(if $(filter usa1 usa2,$(REGION)),,$(BUILD_DIR)/rsp_land.o $(BUILD_DIR)/rsp_sea.o) $(if $(filter usa1,$(REGION)),$(BUILD_DIR)/first_obj.o $(BUILD_DIR)/rsp_first_obj.o) $(BUILD_DIR)/mem.o $(BUILD_DIR)/guest.o $(RUNTIME:%=$(BUILD_DIR)/rt_%.o) $(BUILD_DIR)/recomp.o $(PARTS:%=$(BUILD_DIR)/recomp_p%.o) $(BUILD_DIR)/recomp_module.o $(if $(CARTRIDGE_LEVELS),$(BUILD_DIR)/levels.o)
 PYTHON ?= $(firstword $(wildcard /c/Python3*/python.exe) python3)
 # All the level files' code translated and in the cartridge, a level's at a time in memory (below; docs/06, "Code from level
 # files"). The other discs have only the pieces of LEVEL_CODE, always in memory.
-CARTRIDGE_LEVELS = $(filter usa,$(REGION))
+CARTRIDGE_LEVELS = $(filter $(DISCS),$(REGION))
 N64_CFLAGS += $(if $(CARTRIDGE_LEVELS),-DR64_CARTRIDGE_LEVELS)
 # The runtime is small and hot: -O2. The translated code is big, and memory is what the console lacks: -Os
 # (all of it at -O2 takes 128 KB more and is not faster: 0 to 1%, measured on 22-12-2026).
@@ -92,14 +95,26 @@ $(patsubst ../runtime/n_%.c,$(BUILD_DIR)/rt_n_%.o,$(filter-out $(FAST:%=../runti
 # The code of the level files by hand (runtime/level_natives.txt): as those, but it goes with its piece, not in the program
 LEVEL_HANDS = $(patsubst ../runtime/%.c,$(BUILD_DIR)/rt_%.o,$(wildcard ../runtime/l_*.c))
 $(BUILD_DIR)/rt_l_%.o: R64_CFLAGS += -DHAND -Os -mno-local-sdata # what is theirs goes with the piece, too far from the program's small data
+ifneq (,$(HAND))
+$(HAND)/done: ../tools/handfor.py ../tools/otherdisc.py level_use.txt $(wildcard ../runtime/*.txt ../runtime/[nl]_*.c ../runtime/*.h) $(EXE)
+	$(PYTHON) -I ../tools/handfor.py $(firstword $(wildcard ../extracted/usa/SCUS_*.*)) $(EXE) $(HAND)
+	@touch $@
+$(HAND)/natives.txt $(HAND)/level_natives.txt $(HAND)/level_use.txt $(patsubst ../runtime/%,$(HAND)/%,$(wildcard ../runtime/[nl]_*.c)): $(HAND)/done ;
+$(BUILD_DIR)/rt_n_%.o: $(HAND)/n_%.c $(wildcard ../runtime/*.h)
+	@mkdir -p $(BUILD_DIR)
+	$(CC) -c $(R64_CFLAGS) -o $@ $<
+$(BUILD_DIR)/rt_l_%.o: $(HAND)/l_%.c $(wildcard ../runtime/*.h)
+	@mkdir -p $(BUILD_DIR)
+	$(CC) -c $(R64_CFLAGS) -o $@ $<
+endif
 $(BUILD_DIR)/rt_%.o: ../runtime/%.c $(wildcard ../runtime/*.h)
 	@mkdir -p $(BUILD_DIR)
 	$(CC) -c $(R64_CFLAGS) -o $@ $<
 # The PC's Makefile makes this file too. Without this rule a ROM built right after changing the translator kept the old code
 RECOMP = ../build/$(REGION)/recomp
-$(RECOMP).c $(PARTS:%=$(RECOMP)_p%.c) $(if $(ALL_OURS),$(RECOMP)_ways.c $(RECOMP)_ways.ld) &: ../tools/recomp.py ../tools/recomp_ways.py ../tools/analyze.py ../runtime/natives.txt
+$(RECOMP).c $(PARTS:%=$(RECOMP)_p%.c) $(if $(ALL_OURS),$(RECOMP)_ways.c $(RECOMP)_ways.ld) &: ../tools/recomp.py ../tools/recomp_ways.py ../tools/analyze.py $(LISTS)/natives.txt
 	@mkdir -p ../build/$(REGION)
-	$(PYTHON) -I ../tools/recomp.py $(EXE) $(RECOMP).c
+	HAND=$(HAND) $(PYTHON) -I ../tools/recomp.py $(EXE) $(RECOMP).c
 $(BUILD_DIR)/recomp.o: $(RECOMP)$(if $(ALL_OURS),_ways).c ../runtime/r64.h
 	@mkdir -p $(BUILD_DIR)
 	$(CC) -c $(R64_CFLAGS) -Os -Wno-unused-label -o $@ $<
@@ -120,23 +135,24 @@ LEVEL_CODE ?= $(LEVEL_CODE_$(REGION))
 LEVEL_CODE_usa2 = BD03D2000AEB1F23,6AA42A2AE2D8587B,09500265BF23D465,EE40ADAA5F75527A,57D55E77A1EC89CB
 ifeq (,$(CARTRIDGE_LEVELS))
 $(BUILD_DIR)/rewarped64.elf: $(LEVEL_HANDS)
-$(BUILD_DIR)/recomp_module.c: ../tools/recomp_levels.py ../tools/recomp.py ../runtime/level_natives.txt $(BUILD_DIR)/options
+$(BUILD_DIR)/recomp_module.c: ../tools/recomp_levels.py ../tools/recomp.py $(LISTS)/level_natives.txt $(BUILD_DIR)/options
 	@mkdir -p $(BUILD_DIR)
-	$(PYTHON) -I ../tools/recomp_levels.py ../extracted/$(REGION) $@ module=$(LEVEL_CODE)
+	HAND=$(HAND) $(PYTHON) -I ../tools/recomp_levels.py ../extracted/$(REGION) $@ module=$(LEVEL_CODE)
 $(BUILD_DIR)/recomp_module.o: $(BUILD_DIR)/recomp_module.c ../runtime/r64.h
 	$(CC) -c $(R64_CFLAGS) -Os -Wno-unused-label -o $@ $<
 else
 # Four files with the pieces and one with the tables that find them; the pieces are not linked with the program but, once it
 # is, each on its own for its place in level_room, and go in one file of the ROM.
 LEVEL_ROOM_KB ?= 104
+LEVEL_USE = $(if $(HAND),$(HAND)/)level_use.txt
 LEVEL_PARTS = $(BUILD_DIR)/recomp_module_0 $(BUILD_DIR)/recomp_module_1 $(BUILD_DIR)/recomp_module_2 $(BUILD_DIR)/recomp_module_3
-$(BUILD_DIR)/recomp_module.c $(LEVEL_PARTS:%=%.c) $(BUILD_DIR)/recomp_module.txt &: ../tools/recomp_levels.py ../tools/recomp.py ../runtime/level_natives.txt $(BUILD_DIR)/options
+$(BUILD_DIR)/recomp_module.c $(LEVEL_PARTS:%=%.c) $(BUILD_DIR)/recomp_module.txt &: ../tools/recomp_levels.py ../tools/recomp.py $(LISTS)/level_natives.txt $(BUILD_DIR)/options
 	@mkdir -p $(BUILD_DIR)
-	$(PYTHON) -I ../tools/recomp_levels.py ../extracted/$(REGION) $(BUILD_DIR)/recomp_module.c cartridge
+	HAND=$(HAND) $(PYTHON) -I ../tools/recomp_levels.py ../extracted/$(REGION) $(BUILD_DIR)/recomp_module.c cartridge
 $(LEVEL_PARTS:%=%.o): %.o: %.c ../runtime/r64.h $(BUILD_DIR)/options Makefile
 	$(CC) -c $(R64_CFLAGS) -Os -Wno-unused-label -o $@ $<
-$(BUILD_DIR)/level_places.h: ../tools/levelcode.py level_use.txt $(LEVEL_PARTS:%=%.o) $(LEVEL_HANDS) $(BUILD_DIR)/recomp_module.txt
-	$(PYTHON) -I ../tools/levelcode.py place $(BUILD_DIR)/recomp_module.txt level_use.txt $(LEVEL_ROOM_KB) $@ $(LEVEL_PARTS:%=%.o) $(LEVEL_HANDS)
+$(BUILD_DIR)/level_places.h: ../tools/levelcode.py $(LEVEL_USE) $(LEVEL_PARTS:%=%.o) $(LEVEL_HANDS) $(BUILD_DIR)/recomp_module.txt
+	$(PYTHON) -I ../tools/levelcode.py place $(BUILD_DIR)/recomp_module.txt $(LEVEL_USE) $(LEVEL_ROOM_KB) $@ $(LEVEL_PARTS:%=%.o) $(LEVEL_HANDS)
 $(BUILD_DIR)/recomp_module.o: $(BUILD_DIR)/recomp_module.c $(BUILD_DIR)/level_places.h ../runtime/r64.h
 	$(CC) -c $(R64_CFLAGS) -I$(BUILD_DIR) -Os -Wno-unused-label -o $@ $<
 $(BUILD_DIR)/levels.o: $(BUILD_DIR)/level_places.h
@@ -183,8 +199,8 @@ N64_LDFLAGS := $(subst -Tn64.ld,-T$(BUILD_DIR)/n64.ld,$(N64_LDFLAGS))
 # "Placed from what really happens"); sh tools/cachetrace/again.sh makes it again after a change. AT(n) there: go on at n bytes
 # from the start. If the program has grown past it, a whole turn of the instruction cache farther (16 KB), where everything
 # has its place again; three turns at most, or it stays where it falls.
-LAYOUT ?= $(if $(filter usa usa1 usa2,$(REGION)),traced,hand)
-CODE_LD = $(if $(filter traced,$(LAYOUT)),code_$(REGION).ld,code.ld)
+LAYOUT ?= $(if $(filter usa eur usa1 usa2,$(REGION)),traced,hand)
+CODE_LD = $(if $(filter traced,$(LAYOUT)),code_$(REGION:eur=usa).ld,code.ld) # (the European program is the USA one, but for its numbers)
 $(BUILD_DIR)/code.ld: FORCE
 	@mkdir -p $(BUILD_DIR)
 	@sed -e 's/^AT(\(0x[0-9A-F]*\))/. = ALIGN(32); . = . <= \1 ? \1 : . <= \1 + 0x4000 ? \1 + 0x4000 : . <= \1 + 0x8000 ? \1 + 0x8000 : . <= \1 + 0xC000 ? \1 + 0xC000 : .;/' $(CODE_LD) > $@.new

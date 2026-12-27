@@ -35,7 +35,7 @@ static void one(int32_t column, int32_t row, uint32_t kind)
     w32(at.next + 4, 0x2E000000 | colour);
     w32(at.next + 12, w[0]); w32(at.next + 20, w[1]); w32(at.next + 28, w[2]); w32(at.next + 36, w[2] >> 16);
     if ((int32_t)depth <= 0x90) return;
-    wide = size / (int32_t)depth; tall = wide * 0xA0 >> 8;
+    wide = size / (int32_t)depth; tall = FOR_SCREEN(wide);
     x = (int32_t)(xy & 0xFFFF); y = (int32_t)(xy >> 16);
     if (x - wide >= 0x200 || x + wide < 0) return;
     for (i = 0; i < 4; i++) w32(at.next + 8 + i * 8, (uint32_t)(i & 2 ? y + tall : y - tall) << 16 | ((uint32_t)(i & 1 ? x + wide : x - wide) & 0xFFFF));
@@ -67,7 +67,7 @@ int draw_floats(void)
     at.from_x = (int32_t)(0xFFFF4000 - (x & 0x3FF)) >> 2; at.from_z = (int32_t)(0xFFFF4000 - (z & 0x3FF)) >> 2;
     at.up = (int32_t)(0 - r32(camera + 0x18)) >> 3;
     gte_write(32 + 5, 0); gte_write(32 + 6, 0); gte_write(32 + 7, 0); gte_write(32 + 21, 0); gte_write(32 + 22, 0); gte_write(32 + 23, 0);
-    w32(V + 0x70, 0x00D90200);
+    w32(V + 0x70, SCREEN_CORNER);
     for (; row <= last; row++) {
         uint32_t p = rows + mem_r16(rows + (uint32_t)row * 2), end = rows + mem_r16(rows + (uint32_t)row * 2 + 2), here = mem_r16(p);
         while (p != end) {

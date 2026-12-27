@@ -101,14 +101,14 @@ uint32_t picture_finished(uint32_t pc)
                 R[A0] = r32(CAMERA + 0x6C);
                 CALL(8003C2F0, 1, 800168A8);
                 v = r32(R[S0] + 0x64) * (R[V0] * 170);
-                R[S3] = (uint32_t)((int32_t)v >> 20) - (R[S3] - 0x6C);
+                R[S3] = (uint32_t)((int32_t)v >> 20) - (R[S3] - MIDDLE_LINE);
                 v = r32(G_SHAKE);
                 if (v) R[S3] -= (uint32_t)((int32_t)(v * 120) >> 3);
                 if ((int32_t)R[S3] < 0) { R[S2] = R[S4]; R[S1] = 1; }
-                else if ((int32_t)R[S3] >= 0xD7) R[S1] = 1;
+                else if ((int32_t)R[S3] >= TALL - 1) R[S1] = 1;
             }
             if (R[S1] == 1) {
-                R[A0] = 0; R[A1] = 0; R[A2] = 0x200; R[A3] = 0xD8;
+                R[A0] = 0; R[A1] = 0; R[A2] = 0x200; R[A3] = TALL;
                 colour(R[S2]);
                 goto one_colour;
             }
@@ -117,7 +117,7 @@ uint32_t picture_finished(uint32_t pc)
                 R[A0] = 0; R[A1] = 0; R[A2] = 0x200; R[A3] = R[S0];
                 colour(R[S2]);
                 CALL(80016CE4, 4, 80016994);
-                R[A0] = 0; R[A1] = R[S0]; R[A2] = 0x200; R[A3] = 0xD7 - R[S3];
+                R[A0] = 0; R[A1] = R[S0]; R[A2] = 0x200; R[A3] = TALL - 1 - R[S3];
                 colour(R[S4]);
             one_colour:
                 CALL(80016CE4, 4, 800169CC);
@@ -140,7 +140,7 @@ uint32_t picture_finished(uint32_t pc)
         w32(r32(SHOWN) + 0x14, r32(FINE_CLOCK));
         R[A0] = 0;
         CALL(8004C600, 1, 80016A1C);
-        w32(GAME + 0x10C, r32(G_WAITS) ? 0x11 : r32(FINE_CLOCK) - r32(r32(SHOWN) + 0x10));
+        w32(GAME + 0x10C, r32(G_WAITS) ? PAL(0x11, 0x14) : r32(FINE_CLOCK) - r32(r32(SHOWN) + 0x10));
         if (!r32(LOADING)) {
             v = r32(SHOWN);
             w32(TIMED, v); w32(SHOWN, r32(MADE)); w32(MADE, v);
@@ -149,7 +149,7 @@ uint32_t picture_finished(uint32_t pc)
         if (r32(R[GP] + FRAME) - r32(r32(TIMED) + 0x1C) < 2) { /* two frames for each picture at least */
             R[A0] = 0;
             CALL(8004B2A8, 1, 80016AB0);
-            if (r32(FINE_CLOCK) - r32(r32(TIMED) + 0x10) < 0x19) {
+            if (r32(FINE_CLOCK) - r32(r32(TIMED) + 0x10) < PAL(0x19, 0x1E)) {
                 R[A0] = 0;
                 CALL(8004B2A8, 1, 80016ADC);
             }
@@ -165,7 +165,7 @@ uint32_t picture_finished(uint32_t pc)
             }
             w32(R[GP] + CLOCK_OFF, 1);
             CALL_AT(0x8006F9B8u, 0, 80016B30);
-            w32(FINE_CLOCK, r32(FINE_CLOCK) + 0x22);
+            w32(FINE_CLOCK, r32(FINE_CLOCK) + PICTURE_TIME);
         } else {
             if (r32(R[GP] + CLOCK_OFF)) {
                 CALL(80048C38, 0, 80016B68);
@@ -184,7 +184,7 @@ uint32_t picture_finished(uint32_t pc)
         p = r32(TIMED);
         w32(p + 0x18, r32(r32(SHOWN) + 0x10) - r32(p + 0x10));
         p = r32(TIMED);
-        if (r32(p + 0x18) - 0x21 < 3) w32(p + 0x18, 0x22); /* near enough to two frames is two frames */
+        if (r32(p + 0x18) - (PICTURE_TIME - 1) < 3) w32(p + 0x18, PICTURE_TIME); /* near enough to two frames is two frames */
         mem_w16(r32(TIMED) + 0x2028, mem_r16(GAME + 0x1CC));
         R[A0] = r32(TIMED) + 0x2020;
         CALL(8004CE30, 1, 80016C3C);

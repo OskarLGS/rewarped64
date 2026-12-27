@@ -146,6 +146,12 @@ def level_list(al, out, exe):
         if key not in taken:
             taken.add(key)
             lines.append([f"{key[0]:016X}"] + p[1:])
+    use = []  # n64/level_use.txt, with the sums of there
+    for p in open(os.path.join(ROOT, "n64", "level_use.txt"), encoding="utf-8"):
+        said = [(int(x[:16], 16), x[16:]) for x in p.split()[1:]] if p[0] != "#" else []
+        if said:
+            use.append(" ".join([p.split()[0]] + [f"{recomp_levels.checksum(al.pairs[by_sum[s]][0]):016X}{n}" for s, n in said if s in by_sum]))
+    write(os.path.join(out, "level_use.txt"), "\n".join(use) + "\n")
     write(os.path.join(out, "level_natives.txt"), "# Written by tools/handfor.py\n" + "".join(" ".join(p) + "\n" for p in lines))
     print(f"{len(lines)} stretches of the level files' code are the same there, {len(left)} are not")
     for n, sum_, bad, shift in left:

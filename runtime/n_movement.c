@@ -17,9 +17,9 @@ void turned_place(int32_t v[3], uint32_t place, uint32_t angles, uint32_t scales
 uint32_t touch_box(uint32_t o, int32_t which);
 
 /* Speeds count for a step of the clock, which is longer when pictures take longer; never more than a tenth of a second. */
-int32_t clock_step(void) { uint32_t t = r32(r32(CLOCK) + 0x18); return t < 0x67 ? (int32_t)t : 0x66; }
+int32_t clock_step(void) { uint32_t t = r32(r32(CLOCK) + 0x18); return t <= LONGEST_STEP ? (int32_t)t : LONGEST_STEP; }
 static int32_t times(int32_t a, int32_t b) { return (int32_t)((uint32_t)a * (uint32_t)b); }
-static int32_t per_step(int32_t v) { return times(v, clock_step()) / 1020; }
+static int32_t per_step(int32_t v) { return times(v, clock_step()) / SPEED_PARTS; }
 static int32_t limit(int32_t v, int32_t most) { return v < most ? v < -most ? -most : v : most; }
 static void set_bits(uint32_t at, uint32_t bits) { w32(at, r32(at) | bits); }
 
@@ -92,7 +92,7 @@ static void pushed(uint32_t o, uint32_t walk)
     /* his pace is what he really went, from where he was in the last picture */
     v[0] = (i32(o + O_AT) - i32(STARTED)) >> 6;
     v[2] = (i32(o + O_AT + 8) - i32(STARTED + 8)) >> 6;
-    fast = times((int32_t)root_of((uint32_t)(times(v[0], v[0]) + times(v[2], v[2]))), 0x1E00);
+    fast = times((int32_t)root_of((uint32_t)(times(v[0], v[0]) + times(v[2], v[2]))), A_SECOND * 0x100);
     if (fast < 0x6400) { if (none != 8) fast = 0x6400; }
     else if (most < fast) fast = most;
     w32(o + O_PACE, fast);
@@ -101,7 +101,7 @@ static void pushed(uint32_t o, uint32_t walk)
 /* Walking: the heading goes to where the pad says and the pace up or down; the speed is the pace along the heading. */
 static void walked(uint32_t o, uint32_t walk)
 {
-    int32_t push = i32(PAD + 0x40), pace = i32(o + O_PACE), off;
+    int32_t push = PAL(i32(PAD + 0x40), times(i32(PAD + 0x40), 69) / 64), pace = i32(o + O_PACE), off;
     uint32_t heading = r32(o + O_HEADING), state = r32(o + O_STATE), want;
 
     if (r32(PAD + 0x44) != 8) {
@@ -135,7 +135,7 @@ static void walked(uint32_t o, uint32_t walk)
     } else {
         push = 0x100;
         if (!(r32(o + O_IS) & 0x2000000) && walk != WALKS + 7 * 24 && walk != WALKS + 14 * 24) {
-            pace -= times(walk_number(walk, STOPS) / 1020, clock_step());
+            pace -= times(walk_number(walk, STOPS) / SPEED_PARTS, clock_step());
             if (pace < 0) pace = 0;
         }
     }
@@ -151,7 +151,7 @@ static void hero_steered(uint32_t o)
 {
     uint32_t state = r32(o + O_STATE), air = r32(o + O_IS) & 0x2000000, ride = state >> 28;
 
-    if (air || (r32(G_TIME) - r32(o + 0x170) < 11 && !(state & 0x282000))) {
+    if (air || (r32(G_TIME) - r32(o + 0x170) < PAL(11, 9) && !(state & 0x282000))) {
         if (!(state & 0x282000)) { w32(R[GP] + 0xAC, IN_THE_AIR); pushed(o, IN_THE_AIR); return; }
         limit_speed(o, i32(AIR_MOST));
         return;
@@ -181,7 +181,7 @@ static void copy3(uint32_t to, uint32_t from) { w32(to, r32(from)); w32(to + 4, 
  * when he is down and stays down. */
 static int bounced(uint32_t o)
 {
-    int32_t t = clock_step(), pull = (int32_t)((uint32_t)(t * 125) << 12) / 34, gap = i32(o + O_FLOOR) - i32(o + O_AT + 4), v, d;
+    int32_t t = clock_step(), pull = (int32_t)((uint32_t)(t * 125) << 12) / PICTURE_TIME, gap = i32(o + O_FLOOR) - i32(o + O_AT + 4), v, d;
     uint32_t now = r32(G_TIME);
 
     if (i32(o + 0x17C) >= 0 && i32(o + O_SPEED + 4) < -pull && now - r32(o + O_LANDED) >= 2) { /* a new blow: how hard goes by how he leans */
@@ -191,22 +191,22 @@ static int bounced(uint32_t o)
         w32(o + O_FALL, d);
         w32(o + 0x17C, times(d, (v < 0 ? -v : v) + 0x80) >> 8);
         w32(o + 0x178, 0);
-    } else if (gap < pull / 30) {
-        v = times(gap, times(i32(o + O_PACE), 44) / 2048000);
+    } else if (gap < pull / A_SECOND) {
+        v = times(gap, times(i32(o + O_PACE), PAL(44, 36)) / 2048000);
         w32(o + 0x17C, 0);
-        w32(o + O_SPEED + 4, (uint32_t)times(v, 34) / (uint32_t)t);
+        w32(o + O_SPEED + 4, (uint32_t)times(v, PICTURE_TIME) / (uint32_t)t);
         return 0;
     }
-    v = i32(o + 0x17C) + 0x1D292;
+    v = i32(o + 0x17C) + PAL(0x1D292, 0x22FE8);
     w32(o + 0x17C, v);
     set_bits(o + O_IS, 1);
     w32(o + O_LANDED, now);
-    d = i32(o + 0x178) + v / 30;
+    d = i32(o + 0x178) + v / A_SECOND;
     if (d > 0) d = 0;
     w32(o + 0x178, d);
     d += i32(o + O_FLOOR);
     if (i32(o + O_AT + 4) < d) w32(o + O_AT + 4, d);
-    if (v > 0) w32(o + O_SPEED + 4, (uint32_t)times(v / 30, 748) / (uint32_t)t);
+    if (v > 0) w32(o + O_SPEED + 4, (uint32_t)times(v / A_SECOND, PAL(22, 18) * PICTURE_TIME) / (uint32_t)t);
     return 1;
 }
 
@@ -354,7 +354,7 @@ uint32_t object_movement(uint32_t pc)
             }
         }
         if (d & 0x20) { /* it falls, down to a speed */
-            int32_t v = i32(o + O_SPEED + 4) - ((clock_step() * 125) << 15) / 1020;
+            int32_t v = i32(o + O_SPEED + 4) - ((clock_step() * 125) << 15) / SPEED_PARTS;
             w32(o + O_SPEED + 4, v < (int32_t)0xFFD12000 ? (int32_t)0xFFD12000 : v);
         }
         if (d & 0x10) { /* it can be touched, if the hero is near */

@@ -110,7 +110,7 @@ uint32_t objects_turn(uint32_t pc)
         frame_in(0x20, 0x10, 2);
         R[S1] = R[A0];
         R[S0] = GAME;
-        w32(G_TIME, r32(r32(CLOCK + 4) + 0x10) / 34);
+        w32(G_TIME, r32(r32(CLOCK + 4) + 0x10) / PICTURE_TIME);
         w32(GAME + 0x5C, 0); /* no boxes to touch yet (n_touch_box.c) */
         w32(GAME + 0x58, GAME + 0x4B0);
         i = r32(HERO); /* while there is none the original reads low memory, all the same to it */

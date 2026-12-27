@@ -1,13 +1,13 @@
 /* Three small functions that bring a number or an angle one step nearer to another (USA 8001FAC8, 8001FC40,
  * 8001FD08). All are compiled leaves: only v0 is handed back, and what they write is a bit of the object's word at +0xA8.
- * Angles are in 4,096ths of a turn. A speed is for a step of the clock: the clock's last step, never more than 0x66,
- * times the speed, over 1,020. */
+ * Angles are in 4,096ths of a turn. A speed is for a step of the clock: the clock's last step, never more than 0x66
+ * (Europe: 0x7B), times the speed, over 1,020 (1,025). */
 #include "parts.h"
 
 static int32_t clock_part(int32_t speed)
 {
     uint32_t t = r32(r32(0x80061A7Cu) + 0x18u);
-    return (int32_t)((uint32_t)speed * (t < 0x67u ? t : 0x66u)) / 1020;
+    return (int32_t)((uint32_t)speed * (t <= LONGEST_STEP ? t : LONGEST_STEP)) / SPEED_PARTS;
 }
 
 /* An angle a0 moved towards a1 by the shorter way at speed a2; a3, when it is not 0, is the object whose flags (+0xA8) say

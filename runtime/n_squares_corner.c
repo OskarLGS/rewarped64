@@ -157,7 +157,7 @@ int row_walk_along(void)
             return 1;
         }
         if ((int32_t)cut > 0x7D000) cut = 0x7D000u;
-        cut = (uint32_t)((int32_t)(cut * 300u) / 512000) + 0x64u;
+        cut = (uint32_t)((int32_t)(cut * PAL(300u, 360u)) / 512000) + PAL(0x64u, 0x78u);
         cut = speed ? (uint32_t)((int32_t)(cut << 16) / (int32_t)speed) : 0u; /* the original stops the program on 0 */
         if ((int32_t)cut < (int32_t)dist) dist = cut;
     }

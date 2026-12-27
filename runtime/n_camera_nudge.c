@@ -217,7 +217,7 @@ uint32_t camera_next_square(uint32_t pc)
         w32(sp + 0x10u, 0);
         w32(sp + 0x18u, 0x100);
         property_value();
-        a1 = R[V0];
+        a1 = PAL(R[V0], (uint32_t)((int32_t)(R[V0] * 307u) >> 8)); /* 30 pictures' worth in 25 */
         if ((int32_t)a1 < 0) {
             w32(V + 0xF8u, r32(V + 0xF8u) == 1 ? 2u : 1u);
             a1 = 0u - a1;
@@ -636,7 +636,7 @@ int camera_pending_set(void)
 {
     uint32_t a1 = r32(V + 0x118u), a2 = r32(V + 0x11Cu), a3 = r32(V + 0x120u), a0 = r32(0x8003AE8Cu);
     w32(STATE + 0x38u, 1);
-    w32(STATE + 0x40u, 0x154);
+    w32(STATE + 0x40u, PAL(0x154, 0x155));
     w32(STATE + 0x3Cu, a0);
     w32(STATE + 0x44u, a1);
     w32(STATE + 0x48u, a2);

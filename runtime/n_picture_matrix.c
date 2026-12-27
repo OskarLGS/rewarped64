@@ -62,7 +62,7 @@ int picture_matrix(void)
     for (i = 0; i < 3; i++) scale[i] = (uint32_t)(i32(it + 0x18 + i * 4) >> (R[A3] & 31));
     scaled(across, scale);
     scaled(down, scale);
-    for (i = 0; i < 3; i++) down[i] = -(down[i] * 5 >> 3); /* the screen: down is up, and its dots are not square */
+    for (i = 0; i < 3; i++) down[i] = -PAL(down[i] * 5 >> 3, down[i] * 3 >> 2); /* the screen: down is up, and its dots are not square */
 #define PAIR(a, b) ((uint32_t)(uint16_t)(a) | (uint32_t)(b) << 16)
     gte_write(32, PAIR(across[0], across[1]));
     gte_write(33, PAIR(across[2], down[0]));

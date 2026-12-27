@@ -498,7 +498,7 @@ int held_pages_bitmap(void)
     uint32_t bitmap = R[A0], rec;
     int32_t i, n, pool;
 
-    for (i = 0; i < 8; i++) w32(bitmap + (uint32_t)i * 4u, 0);
+    for (i = 0; i < HELD_WORDS; i++) w32(bitmap + (uint32_t)i * 4u, 0);
     for (pool = 0; pool < 2; pool++) {
         n = i32(pool ? PAGE_MGR + 0x28u : PAGE_MGR + 0x3C8u);
         rec = pool ? PAGE_MGR + SLOT_STRIDE : PAGE_MGR + 0x3CCu;

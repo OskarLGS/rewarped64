@@ -187,14 +187,14 @@ uint32_t sounds_moved_on(uint32_t pc)
             CALL(80032FC8, 2, 80034444);
         }
         if (r32(0x80060888) == 1) {
-            mem_w16(gp + FADING, -0x222);
+            mem_w16(gp + FADING, PAL(-0x222, -0x28F));
             if (r32(gp + 0x290) && i16(gp + 0x284) >= 2 && r32(gp + 0x2A0) == 3) {
                 R[A0] = MUSIC; R[A1] = 2; R[A2] = 0;
                 CALL(800352FC, 3, 800344A0);
             }
         }
         if (r32(0x80060888) == ~0u) {
-            mem_w16(gp + FADING, 0x667);
+            mem_w16(gp + FADING, PAL(0x667, 0x7AF));
             if (r32(gp + 0x290) && i16(gp + 0x284) >= 2 && r32(gp + 0x2A0) == 3) {
                 R[A0] = MUSIC; R[A1] = 3; R[A2] = 0;
                 CALL(800352FC, 3, 800344FC);

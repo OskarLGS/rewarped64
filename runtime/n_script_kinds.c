@@ -142,7 +142,7 @@ uint32_t script_kind_commands(uint32_t pc)
         R[S2] = 3; R[S4] = 0x80020000u; R[S0] = 0x80068EB8u;
         do {
             R[A0] = R[S0]; R[S0] += 8; R[S2]++;
-            R[A2] = r32(R[S1]); R[A1] = R[S4] - 0x6554u;
+            R[A2] = r32(R[S1]); R[A1] = 0x80019AACu;
             DEAD(NO_V0);
             CALL(80019844, 3, 800362D8);
             if (R[V0]) break;
@@ -331,7 +331,10 @@ uint32_t script_kind_commands(uint32_t pc)
             CALL(8001B630, 2, 80036A00);
         } else if (sel == 22) {
             DEAD(NO_V0);
-            CALL_AT(0x80072194u, 0, 80036A10);
+#if LATER_DISC
+            R[A0] = r32(R[S1]);
+#endif
+            CALL_AT(0x80072194u, LATER_DISC, 80036A10);
         } else if (sel == 23) {
             R[A1] = r32(GAME + 0x2A4); R[A3] = r32(GAME + 0x314); R[A0] = r32(r32(0x80061044u) + 8); R[A2] = 0;
             DEAD(NO_V0);

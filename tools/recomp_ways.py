@@ -123,7 +123,7 @@ def write_ways(stem, base, words_sum, starts, places, spare, hooks, returns, len
         out.append(f"uint32_t f_{a:08X}(uint32_t pc); uint32_t f_{a:08X}(uint32_t pc) {{ return {how}; }}")
     # What only the level files' code calls is not seen by the linker, which would leave it out.
     wanted = set()
-    for path in glob.glob(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "runtime", "l_*.c")):
+    for path in glob.glob(os.path.join(os.environ.get("HAND") or os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "runtime"), "l_*.c")):
         with open(path, encoding="utf-8") as f:
             wanted |= {int(x, 16) for x in re.findall(r"\b(8[0-9A-F]{7})\b", f.read())} & set(starts)
     script += [f"EXTERN(f_{a:08X})" for a in sorted(wanted) if places.get(a, " ")[0] != "parts"]

@@ -85,7 +85,7 @@ int sea_ridden(void)
         else break;
         in = (in >> 1) + HALF;
         x += push_x * in; z += push_z * in;
-        w32(rider + 0x84, (uint32_t)(30 * (x - x0))); w32(rider + 0x8C, (uint32_t)(30 * (z - z0)));
+        w32(rider + 0x84, (uint32_t)(A_SECOND * (x - x0))); w32(rider + 0x8C, (uint32_t)(A_SECOND * (z - z0)));
     }
     w32(rider + 0x60, (uint32_t)x); w32(rider + 0x64, high); w32(rider + 0x68, (uint32_t)z);
     R[V0] = height_and_facing(R[A0], block, x, z);
@@ -103,7 +103,7 @@ int wake_step(void)
     uint32_t block = R[A0], rider = r32(block + 0x348), ring = block + RING, newest = (r32(block + NEWEST) + PIECE) & ROUND, piece = ring + newest, i;
     int32_t x = i32(rider + 0x60), z = i32(rider + 0x68), cosine = cosine_of(r32(rider + 0x70)), sine = sine_of(r32(rider + 0x70));
     int32_t one_x = -0x315C * cosine >> 12, one_z = 0x315C * sine >> 12, other_x = 0x315C * cosine >> 12, other_z = -0x315C * sine >> 12;
-    int32_t back_x = 0xD3E1 * sine >> 12, back_z = 0xD3E1 * cosine >> 12, wide = (int32_t)(r32(rider + 0x104) * 0x88) >> 13;
+    int32_t back_x = 0xD3E1 * sine >> 12, back_z = 0xD3E1 * cosine >> 12, wide = (int32_t)(r32(rider + 0x104) * PAL(0x88, 0xA4)) >> 13;
     int32_t push_x = scaled(wide, cosine), push_z = scaled(wide, sine), lean = (int32_t)(r32(rider + 0x74) << 20) >> 18, above;
     Sea s = sea_now(block);
 

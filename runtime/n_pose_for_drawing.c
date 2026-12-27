@@ -26,20 +26,20 @@ int pose_for_drawing(void)
     case 1: v1 = 0x800103C4; break; /* the original's jump table: v1 is left pointing into it */
     case 6: case 7:
         v1 = mem_r32(o + 0x10C);
-        if (gone < 0x10 && (state == 6 || !(mem_r32(o + 0xA8) & 1))) break;
+        if (gone < PAL(0x10, 0xD) && (state == 6 || !(mem_r32(o + 0xA8) & 1))) break;
         mem_w32(o + 0x108, 0);
         mem_w32(o + 0xAC, mem_r32(o + 0xAC) | 0x80);
         break;
     case 4:
         v1 = mem_r32(o + 0x10C);
-        if (gone >= 0x3D) mem_w32(o + 0x108, 0);
+        if (gone >= PAL(0x3D, 0x33)) mem_w32(o + 0x108, 0);
         break;
     case 3:
-        if (gone >= 0x1C3) mem_w32(o + 0x108, 0);
+        if (gone >= PAL(0x1C3, 0x178)) mem_w32(o + 0x108, 0);
         scale = 1;
         break;
     case 5:
-        if (gone >= 0x259 || mem_r32(o + 0x100) & 0x2000000) mem_w32(o + 0x108, 0);
+        if (gone >= PAL(0x259, 0x1F5) || mem_r32(o + 0x100) & 0x2000000) mem_w32(o + 0x108, 0);
         scale = 1;
         break;
     case 2: scale = 1; break;

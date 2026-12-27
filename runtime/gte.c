@@ -310,7 +310,7 @@ uint32_t gte_streaks(Streaks *s, const uint32_t *speck, uint32_t n, uint32_t *en
     const int64_t to_x = (int32_t)c[OFX], to_y = (int32_t)c[OFY];
     const uint32_t xy0 = s->xy[0], xy1 = s->xy[1], z0 = s->z[0], z1 = s->z[1], gap = xy0 - xy1, gap_z = z0 - z1;
     /* two pixels more than the screen on each side: the division is rounded */
-    const int32_t left = (int32_t)(to_x >> 16) + 2, right = 0x202 - left + 2, up = (int32_t)(to_y >> 16) + 2, down = 0xDA - up + 4;
+    const int32_t left = (int32_t)(to_x >> 16) + 2, right = 0x202 - left + 2, up = (int32_t)(to_y >> 16) + 2, down = TALL + 2 - up + 4;
     const int32_t dx = (int16_t)gap, dy = (int32_t)(gap - (uint32_t)dx) >> 16, dz = (int16_t)gap_z;
     const int32_t g1 = m0 * dx + m1 * dy + m2 * dz, g2 = m3 * dx + m4 * dy + m5 * dz, g3 = m6 * dx + m7 * dy + m8 * dz;
     uint32_t *out = ends;
@@ -356,7 +356,7 @@ uint32_t gte_streaks(Streaks *s, const uint32_t *speck, uint32_t n, uint32_t *en
             e0 = ((uint32_t)CUT(sx0) & 0xFFFF) | (uint32_t)CUT(sy0) << 16;
             e1 = ((uint32_t)CUT(sx1) & 0xFFFF) | (uint32_t)CUT(sy1) << 16;
         }
-        k = ~((e0 - 0x00D90200) | (e1 - 0x00D90200)) | (e0 & e1);
+        k = ~((e0 - SCREEN_CORNER) | (e1 - SCREEN_CORNER)) | (e0 & e1);
         if ((int32_t)k < 0 || (int32_t)(k << 16) < 0) continue;
         *out++ = e0; *out++ = e1;
     }

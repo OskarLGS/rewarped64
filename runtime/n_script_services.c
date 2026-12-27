@@ -66,7 +66,7 @@ uint32_t script_service(uint32_t pc)
         if (k == 15) {
             R[V1] = r32(R[GP] + 0x90u);
             if (R[V1] == 0) { R[V0] = 1; goto out; }
-            R[A0] = R[V1] + arg * 1420u + 0x6F4u;
+            R[A0] = R[V1] + arg * (LATER_DISC ? 1424u : 1420u) + 0x6F4u;
             R[A1] = 0;
             DEAD(NO_V0);
             CALL_AT(0x80071ABCu, 2, 80017D88);

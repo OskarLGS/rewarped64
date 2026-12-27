@@ -22,7 +22,7 @@ int view_record_cleared(void)
 }
 
 /* Turns a view matrix (a1) into the one the lights are given (a0): the first three halfwords as they are, the next
- * three and the three after those multiplied by -5/8 (rounded down) and the next three negated, then the three
+ * three and the three after those multiplied by -5/8 (Europe: -3/4), rounded down, and the next three negated, then the three
  * words of the translation as they are (USA 80018988). */
 int view_matrix_for_lights(void)
 {
@@ -31,9 +31,9 @@ int view_matrix_for_lights(void)
     mem_w16(to, mem_r16(from));
     mem_w16(to + 2, mem_r16(from + 2));
     mem_w16(to + 4, mem_r16(from + 4));
-    v = i16(from + 6); mem_w16(to + 6, (uint32_t)(-(v * 5) >> 3));
-    v = i16(from + 8); mem_w16(to + 8, (uint32_t)(-(v * 5) >> 3));
-    v = i16(from + 0xA); mem_w16(to + 0xA, (uint32_t)(-(v * 5) >> 3));
+    v = i16(from + 6); mem_w16(to + 6, (uint32_t)(PAL(-(v * 5) >> 3, -(v * 3) >> 2)));
+    v = i16(from + 8); mem_w16(to + 8, (uint32_t)(PAL(-(v * 5) >> 3, -(v * 3) >> 2)));
+    v = i16(from + 0xA); mem_w16(to + 0xA, (uint32_t)(PAL(-(v * 5) >> 3, -(v * 3) >> 2)));
     mem_w16(to + 0xC, 0u - mem_r16(from + 0xC));
     mem_w16(to + 0xE, 0u - mem_r16(from + 0xE));
     mem_w16(to + 0x10, 0u - mem_r16(from + 0x10));
@@ -155,7 +155,7 @@ uint32_t view_made(uint32_t pc)
         R[S0] = GAME_;
         for (a = 0; a < 8; a++) w32(R[S2] - 0x20u + a * 4u, r32(R[S1] + 0x20u + a * 4u));
         R[A0] = r32(R[S0] + 0x110) + 0x100;
-        R[A1] = r32(R[S0] + 0x114) + (uint32_t)((int32_t)r32(R[S0] + 0x68) >> 8) + 0x6C;
+        R[A1] = r32(R[S0] + 0x114) + (uint32_t)((int32_t)r32(R[S0] + 0x68) >> 8) + MIDDLE_LINE;
         DEAD(NO_V0);
         CALL(8004F704, 2, 80018C0C);
         R[V1] = 0x80060000u;

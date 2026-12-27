@@ -282,16 +282,43 @@ uint32_t sectors_request(uint32_t pc)
  * +0x10 set to what +0x2C holds, and a mark (0x8765) is written where that points. (The original has a branch for the
  * records after the first, which would take their place in the buffer from the level's index, but it tests a register
  * that stays 0 all along, so it is never taken.) Answers the last record dealt with. */
+#if LATER_DISC
+int checksum_words(void);
+int slot_made_loading(void);
+
+/* Is a page as it was written? Its word at +0xC is the sum of the rest, counted with that word at 0 (Europe 8001270C). */
+static int page_is_right(uint32_t page)
+{
+    uint32_t sum = r32(page + 0xCu), counted;
+    w32(page + 0xCu, 0);
+    R[A0] = page; R[A1] = 0x10000;
+    checksum_words();
+    counted = R[V0];
+    w32(page + 0xCu, sum);
+    return counted == sum;
+}
+#endif
+
 uint32_t page_run_settle(uint32_t pc)
 {
     uint32_t rec, i, count, state;
     switch (pc) {
     case 0:
-        frame_in(0x18, 0x10, 0);
+        frame_in(0x18, 0x10, LATER_DISC);
+#if LATER_DISC
+        R[S0] = R[A0];
+#endif
         rec = R[A0];
         state = (uint32_t)(int32_t)(int16_t)mem_r16(rec + 4u);
         count = r32(rec + 0x1Cu);
         if (state == 3 || state == 0xD) {
+#if LATER_DISC /* a page that came wrong is asked for again */
+            if (r32(0x80061A70u) && !page_is_right(r32(rec))) {
+                R[A0] = R[S0];
+                slot_made_loading();
+                goto out;
+            }
+#endif
             R[A0] = r32(rec);
             mem_w16(rec + 4u, 4);
             DEAD(NO_V0);
@@ -315,7 +342,7 @@ uint32_t page_run_settle(uint32_t pc)
         R[V0] = R[V1];
     out:
         SPARE(COMPILED);
-        return frame_out(0x18, 0x10, 0);
+        return frame_out(0x18, 0x10, LATER_DISC);
     default:
         return leave_it(pc);
     }

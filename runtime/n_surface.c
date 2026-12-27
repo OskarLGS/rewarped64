@@ -32,7 +32,7 @@
 
 enum { V = 0x1F800000,                                       /* the scratchpad, and what the game keeps in it, by column: */
        COLOUR = V + 0x60, AMOUNT = V + 0x124, MADE = V + 0x126, SCREEN = V + 0x1E8, DEPTH = V + 0x2AC };
-#define EDGES 0x00D90200u                                    /* bottom and right of the picture */
+#define EDGES SCREEN_CORNER                                 /* bottom and right of the picture */
 
 typedef struct { uint32_t xy, z, colour, amount; } Corner;
 

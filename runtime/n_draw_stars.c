@@ -103,7 +103,7 @@ int draw_stars(void)
             gte_point(t->xy, (uint32_t)t->z, &sxy, &depth);
         }
         {
-            uint32_t k = ~((sxy - 0x00D90200) | sxy);
+            uint32_t k = ~((sxy - SCREEN_CORNER) | sxy);
             if ((int32_t)k < 0 || (int32_t)(k << 16) < 0) continue; /* below the picture, or right of it */
         }
         mem_w32(s7 + 4, 0x68000000 | t->shade * 0x010101u);

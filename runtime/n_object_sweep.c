@@ -25,6 +25,15 @@ static uint32_t size_over(uint32_t a, uint32_t multiplier, int shift)
     return (uint32_t)(hi >> shift) - (uint32_t)((int32_t)t >> 31);
 }
 
+/* Where the original keeps the way he went and how fast: the other way round on the European disc. */
+#ifdef R64_EUR
+#define HEADING R[S2]
+#define SPEED R[S1]
+#else
+#define HEADING R[S1]
+#define SPEED R[S2]
+#endif
+
 /* a0 the object, a1 where the move asked for (x, y, z), a2 a record of the level's pieces. The object (record +0x60) is moved
  * there through `object_swept`; what it was and what it asked for are remembered at 8006C2C8 (when it asked for the same twice
  * within ten, a flag at gp+0x250 says the first time already got it as near as it would, and the push is dropped). If it
@@ -79,18 +88,18 @@ uint32_t object_moved_in_level(uint32_t pc)
         if ((r32(sp + 0x28u) != 0 || r32(sp + 0x30u) != 0) && (r32(o + 0xA8u) & 0x100u)) {
             uint32_t dist;
             R[S0] = (uint32_t)angle_of((int32_t)r32(R[S0]), (int32_t)r32(R[S0] + 8u)) & 0xFFF;
-            R[S1] = (uint32_t)angle_of((int32_t)(r32(sp + 0x18u) - r32(R[S3])), (int32_t)(r32(sp + 0x20u) - r32(R[S3] + 8u))) & 0xFFF;
+            HEADING = (uint32_t)angle_of((int32_t)(r32(sp + 0x18u) - r32(R[S3])), (int32_t)(r32(sp + 0x20u) - r32(R[S3] + 8u))) & 0xFFF;
             {
                 int32_t dx = (int32_t)(r32(R[S3]) - r32(sp + 0x18u)) >> 8, dz = (int32_t)(r32(R[S3] + 8u) - r32(sp + 0x20u)) >> 8;
                 dist = root_of((uint32_t)dx * (uint32_t)dx + (uint32_t)dz * (uint32_t)dz) << 8;
             }
-            R[S0] = (uint32_t)((int32_t)((R[S0] - R[S1]) << 20) >> 20);
+            R[S0] = (uint32_t)((int32_t)((R[S0] - HEADING) << 20) >> 20);
             if ((int32_t)R[S0] < 0) R[S0] = 0u - R[S0];
             R[S0] = (int32_t)R[S0] < 0x3F5;
-            R[S2] = dist * 15u * 2u;
-            if (!R[S0]) R[S2] = 0;
-            w32(o + 0x84u, (uint32_t)((int32_t)((uint32_t)(sine_of(R[S1]) >> 4) * R[S2]) >> 8));
-            w32(o + 0x8Cu, (uint32_t)((int32_t)((uint32_t)(cosine_of(R[S1]) >> 4) * R[S2]) >> 8));
+            SPEED = dist * A_SECOND;
+            if (!R[S0]) SPEED = 0;
+            w32(o + 0x84u, (uint32_t)((int32_t)((uint32_t)(sine_of(HEADING) >> 4) * SPEED) >> 8));
+            w32(o + 0x8Cu, (uint32_t)((int32_t)((uint32_t)(cosine_of(HEADING) >> 4) * SPEED) >> 8));
         }
         w32(R[S3], r32(sp + 0x18u));
         w32(R[S3] + 4u, r32(sp + 0x1Cu));
@@ -155,6 +164,16 @@ uint32_t object_moved_in_level(uint32_t pc)
     }
 }
 
+#ifdef R64_EUR /* the same three in other registers */
+#define WENT R[S3]
+#define STEP R[S5]
+#define GONE R[S4]
+#else
+#define WENT R[S5]
+#define STEP R[S4]
+#define GONE R[S3]
+#endif
+
 /* a0 the object, a1 a record of the level's pieces (+0x1050 counts something to zero), a2 where the object is (three numbers,
  * the result goes back there), a3 how far it asks to go (x, y, z). The way is cut into as many steps as it takes to keep each
  * under about 25,600 (x and z) or 15,000-odd (y), every step at most that much further along the same line (worked out as
@@ -166,14 +185,19 @@ uint32_t object_swept(uint32_t pc)
     case 0: {
         uint32_t qx, qz, qy, n;
         frame_in(0x70, 0x48, 9);
-        R[S5] = R[A3];
+        WENT = R[A3];
         R[S7] = R[A1];
         R[FP] = R[A0];
         R[S6] = R[A2];
         w32(R[S7] + 0x1050u, 0);
-        qx = size_over(r32(R[S5]), 0x51EB851Fu, 13);
-        qz = size_over(r32(R[S5] + 8u), 0x51EB851Fu, 13);
-        qy = size_over(r32(R[S5] + 4u), 0x1B4E81B5u, 14);
+        qx = size_over(r32(WENT), 0x51EB851Fu, 13);
+        qz = size_over(r32(WENT + 8u), 0x51EB851Fu, 13);
+#ifdef R64_EUR /* in shorter steps: 25 dots of it, and 100 for what goes fast */
+        qy = r32(WENT + 4u);
+        qy = size_over(qy, 0x51EB851Fu, (int32_t)((int32_t)qy < 0 ? 0u - qy : qy) <= 0x6400 ? 11 : 13);
+#else
+        qy = size_over(r32(WENT + 4u), 0x1B4E81B5u, 14);
+#endif
         n = qx;
         if ((int32_t)n < (int32_t)qy) n = qy;
         if ((int32_t)n < (int32_t)qz) n = qz;
@@ -183,14 +207,14 @@ uint32_t object_swept(uint32_t pc)
         w32(R[SP] + 0x40u, 0);
         R[S1] = 1;
         if ((int32_t)R[S0] <= 0) goto done;
-        R[S4] = R[SP] + 0x18u;
-        R[S3] = R[SP] + 0x38u;
+        STEP = R[SP] + 0x18u;
+        GONE = R[SP] + 0x38u;
         R[S2] = R[SP] + 0x28u;
         for (;;) {
             uint32_t k, any = 0, share, sp = R[SP];
             share = (uint32_t)((int32_t)(R[S1] << 8) / (int32_t)R[S0]);
             for (k = 0; k < 3; k++) {
-                uint32_t cum = (uint32_t)((int32_t)(r32(R[S5] + k * 4u) * share) >> 8), step = cum - r32(sp + 0x38u + k * 4u);
+                uint32_t cum = (uint32_t)((int32_t)(r32(WENT + k * 4u) * share) >> 8), step = cum - r32(sp + 0x38u + k * 4u);
                 any |= step;
                 w32(sp + 0x18u + k * 4u, step);
                 w32(sp + 0x38u + k * 4u, cum);

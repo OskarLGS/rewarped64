@@ -150,7 +150,7 @@ uint32_t camera_angles(uint32_t pc)
                 R[S0] = V;
                 R[A1] = R[S2];
                 R[A2] = 0x80;
-                R[A3] = 0x2D;
+                R[A3] = PAL(0x2D, 0x36);
                 R[A0] = r32(V + 0x118u);
                 DEAD(NO_V0);
                 CALL(80031E34, 4, 80025434);
@@ -158,14 +158,14 @@ uint32_t camera_angles(uint32_t pc)
                 R[A1] = R[S3];
                 R[A2] = 0x80;
                 R[A0] = r32(V + 0x11Cu);
-                R[A3] = 0x2D;
+                R[A3] = PAL(0x2D, 0x36);
                 DEAD(NO_V0);
                 CALL(80031E34, 4, 8002544C);
                 R[S3] = R[V0];
                 R[A1] = R[S4];
                 R[A2] = 0x80;
                 R[A0] = r32(V + 0x120u);
-                R[A3] = 0x2D;
+                R[A3] = PAL(0x2D, 0x36);
                 DEAD(NO_V0);
                 CALL(80031E34, 4, 80025464);
                 R[S4] = R[V0];

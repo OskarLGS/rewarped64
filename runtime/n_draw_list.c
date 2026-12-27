@@ -92,7 +92,7 @@ static void by(int32_t *a, const int32_t *b)
 static void unturned(int32_t *m)
 {
     uint32_t i;
-    for (i = 3; i < 9; i++) m[i] = i < 6 ? -(m[i] * 160 >> 8) : -m[i];
+    for (i = 3; i < 9; i++) m[i] = i < 6 ? -FOR_SCREEN(m[i]) : -m[i];
     to_coprocessor(m, 32);
 }
 static int32_t placed(uint32_t rec, uint32_t o, int flat, uint32_t higher)
@@ -309,7 +309,7 @@ static int seen(void)
     for (i = 0; i < 8; i++) {
         uint32_t c = corners[i], at, far;
         gte_point((c & 1 ? (xy + 0x1FE0) & 0xFFFEFFFF : xy) + (c & 2 ? 0x1FE00000 : 0), c & 4 ? z + 0x1FE0 : z, &at, &far);
-        if (at >> 16 < 0xD8 && (at & 0xFFFF) < 0x200 && far >= 0xC8) return 1;
+        if (at >> 16 < TALL && (at & 0xFFFF) < 0x200 && far >= 0xC8) return 1;
     }
     return 0;
 }

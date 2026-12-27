@@ -124,6 +124,11 @@ uint32_t sound_module_closed(uint32_t pc)
         flag = r32(R[GP] + 0x18C);
         frame_in(0x30, 0x28, 0);
         if (!flag) goto out;
+#if LATER_DISC
+        R[A0] = 0; R[A1] = 0xFFFFFF; /* every voice let go first */
+        DEAD(NO_V0);
+        CALL(80051714, 2, 80033248);
+#endif
         sp = R[SP];
         w32(sp + 0x10, 7);
         w32(sp + 0x14, 0);
@@ -201,7 +206,7 @@ uint32_t music_module_opened(uint32_t pc)
     switch (pc) {
     case 0:
         frame_in(0x18, 0x10, 1);
-        R[A0] = 1;
+        R[A0] = PAL(1, 4);
         R[S0] = 1;
         w32(R[GP] + 0x190, 1);
         DEAD(NO_V0);
@@ -228,8 +233,8 @@ uint32_t music_module_opened(uint32_t pc)
 /* The music starts to get softer at 0x1F0 a picture (n_sound_voices.c's `FADING`). */
 int music_fading_out(void)
 {
-    mem_w16(R[GP] + 0x288, (uint32_t)-0x1F0);
-    R[V0] = (uint32_t)-0x1F0;
+    mem_w16(R[GP] + 0x288, (uint32_t)PAL(-0x1F0, -0x253));
+    R[V0] = (uint32_t)PAL(-0x1F0, -0x253);
     SPARE(COMPILED);
     return 1;
 }
@@ -249,7 +254,7 @@ uint32_t object_sounds_stopped(uint32_t pc)
         R[S1] = r32(gp + 0x28C);
         R[S2] = SOUNDS + R[S1] * 0x50;
         if ((int32_t)R[S1] >= 0x18) goto out;
-        R[S4] = 0x3C;
+        R[S4] = PAL(0x3C, 0x32);
         R[S0] = R[S2] + 0x1D;
         do {
             if ((r32(R[S0] - 0x19) >> 3 & 1) && r32(R[S0] - 0x11) == R[S3]) {

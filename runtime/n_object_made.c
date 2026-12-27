@@ -104,7 +104,7 @@ uint32_t object_made(uint32_t pc)
         R[S0] = 2;
         R[S1] = 0x8006B688u;
         R[V0] = r32((R[V0] << R[S0]) + R[S1]);
-        if (R[V0] & 1) goto LFBC;
+        if (R[V0] & PAL(1, 2)) goto LFBC;
         PROP(0x9F, 80019F80);
         PROP(0x9F, 80019FA0);
         R[V0] = r32((R[V0] << R[S0]) + R[S1]) & R[S0];

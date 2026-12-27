@@ -139,7 +139,7 @@ uint32_t sound_bank_step(uint32_t pc)
                     R[A1] = 0; R[A2] = R[S0]; R[A3] = R[S5];
                     DEAD(NO_V0);
                     CALL(80035224, 4, 80034FE8);
-                    R[A3] = 0x1E;
+                    R[A3] = A_SECOND;
                     R[A0] = (uint32_t)i16(R[GP] + 0x2A6u);
                     R[A2] = (uint32_t)((int32_t)(mem_r16(R[GP] + 0x27Au) << 16) >> 23);
                     R[A1] = (uint32_t)i16(R[S1]);
@@ -162,7 +162,7 @@ uint32_t sound_bank_step(uint32_t pc)
     }
 }
 
-/* Once a picture: where the bank loading is (gp + 0x2A0) decides what is done. State 4 counts (gp + 0x194) 0x1E pictures
+/* Once a picture: where the bank loading is (gp + 0x2A0) decides what is done. State 4 counts (gp + 0x194) a second of pictures
  * down, then back to state 1; state 3 sees whether the bank asked for (a0, a word or a pointer to one) is still the one
  * held at gp + 0x280, and if not and nothing blocks it, tells the library to fade the old (800531E8) and goes to state
  * 4 with the bank kept at gp + 0x198; states 1 and 2 go on loading (sound_bank_step); state 3 asks the library to go on
@@ -172,9 +172,15 @@ uint32_t sound_bank_driver(uint32_t pc)
     uint32_t a0, state, h;
     switch (pc) {
     case 0:
+#if LATER_DISC /* keeps nothing: a0 is still what it was at each place that asks for it */
+#define ASKED R[A0]
+        frame_in(0x18, 0x10, 0);
+#else
+#define ASKED R[S0]
         frame_in(0x18, 0x10, 1);
+#endif
         state = r32(R[GP] + 0x2A0u);
-        R[S0] = R[A0];
+        ASKED = R[A0];
         if (state == 0) goto out;
         if (state == 4) {
             h = mem_r16(R[GP] + 0x194u);
@@ -187,18 +193,24 @@ uint32_t sound_bank_driver(uint32_t pc)
     not_four:
         state = r32(R[GP] + 0x2A0u);
         if (state == 3) {
-            a0 = r32(R[S0]);
+            a0 = r32(ASKED);
             if (a0 & 1) { if (r32(R[GP] + 0x280u) == a0) goto again; }
             else if (r32(R[GP] + 0x280u) == r32(a0 + 4)) goto again_reload;
             if (!r32(R[GP] + 0x290u) && (int16_t)mem_r16(R[GP] + 0x2A4u) != -1 && !r32(R[GP] + 0x198u)) {
-                R[A3] = 0x1E;
+#if LATER_DISC
+                w32(R[GP] + 0x198u, ASKED);
+                if (r32(r32(0x80061044u) + 8u) == 0x3C) { w32(R[GP] + 0x2A0u, 1); goto out; } /* in that level, at once */
+#endif
+                R[A3] = A_SECOND;
                 R[A0] = (uint32_t)i16(R[GP] + 0x2A6u);
                 R[A2] = (uint32_t)((int32_t)(mem_r16(R[GP] + 0x27Au) << 16) >> 23);
                 R[A1] = (uint32_t)i16(0x8006CFC8u);
                 DEAD(NO_V0);
                 CALL(800531E8, 4, 80035160);
-                mem_w16(R[GP] + 0x194u, 0x1E);
+                mem_w16(R[GP] + 0x194u, A_SECOND);
+#if !LATER_DISC
                 w32(R[GP] + 0x198u, R[S0]);
+#endif
                 w32(R[GP] + 0x2A0u, 4);
                 goto out;
             }
@@ -211,7 +223,7 @@ uint32_t sound_bank_driver(uint32_t pc)
     have_state:
         if ((int32_t)state <= 0) goto out;
         if ((int32_t)state < 3) {
-            R[A0] = R[S0];
+            R[A0] = ASKED;
             DEAD(NO_V0);
             CALL(80034D14, 1, 800351AC);
             goto out;
@@ -226,7 +238,7 @@ uint32_t sound_bank_driver(uint32_t pc)
         }
     out:
         SPARE(COMPILED | NO_V0);
-        return frame_out(0x18, 0x10, 1);
+        return frame_out(0x18, 0x10, LATER_DISC ? 0 : 1);
     default:
         return leave_it(pc);
     }

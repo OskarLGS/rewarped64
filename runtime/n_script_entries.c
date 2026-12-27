@@ -185,7 +185,7 @@ uint32_t point_to_screen_room(uint32_t pc)
         R[A1] = sp + 0x38u;
         R[A2] = sp + 0x3Cu;
         w32(R[S1], ((uint32_t)(int32_t)(int16_t)mem_r16(sp + 0x28u) - 0x100u) << 8);
-        w32(R[S1] + 4u, (0x6Cu - (uint32_t)(int32_t)(int16_t)mem_r16(sp + 0x2Au)) << 8);
+        w32(R[S1] + 4u, (MIDDLE_LINE - (uint32_t)(int32_t)(int16_t)mem_r16(sp + 0x2Au)) << 8);
         DEAD(NO_V0);
         CALL(8004F6C4, 3, 80020474);
         w32(R[S1] + 8u, r32(R[SP] + 0x3Cu) << 8);

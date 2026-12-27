@@ -50,8 +50,8 @@ uint32_t rectangle_command(uint32_t pc)
 
 /* One textured four-cornered command of 40 bytes, with the texture page the game's library works out from (2, 2, 0, 0x100)
  * and its flags set the way the library asks, linked into the list. corners are x, y for each of the four. */
-static const int16_t DIAMOND[8] = { 0x100, 0x3C, 0x180, 0x78, 0x80, 0x78, 0x100, 0xB4 };
-static const int16_t FULL[8] = { 0, 0, 0x200, 0, 0, 0xF0, 0x200, 0xF0 };
+static const int16_t DIAMOND[8] = { 0x100, PAL(0x3C, 0x40), 0x180, PAL(0x78, 0x80), 0x80, PAL(0x78, 0x80), 0x100, PAL(0xB4, 0xC0) };
+static const int16_t FULL[8] = { 0, 0, 0x200, 0, 0, PAL(0xF0, 0x100), 0x200, PAL(0xF0, 0x100) };
 
 static void quad_fill(uint32_t cmd, const int16_t *c)
 {
@@ -146,7 +146,7 @@ uint32_t screen_clear_and_cover(uint32_t pc)
     uint32_t cmd, i, list;
     switch (pc) {
     case 0:
-        frame_in(0x50, 0x40, 3);
+        frame_in(PAL(0x50, 0x58), 0x40, PAL(3, 4));
         R[S0] = R[A0];
         for (i = 0; i < 8; i++) w32(R[SP] + 0x20u + i * 4u, r32(0x80010230u + i * 4u));
         if ((int32_t)R[S0] > 0) {
@@ -158,6 +158,12 @@ uint32_t screen_clear_and_cover(uint32_t pc)
             CALL(80017204, 1, 800174E4);
             goto last;
         }
+#ifdef R64_EUR
+#define TWO R[S3]
+        R[S2] = 0x100;
+#else
+#define TWO R[S2]
+#endif
         R[A0] = R[SP] + 0x18u;
         mem_w16(R[SP] + 0x1Au, 0x100);
         mem_w16(R[SP] + 0x1Cu, 0x10);
@@ -169,9 +175,9 @@ uint32_t screen_clear_and_cover(uint32_t pc)
         DEAD(NO_V0);
         CALL(8004C600, 1, 80017518);
         R[S1] = VARS;
-        R[S2] = 2;
+        TWO = 2;
         cmd = take(0xCu);
-        mem_w8(cmd + 3u, R[S2]);
+        mem_w8(cmd + 3u, TWO);
         w32(cmd + 4u, 0xE6000000u);
         w32(cmd + 8u, 0);
         R[A0] = r32(LIST_AT) + HEAD; R[A1] = cmd;
@@ -194,7 +200,7 @@ uint32_t screen_clear_and_cover(uint32_t pc)
         DEAD(NO_V0);
         CALL(8004F244, 2, 800175F4);
         cmd = take(0xCu);
-        mem_w8(cmd + 3u, R[S2]);
+        mem_w8(cmd + 3u, TWO);
         w32(cmd + 4u, 0xE6000001u);
         w32(cmd + 8u, 0);
         R[A0] = r32(LIST_AT) + HEAD; R[A1] = cmd;
@@ -206,7 +212,7 @@ uint32_t screen_clear_and_cover(uint32_t pc)
         list = r32(VARS + 8u);
         mem_w16(R[SP] + 0x12u, 0);
         mem_w16(R[SP] + 0x14u, 0x200);
-        mem_w16(R[SP] + 0x16u, 0xF0);
+        mem_w16(R[SP] + 0x16u, PAL(0xF0, 0x100));
         mem_w16(R[SP] + 0x10u, mem_r16(list + 0x2034u));
         R[A0] = R[S1];
         R[A1] = R[SP] + 0x10u;
@@ -218,7 +224,7 @@ uint32_t screen_clear_and_cover(uint32_t pc)
         DEAD(NO_V0);
         CALL(8004F244, 2, 80017688);
         SPARE(COMPILED);
-        return frame_out(0x50, 0x40, 3);
+        return frame_out(PAL(0x50, 0x58), 0x40, PAL(3, 4));
     default:
         return leave_it(pc);
     }
@@ -250,11 +256,11 @@ uint32_t fade_band(uint32_t pc)
         v = ((b - a) * (amount & 0xFu)) >> 4;
         mem_w16(R[S0] + 8u, 0);
         mem_w16(R[S0] + 0x10u, 0);
-        mem_w16(R[S0] + 0xAu, 0xFFF4); mem_w16(R[S0] + 0xEu, 0xFFF4);
+        mem_w16(R[S0] + 0xAu, (uint32_t)-LEFT_ABOVE); mem_w16(R[S0] + 0xEu, (uint32_t)-LEFT_ABOVE);
         mem_w16(R[S0] + 0xCu, 0x200);
-        mem_w16(R[S0] + 0x12u, 0xE4);
+        mem_w16(R[S0] + 0x12u, PAL(0xE4, 0x100));
         mem_w16(R[S0] + 0x14u, 0x200);
-        mem_w16(R[S0] + 0x16u, 0xE4);
+        mem_w16(R[S0] + 0x16u, PAL(0xE4, 0x100));
         mem_w8(R[S0] + 4u, v + a); mem_w8(R[S0] + 5u, v + a); mem_w8(R[S0] + 6u, v + a);
         R[A0] = R[S0];
         DEAD(NO_V0);

@@ -18,7 +18,7 @@ enum {
     ONLY_BUTTONS = 0x12, STICK = 0x53, TWO_STICKS = 0x73, NO_WAY = 8,
     G_RECORDED = GAME + 0x204, G_KEYS = GAME + 0x70, G_NEAR = GAME + 0x190, /* the last: the object told that the recording ended */
     RECORDING = 0x210, NEXT_STEP = 0x1E8, /* from gp: the recorded game, how many steps in its first word, 8 bytes each from STEPS on */
-    STEPS = 0xC9C
+    STEPS = PAST_HELD + 0xC9C
 };
 
 /* Where a stick is, -128 to 127, from its byte, the middle and how far it goes to each side. The two axes do not

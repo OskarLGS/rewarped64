@@ -148,11 +148,14 @@ uint32_t level_pictures_reset(uint32_t pc)
             w32(R[A1] + 0x28C, 0); w32(R[A1] + 0x290, 0); w32(R[A1] + 0x74, 0); w32(R[A1] + 0xF0, 0);
             w32(R[A1] + 0xA0, 0); w32(R[A1] + 0x230, 0); w32(R[A1] + 0x210, 0);
             v = (r32(r32(0x80061044u) + 8) << 3) + 0x8006C2D8u;
-            v = (r32(v) & 0xF) << 8;
+            v = ((r32(v) & 0xF) - PAL(0, 3)) << 8;
             w32(R[A1] + 0x2A8, v);
             if ((int32_t)v < 0) w32(R[A1] + 0x2A8, 0);
             w32(R[A1] + 0x2A4, 0); w32(R[A1] + 0x308, 0); w32(R[A1] + 0x1E4, 0); w32(R[A1] + 0x218, 0);
             w32(R[A1] + 0x22C, 0); w32(R[A1] + 0x348, 0);
+#if LATER_DISC
+            w32(R[A1] + 0x18C, 0); w32(R[A1] + 0x1F4, 0);
+#endif
         }
         R[A0] = 0; R[A1] = 0; R[A2] = 0;
         DEAD(NO_V0);
@@ -189,7 +192,7 @@ uint32_t checkpoint_taken(uint32_t pc)
         frame_in(0x40, 0x20, 6);
         R[S3] = R[A0]; R[S0] = R[A1]; R[S1] = R[A2]; R[S5] = R[A3];
         if (r32(r32(r32(THE_LEVEL + 0xCC) + 0x10) + 0x2DC) & 0x2000u) goto out;
-        R[S4] = R[S0] == THE_LEVEL + 0xDB4u;
+        R[S4] = R[S0] == THE_LEVEL + PAST_HELD + 0xDB4u;
         if (R[S5] != 0) goto join;
         sp = R[SP];
         R[A2] = 0x4400; R[A1] = r32(HERO_RECORD); R[A3] = 0;
@@ -244,7 +247,7 @@ uint32_t checkpoint_taken(uint32_t pc)
                 v = (uint32_t)((int32_t)v >> 3);
                 p = (v << 2) + (r32(R[S0] + 0x30) << 3) + 0x8006C2D8u;
                 v = (R[A1] - (v << 3)) << 2;
-                v = (r32(p) >> (v & 31)) & 0xF;
+                v = ((r32(p) >> (v & 31)) & 0xF) - PAL(0, 3);
                 v <<= 8;
                 w32(R[S1] + 0x2A8, v);
                 if ((int32_t)v < 0) w32(R[S1] + 0x2A8, 0);
@@ -259,7 +262,7 @@ uint32_t checkpoint_taken(uint32_t pc)
             w32(R[S0] + 0xC48, r32(R[S0] + 0xC48) + r32(0x80068FF0u));
             for (i = 0; i < 0x300; i++) {
                 t1 = r32(MARKS + 4 * i);
-                v = r32(R[S0] + 0xC6C + 0x48 + 4 * i);
+                v = r32(R[S0] + PAST_HELD + 0xC6C + 0x48 + 4 * i);
                 w32(R[S0] + 0x48 + 4 * i, r32(R[S0] + 0x48 + 4 * i) | (~v & t1));
             }
             goto out;
@@ -289,7 +292,7 @@ uint32_t checkpoint_restored(uint32_t pc)
     case 0:
         frame_in(0x40, 0x20, 6);
         R[S4] = R[A0];
-        R[S0] = THE_LEVEL + 0xDB4u;
+        R[S0] = THE_LEVEL + PAST_HELD + 0xDB4u;
         R[A3] = r32(0x800691ACu);
         R[S5] = R[S4] == R[S0];
         R[A0] = r32(R[S4] + 0x30); R[A1] = r32(R[S4] + 0x38); R[A2] = R[S5];
