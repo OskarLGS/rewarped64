@@ -1,8 +1,8 @@
 # 14. In four megabytes?
 
-An N64 comes with 4 MB of memory. A small box sold apart, the Expansion Pak, makes them 8, and our ROM needs it. This chapter is a study: where the 8 MB go, how much of its own memory the game really uses, what could be given back, and whether all that adds up to a ROM for a console without the box. The first two steps have been taken, and the hardest has been tried on the PC ("The experiment that decides", below). All of it is about the USA disc on 25-12-2026.
+An N64 comes with 4 MB of memory. A small box sold apart, the Expansion Pak, makes them 8, and our ROM needs it. This chapter is a study: where the 8 MB go, how much of its own memory the game really uses, what could be given back, and whether all that adds up to a ROM for a console without the box. The first two steps have been taken, and the hardest has been tried on the PC ("The experiment that decides", below). All of it is about the USA disc on 25-12-2026; what was learnt two days later is in "Two pictures at full speed" and "Smaller caches", near the end, and changes the sum.
 
-**The short answer: no, not at the speed and with the picture we have today.** Every idea here together ends some 340 KB over. With pictures of 320 dots across instead of 512 it is still some 100 over. Only with two of those in memory instead of three does it fit, by about 40 KB, which is less than the error of the sum, and with two pictures the game slows down by a quarter to a third. But the steps are worth taking for the 8 MB build too: the first ones give more than one megabyte for better graphics.
+**The short answer: no, not at the speed and with the picture we have today.** Every idea here together ends some 340 KB over. With pictures of 320 dots across instead of 512 it is still some 100 over. Only with two of those in memory instead of three does it fit, by about 40 KB, which is less than the error of the sum, and with two pictures the game slowed down by a quarter to a third (no longer: see below). But the steps are worth taking for the 8 MB build too: the first ones give more than one megabyte for better graphics.
 
 A word on the figures: **(m)** is measured, **(e)** is estimated, that is, worked out from sizes or from a trial of something similar. 1 KB is 1,024 bytes, 4 MB are 4,096 KB.
 
@@ -196,13 +196,38 @@ But that spends all the room, also what goes now to the pages that are kept unco
 
 **What it means.** The step needs 512 KB of pool, 80 for what the game wrote and a dozen for tables and the block being unpacked: 740 KB saved of 1,344, against the 750 the plan had. It is not needed for the 8 MB build, and it is not enough for a 4 MB one: what is missing is the picture's memory, as before. If tiles and ready triangles could be halved (above), this step would be the next one, and it is no longer the great unknown.
 
+## Two pictures at full speed
+
+*27-12-2026.* The table above says that with two pictures instead of three everything takes a third to a half longer. That was for want of care, not of memory. The game asks for a picture to be shown only when it has done the sums of the next one, and by then the picture has been finished for some 30 ms. With three nobody notices; with two, those 30 ms are what makes it miss the screen's turn.
+
+So now the picture is handed to the screen as soon as the last of its drawing lists has been sent (a picture has two), without waiting for the game to say so (`gpu_list_sent`, `list_sent` in `n64/main.c`). The build is `EXTRA=-DSCREEN_PICTURES=2`.
+
+In 18 moments of the heaviest known, the mean of a second is within 10 ms of what it was with three, but for level file `1D`, 19 ms more (m). **225 KB back, at the same speed and with the same picture.** Three is still what is built unless asked, because ares does not count the graphics chip's time, and a chip that is late has less room with two: that has to be seen on a console. The big sizes of chapter 15 always use two.
+
+On the way a mistake came out that three pictures had too: a game that clears its picture in two stretches made ours believe that the picture had shrunk, and black bars showed. In the worst moment found the average difference from the original's picture went from 4.49 steps of colour to 0.41.
+
+## Smaller caches
+
+*27-12-2026.* The tiles, the triangles ready to draw, the scenery and the objects each have a room of their own, whose size was chosen when there was memory to spare. Each can now be set (`EXTRA="-DBIG_TILES=80 -DSMALL_TILES=160 -DRUN_ROOM=640 -DSCENE_ROOM=2048 -DOBJECT_ROOM=0x40000"`), and `COUNT_ROOM` says how much of each is in use.
+
+| Cut | KB back | Price |
+|---|---|---|
+| Tiles: 80 big and 160 small instead of 128 and 256; ready triangles: 640 a picture | 226 (m) | little |
+| Half the room for the scenery's polygons and for objects | 414 (m) | up to 17% more work in the worst moments (m) |
+| Two pictures instead of three | 225 (m) | none seen in ares |
+
+That is 865 KB. In the 42 level files at most 142 small tiles and 73 big ones were in use at once. Halving the scenery has a trap: with fewer polygons kept, more have to be made just for one picture, and 2,059 were seen at once where there was room for 2,048. The ones too many would be missing from the picture. There is room for 2,304 in that build.
+
+None of the first two cuts is on: their price in time has to come down first.
+
+**And the sum?** It is less far away, and still far. A ROM for 4 MB is some 2,180 KB over today; these are 865 of them. The author has asked for it without losing anything in picture, speed or content, and says why it should be possible: the original did it with 3.5 MB. What is left has to come out of our own overhead and of the pages by pieces.
+
 ## What this does not know
 
 - The robot does not play like a person and does not finish levels. "Never touched" means never in these runs.
 - The pool was real on the PC, but the console's times for it are sums, not measurements: pieces times what the compressors took in chapter 8. The pack with cut entries was measured, not made. The time the console needs to notice a missing piece is not counted.
 - On the console the second processor reads some of the pages by itself (the map of land and sea cells, `n64/draw.c`), and it does not see that a piece is missing nor that it left: those would have to be copied first. The PC cannot show such a mistake.
 - "Longest without use" is known on the PC frame by frame. The console's address translation knows it more roughly.
-- Half the room for scenery and objects was timed at five moments and its pictures were not compared. If a level needs more at once, something would be missing from the picture.
 - All times are ares', which does not count what the graphics chip takes to paint nor its fight with the processor for memory. Nothing here has run on a console, with 4 MB or with 8.
 - The estimates are more likely to shrink than to grow: it is easy to forget what the new way needs for itself.
 

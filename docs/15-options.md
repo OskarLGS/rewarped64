@@ -1,0 +1,118 @@
+# 15. A page of options
+
+Until now every choice was made when the ROM was built. This chapter is about letting the player choose: a page of our own, inside a game that knows nothing about it, with the size of the picture, two ways to change its look and, on the European disc, the language. All of it dates from 27-12-2026, for the N64 only, and has been run in ares and nowhere else.
+
+| Row | Choices | From when |
+|---|---|---|
+| Picture | 512×240 (the original's), 512×480, 640×480 | on pressing A, after a moment of black |
+| Edges | sharp (the original's), smooth | at once, after a moment of black |
+| Shapes | steady, wobbly (the original's) | at once |
+| Language (European disc only) | those the cartridge has | at once |
+
+The first three rows are the USA ROM's; the European one has only the last ("What the European ROM lacks", below).
+
+## Where the page goes
+
+The game has a pause menu, but it is a program in the game's own script language, drawn by the game's own objects. Adding lines to it would mean writing new script for each disc. So the page is **ours from end to end**: `n64/page.c` draws it with the graphics chip on top of a finished picture, covering it all, and the game goes on underneath without knowing. While the page is open the game is told that nobody is touching the controller. That is all it takes to keep it still, and it means that nothing of the game's state changes: whoever opens the page and closes it again plays on from the same place.
+
+There are two ways in.
+
+**From the pause, with L.** A word in the game's memory says whether it is paused. Half a second after it changes, when the game's own pause has settled on the screen, a small line says so at the top left: "L: MORE OPTIONS". ("More", because the pause has an OPTIONS of its own, for sound and vibration.)
+
+**From the title, with a third line.** The title's menu says "new game" and "load game". On the USA disc it can also show a third line, the hidden way into the bundled demo of another game, which our cartridges leave out (chapter 8). A word in memory says whether that line is shown, and the menu looks at it when it appears. So we set the word, write our own text over the line's, and the game itself draws it, colours it and moves the cursor to it. We only have to notice that somebody presses the button while the cursor is there. The cursor lives in the menu's object, which can be anywhere in memory; it is found by what is always the same in it, the address of its code. Looking for it takes some 30 ms, so it is done only when a button is pressed, and the place is remembered.
+
+## What it is painted with
+
+- **The sky** is ours, made by `tools/page.py` when the ROM is built: 64 by 48 dots, stretched to the whole screen with the chip's smoothing, which is all that a soft background needs. The stars are drawn one by one, move at different speeds and twinkle.
+- **The logo** is the project's.
+- **The letters are the game's**, and they are not in this repo. `tools/page.py` takes them from the player's own disc when the ROM is made, as the rest of the game is. They are grey there, and the game colours them from top to bottom; so do we. That alphabet has only capitals, digits and a few signs. The two arrows are one glyph and its mirror image.
+
+It all comes to some 165 KB (120 on the European disc, whose logo is smaller), and it is in memory only while the game is paused or the page is open. If there is no memory for it, there is no page, and the game goes on.
+
+## The corner that nobody draws
+
+This was the only hard part. In its pause the game does not draw the scene again: it draws its panels, and leaves the corner with the frozen level as it was. Nor does it ever draw the 12 rows above and below its window. On the original that is fine, because nobody else touches the picture. Our page covers it all, so after closing it the corner showed pieces of the page.
+
+The first idea, to copy that corner from one picture to the next, was wrong: it is not copied, each picture simply still has it. What works is to put a clean picture aside while the game is paused (one copy, 240 KB, let go when the pause ends) and, after closing the page, to lay it *under* the next pictures, before the game draws its panels: one for each picture that still had the page in it. If there is no memory for the copy those pictures begin black.
+
+The copy is always 512 by 240, also with the bigger sizes. The frozen corner looks a little coarser after a visit to the page, until the game goes on.
+
+## The size of the picture
+
+Everything in `n64/draw.c` is still worked out for the original's 512 by 240. Only at the end, on the way to the graphics chip, is each place made bigger: 5/4 across for 640 dots, twice down for 480 lines. The places of the corners come out in quarters of a pixel (chapter 9), so there is real detail to gain and not just bigger dots: edges and far things are sharper. Textures are the same.
+
+480 lines on a television mean that each of its turns shows every second line. That is how the console makes it, and it can flicker on an old television; an emulator hides it.
+
+What it costs, in four of the heaviest level files. The time is what the graphics chip would need, worked out from its commands as in chapter 6, "And the chip that paints": milliseconds in each second, mean and worst.
+
+| Level file | 512×240 | 512×480 | 640×480 |
+|---|---|---|---|
+| `03` | 428, 467 | 706, 766 | 788, 850 |
+| `0F` | 456, 525 | 697, 773 | 774, 861 |
+| `10` | 499, 526 | 804, 886 | 886, 998 |
+| `1D` | 549, 620 | 819, 964 | 903, **1,085** |
+| Memory left, KB | 2,107 | 1,627 | 1,387 |
+
+A thousand is all there is, and these figures leave out the waits for the memory that the chip shares. So: 512 by 480 should hold on a console, just; 640 by 480 is at the limit and over it in the worst scenes. That is why the page says that it may be slower. **ares does not show it**, because it does not count the chip's time: there all three run the same.
+
+The memory figures are with two pictures in memory instead of three (chapter 14, "Two pictures at full speed"), and the two big sizes always have two: a third does not fit.
+
+**Only with the Expansion Pak.** The big sizes need its memory. On a console without it the page still shows them, says "NEEDS THE EXPANSION PAK", and A does nothing. If one had been chosen before and the box is no longer there, the game starts in the original size. (Today the whole ROM stops at its first screen without the box, so that rule is for the day of the 4 MB build. It was tried with a build that says that there is none: `EXTRA=-DNO_PAK`.)
+
+The size can also be chosen on the first screen, with left and right.
+
+## Smooth edges
+
+Drawing an edge smoothly usually costs dear: the chip has to read what is already in the picture to mix it with the new colour, and reading takes as long as writing. This console was designed with a cheaper way, half of which is not in the graphics chip at all.
+
+With each pixel of a 16-bit picture the memory keeps a few hidden bits, that only the graphics chip and the video chip can see: how much of the pixel is covered by the triangle that painted it. When the video chip sends the picture to the screen and finds a pixel that is covered only in part, it mixes it with its neighbours by that much. So the edge is smoothed *on its way to the television*.
+
+We were writing "fully covered" always. The option writes the true number, and turns the video chip's filter on (`draw_look`). What is solid needs nothing read back for that, so **the graphics chip has the same work**. What is see-through reads the picture anyway, and leaves the number that was there. In a trial of eight seconds in ares each second took what it took before, give or take 2 ms.
+
+It is not the best smoothing there is. It is done with the neighbours that ended up in the picture, not with what was really behind; the edges between two triangles of one surface are softened a little too; and the picture is a touch softer everywhere, because the same filter stretches 512 dots to the width of the screen gradually instead of repeating some of them. Hence a choice, and not the way it always is. A television's cable softens more than this.
+
+## Shapes that tremble
+
+The original's 3D coprocessor gives the place of a corner in whole pixels. When something moves slowly, its corners jump from one pixel to the next, each at its own time, and the shape trembles: it is the look that everybody remembers from that console. Ours keeps quarters of a pixel, so they hardly do.
+
+"Wobbly" gives it back. The program of the second processor (`n64/rsp_scene.S`) has one more number, a mask through which every corner passes: all ones, or all ones but the last two bits. It takes two instructions more for each polygon of the scenery, and as many for each triangle of an object. Our quarters were also moved half a pixel, which on average is what cutting takes away; that has to go when they are really cut.
+
+In one picture of level file `10` drawn both ways, 5,266 of its 122,880 dots change, all of them at edges, and no holes appear: neighbours share their corners, so they are cut the same way. The other half of that look, textures that bend, is always there: we draw them the original's way (chapter 9).
+
+With the bigger sizes the corners are still cut to the pixels of 512 by 240, that is, they jump by more than one dot. That is the original's trembling, only drawn finer.
+
+## The languages of the European disc
+
+That disc asks for the language in the title too: a third line, changed with left and right. Now that line says "options" in the language in use, and the language is a row of our page. Its headings are in the five languages; the letters have no accents, so neither have the words.
+
+**A cartridge has room for two.** Speech is what takes the room, 5.9 million bytes per language (chapter 8). `only=en+es` in `tools/pack.py` keeps two instead of one, and notes at the end of the pack which ones; the page offers just those. English and Spanish are 61.5 million bytes. With `only=es`, or any other alone, there is nothing to choose, and the title has no third line.
+
+**The game changes its own language.** A variable says which one it is. Written before the menu appears, it is enough: that is how the choice kept in the cartridge comes back. Written afterwards it is not, because the menu has already made its lines of text. So then the page does what a player would: it tells the game that somebody is pressing left or right on that line, as many times as it takes, and the game does the rest. Left and right pressed by the real player on that line are kept from it, since that is done in our page now.
+
+### What the European ROM lacks
+
+It still carries the original's sound and video memory, and its CD drive (chapter 8), so in the title it has only some 160 KB free. No bigger picture fits, and the logo had to be made smaller for the page to fit at all. Where that version says that it is paused is known but not used: there the page opens only from the title. All that is waiting for that disc's turn (roadmap, "One disc first").
+
+## Where the choice is kept
+
+In the cartridge's save memory, in a sector of the memory card that the card's own format never uses, with a mark and a check. The game does not see it and saved games are not touched. A ROM started for the first time has the original's size, sharp edges and steady shapes.
+
+## What it cost when nobody had chosen anything
+
+Nothing, one would say: with the original's size the sums are the same as before. And the pictures were, and so were the milliseconds of level 1, because a second that has time to spare takes a second. The checks before publishing told another story: the second game's river (chapter 12) took 1,657 ms instead of 1,390.
+
+Two causes. That each corner is made bigger by a number that is only known while running costs a little, even when the number is one. The first two games cannot choose, so there it is fixed when building. And, nearly all of it: **the functions had moved**. Which of them share a place in the processor's small memory for code is arranged by hand (chapter 6, "Placed from what really happens"), and the arrangement was made for a program without the page. Arranged again, the river takes 1,381.
+
+The third game had the same illness and hid it. Counting only the work, without the waiting for the screen, its heaviest moments took between 536 and 823 ms of each second before all this, between 605 and 896 with it, and between 542 and 826 now. That margin is what a real console will need for what ares does not count. The lesson: *a time that does not change says nothing while there is time to spare; look at the work.*
+
+## How it was checked, and what was not
+
+By script, in ares, with builds that press the buttons by themselves (`EXTRA=-DPAGE_TEST=1` from a snapshot, into the pause; `=2` from power-on, into the title) and print pictures of what is on the screen:
+
+- pause, L, 640 by 480, smooth, wobbly, close: the frozen corner is whole, the game goes on, and a second takes what it took;
+- title: the third line, the page, another size, close, and then "load game" still opens;
+- the choice is there after switching off and on;
+- without the Expansion Pak (made believe): the big sizes cannot be used, and one chosen before goes back;
+- the European ROM with English and Spanish: the page and the menu change language, and the second start is in Spanish. Every sector of its pack was compared with the disc's.
+
+Not checked: any of it on a real console; flicker with 480 lines; how the smoothing looks on a television; the size's choice on the first screen, which nobody has looked at since it was written; the speech in the second language, by ear; and any level on the European ROM. The whirl into a level at 640 dots was seen with a faint seam, and has not been looked at again.

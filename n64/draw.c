@@ -94,7 +94,11 @@ static uint32_t texpage;            /* the current texture page, as the game las
 static int bl;                      /* the primitive being drawn is see-through */
 /* Everything here is worked out for a screen as wide and tall as the game's (screen_w, screen_h), and grows at the last moment, on
  * its way to the hardware: that many quarters as wide, that many times as tall. Set before draw_scenes. */
+#ifdef R64_FIRST_GAMES
+enum { draw_wide = 4, draw_tall = 1 }; /* they have no memory for bigger ones, and working it out for each corner cost the river 13% */
+#else
 int draw_wide = 4, draw_tall = 1;
+#endif
 static int screen_w, screen_h;
 #ifdef LIGHT_LAYER
 static int layer_cells;             /* squares of 64 by 16 added in this picture (light_layer.h) */
@@ -113,7 +117,11 @@ static void picture_done(surface_t *next), run_turn(void);
  * all the same, that goes in the next one. */
 int draw_closed;
 void picture_open(void);
+#ifdef R64_FIRST_GAMES /* always three pictures: never closed before its time */
+#define OPEN() ((void)0)
+#else
 #define OPEN() do { if (draw_closed) picture_open(); } while (0)
+#endif
 #ifdef COUNT_ROOM
 unsigned room_used[3];
 static int run_next, run_end;
@@ -805,6 +813,11 @@ static rdpq_combiner_t combiner(int m)
     return (m & 3) == 0 ? RDPQ_COMBINER_SHADE : (m & 3) == 2 ? RDPQ_COMBINER_TEX_SHADE : RDPQ_COMBINER_TEX_FLAT;
 }
 static uint64_t ready_modes[64]; /* what rdpq made of each mode, the first time it was needed */
+static int smooth_edges;
+static uint64_t covered(int m, uint64_t other) /* what a mode does with the number that says how much of a pixel is covered: draw_look */
+{
+    return (other & ~SOM_COVERAGE_DEST_MASK) | (!smooth_edges ? SOM_COVERAGE_DEST_ZAP : m & 8 ? SOM_COVERAGE_DEST_SAVE : SOM_COVERAGE_DEST_CLAMP);
+}
 static void set_mode(int m)
 {
     rdpq_combiner_t colour;
@@ -826,7 +839,7 @@ static void set_mode(int m)
         rdpq_mode_alphacompare(1); /* see-through texels are not drawn (the threshold stays in the hardware: nobody else sets it) */
         rdpq_mode_tlut((m & 4) ? TLUT_NONE : (m & 16) ? TLUT_IA16 : TLUT_RGBA16);
     }
-    ready_modes[m] = rdpq_get_other_modes_raw(); /* waits for everything sent so far: once per mode, never again */
+    ready_modes[m] = covered(m, rdpq_get_other_modes_raw()); /* waits for everything sent so far: once per mode, never again */
 }
 
 static void use(const Tile *t)
@@ -1867,6 +1880,7 @@ typedef struct {
     uint32_t modes[10][6], heads, ready;
     uint32_t effect, unused;
 } View;
+static int half = 2; /* a pixel: on average what cutting to whole pixels takes; 0 when they are cut */
 static void view_of(int16_t *v, const int32_t *view, uint32_t screen)
 {
     int i;
@@ -1874,7 +1888,7 @@ static void view_of(int16_t *v, const int32_t *view, uint32_t screen)
     v[8] = (int16_t)view[4];
     v[9] = (int16_t)((view[5] & 0xFFFF) >> 1);
     v[10] = (int16_t)(view[5] >> 8 & 255); v[11] = (int16_t)(view[5] << 8);
-    v[12] = (int16_t)((view[6] >> 14) - 2); v[13] = (int16_t)((view[7] >> 14) - 2); /* half a pixel less: on average what cutting to whole pixels takes */
+    v[12] = (int16_t)((view[6] >> 14) - half); v[13] = (int16_t)((view[7] >> 14) - half);
     v[14] = (int16_t)(screen << 2); v[15] = (int16_t)(screen >> 16 << 2);
 }
 
@@ -2007,6 +2021,7 @@ static void object_paint(uint32_t *rgba, const uint32_t *colors, uint32_t code, 
  * one of the 64-byte pieces that rsp_object.S brings of a table; the triangles are among those of its objects. */
 enum { SHADOWS = 32 };
 static uint16_t (*shadow_heads)[SHADOWS];  /* of two pictures */
+static View *run_seen;                     /* what rsp_scene.S wants to know of the triangles in runs */
 static View *shadow_view;                  /* and what rsp_scene.S wants to know of each */
 static ObjectTexture *shadow_texture;      /* none */
 static int object_draw(Scene *s, const ObjectCall *o);
@@ -2348,6 +2363,9 @@ static int surface_draw(Scene *s, const Surface *o)
  * read again every time another program has been running, as happens in each picture. */
 void draw_size(int wide, int tall)
 {
+#ifdef R64_FIRST_GAMES
+    (void)wide; (void)tall;
+#else
     int16_t *d = (int16_t *)rsp_scene.data, *end = (int16_t *)rsp_scene.data_end;
     int i, wide_was = draw_wide, tall_was = draw_tall;
     while (d < end && (d[0] != -4096 || d[1] != 4092)) d += 8;
@@ -2359,6 +2377,29 @@ void draw_size(int wide, int tall)
     memset(shown, 0, sizeof shown); /* those are gone */
     if (clean.px && (wide != wide_was || tall != tall_was)) clean_from(clean.px, clean.stride, wide_was, tall_was);
     drawing = 0;
+#endif
+}
+
+/* How it looks, which the player chooses (page.c). Wobble: corners on whole pixels, as the original. Smooth: each pixel at a triangle's edge
+ * is written with how much of it the triangle covers, and the chip that sends the picture to the screen mixes it with those beside it
+ * (main.c asks it to). Nothing is read back for that, so painting costs the same. What is see-through leaves the number that was there. */
+void draw_look(int wobble, int smooth)
+{
+    static const uint8_t used[] = { 0, 8, 2, 6, 10, 14, 26, 30, 34, 38 };
+    int16_t *d = (int16_t *)rsp_scene.data;
+    unsigned i;
+    while (d[0] != -4096 || d[1] != 4092) d += 8; /* draw_size has found it before */
+    d[7] = wobble ? -4 : -1;
+    data_cache_hit_writeback(d, 16);
+    half = wobble ? 0 : 2;
+    smooth_edges = smooth;
+    for (i = 0; i < 64; i++) if (ready_modes[i]) ready_modes[i] = covered((int)i, ready_modes[i]);
+    for (i = 0; i < sizeof used; i++) modes[mode_code(used[i])][5] = (uint32_t)ready_modes[used[i]];
+    memcpy(run_seen->modes, modes, sizeof modes);
+#ifndef R64_FIRST_GAMES
+    for (i = 0; i < 2; i++) memcpy(shadow_view[i].modes, modes, sizeof modes);
+#endif
+    mode = -1;
 }
 
 void draw_scenes(void)
@@ -2396,7 +2437,7 @@ void draw_scenes(void)
         v->heads = PhysicalAddr(heads); v->ready = PhysicalAddr(run);
         for (i = 0; i < 2 * RUN; i++) heads[i] = (uint16_t)(i + 1);
         shadow_view = v; /* the shadows' begin as this one */
-        run_view = PhysicalAddr(v); run_overlay = scene_overlay;
+        run_seen = v; run_view = PhysicalAddr(v); run_overlay = scene_overlay;
     }
     object_overlay = rspq_overlay_register(&rsp_object);
     object_hooks.memory = malloc_uncached(OBJECT_MEMORY);

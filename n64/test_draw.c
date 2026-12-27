@@ -41,8 +41,16 @@ static int n_words, n_waits, piped; /* piped: the pipeline has drained since the
 #define UncachedAddr(p) (p)
 #define gap_before_ram ram /* no gap here: every tile from malloc */
 #define malloc_uncached_aligned(align, n) malloc(n)
-#define DEFINE_RSP_UCODE(name) static int name
-#define rspq_overlay_register(u) ((uint32_t)*(u))
+#define DEFINE_RSP_UCODE(name) static struct { uint8_t *data, *data_end; } name /* never sent anywhere; draw_scenes is not called here */
+#define free_uncached free
+#define SOM_COVERAGE_DEST_CLAMP 0ull
+#define SOM_COVERAGE_DEST_ZAP (2ull << 8)
+#define SOM_COVERAGE_DEST_SAVE (3ull << 8)
+#define SOM_COVERAGE_DEST_MASK (3ull << 8)
+#define rdpq_sync_load() ((void)0)
+#define rdpq_set_mode_copy(t) ((void)0)
+#define rdpq_tex_blit(s, x, y, p) ((void)(s))
+#define rspq_overlay_register(u) ((void)(u), 0u)
 #define data_cache_hit_writeback(p, n) ((void)(p))
 #define data_cache_hit_invalidate(p, n) ((void)(p))
 #define data_cache_hit_writeback_invalidate(p, n) ((void)(p))
@@ -94,6 +102,7 @@ void fatal(const char *f, ...) { fail(f); exit(1); }
 uint8_t ram[RAM_SIZE]; /* the land and the sea ask for it: not tested here either */
 #define ONE_PASS /* the textures drawn in two, solid and mixed, are not tested here */
 #include "draw.c"
+void picture_open(void) {}
 
 static void change_target(void *to)
 {

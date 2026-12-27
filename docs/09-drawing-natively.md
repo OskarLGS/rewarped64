@@ -262,7 +262,7 @@ What is left for the main processor is a list: which records, from far to near, 
 
 **Among the objects.** The commands of the objects stay in the game's table, and the scenery is no longer there. So whoever walks the table (`hw.c`) has to stop on the way: before the commands of one place in the table go out, the part of the scenery that lies behind it does.
 
-**Finer than the original.** Places on the screen come out in quarters of a pixel, where the original cuts them to whole ones. Far scenery trembles less when the camera moves.
+**Finer than the original.** Places on the screen come out in quarters of a pixel, where the original cuts them to whole ones. Far scenery trembles less when the camera moves. (Since 27-12-2026 the player can have the whole pixels back: [chapter 15](15-options.md), "Shapes that tremble".)
 
 How it was checked:
 

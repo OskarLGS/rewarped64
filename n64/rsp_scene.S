@@ -6,7 +6,7 @@
 # triangles handed to the graphics hardware with the SDK's own routine for that.
 #
 # The sums are the original coprocessor's, four corners at a time, with one difference: places on the
-# screen come out in quarters of a pixel where the original cut them to whole ones.
+# screen come out in quarters of a pixel where the original cut them to whole ones (which the player can have back: docs/15).
 #
 # While one record is worked on, the next is already on its way from main memory.
 #
@@ -34,7 +34,8 @@
 	.align 4
 LIMITS:  .half -4096, 4092        # where the original cuts a place on the screen, in quarters of a pixel
 DELTA:   .half 0, 0               # from there to the picture being drawn
-	.half 0, 1, 1, 0                # how much bigger that one is: across, a fraction and 1; down. draw_scenes writes these and the next
+	.half 0, 1, 1                   # how much bigger that one is: across, a fraction and 1; down. draw_size writes these and GROW
+	.half -1                        # what is kept of a place: all of it, or (-4) only whole pixels, as the original. draw_look writes it
 GROW:    .half 0, 0, 0, 0, 0, 0, 0, 0 # the same for places in pairs, x and y: the fractions, and the whole
 	.half 1, 1, 1, 1, 1, 1, 1, 1
 
@@ -293,6 +294,8 @@ Placed:
 	vge v_y, v_y, v_limits.e0
 	vlt v_x, v_x, v_limits.e1
 	vlt v_y, v_y, v_limits.e1
+	vand v_x, v_x, v_limits.e7
+	vand v_y, v_y, v_limits.e7
 
 	# outside, if every corner is beyond the same side
 	li t5, 0xF
@@ -443,9 +446,11 @@ Object:
 	lbu t1, %lo(MOVE) + 3
 	andi t1, 1                      # the shadow's: as they are
 	bnez t1, 1f
-	li t1, %lo(GROW)
-	lqv v_y, 0x00,t1
-	lqv v_z, 0x10,t1
+	li t1, %lo(LIMITS)
+	lqv v_z, 0x00,t1
+	lqv v_y, 0x10,t1                # GROW, and the rest of it
+	vand v_x, v_x, v_z.e7
+	lqv v_z, 0x20,t1
 	vmudm v__, v_x, v_y
 	vmadh v_x, v_x, v_z
 1:

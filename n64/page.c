@@ -1,4 +1,4 @@
-/* Our own page of options (docs/14, "A choice for the player"), drawn on top of the finished picture and covering it all. Two ways in:
+/* Our own page of options (docs/15), drawn on top of the finished picture and covering it all. Two ways in:
  * with the game paused, L; and in the title's menu a third line, one that the game has there already and does not show. While the page is
  * open the game goes on underneath, and is told that nobody touches the controller. The choice is kept in the cartridge.
  * The sky and the logo are ours; the letters are the game's, taken from the player's disc when the ROM is made (tools/page.py). */
@@ -9,7 +9,14 @@
 #ifndef PICTURE_SIZE
 #define PICTURE_SIZE 0
 #endif
-int picture_size = PICTURE_SIZE, picture_wanted = -1; /* wanted: main.c makes it so when a picture is over; -1: nothing to do */
+#ifndef WOBBLE
+#define WOBBLE 0
+#endif
+#ifndef SMOOTH
+#define SMOOTH 0
+#endif
+int picture_size = PICTURE_SIZE, picture_wanted = -1; /* wanted: main.c makes it so when a picture is over, and the two below; -1: nothing to do */
+int wobble = WOBBLE, smooth = SMOOTH; /* corners on whole pixels, as the original; and the edges mixed with what is beside them (draw_look in draw.c) */
 const char *const size_names[SIZES] = { "512X240", "512X480", "640X480" }, *const size_words[SIZES] = { "AS THE ORIGINAL", "SHARPER. EXPANSION PAK", "SHARPEST, MAY SLOW DOWN. EXPANSION PAK" };
 
 /* Kept in a sector of the saved games' card that its format leaves unused for ever: 56 to 62 of its first block. */
@@ -32,23 +39,26 @@ void options_load(void)
     const uint8_t *s = load_sector(SECTOR);
     if (!memcmp(s, mark, 4) && s[4] < SIZES && s[5] == (uint8_t)~s[4]) picture_size = s[4];
     if (!memcmp(s, mark, 4) && s[7] == (uint8_t)~s[6]) language = (int8_t)s[6];
+#if !WOBBLE && !SMOOTH
+    if (!memcmp(s, mark, 4) && s[9] == (uint8_t)~s[8]) { wobble = s[8] & 1; smooth = s[8] >> 1 & 1; }
+#endif
 #endif
     if (!size_fits(picture_size)) picture_size = 0;
 }
 void options_save(void)
 {
     uint8_t s[128] = { 0 };
-    memcpy(s, mark, 4); s[4] = (uint8_t)picture_size; s[5] = (uint8_t)~s[4]; s[6] = (uint8_t)language; s[7] = (uint8_t)~s[6];
+    memcpy(s, mark, 4); s[4] = (uint8_t)picture_size; s[5] = (uint8_t)~s[4]; s[6] = (uint8_t)language; s[7] = (uint8_t)~s[6]; s[8] = (uint8_t)(wobble | smooth << 1); s[9] = (uint8_t)~s[8];
     if (memcmp(load_sector(SECTOR), s, sizeof s)) save_sector(SECTOR, s);
 }
 
 #ifdef OUR_PAGE /* the discs whose addresses are known: USA; and Europe, with LANGUAGES */
 enum { START = 1 << 3, UP = 1 << 4, RIGHT = 1 << 5, DOWN = 1 << 6, LEFT = 1 << 7, L = 1 << 10, CROSS = 1 << 14, SQUARE = 1 << 15 }; /* of the original's pad */
-enum { PICTURE, LANGUAGE, BACK };
+enum { PICTURE, EDGES, CORNERS, LANGUAGE, BACK };
 #ifdef LANGUAGES
 static const uint8_t rows[] = { LANGUAGE, BACK };
 #else
-static const uint8_t rows[] = { PICTURE, BACK };
+static const uint8_t rows[] = { PICTURE, EDGES, CORNERS, BACK };
 #endif
 enum { ROWS = sizeof rows };
 static int paused, open, choice, row, letting_go, covered; /* paused: for how many frames; covered: pictures that still have the page in them */
@@ -171,6 +181,8 @@ uint16_t options_pad(uint16_t pad)
     else if (fresh & (UP | DOWN)) row = (row + (fresh & DOWN ? 1 : ROWS - 1)) % ROWS;
     else if (rows[row] == PICTURE && step) choice = (choice + SIZES + step) % SIZES;
     else if (rows[row] == PICTURE && (fresh & CROSS) && choice != picture_size && size_fits(choice)) picture_wanted = choice;
+    else if (rows[row] == EDGES && (step || (fresh & CROSS))) { smooth = !smooth; picture_wanted = picture_size; }
+    else if (rows[row] == CORNERS && (step || (fresh & CROSS))) { wobble = !wobble; picture_wanted = picture_size; }
 #ifdef LANGUAGES
     else if (rows[row] == LANGUAGE && step && now_in() == language) do language = (language + LANGUAGE_COUNT + step) % LANGUAGE_COUNT; while (!(kept >> language & 1));
 #endif
@@ -283,21 +295,23 @@ void options_draw(void)
     letters();
     in = now_in();
     middle(1, 110, 26, 26, &BLUE, headings[in]);
-    for (i = 0, y = 148; i < ROWS; i++) {
+    for (i = 0, y = ROWS > 2 ? 138 : 148; i < ROWS; i++) {
         const Ink *ink = i == row ? &ORANGE : &BROWN;
         const char *label = "PICTURE", *value = size_names[choice], *more = size_fits(choice) ? size_words[choice] : "NEEDS THE EXPANSION PAK";
-        if (rows[i] == BACK) { middle(0, 188, 16, 16, ink, backs[in]); continue; }
+        if (rows[i] == BACK) { middle(0, ROWS > 2 ? y : 174, 16, 16, ink, backs[in]); continue; }
+        if (rows[i] == EDGES) { label = "EDGES"; value = smooth ? "SMOOTH" : "SHARP"; more = smooth ? "SOFTENED ON THEIR WAY TO THE SCREEN" : "AS THE ORIGINAL"; }
+        if (rows[i] == CORNERS) { label = "SHAPES"; value = wobble ? "WOBBLY" : "STEADY"; more = wobble ? "AS THE ORIGINAL" : "THEY DO NOT TREMBLE AS THEY MOVE"; }
 #ifdef LANGUAGES
         if (rows[i] == LANGUAGE) { label = languages[in]; value = names[in]; more = ""; }
 #endif
         text(0, 88, y, 16, 16, ink, label);
         snprintf(line, sizeof line, "< %s >", value);
         text(0, 424 - length(0, 16, line), y, 16, 16, ink, line);
-        middle(0, y + 18, 11, 12, &BLUE, more);
-        y += 34;
+        if (i == row) middle(0, 200, 11, 12, &BLUE, more);
+        y += 15;
     }
     if (rows[row] == PICTURE && choice != picture_size && size_fits(choice)) snprintf(line, sizeof line, "A: USE IT     B: %s", backs[in]);
     else snprintf(line, sizeof line, rows[row] == PICTURE && choice == picture_size ? "IN USE     B: %s" : "B: %s", backs[in]);
-    middle(0, 212, 11, 12, &BROWN, line);
+    middle(0, 215, 11, 12, &BROWN, line);
 }
 #endif

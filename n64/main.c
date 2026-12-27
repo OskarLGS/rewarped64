@@ -13,6 +13,7 @@ void draw_begin(surface_t *fb);
 #include "page.h"
 extern int draw_wide, draw_tall; /* draw.c */
 void draw_size(int wide, int tall);
+void draw_look(int wobble, int smooth);
 #ifndef SCREEN_PICTURES
 #define SCREEN_PICTURES 3 /* of 240 KB each; 2: see picture_close */
 #endif
@@ -197,13 +198,14 @@ static void picture_close(void) { picture_topped(); rdpq_detach_show(); draw_clo
 static void list_sent(void) { if (++lists == 2 && !draw_closed) picture_close(); }
 
 /* The size the player chose (page.c names them). The big ones have twice the lines, one half in each turn of the screen, and
- * give the drawing chip 1.6 and 1.8 times as much work (docs/14); there is room for two of those. */
+ * give the drawing chip 1.6 and 1.8 times as much work (docs/15); there is room for two of those. */
 static const resolution_t sizes[SIZES] = { { 512, 240, false }, { 512, 480, true }, { 640, 480, true } };
-static int pictures; /* how many there are */
+static int pictures, smooth_now; /* how many there are; and whether the screen's chip smooths them */
 static void pictures_made(void)
 {
     pictures = picture_size ? 2 : SCREEN_PICTURES;
-    display_init(sizes[picture_size], DEPTH_16_BPP, (uint32_t)pictures, GAMMA_NONE, FILTERS_DISABLED);
+    display_init(sizes[picture_size], DEPTH_16_BPP, (uint32_t)pictures, GAMMA_NONE, smooth ? FILTERS_RESAMPLE_ANTIALIAS : FILTERS_DISABLED);
+    smooth_now = smooth;
     gpu_list_sent = pictures < 3 ? list_sent : 0;
 }
 #ifdef OUR_PAGE
@@ -213,11 +215,13 @@ static int room_for(int size)
     free(two); free(one);
     return two != 0;
 }
-/* Another size, between one picture and the next: the screen goes black for a moment. */
+/* What the player chose, between one picture and the next. For another size or smoothing the screen goes black for a moment. */
 static void pictures_change(void)
 {
     int i, was = picture_size;
     draw_wait();
+    draw_look(wobble, smooth);
+    if (picture_wanted == was && smooth == smooth_now) { picture_wanted = -1; options_save(); return; }
     for (i = 1; i < pictures; i++) while (!display_try_get()) rspq_flush(); /* all but the one on the screen are ours: none is on its way there */
     display_close();
     picture_size = room_for(picture_wanted) ? picture_wanted : was; /* what was there before fits */
@@ -255,7 +259,9 @@ static __attribute__((noinline, noreturn)) void run_all(void)
     options_load();
     splash(); /* stays there when the console lacks the memory: nothing below would work */
     /* three pictures: one on screen, one waiting for the screen's next turn, one to draw in; with two, every picture waited for that turn */
+#ifndef R64_FIRST_GAMES
     draw_wide = picture_size == 2 ? 5 : 4; draw_tall = picture_size ? 2 : 1;
+#endif
     pictures_made();
     rdpq_init();
     longer_queue();
@@ -266,6 +272,7 @@ static __attribute__((noinline, noreturn)) void run_all(void)
     gpu_silhouette = draw_silhouette;
     gpu_written = draw_written;
     draw_scenes();
+    draw_look(wobble, smooth);
 #ifndef NO_PREPARE
     gpu_prepare = draw_prepare;
     gpu_prepared = draw_prepared;
@@ -316,7 +323,7 @@ static __attribute__((noinline, noreturn)) void run_all(void)
             if (hi != EOF && sticks) { int kind = fgetc(sticks); if (kind != EOF && fread(pad_sticks, 1, 4, sticks) == 4) pad_kind = kind; }
         }
 #ifdef OUR_PAGE
-#ifdef PAGE_TEST /* a person's hands, for a script. 1: from a snapshot, with a recording: pause, L, right twice, A, down twice, B, pause.
+#ifdef PAGE_TEST /* a person's hands, for a script. 1: from a snapshot, with a recording: pause, L, right twice, A, down, right, down, right, B, pause.
                   * 2: from the start: to the title's menu, its third line, right, A, B, up, X */
         {
             static const struct { uint16_t at, button; } hands[] = {
@@ -325,7 +332,7 @@ static __attribute__((noinline, noreturn)) void run_all(void)
 #elif PAGE_TEST == 2
                 { 700, 3 }, { 1000, 3 }, { 2400, 6 }, { 2430, 6 }, { 2520, 14 }, { 2600, 5 }, { 2640, 14 }, { 2760, 15 }, { 2820, 4 }, { 2880, 14 },
 #else
-                { 60, 3 }, { 150, 10 }, { 180, 5 }, { 200, 5 }, { 220, 14 }, { 320, 6 }, { 380, 6 }, { 400, 15 }, { 520, 3 },
+                { 60, 3 }, { 150, 10 }, { 180, 5 }, { 200, 5 }, { 220, 14 }, { 320, 6 }, { 340, 5 }, { 400, 6 }, { 420, 5 }, { 480, 15 }, { 560, 3 },
 #endif
             };
             static unsigned long began;

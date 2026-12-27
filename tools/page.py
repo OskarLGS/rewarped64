@@ -1,4 +1,4 @@
-"""What our own page of options is painted with (n64/page.c, docs/14): a sky, the project's logo and the game's letters.
+"""What our own page of options is painted with (n64/page.c, docs/15): a sky, the project's logo and the game's letters.
 
 python -I tools/page.py assets/logo.png <a level file of the disc: extracted/usa/S0/S0000002.NSF> <out> <logo's width> <height> [<preview.png>]
 

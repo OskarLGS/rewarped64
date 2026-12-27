@@ -269,6 +269,8 @@ How we know it works: the titles of the five packs were looked at; the sound of 
 
 On the N64 (21-12-2026, in ares): the Spanish ROM starts, shows its title menu in Spanish with two lines and no language, and left alone runs its opening past frame 9,600. It needs the CD drive built in (`make -C n64 REGION=eur DRIVE=1 ...`): the CD library's calls done by hand ("No drive", above) are only known by their place on the USA disc, so without it the game stops at once with a message that says so. No level has been played on it.
 
+**Two languages** (27-12-2026). `only=en+es`, or any other pair, keeps two: 61.5 million bytes for those, and three do not fit. The first is the one it starts in. With two the scripts go on asking which language it is and the title keeps its third line, because now there is something to choose; the chooser is in our own page of options ([chapter 15](15-options.md)). The opening scene of each stays where it was. The pack ends in a line that says which languages it has (`R64L`; the layout is at the top of `tools/pack.py`). Checked: every sector, and in ares the title and the page in both. Not by ear, and no level played.
+
 ## The other discs
 
 The same tool packs the European disc into 79.7 MB and the Japanese one into 76.6 MB (88.1 and 88.4 in the first version). Both pass the same checks: every sector equal through the C reader (92,245 and 88,702 of them), and a recording played from the pack ends in the state it gives from the image, in both engines. Neither fits a 64 MB cartridge. Speech is the reason: 30.2 MB of the European pack and 26.2 MB of the Japanese one.
