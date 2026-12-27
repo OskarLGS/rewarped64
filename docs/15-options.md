@@ -84,7 +84,7 @@ With the bigger sizes the corners are still cut to the pixels of 512 by 240, tha
 
 ## The counter
 
-The pictures shown in the last second, at the bottom left, in the game's own digits. The game wants 30.
+The pictures shown in the last second, at the top left, in the game's own digits (asked by the author; it was at the bottom left for a morning). The game wants 30. Where the game shows its own marks in that corner, the number goes on top of them.
 
 The page's letters are in memory only while the page may be opened, and the counter is wanted all the time, so it has its own: the ten small digits lie one behind another in the cartridge, 2.5 KB, and are brought the first time that they are needed. Both write them with the same function.
 

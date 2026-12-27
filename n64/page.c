@@ -323,7 +323,7 @@ void counter_draw(unsigned n)
     snprintf(line, sizeof line, "%u", n > 999 ? 999 : n);
     for (i = 0; line[i]; i++) {
         surface_t dots = surface_make_linear(digits + (line[i] - '0') * g[0].w * g[0].h, FMT_IA8, g[0].w, g[0].h);
-        letter(&dots, 16 + 14 * i, 206, 16, 16, &ORANGE);
+        letter(&dots, 16 + 14 * i, 16, 16, 16, &ORANGE);
     }
 }
 
