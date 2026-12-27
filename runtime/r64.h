@@ -534,6 +534,7 @@ extern int gpu_nodraw;       /* drawing commands are read and dropped: faster, f
 void gpu_gp0(uint32_t word); /* drawing commands and pixel data */
 void gpu_packet(const uint32_t *words, int n); /* the same for many words that sit together */
 void gpu_gp1(uint32_t word); /* display control */
+extern int gpu_left; /* where the picture starts on the TV's line, 2,560 ticks for all its width; 0x260: in its place */
 uint32_t gpu_read(void), gpu_status(void);
 void gpu_report(void);
 void gpu_dump(const char *path); /* raw video memory, for tools/vram2png.py */

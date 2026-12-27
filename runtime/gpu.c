@@ -530,6 +530,7 @@ void gpu_packet(const uint32_t *w, int n)
     }
 }
 
+int gpu_left = 0x260; /* 0x260: where this library puts it when nobody has moved it */
 void gpu_gp1(uint32_t w)
 {
     static const int widths[4] = { 256, 320, 512, 640 };
@@ -546,7 +547,7 @@ void gpu_gp1(uint32_t w)
         if (disp_x != (int)(w & 0x3FF) || disp_y != (int)((w >> 10) & 0x1FF)) gpu_flips++;
         disp_x = (int)(w & 0x3FF); disp_y = (int)((w >> 10) & 0x1FF);
         break;
-    case 0x06: break; /* horizontal position of the picture on the TV */
+    case 0x06: gpu_left = (int)(w & 0xFFF); break; /* where the picture starts on the TV's line, in ticks of the chip: the player can move it */
     case 0x07: /* first and last scanline of the picture: this is where its height comes from */
         lines = (int)((w >> 10) & 0x3FF) - (int)(w & 0x3FF);
         if (lines < 200 || lines > 288) lines = 240;

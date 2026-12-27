@@ -210,11 +210,27 @@ static void list_sent(void) { if (++lists == 2 && !draw_closed) picture_close();
 /* The size the player chose (page.c names them). The big ones have twice the lines, one half in each turn of the screen, and
  * give the drawing chip 1.6 and 1.8 times as much work (docs/15); there is room for two of those. */
 static const resolution_t sizes[SIZES] = { { 512, 240, false }, { 512, 480, true }, { 640, 480, true } };
+/* The game's own option to move the picture sideways on the television (its options screen; every step 10 of the PSX's ticks). All the width is 2,560 of
+ * them there and 640 dots here. Not over the colour burst on the left (its end: VI_BURST) nor past the end of the line, whose length is in quarters of a dot. */
+static int moved_to; /* 0x260: nowhere */
+static void picture_moved(void)
+{
+    static int first, last;
+    volatile uint32_t *const h_video = (volatile uint32_t *)0xA4400024, *const burst = (volatile uint32_t *)0xA4400014, *const h_sync = (volatile uint32_t *)0xA440001C;
+    int x, least = (int)((*burst >> 20 & 0x3F) + (*burst >> 8 & 0xFF)) + 2, most = (int)(*h_sync & 0xFFF) / 4 - 2;
+    if (gpu_left == moved_to) return;
+    if (moved_to == 0x260) first = (int)(*h_video >> 16 & 0x3FF), last = (int)(*h_video & 0x3FF);
+    moved_to = gpu_left;
+    x = first + (moved_to - 0x260) / 4;
+    if (x < least) x = least;
+    *h_video = (uint32_t)x << 16 | (uint32_t)(x + last - first < most ? x + last - first : most);
+}
 static int pictures, smooth_now; /* how many there are; and whether the screen's chip smooths them */
 static void pictures_made(void)
 {
     pictures = picture_size ? 2 : SCREEN_PICTURES;
     display_init(sizes[picture_size], DEPTH_16_BPP, (uint32_t)pictures, GAMMA_NONE, smooth ? FILTERS_RESAMPLE_ANTIALIAS : FILTERS_DISABLED);
+    moved_to = 0x260; /* the screen's chip has just been set up again */
     smooth_now = smooth;
     gpu_list_sent = pictures < 3 ? list_sent : 0;
 }
@@ -382,6 +398,7 @@ static __attribute__((noinline, noreturn)) void run_all(void)
         sound_frame();
         t_sound += C0_COUNT() - t;
         t = C0_COUNT();
+        picture_moved();
         if (gpu_flips != flips) { /* the game shows the buffer it has just drawn: so do we */
             flips = gpu_flips;
 #if defined OUR_PAGE || defined SHOW_COUNTER /* the original has none. The pictures then depend on real time, so a replay's cannot be compared */

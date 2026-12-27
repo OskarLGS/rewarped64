@@ -82,6 +82,10 @@ In one picture of level file `10` drawn both ways, 5,266 of its 122,880 dots cha
 
 With the bigger sizes the corners are still cut to the pixels of 512 by 240, that is, they jump by more than one dot. That is the original's trembling, only drawn finer.
 
+## The game's own option to centre the picture
+
+The original's options have a row to move the picture sideways, for televisions that showed it off centre. On the N64 it did nothing: the game told the graphics chip where on the television's line the picture starts, and ours paid no attention. Now that number (`gpu_left` in `runtime/gpu.c`) reaches the register of the N64's video chip that says the same thing (`picture_moved` in `n64/main.c`): the width is 2,560 ticks there and 640 dots here, so a quarter of it. Two limits are the console's: on the left the picture must not start before the colour signal of the line has ended, which leaves 10 dots, about 1.6% of the width; on the right it is cut where the line ends. Seen in ares by moving the game's number by hand to both sides, not yet on a television.
+
 ## The counter
 
 The pictures shown in the last second, at the top left, in the game's own digits (asked by the author; it was at the bottom left for a morning). The game wants 30. Where the game shows its own marks in that corner, the number goes on top of them.
