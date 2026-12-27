@@ -112,6 +112,9 @@ class Alignment:
             self.pairs[w] = best, self.lay(Piece(w, 0), Piece(best, 0))
         self.known = {p: c.most_common(1)[0][0] for p, c in self.votes.items()}
         self.doubt = {p: c for p, c in self.votes.items() if len(c) > 1}
+        for p, q in self.known.items():  # a function's first word may be laid on that of a new one put right before it
+            if self.at.get(p, q) != q and self.at.get(p + 4) == q + 4 and self.here.has(p) and self.here.word(p) == self.there.word(q):
+                self.at[p] = q
         # lower halves whose upper half was lost sight of (a jump in between): alike if some known variable has those two halves
         self.halves = {(p & 0xFFFF, q & 0xFFFF) for p, q in self.known.items()}
         self.lost_halves(self.at, self.here, self.there)

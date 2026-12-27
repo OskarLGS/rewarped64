@@ -899,3 +899,35 @@ int buffers_lay_out(void)
     SPARE(COMPILED);
     return 1;
 }
+
+#ifdef R64_JPN
+/* The Japanese disc's own (there 8001405C). Looks among the ten slots of the pages of recordings and textures for one of kind 3 that is
+ * on its way or in place, notes which page it has and how many hold it (small variables +0x1E8 and +0x1EC), and lets it go, so that its room
+ * serves for something else: the spoken hints. A command of the scripts (n_script_kinds.c, 19) does both this and asking for it again. */
+uint32_t page_lent(uint32_t pc)
+{
+    uint32_t i, slot = 0x80060BB8u;
+    switch (pc) {
+    case 0:
+        frame_in(0x18, 0x10, 1);
+        R[S0] = 0;
+        for (i = 0; i < 10; i++, slot += 0x2Cu)
+            if ((int16_t)mem_r16(slot + 6u) == 3 && mem_r16(slot + 4u) - 2u < 0x13u) { R[S0] = slot; break; }
+        if (R[S0]) {
+            w32(R[GP] + 0x1E8u, r32(R[S0] + 0x14u));
+            w32(R[GP] + 0x1ECu, (uint32_t)(int32_t)(int8_t)mem_r8(R[S0] + 0xEu));
+            R[A0] = R[S0];
+            DEAD(NO_V0);
+            CALL(80013ECC, 1, THERE(800140E4));
+            R[A0] = R[S0];
+            DEAD(NO_V0);
+            CALL(80013F74, 1, THERE(800140EC));
+        }
+        R[V0] = 0xFFFFFF01u;
+        SPARE(COMPILED);
+        return frame_out(0x18, 0x10, 1);
+    default:
+        return leave_it(pc);
+    }
+}
+#endif

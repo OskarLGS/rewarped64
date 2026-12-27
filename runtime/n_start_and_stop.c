@@ -300,7 +300,11 @@ uint32_t systems_start(uint32_t pc)
     uint32_t i, v;
     switch (pc) {
     case 0:
+#ifdef R64_JPN
+        frame_in(0x20, 0x18, 1);
+#else
         frame_in(0x18, 0x10, 0);
+#endif
         for (i = 0x3FF; (int32_t)i >= 0; i--) mem_w8(0x1F800000u | i, 0);
         R[A0] = PAL(0, 1);
         DEAD(NO_V0);
@@ -355,13 +359,35 @@ uint32_t systems_start(uint32_t pc)
             DEAD(NO_V0);
             CALL(800322D0, 0, 80015614);
         }
+#ifdef R64_JPN /* its other letters are in a file of their own on the disc: read, and put in the video memory */
+        if (r32(0x800608A4u) != 0) {
+            R[A0] = THERE(0x8006CC1C); R[A1] = 0; R[A2] = 1; R[A3] = 0;
+            DEAD(NO_V0);
+            CALL(8001242C, 4, THERE(80015798));
+            R[S0] = R[V0];
+        }
+        R[A0] = R[SP] + 0x10; R[A1] = R[S0];
+        mem_w16(R[SP] + 0x12, 0xF0); mem_w16(R[SP] + 0x14, 0x400); mem_w16(R[SP] + 0x10, 0); mem_w16(R[SP] + 0x16, 0x10);
+        DEAD(NO_V0);
+        CALL(THERE(8004CC60), 2, THERE(800157C4));
+        R[A0] = 0;
+        DEAD(NO_V0);
+        CALL(THERE(8004C9B4), 1, THERE(800157CC));
+        R[A0] = R[S0];
+        DEAD(NO_V0);
+        CALL(THERE(80011538), 1, THERE(800157D4));
+#endif
         v = mem_r8(0x8005F408u);
         w32(0x80068E98u + 0x36Cu, v);
         w32(0x80068E98u + 0x21Cu, (int32_t)v < 3 ? 0x1000u : 0x1016u);
         w32(0x800691FCu, 0xFFFFFFFFu);
         R[V0] = 0xFFFFFF01u;
         SPARE(COMPILED);
+#ifdef R64_JPN
+        return frame_out(0x20, 0x18, 1);
+#else
         return frame_out(0x18, 0x10, 0);
+#endif
     default:
         return leave_it(pc);
     }

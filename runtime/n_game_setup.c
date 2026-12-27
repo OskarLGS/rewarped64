@@ -43,7 +43,11 @@ uint32_t game_variables_started(uint32_t pc)
         w32(GAME + 0x2D8, 0);
         w32(GAME + 0x354, 0);
         w32(GAME + 0x35C, ~0u);
+#ifdef R64_JPN
+        w32(GAME + 0x2BC, 0x500);
+#else
         w32(GAME + 0x2BC, 0);
+#endif
         R[A0] = 0x8006B0E8; R[A1] = 0; R[A2] = 0x2D0;
         DEAD(NO_V0);
         CALL(80048100, 3, 8002FC34);

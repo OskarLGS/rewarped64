@@ -58,7 +58,7 @@ eur 80021E94 a52f4f2c762625445746dab4f0512777 # level_settings
 eur 80014BC8 f2c5644c90e7e1b8043550e3b2199570 # level_entered
 eur 80015798 24b940fc2651bef6847149e6022fb41b # pads_read
 eur 80035D08 8520c331f13677c8c5cd0e391e01745e # script_kind_commands
-jpn 800131CC b616be181fe4497c445be0e0aa421f7d drops 800126DC 80012718 # page_run_settle
+jpn 800131CC e477b680d8012b2c9759fcf2c483ec53 drops 800126DC 80012718 # page_run_settle
 jpn 80017CA8 914a487f961cc6ece4ea8a83aaf17f95 # script_service
 jpn 8002FDC4 b5d5e476652764f61c8fff8fb8ae56d0 # level_pictures_reset
 jpn 8002FF3C b27eb62544231baa18fa1a453218493d # checkpoint_taken
@@ -68,3 +68,10 @@ jpn 8001CD80 f34a6f6e004179da410299f613132748 # object_placing
 jpn 80021E94 ee4a9b0c79d05d493d3f2f21f5b98a69 # level_settings
 jpn 80015798 0657c575200962cceac9e3c7efe743b8 # pads_read
 jpn 800307F4 c10f715e3606aa6f1459c737db2eb98b # play_started
+jpn 8002FBD0 fabfb36fea08d40188b629ce36220f7d # game_variables_started
+jpn 80033C54 02eaa58c178549381e3cd386d5abdbd8 # sound_command
+jpn 800154AC ec2b0980e902de553ecf6f9f7159b2c5 also 80015798 800157C4 800157CC 800157D4 # systems_start
+jpn 8001C3F8 1660d57837230baf4704aa1c0324bc7c places 8001C798 8001C7A8 8001C800 8001C81C 8001CA04 8001CA44 # text_layout
+jpn 800322D0 f49bba5e1dd056abace8d10ead5d2c9f also 80032960 # disc_directory_read
+jpn 80035D08 e2e0c77bd4b09b404ce8ed85930a1039 also 80036C0C 80036C30 drops 80036BE4 # script_kind_commands
+jpn 8001405C 6a802800810a4d581a7bf939a869de11 new page_lent parts 800140E4 800140EC # the Japanese disc's own

@@ -62,6 +62,9 @@ uint32_t sound_command(uint32_t pc)
             REC = R[S2] ? R[S5] + 4 : USUAL;
             if (R[S2] && !(r32(REC) >> 3 & 1)) goto next; /* not playing */
 
+#ifdef R64_JPN /* a sound that matters more than this is left alone */
+            if ((int32_t)R[S6] < 0 && r32(R[S1]) && (int32_t)r32(R[S1]) < (int32_t)mem_r8(REC + 0x19)) goto next;
+#endif
             if ((int32_t)R[S6] < 0) w32(REC, r32(REC) | 1);
             if (R[S6] & 0x40000000) w32(REC, r32(REC) | 2);
             if (R[S6] & 0x20000000) w32(REC, r32(REC) | 4);

@@ -314,6 +314,17 @@ uint32_t script_kind_commands(uint32_t pc)
                 R[S1]++;
                 if (!((int32_t)R[S1] < i32(R[SP] + 0x48))) goto leave;
             }
+#ifdef R64_JPN
+        } else if (sel == 19) { /* the page of recordings that is held is let go, for its room; or asked for again */
+            if (r32(R[S1]) == 0) {
+                DEAD(NO_V0);
+                CALL(THERE(8001405C), 0, THERE(80036C0C));
+            } else if (r32(R[S1]) == 0x100) {
+                R[A0] = r32(THERE(0x80060E58)); R[A1] = 4; R[A2] = r32(THERE(0x80060E5C)); R[A3] = 0x6396347F;
+                DEAD(NO_V0);
+                CALL(80014024, 4, THERE(80036C30));
+            }
+#endif
         } else if (sel == 20) { /* two numbers of the pad's name for the controller, when it has the right kind of name */
             a = 0;
             if ((int8_t)mem_r8(0x80065BCCu) == 0) {

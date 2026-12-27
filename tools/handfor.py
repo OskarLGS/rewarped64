@@ -39,7 +39,9 @@ class Program:
         self.own = collections.defaultdict(list)
         for a, f in self.owner.items():
             self.own[f].append(a)
-        self.done = {int(p[1], 16): (p[2], p[4:]) for p in lines_of("natives_discs.txt") if p[0] == region}
+        mine = [p for p in lines_of("natives_discs.txt") if p[0] == region]
+        self.new = [[p[1], p[2]] + p[4:] for p in mine if p[3:4] == ["new"]]  # functions the USA program does not have
+        self.done = {int(p[1], 16): (p[2], p[3:4], p[4:]) for p in mine if p[3:4] != ["new"]}
 
     def changed(self, p):
         """Where a line's functions are not the same on both, or None."""
@@ -97,9 +99,17 @@ def lists(al, region, out, here, other):
         moved = {x: al.find(int(x, 16)) for x in with_hold}
         lines.append([f"{moved[p[0]][0]:08X}", "0" * 32, p[2]] + [f"{moved[x][0]:08X}" if x in moved else x for x in p[3:]])
         if pc in prog.done:
-            lines[-1][1], drops = prog.done[pc]
-            if drops:
-                lines[-1] += ([] if "drops" in lines[-1] else ["drops"]) + drops
+            lines[-1][1], what, places = prog.done[pc]
+            if what == ["places"]:  # where its calls come back, when there are not as many or they are in another order
+                lines[-1] = lines[-1][:4] + places
+            elif what == ["also"]:  # one place more where a call comes back
+                k = places.index("drops") if "drops" in places else len(places)
+                n = lines[-1].index("drops") if "drops" in lines[-1] else len(lines[-1])
+                lines[-1][n:n] = places[:k]
+                lines[-1] += places[k + ("drops" in lines[-1]):]
+            elif what == ["drops"]:
+                lines[-1] += ([] if "drops" in lines[-1] else ["drops"]) + places
+    lines += prog.new
     path = os.path.join(out, "natives.txt")
 
     def text():
