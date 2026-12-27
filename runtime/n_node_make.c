@@ -334,7 +334,7 @@ uint32_t two_nodes_searched(uint32_t pc)
             R[A0] = R[S0];
             R[S0] += 8;
             R[S1] += 1;
-            R[A1] = R[S2] - 0x6554u;
+            R[A1] = 0x80019AACu;
             R[A2] = R[S3];
             DEAD(NO_V0);
             CALL_OURS(node_tree_found, 80019844, 3, 8001AC40);

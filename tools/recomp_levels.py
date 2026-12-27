@@ -76,6 +76,17 @@ def checksum(words):
     return b << 32 | a
 
 
+ASK = 0x1FBE0897  # how a script asks which language it is; a pack with one has "push the constant", 0x11800E1F and the language << 12, there
+
+
+def asks(words):
+    """What of a piece's sum moves when its questions about the language are answered in the pack (one_language in
+    tools/pack.py): how many it has << 24, and how much each weighs in the sum of the running sums. level_here allows for it."""
+    where = [i for i, w in enumerate(words) if w == ASK]
+    assert len(where) < 256 and sum(len(words) - i for i in where) < 1 << 24
+    return len(where) << 24 | sum(len(words) - i for i in where)
+
+
 def by_hand(sums):
     """runtime/level_natives.txt: for each piece of this disc with functions written by hand, place -> (name in C, 0 for a
     stretch of a script, 1 where a function of the extra code file begins, 2 where a call it made comes back)."""
@@ -411,7 +422,7 @@ def for_the_cartridge(units, files, keys, sign, path):
             f.write("\n".join(out).replace("static uint32_t g_", "uint32_t g_") + "\n")
     packed = sorted((w * 0x9E3779B1 & 0xFFFFFFFF) >> 20 << 20 | n << 14 | i for w, n, i in keys)
     out = [head, '#include "level_places.h" /* tools/levelcode.py: where each goes in memory and lies in the cartridge */']
-    out.append("const struct level_unit level_units[] = {" + ",".join(f"{{0,{len(u.words)},(LevelFn)(level_room + PLACE_{n}),0x{checksum(u.words):X}ull,{sign[n]},0x{u.words[sign[n]]:X}}}" for n, u in enumerate(units)) + "};")
+    out.append("const struct level_unit level_units[] = {" + ",".join(f"{{0,{len(u.words)},(LevelFn)(level_room + PLACE_{n}),0x{checksum(u.words):X}ull,{sign[n]},0x{u.words[sign[n]]:X},{asks(u.words)}}}" for n, u in enumerate(units)) + "};")
     out.append("const struct level_place level_places[] = { LEVEL_PLACES };")
     out.append("const uint32_t level_packed[] = {" + ",".join(map(hex, packed)) + "};")
     out.append(f"const uint32_t level_nkeys = {len(keys)};")
@@ -465,12 +476,12 @@ def main():
     keys = sorted((u.words[i], n, i) for n, u in enumerate(units) for i in u.heads)
     # The word that tells a piece at a glance: the rarest it has, not a short one (0 does nothing, and memory is full of it)
     often = collections.Counter(w for u in units for w in u.words)
-    sign = [min(range(len(u.words)), key=lambda i, u=u: (u.words[i] < 0x10000 or not u.words[i] & 0xFFFF, often[u.words[i]], i)) for u in units]
+    sign = [min(range(len(u.words)), key=lambda i, u=u: (u.words[i] < 0x10000 or u.words[i] == ASK or not u.words[i] & 0xFFFF, often[u.words[i]], i)) for u in units]
     if cartridge:
         for_the_cartridge(units, files, keys, sign, sys.argv[2])
         print(f"{len(units)} pieces of machine code from the level files, {len(keys)} entry points, for the cartridge")
         return
-    out.append("const struct level_unit level_units[] = {" + ",".join(f"{{WORDS(w_{n}),{len(u.words)},g_{n},0x{checksum(u.words):X}ull,{sign[n]},0x{u.words[sign[n]]:X}}}" for n, u in enumerate(units)) + "};")
+    out.append("const struct level_unit level_units[] = {" + ",".join(f"{{WORDS(w_{n}),{len(u.words)},g_{n},0x{checksum(u.words):X}ull,{sign[n]},0x{u.words[sign[n]]:X},{asks(u.words)}}}" for n, u in enumerate(units)) + "};")
     out.append("const struct level_key level_keys[] = {" + ",".join(f"{{0x{w:X},{n},{i}}}" for w, n, i in keys) + "};")
     out.append(f"const uint32_t level_nkeys = {len(keys)};")
     # For tools/fuzz.py: where each piece must sit to be itself (0 = anywhere).

@@ -781,7 +781,7 @@ uint32_t way_run(uint32_t pc);              /* enters ours there */
 /* The same for the machine code inside level files (tools/recomp_levels.py). It has no fixed
  * address, so each piece carries its own words and is recognised in memory by them. */
 typedef uint32_t (*LevelFn)(uint32_t pc, uint32_t base);
-struct level_unit { const uint32_t *words; uint32_t count; LevelFn fn; uint64_t sum; uint32_t sign_at, sign; }; /* words: not on the N64 (R64_SMALL); sum: checksum() in the tool; sign: its rarest word, and which one it is */
+struct level_unit { const uint32_t *words; uint32_t count; LevelFn fn; uint64_t sum; uint32_t sign_at, sign, asks; }; /* words: not on the N64 (R64_SMALL); sum: checksum() in the tool; sign: its rarest word, and which one it is; asks: asks() there, 0 in most */
 struct level_key { uint32_t word; uint16_t unit, off; }; /* every entry point, sorted by its instruction word */
 #ifdef R64_CARTRIDGE_LEVELS /* the N64 with all of them in the cartridge: tools/levelcode.py, n64/levels.c, docs/06 "Code from level files" */
 struct level_place { uint32_t place, size, at; }; /* where in level_room, how much, and where in the file */
