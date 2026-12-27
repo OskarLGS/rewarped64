@@ -531,6 +531,27 @@ Level 1 from the snapshot (`level1s.rec`, frames 14,940 to 15,300), four placeme
 
 Memory left stays 384 KB in level 1 (356 KB later in the run), with 0 list entries lost, all picture sums matching across all four placements, and every `sound:` sample count and peak matching verbatim. In the `spu3` profile (`+0x0000`, 4,052 samples), `run_voice_list` fell from 4.44% to 2.64%, `load_block` from 0.12% to 0.02%, `quick_ok` from 0.53% to 0.15%, `envelope` from 0.50% to 0.17%, the hot SPU subtotal from 5.69% (`run` + `step` + `flush` + `ramp`) to 4.49% (`run_voice_list` + `finish_chunk` + `sync_voices` + `flush` + `step` + `ramp`), and total SPU/sound from 7.92% to 6.00% (excluding `take` and `begin`: 7.35% to 5.38%). Verified with `make test`, `make check` (normal and `FEW=1`), `R64_NATIVE=check` over `level1s.rec` (0 different), power-on WAV comparison (`LIST+HALF == QUICK+HALF`, 24.99 MB; `LIST+FULL == SLOW+FULL`, 49.98 MB), and `-DSOUND_CHECK` on the N64 (132,300 values identical, 0 not). Writing the sound ring through the cache instead of `UncachedAddr` was also tried in `n64/sound.c` and reverted: flushing it cost 0.80% (+2–3 ms per 60 frames in `sound_frame`).
 
+### The same sound with less than half the work
+
+(27-12-2026.) In the heaviest second known the second processor was busy 927 of 1,000 ms, by the emulator's count, which leaves out what a console adds. 374 of them were sound. The main processor spent 160 more writing the lists. Four changes, none of which alters a sample:
+
+**Fetch into vectors.** For each sample the mixer has to look up two of the recording's, the one before the place it is at and the one after. That cannot be done eight at a time. But the program did more than that one by one: how far between the two, the envelope, and putting the four numbers in memory, from where the second half of the work read them as vectors. Some 22 instructions a sample. Now a sample takes eight: is this the end of the block, where is it, bring the one, bring the other, straight into their place in two vectors. All the rest is eight at once, and even that costs nearly nothing, because this processor can start an ordinary instruction and a vector one together. While the samples of one group of eight are fetched, the group before is being mixed in the gaps.
+
+**Unpack without the waits.** A sample of a packed block needs the two before it. The multiplier gives its result four steps later, so each sample waited for the last one, and then for a copy of it. If the two before take turns in two registers there is nothing to copy; and if the sum is put in the right order, with the product that needs the newest sample last, only one step of waiting is left. It also worked out 32 samples of each 28, because 8 goes evenly into 32. The packed block has two bytes of heading, that is, four samples: starting the first group in its middle, at the third byte, gives 4 + 8 + 16 = 28.
+
+**A slow decay is a straight line.** A list has an entry for each stretch in which nothing irregular happens. Counting what cut the stretches in that second gave 17,700 steps of one kind of envelope and some 200 of all the others together. It is the one that falls the slower the lower it is. But in whole numbers it takes 8 off at each step for hundreds of steps, then 7 for hundreds more: it is eight straight lines, and a straight line was already something a list could say. Nobody had looked because on average the stretches were long enough; it takes half a dozen long notes at once to see it.
+
+**A small loop goes round by itself.** Two other moments had 5,000 entries a second that said "go back to the start". They are instruments made with a wave of 28 or 56 samples that repeats while the note lasts. Now the list says once how many blocks the loop has, and the second processor counts them. The main one still knows where every voice is, because the game may ask; it only stops writing it down.
+
+| Milliseconds of 60 frames | `27s1:7140` | `10:6000` |
+|---|---|---|
+| Sound on the second processor, before | 374 | 273 |
+| after | 173 | 130 |
+| Its lists on the main one, before | 160 | 61 |
+| after | @A | @B |
+
+The way to be sure was the same as always: the random scores of `make test` and `test_sound.z64`, `EXTRA=-DSOUND_CHECK` inside the three games, and on the PC the whole sound of five level files, with lists and without, equal to the last bit.
+
 ### The recordings stay in the cartridge
 
 The PSX's sound chip has 512 KB of memory of its own, and until 23-12-2026 the console kept all of it: the game fills it with recordings when a level starts, and the RSP read them from there. That is a seventh of what the game's machine had, spent on a copy of something that is also in the cartridge. N64 games do not do that: they read each recording from the cartridge as it sounds, a little ahead. The third game now does the same (`runtime/spu_cart.c`, `n64/sound.c`; `SOUND_CART`).
@@ -1273,7 +1294,7 @@ In order of worth. "Measured" is what the task takes now; what it would save is 
 
 **The other way round**, is anything on the RSP that should not be? No, but two things there would be worth making lighter if it ever becomes the slowest:
 
-- *Mixing.* 140 to 214 ms go in one loop of some 20 instructions that fetches each sample of each voice, one at a time (`Have` in `rsp_sound.S`); the sums after it are done eight at a time. A voice played at its recorded speed, or with a steady level, could skip half of that. Not tried.
+- ~~*Mixing.*~~ Done on 27-12-2026, by another way: "The same sound with less than half the work", above.
 - *Triangles.* 90 to 135 ms of the drawing go in the SDK's own code that works out a triangle's edges and sends it, for 40,000 to 58,000 triangles. It is what the RSP is for, and already uses its vectors.
 
 **Waste on the RDP?** There is some, and nothing to win by it today, for it is busy half of the time. In ms: clearing the picture 31 to 33 (it could be spared where the sky covers all; some 25); textures 76 to 145, one load for every one and a half or two triangles ("What looked like waste, and was not", above: keeping four at once would save some 20); waits before a change 20 to 31; lines and corners of triangles 99 to 143. It paints each point of the screen 2.3 to 3.5 times, because the game sorts from far to near and has no depth buffer; that is how it was made, and a depth buffer would cost more memory traffic than it saves. Only 5 to 40% of the pixels are mixed, nearly all of them where the game asks for it (light, the sea, water).
