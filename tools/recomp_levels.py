@@ -422,7 +422,7 @@ def for_the_cartridge(units, files, keys, sign, path):
             f.write("\n".join(out).replace("static uint32_t g_", "uint32_t g_") + "\n")
     packed = sorted((w * 0x9E3779B1 & 0xFFFFFFFF) >> 20 << 20 | n << 14 | i for w, n, i in keys)
     out = [head, '#include "level_places.h" /* tools/levelcode.py: where each goes in memory and lies in the cartridge */']
-    out.append("const struct level_unit level_units[] = {" + ",".join(f"{{0,{len(u.words)},(LevelFn)(level_room + PLACE_{n}),0x{checksum(u.words):X}ull,{sign[n]},0x{u.words[sign[n]]:X},{asks(u.words)}}}" for n, u in enumerate(units)) + "};")
+    out.append("const struct level_unit level_units[] = {" + ",".join(f"{{0,{len(u.words)},(LevelFn)(level_room + PLACE_{n}),0x{checksum(u.words):X}ull,{sign[n]},0x{u.words[sign[n]]:X} ASKS({asks(u.words)})}}" for n, u in enumerate(units)) + "};")
     out.append("const struct level_place level_places[] = { LEVEL_PLACES };")
     out.append("const uint32_t level_packed[] = {" + ",".join(map(hex, packed)) + "};")
     out.append(f"const uint32_t level_nkeys = {len(keys)};")
@@ -481,7 +481,7 @@ def main():
         for_the_cartridge(units, files, keys, sign, sys.argv[2])
         print(f"{len(units)} pieces of machine code from the level files, {len(keys)} entry points, for the cartridge")
         return
-    out.append("const struct level_unit level_units[] = {" + ",".join(f"{{WORDS(w_{n}),{len(u.words)},g_{n},0x{checksum(u.words):X}ull,{sign[n]},0x{u.words[sign[n]]:X},{asks(u.words)}}}" for n, u in enumerate(units)) + "};")
+    out.append("const struct level_unit level_units[] = {" + ",".join(f"{{WORDS(w_{n}),{len(u.words)},g_{n},0x{checksum(u.words):X}ull,{sign[n]},0x{u.words[sign[n]]:X} ASKS({asks(u.words)})}}" for n, u in enumerate(units)) + "};")
     out.append("const struct level_key level_keys[] = {" + ",".join(f"{{0x{w:X},{n},{i}}}" for w, n, i in keys) + "};")
     out.append(f"const uint32_t level_nkeys = {len(keys)};")
     # For tools/fuzz.py: where each piece must sit to be itself (0 = anywhere).

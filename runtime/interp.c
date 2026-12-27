@@ -333,9 +333,11 @@ static int level_here(uint32_t base, const struct level_unit *u)
     for (uint32_t i = 0; i < u->count; i++) { a += ram_r32(p + 4 * i); b += a; } /* no multiplying: it is done often */
     s->u = u; s->base = base; s->epoch = mem_epoch;
     s->yes = ((uint64_t)b << 32 | a) == u->sum;
+#ifdef R64_EUR
     /* a pack with one language has the answer where the scripts ask for it, the same everywhere: so much more, so many times */
     for (uint32_t l = 0, more = 0x11800E1Fu - 0x1FBE0897u; u->asks && !s->yes && l < 5; l++, more += 0x1000u)
         s->yes = a - (u->asks >> 24) * more == (uint32_t)u->sum && b - (u->asks & 0xFFFFFFu) * more == (uint32_t)(u->sum >> 32);
+#endif
     if (s->yes) {
         static uint32_t since;
         if (since != mem_epoch) since = mem_epoch, level_n = 0;

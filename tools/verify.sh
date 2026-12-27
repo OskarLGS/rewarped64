@@ -58,6 +58,7 @@ if [ "$want" != pc ] && [ -n "$N64_INST" ] && ! skip "$rom" N64; then
   gcc -O1 -o build/test/draw.exe -Ibuild/test -Iruntime n64/test_draw.c runtime/gte.c -lm > $log/draw.log 2>&1 && build/test/draw.exe >> $log/draw.log 2>&1 && line ok "drawing commands (test_draw)" || line BAD "drawing commands (test_draw)"
   time_of() { # <name> <region> <pack> <snapshot> <recording> <from> <to> <most ms>
     d=../build/n64$2; [ $2 = usa ] && d=../build/n64
+    rm -f $log/time-$1.log # or a ROM that does not build would be given the times of the last that did
     rm -f n64/rewarped64.z64 # the three games write the same file, and make would keep the one of the game before
     make -C n64 -j"$jobs" REGION=$2 BUILD_DIR=$d IMAGE="$data/$3" SNAPSHOT="$data/$4" REC="$data/$5" EXTRA= > $log/rom-$1.log 2>&1 || { line BAD "ROM $1 does not build"; return; }
     [ -n "$CT" ] || { line ok "ROM $1 builds"; return; }
