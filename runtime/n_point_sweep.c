@@ -8,7 +8,7 @@ int boxes_touch(void);
 int box_touched(void);
 uint32_t box_swept(uint32_t pc);
 
-enum { LEVEL = 0x80065D5C };
+enum { THE_LEVEL = 0x80065D5C };
 
 static int less(uint32_t a, uint32_t b) { return (int32_t)a < (int32_t)b; }
 /* The processor's division, without the trap for a divisor of 0 or -1 (the game's own stops there; ours never meets them). */
@@ -33,7 +33,7 @@ uint32_t point_moved_in_level(uint32_t pc)
         R[FP] = 0;
         w32(sp + 0x58u, 0);
         w32(sp + 0x5Cu, r32(R[V0] + 0x64u));
-        R[S6] = r32(r32(LEVEL) + 0x10u);
+        R[S6] = r32(r32(THE_LEVEL) + 0x10u);
         R[S5] = 0;
         if (r32(R[S7]) == 0 && r32(R[S7] + 4u) == 0 && r32(R[S7] + 8u) == 0) {
             R[V0] = 0;
@@ -41,7 +41,7 @@ uint32_t point_moved_in_level(uint32_t pc)
         }
         if ((r32(r32(0x80060A90u) + 0x100u) >> 28) == 8) {
             w32(sp + 0x58u, 1);
-            if (r32(r32(r32(LEVEL) + 0x10u) + 0x2DCu) & 0x800u) w32(sp + 0x5Cu, r32(sp + 0x5Cu) + 0xFFD12000u);
+            if (r32(r32(r32(THE_LEVEL) + 0x10u) + 0x2DCu) & 0x800u) w32(sp + 0x5Cu, r32(sp + 0x5Cu) + 0xFFD12000u);
         }
         for (;;) {
             uint32_t x, y, z;

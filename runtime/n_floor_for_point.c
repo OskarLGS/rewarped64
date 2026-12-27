@@ -6,7 +6,7 @@
 
 int box_touched(void);
 
-enum { LEVEL = 0x80065D5C, NOTHING = 0xC4653601u };
+enum { THE_LEVEL = 0x80065D5C, NOTHING = 0xC4653601u };
 
 static int less(uint32_t a, uint32_t b) { return (int32_t)a < (int32_t)b; }
 static uint32_t halved_of(uint32_t v) { return (uint32_t)((int32_t)(v + (v >> 31)) >> 1); }
@@ -38,7 +38,7 @@ uint32_t floor_for_point(uint32_t pc)
             R[V0] = 0;
             goto out;
         }
-        R[S4] = r32(r32(LEVEL) + 0x10u);
+        R[S4] = r32(r32(THE_LEVEL) + 0x10u);
         w32(sp + 0x28u, r32(R[S6]));
         w32(sp + 0x2Cu, r32(R[S6] + 4u));
         w32(sp + 0x30u, r32(R[S6] + 8u));
@@ -192,7 +192,7 @@ uint32_t put_down_on_piece(uint32_t pc)
         w32(sp + 0x3Cu, r32(R[A1] + 4u));
         w32(sp + 0x40u, r32(R[A1] + 8u));
         w32(sp + 0x3Cu, r32(sp + 0x3Cu) + 0x61A8u);
-        R[S3] = r32(r32(LEVEL) + 0x10u);
+        R[S3] = r32(r32(THE_LEVEL) + 0x10u);
         w32(sp + 0x28u, r32(sp + 0x38u));
         w32(sp + 0x2Cu, r32(sp + 0x3Cu));
         w32(sp + 0x30u, r32(sp + 0x40u));

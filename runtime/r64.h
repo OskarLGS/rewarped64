@@ -13,6 +13,7 @@
 #include <stdio.h>
 #include <string.h>
 #include <stdint.h>
+#define LOW(a) (0x##a##u & 0xFFFF) /* half an address, for a table: LOW(80012345); written whole, tools/handfor.py finds it */
 
 typedef struct {
     uint32_t r[32], hi, lo;
@@ -527,6 +528,7 @@ uint32_t scene_since(void);    /* the same when the oldest picture not drawn yet
 extern uint8_t cd_loaded[32];  /* for each 64 KB of main memory, how many times the CD drive has written there (it wraps) */
 
 static inline void gpu_ready(uint32_t *words, int corners) { if (gpu_prepare && (words[0] >> 24 & 0xF7) == 0x34) gpu_prepare(words, corners); }
+#define PHOTOGRAPH 0x80000000u /* in a triangle's word with the texture page, whose top bit says nothing: objects.c to n64/draw.c */
 extern void (*gpu_written)(int x, int y, int w, int h); /* that rectangle of video memory is about to change: textures made from it are stale */
 extern int gpu_nodraw;       /* drawing commands are read and dropped: faster, for tests that compare the two engines */
 void gpu_gp0(uint32_t word); /* drawing commands and pixel data */

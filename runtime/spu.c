@@ -929,6 +929,21 @@ static void key(uint32_t bits, int on)
 #endif
         if (list) { control(i, MIX_START, voice[i].addr); behind[i] = 1; }
         load_block(i);
+#ifdef KEY_LOG
+        {
+            uint8_t b[16]; int k, j; uint32_t h = 0;
+            for (j = 0; j < 6; j++) {
+#ifdef SOUND_CART
+                rec_block((voice[i].addr >> 4) + j, b);
+#else
+                memcpy(b, spu_ram + voice[i].addr + j * 16, 16);
+#endif
+                for (k = 0; k < 16; k++) h = h * 31 + b[k];
+                if (b[1] & 1) break;
+            }
+            printf("KEY %lu v%d at %05X is %08X pitch %04X vol %04X %04X env %04X %04X\n", hw_frames, i, (unsigned)voice[i].addr, (unsigned)h, reg[i * 8 + 2], reg[i * 8], reg[i * 8 + 1], reg[i * 8 + 4], reg[i * 8 + 5]);
+        }
+#endif
         endx &= ~(1u << i);
         n_keyon++;
     }

@@ -196,7 +196,7 @@ int transfer_step(void)
  * transfers' end, and no reverb (USA 80050624). */
 uint32_t sound_library_started(uint32_t pc)
 {
-    static const uint16_t NOTHING[] = { 0xFF1C, 0xFF20, 0xFF24, 0xFF3C, 0xFED8, 0xFF38, 0xFF64, 0xFF60, 0xFF98 };
+    static const uint32_t NOTHING[] = { 0x8005FF1Cu, 0x8005FF20u, 0x8005FF24u, 0x8005FF3Cu, 0x8005FED8u, 0x8005FF38u, 0x8005FF64u, 0x8005FF60u, 0x8005FF98u };
     uint32_t i;
     switch (pc) {
     case 0:
@@ -214,7 +214,7 @@ uint32_t sound_library_started(uint32_t pc)
         w32(0x8005FF48u, r32(0x800603ACu));
         R[A0] = 0xD1; R[A1] = r32(0x800603ACu); R[A2] = 0;
         chip_register_set();
-        for (i = 0; i < sizeof NOTHING / sizeof NOTHING[0]; i++) w32(0x80050000u + NOTHING[i], 0);
+        for (i = 0; i < sizeof NOTHING / sizeof NOTHING[0]; i++) w32(NOTHING[i], 0);
         SPARE(COMPILED);
         return frame_out(0x18, 0x10, 1);
     default:

@@ -36,7 +36,7 @@ Layout (little-endian words): "R64P", sectors on the disc, extents, pages, entri
 With sounds, the last entries are the recordings, starting at a multiple of 16 bytes, and after them the index, a
   line for each in order of sum: the sum (two words, high half first), its place among them and its length (both in
   blocks of 16 bytes); and at the very end "R64O", where the recordings start, where the index does, how many
-With more than one language of the European disc, the very end is "R64L", which ones (a bit each, in the game's order), the first, 0
+With more than one language of the European disc, or one and the textures apart, there is another line before those two (or it is the last): "R64L", which ones (a bit each, in the game's order), the first, 0
 With textures, the pages of textures come before the recordings, not compressed but in another order (in_blocks, below;
   settings 254): one behind another at a multiple of 16 bytes. Before the last line ("R64O" or nothing) there is another:
   "R64T", where they start, where their index does, how many. The index: the second and the fourth word of each page, its
@@ -473,7 +473,7 @@ def main():
         title = title.replace(QUESTION, NEVER)
         if lang:
             assert title.count(THIRD_LINE[0]) == 4 and title.count(LAST_LINE[0]) == 1, "not the European disc, the one with five languages"
-            if len(langs) == 1:
+            if len(langs) == 1 and not open_textures:  # with them apart the N64 has memory for its page of options, and the line is the way in
                 title = title.replace(*THIRD_LINE).replace(*LAST_LINE)
         change(lba, [title[i:i + PAGE] for i in range(0, len(title), PAGE)])
     if lang:
@@ -566,15 +566,16 @@ def main():
         for sum_, first, n in index:
             out += struct.pack("<4I", sum_ >> 32, sum_ & 0xFFFFFFFF, first, n)
         end_line = struct.pack("<4s3I", b"R64O", pos - at, pos, len(index))
+    language_line = struct.pack("<4s3I", b"R64L", sum(1 << LANGUAGES[x] for x in langs), LANGUAGES[langs[0]], 0) if lang and (len(langs) > 1 or sheets) else b""
     if sheets:
         names = [e[4:8] + e[12:16] for e in sheets]
         assert len(set(names)) == len(names), "two pages of textures with the same name and checksum"
         where = len(out)
-        out += b"".join(names)
+        out += b"".join(names) + language_line
         out += struct.pack("<4s3I", b"R64T", pos - sum(map(len, bare)) - PAGE * len(sheets), where, len(sheets))
+    else:
+        out += language_line
     out += end_line
-    if len(langs) > 1:
-        out += struct.pack("<4s3I", b"R64L", sum(1 << LANGUAGES[x] for x in langs), LANGUAGES[langs[0]], 0)
 
     # Proof: every entry unpacked once (all cores) against the entry it came from; then every sector
     # below the game's end, rebuilt from the recipes and those entries, against the image.

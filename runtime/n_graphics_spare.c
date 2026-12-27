@@ -8,7 +8,7 @@ int texture_page_word(void), palette_word(void);             /* n_gpu_commands.c
 int draw_area_upper_left(void), draw_area_lower_right(void), draw_offset_command(void), texture_window_command(void); /* n_gpu_library.c, the same */
 
 enum {
-    TABLE = 0x8005F400, PRINT = 0x8005F404, QUEUED = 0x8005F409, LEVEL = 0x8005F40A, WHEN_DONE = 0x8005F414,
+    TABLE = 0x8005F400, PRINT = 0x8005F404, QUEUED = 0x8005F409, THE_LEVEL = 0x8005F40A, WHEN_DONE = 0x8005F414,
     LAST_DRAWN = 0x8005F418, LAST_SHOWN = 0x8005F474,       /* the environments in force, 0x5C and 0x14 bytes */
     COPY_PACKET = 0x8005F4A0, LAST_LINK = 0x8005F4C8, NOTHING_TO_DRAW = 0x8005F4B4,
     NO_MORE = 0x00FFFFFF
@@ -70,7 +70,7 @@ uint32_t queue_switched(uint32_t pc)
     case 0:
         frame_in(0x20, 0x10, 3);
         R[S0] = R[A0]; R[S1] = QUEUED; R[S2] = mem_r8(QUEUED);
-        if (mem_r8(LEVEL) >= 2) {
+        if (mem_r8(THE_LEVEL) >= 2) {
             R[A0] = 0x80010D6Cu; R[A1] = R[S0];
             DEAD(NO_V0);
             CALL_AT(r32(PRINT), 2, 8004C4A0);
@@ -90,7 +90,7 @@ uint32_t queue_switched(uint32_t pc)
     }
 }
 
-int graphics_debug_level(void) { R[V0] = mem_r8(LEVEL); SPARE(COMPILED); return 1; } /* 8004C4F8 */
+int graphics_debug_level(void) { R[V0] = mem_r8(THE_LEVEL); SPARE(COMPILED); return 1; } /* 8004C4F8 */
 
 /* The game's function to call when the chip has done all; the one there was (USA 8004C508). */
 uint32_t end_of_drawing_told(uint32_t pc)
@@ -98,8 +98,8 @@ uint32_t end_of_drawing_told(uint32_t pc)
     switch (pc) {
     case 0:
         frame_in(0x20, 0x10, 2);
-        R[S1] = R[A0]; R[S0] = LEVEL;
-        if (mem_r8(LEVEL) >= 2) {
+        R[S1] = R[A0]; R[S0] = THE_LEVEL;
+        if (mem_r8(THE_LEVEL) >= 2) {
             R[A0] = 0x80010D80u; R[A1] = R[S1];
             DEAD(NO_V0);
             CALL_AT(r32(PRINT), 2, 8004C54C);
@@ -190,7 +190,7 @@ uint32_t table_cleared_forwards(uint32_t pc)
     case 0:
         frame_in(0x20, 0x10, 2);
         R[S0] = R[A0]; R[S1] = R[A1];
-        if (mem_r8(LEVEL) >= 2) {
+        if (mem_r8(THE_LEVEL) >= 2) {
             R[A0] = 0x80010E24u; R[A1] = R[S0]; R[A2] = R[S1];
             DEAD(NO_V0);
             CALL_AT(r32(PRINT), 3, 8004CA68);
@@ -209,7 +209,7 @@ uint32_t table_cleared_backwards(uint32_t pc)
     case 0:
         frame_in(0x20, 0x10, 2);
         R[S0] = R[A0]; R[S1] = R[A1];
-        if (mem_r8(LEVEL) >= 2) {
+        if (mem_r8(THE_LEVEL) >= 2) {
             R[A0] = 0x80010E3Cu; R[A1] = R[S0]; R[A2] = R[S1];
             DEAD(NO_V0);
             CALL_AT(r32(PRINT), 3, 8004CB34);
@@ -230,8 +230,8 @@ uint32_t draw_env_put_with_list(uint32_t pc)
     switch (pc) {
     case 0:
         frame_in(0x28, 0x10, 4);
-        R[S2] = R[A0]; R[S1] = R[A1]; R[S3] = LEVEL;
-        if (mem_r8(LEVEL) >= 2) {
+        R[S2] = R[A0]; R[S1] = R[A1]; R[S3] = THE_LEVEL;
+        if (mem_r8(THE_LEVEL) >= 2) {
             R[A0] = 0x80010E80u; R[A1] = R[S2]; R[A2] = R[S1];
             DEAD(NO_V0);
             CALL_AT(r32(PRINT), 3, 8004CD7C);

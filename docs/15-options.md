@@ -7,9 +7,10 @@ Until now every choice was made when the ROM was built. This chapter is about le
 | Picture | 512×240 (the original's), 512×480, 640×480 | on pressing A, after a moment of black |
 | Edges | sharp (the original's), smooth | at once, after a moment of black |
 | Shapes | steady, wobbly (the original's) | at once |
+| FPS counter | off (the original's), on | at once |
 | Language (European disc only) | those the cartridge has | at once |
 
-The first three rows are the USA ROM's; the European one has only the last ("What the European ROM lacks", below).
+The first four rows are the USA ROM's; the European one has only the last ("What the European ROM lacks", below).
 
 ## Where the page goes
 
@@ -80,6 +81,14 @@ The original's 3D coprocessor gives the place of a corner in whole pixels. When 
 In one picture of level file `10` drawn both ways, 5,266 of its 122,880 dots change, all of them at edges, and no holes appear: neighbours share their corners, so they are cut the same way. The other half of that look, textures that bend, is always there: we draw them the original's way (chapter 9).
 
 With the bigger sizes the corners are still cut to the pixels of 512 by 240, that is, they jump by more than one dot. That is the original's trembling, only drawn finer.
+
+## The counter
+
+The pictures shown in the last second, at the bottom left, in the game's own digits. The game wants 30.
+
+The page's letters are in memory only while the page may be opened, and the counter is wanted all the time, so it has its own: the ten small digits lie one behind another in the cartridge, 2.5 KB, and are brought the first time that they are needed. Both write them with the same function.
+
+With the game paused it is not drawn. The game does not draw again the corner with the frozen level, so each of the pictures that take turns on the screen would keep a number of its own, and they would flicker. Over a recording it is not drawn either, because those pictures are compared; `EXTRA=-DSHOW_COUNTER` puts it there too, for videos.
 
 ## The languages of the European disc
 

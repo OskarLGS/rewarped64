@@ -7,7 +7,7 @@
 #include "parts.h"
 #include "n_object.h"
 
-enum { TABLE = 0x8005F400, PRINT = 0x8005F404, LEVEL = 0x8005F40A, WIDTH = 0x8005F40C, HEIGHT = 0x8005F40E, ENV = 0x8005F408 };
+enum { TABLE = 0x8005F400, PRINT = 0x8005F404, THE_LEVEL = 0x8005F40A, WIDTH = 0x8005F40C, HEIGHT = 0x8005F40E, ENV = 0x8005F408 };
 
 /* Start-up in mode a0 (USA 8004C284): modes 0, 3 and 5 clear the library's record, ask the table to start, and set
  * the record from the mode (for 0 and 3 a line is printed first); the other modes only ask the table's call at +0x34 with 1. */
@@ -45,7 +45,7 @@ uint32_t graphics_started(uint32_t pc)
             R[V0] = mem_r8(R[S0]);
             goto out;
         }
-        if (mem_r8(LEVEL) >= 2) {
+        if (mem_r8(THE_LEVEL) >= 2) {
             R[A0] = 0x80010D2C; R[A1] = R[S1];
             CALL_AT(r32(PRINT), 2, 8004C3C8);
         }
@@ -64,11 +64,11 @@ uint32_t graphics_debug_set(uint32_t pc)
     switch (pc) {
     case 0:
         frame_in(0x18, 0x10, 1);
-        R[S0] = mem_r8(LEVEL);
-        mem_w8(LEVEL, R[A0]);
+        R[S0] = mem_r8(THE_LEVEL);
+        mem_w8(THE_LEVEL, R[A0]);
         R[V0] = R[S0];
         if (R[A0] & 0xFF) {
-            R[A0] = 0x80010D40; R[A1] = mem_r8(LEVEL); R[A2] = mem_r8(LEVEL - 2); R[A3] = mem_r8(LEVEL + 1);
+            R[A0] = 0x80010D40; R[A1] = mem_r8(THE_LEVEL); R[A2] = mem_r8(THE_LEVEL - 2); R[A3] = mem_r8(THE_LEVEL + 1);
             CALL_AT(r32(PRINT), 4, 8004C440);
             R[V0] = R[S0];
         }
@@ -85,9 +85,9 @@ uint32_t graphics_list_drawn(uint32_t pc)
     switch (pc) {
     case 0:
         frame_in(0x20, 0x10, 2);
-        R[S1] = LEVEL;
+        R[S1] = THE_LEVEL;
         R[S0] = R[A0];
-        if (mem_r8(LEVEL) >= 2) {
+        if (mem_r8(THE_LEVEL) >= 2) {
             R[A0] = 0x80010D9C; R[A1] = R[S0];
             CALL_AT(r32(PRINT), 2, 8004C5B0);
         }
@@ -110,7 +110,7 @@ uint32_t graphics_ask_3c(uint32_t pc)
     case 0:
         frame_in(0x18, 0x10, 1);
         R[S0] = R[A0];
-        if (mem_r8(LEVEL) >= 2) {
+        if (mem_r8(THE_LEVEL) >= 2) {
             R[A0] = 0x80010DB0; R[A1] = R[S0];
             CALL_AT(r32(PRINT), 2, 8004C63C);
         }
@@ -133,7 +133,7 @@ uint32_t graphics_rect_checked(uint32_t pc)
         frame_in(0x20, 0x18, 1);
         name = R[T0] = R[A0];
         R[S0] = R[A1];
-        level = mem_r8(LEVEL);
+        level = mem_r8(THE_LEVEL);
         if (level == 1) {
             int32_t x, y, w, h, pw = (int16_t)mem_r16(WIDTH), ph = (int16_t)mem_r16(HEIGHT);
             r = R[S0];
@@ -220,7 +220,7 @@ uint32_t pointer_sent(uint32_t pc)
     case 0:
         frame_in(0x18, 0x10, 1);
         R[S0] = R[A0];
-        if (mem_r8(LEVEL) >= 2) {
+        if (mem_r8(THE_LEVEL) >= 2) {
             R[A0] = 0x80010E54; R[A1] = R[S0];
             CALL_AT(r32(PRINT), 2, 8004CC30);
         }
@@ -241,9 +241,9 @@ uint32_t draw_env_put(uint32_t pc)
     switch (pc) {
     case 0:
         frame_in(0x20, 0x10, 3);
-        R[S2] = LEVEL;
+        R[S2] = THE_LEVEL;
         R[S1] = R[A0];
-        if (mem_r8(LEVEL) >= 2) {
+        if (mem_r8(THE_LEVEL) >= 2) {
             R[A0] = 0x80010E68; R[A1] = R[S1];
             CALL_AT(r32(PRINT), 2, 8004CCB0);
         }
@@ -278,9 +278,9 @@ uint32_t display_env_put(uint32_t pc)
     case 0:
         frame_in(0x28, 0x10, 4);
         R[S0] = R[A0];
-        R[S1] = LEVEL;
+        R[S1] = THE_LEVEL;
         R[S3] = 0x08000000;
-        if (mem_r8(LEVEL) >= 2) {
+        if (mem_r8(THE_LEVEL) >= 2) {
             R[A0] = 0x80010E9C; R[A1] = R[S0];
             CALL_AT(r32(PRINT), 2, 8004CE84);
         }
@@ -328,7 +328,7 @@ uint32_t display_env_put(uint32_t pc)
             if ((R[V0] & 0xFF) == 1) R[S3] |= 8;
             if (mem_r8(env + 0x11)) R[S3] |= 0x10;
             if (mem_r8(env + 0x10)) R[S3] |= 0x20;
-            if (mem_r8(LEVEL + 1)) R[S3] |= 0x80;
+            if (mem_r8(THE_LEVEL + 1)) R[S3] |= 0x80;
             v = i16(env + 4);
             if (v >= 0x119) {
                 if (v < 0x161) R[S3] |= 1;

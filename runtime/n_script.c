@@ -49,10 +49,10 @@ enum { CODE_END = 0x80039E3Cu, CODE_SUM = 0x231306E9u, TABLE_ADDR = 0x8005D120u,
 #define QUESTION 80035D08
 #define SHOW_FRAME 80037DAC
 #define DOORS_LIST \
-    { 0x3A, 0, 0x6B88 }, { 0x42, 0, 0x78F8 }, { 0x3C, 1, 0x7EDC }, { 0x38, 1, 0x7CD8 }, { 0x43, 0, 0x7300 }, { 0x3F, 0, 0x76F8 }, { 0x41, 0, 0x780C }, \
-    { 0x35, 1, 0x7BEC }, { 0x36, 1, 0x7BEC }, { 0x37, 1, 0x7BEC }, { 0x45, 1, 0x808C }, { 0x44, 1, 0x8248 }, { 0x46, 0, 0x76F8 }, { 0x48, 0, 0x7A00 }, { 0x40, 0, 0x7AE4 }, \
-    { 0x28, 0, 0x5AC4 }, { 0x29, 0, 0x5BE0 }, { 0x30, 0, 0x5ABC }, { 0x4A, 0, 0x85C0 }, { 0x4B, 0, 0x864C }, { 0x4C, 0, 0x86BC }, \
-    { 0x4D, 0, 0x87A8 }, { 0x4F, 0, 0x88C8 }, { 0x50, 0, 0x89C8 },
+    { 0x3A, 0, LOW(80036B88) }, { 0x42, 0, LOW(800378F8) }, { 0x3C, 1, LOW(80037EDC) }, { 0x38, 1, LOW(80037CD8) }, { 0x43, 0, LOW(80037300) }, { 0x3F, 0, LOW(800376F8) }, { 0x41, 0, LOW(8003780C) }, \
+    { 0x35, 1, LOW(80037BEC) }, { 0x36, 1, LOW(80037BEC) }, { 0x37, 1, LOW(80037BEC) }, { 0x45, 1, LOW(8003808C) }, { 0x44, 1, LOW(80038248) }, { 0x46, 0, LOW(800376F8) }, { 0x48, 0, LOW(80037A00) }, { 0x40, 0, LOW(80037AE4) }, \
+    { 0x28, 0, LOW(80035AC4) }, { 0x29, 0, LOW(80035BE0) }, { 0x30, 0, LOW(80035ABC) }, { 0x4A, 0, LOW(800385C0) }, { 0x4B, 0, LOW(8003864C) }, { 0x4C, 0, LOW(800386BC) }, \
+    { 0x4D, 0, LOW(800387A8) }, { 0x4F, 0, LOW(800388C8) }, { 0x50, 0, LOW(800389C8) },
 #endif
 
 int script_operand(void), script_operand_address(void), script_show_frame(void), script_question(void);

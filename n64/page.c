@@ -12,12 +12,17 @@
 #ifndef WOBBLE
 #define WOBBLE 0
 #endif
+#ifdef SHOW_COUNTER /* on from the start, and in a replay too: for tests and videos */
+int counter = 1;
+#else
+int counter;
+#endif
 #ifndef SMOOTH
 #define SMOOTH 0
 #endif
 int picture_size = PICTURE_SIZE, picture_wanted = -1; /* wanted: main.c makes it so when a picture is over, and the two below; -1: nothing to do */
 int wobble = WOBBLE, smooth = SMOOTH; /* corners on whole pixels, as the original; and the edges mixed with what is beside them (draw_look in draw.c) */
-const char *const size_names[SIZES] = { "512X240", "512X480", "640X480" }, *const size_words[SIZES] = { "AS THE ORIGINAL", "SHARPER. EXPANSION PAK", "SHARPEST, MAY SLOW DOWN. EXPANSION PAK" };
+const char *const size_names[SIZES] = { "512X240", "512X480", "640X480" };
 
 /* Kept in a sector of the saved games' card that its format leaves unused for ever: 56 to 62 of its first block. */
 enum { SECTOR = 62 };
@@ -42,31 +47,30 @@ void options_load(void)
 #if !WOBBLE && !SMOOTH
     if (!memcmp(s, mark, 4) && s[9] == (uint8_t)~s[8]) { wobble = s[8] & 1; smooth = s[8] >> 1 & 1; }
 #endif
+#ifndef SHOW_COUNTER
+    if (!memcmp(s, mark, 4) && s[9] == (uint8_t)~s[8]) counter = s[8] >> 2 & 1;
+#endif
 #endif
     if (!size_fits(picture_size)) picture_size = 0;
 }
 void options_save(void)
 {
     uint8_t s[128] = { 0 };
-    memcpy(s, mark, 4); s[4] = (uint8_t)picture_size; s[5] = (uint8_t)~s[4]; s[6] = (uint8_t)language; s[7] = (uint8_t)~s[6]; s[8] = (uint8_t)(wobble | smooth << 1); s[9] = (uint8_t)~s[8];
+    memcpy(s, mark, 4); s[4] = (uint8_t)picture_size; s[5] = (uint8_t)~s[4]; s[6] = (uint8_t)language; s[7] = (uint8_t)~s[6]; s[8] = (uint8_t)(wobble | smooth << 1 | counter << 2); s[9] = (uint8_t)~s[8];
     if (memcmp(load_sector(SECTOR), s, sizeof s)) save_sector(SECTOR, s);
 }
 
 #ifdef OUR_PAGE /* the discs whose addresses are known: USA; and Europe, with LANGUAGES */
 enum { START = 1 << 3, UP = 1 << 4, RIGHT = 1 << 5, DOWN = 1 << 6, LEFT = 1 << 7, L = 1 << 10, CROSS = 1 << 14, SQUARE = 1 << 15 }; /* of the original's pad */
-enum { PICTURE, EDGES, CORNERS, LANGUAGE, BACK };
-#ifdef LANGUAGES
-static const uint8_t rows[] = { LANGUAGE, BACK };
-#else
-static const uint8_t rows[] = { PICTURE, EDGES, CORNERS, BACK };
-#endif
-enum { ROWS = sizeof rows };
+enum { PICTURE, EDGES, CORNERS, COUNTER, LANGUAGE, BACK };
+static uint8_t rows[6];
+static int ROWS; /* which there are: rows_chosen */
 static int paused, open, choice, row, letting_go, covered; /* paused: for how many frames; covered: pictures that still have the page in them */
 enum { SETTLED = 30 }; /* frames after which the game has its own pause on the screen */
 
 /* What tools/page.py made, as it lies in the cartridge. In memory only while it is needed. */
 enum { SKY_W = 64, SKY_H = 48, FIRST = 32, GLYPHS = 64 };
-#ifdef LANGUAGES
+#ifndef TEXTURE_CART
 enum { LOGO_W = 160, LOGO_H = 90 }; /* that version has some 160 KB to spare in the title, and no picture bigger than that; also in the Makefile */
 #else
 enum { LOGO_W = 192, LOGO_H = 136 };
@@ -90,21 +94,26 @@ static void art_out(void) { if (art) { draw_wait(); free_uncached(art); art = 0;
  * MENU: the object that is the menu is one whose code is at that place of the page; it has the line chosen in its stack, times 256. */
 #ifdef LANGUAGES
 enum { PAGES = 0x8006AE58, TEXTS = 0x7C6C, TEXTS_LONG = 226, FIRST_WORD = 0x56554F4E, SECOND_WORD = 0x454C4C45, MENU = 0x4AD4, LANGUAGE_AT = 0x80069304, LANGUAGE_COUNT = 5 };
+enum { PAUSED_AT = 0x800609E0 };
 static const char *const names[LANGUAGE_COUNT] = { "ENGLISH", "ESPANOL", "FRANCAIS", "DEUTSCH", "ITALIANO" };
 static const char *const headings[LANGUAGE_COUNT] = { "OPTIONS", "OPCIONES", "OPTIONS", "OPTIONEN", "OPZIONI" }, *const backs[LANGUAGE_COUNT] = { "BACK", "VOLVER", "RETOUR", "ZURUCK", "INDIETRO" };
 static const char *const languages[LANGUAGE_COUNT] = { "LANGUAGE", "IDIOMA", "LANGUE", "SPRACHE", "LINGUA" };
 static const uint8_t order[LANGUAGE_COUNT] = { 2, 3, 1, 4, 0 }; /* of the texts in the page */
-static unsigned kept; /* the languages that this cartridge has, a bit each: the last line of the pack (tools/pack.py) */
-static int now_in(void) { unsigned n = mem_r32(LANGUAGE_AT) >> 8; return n < LANGUAGE_COUNT ? (int)n : 0; }
+static unsigned kept; /* the languages that this cartridge has, a bit each: a line at the end of the pack (tools/pack.py) */
+#define SEVERAL (kept & (kept - 1))
+static int now_in(void) { unsigned n = SEVERAL ? mem_r32(LANGUAGE_AT) >> 8 : (unsigned)language; return n < LANGUAGE_COUNT ? (int)n : 0; } /* with only one the game does not look at that word */
 static void languages_known(void)
 {
     static int asked;
-    static uint8_t end[16] __attribute__((aligned(16)));
+    static uint8_t lines[48] __attribute__((aligned(16)));
+    const uint8_t *end = lines;
+    int i;
     if (asked) return;
     asked = 1;
-    data_cache_hit_writeback_invalidate(end, sizeof end);
-    dma_read(end, dfs_rom_addr("disc.bin") + (unsigned)dfs_rom_size("disc.bin") - 16, 16);
-    if (memcmp(end, "R64L", 4)) return; /* only one, or all of them */
+    data_cache_hit_writeback_invalidate(lines, sizeof lines);
+    dma_read(lines, dfs_rom_addr("disc.bin") + (unsigned)dfs_rom_size("disc.bin") - 48, 48);
+    for (i = 0; i < 3 && memcmp(end, "R64L", 4); i++) end += 16; /* before the lines of textures and recordings, if the pack has those */
+    if (i == 3) { language = 0; return; } /* not said: only one, or all of them, and no page */
     kept = end[4];
     if (language < 0 || !(kept >> language & 1)) language = end[8];
 }
@@ -114,6 +123,33 @@ static const char *const headings[1] = { "OPTIONS" }, *const backs[1] = { "BACK"
 static const uint8_t order[1] = { 0 };
 static int now_in(void) { return 0; }
 #endif
+/* What the rows about the picture say; in the disc's languages, as it numbers them. The letters have no accents. */
+enum { T_PICTURE, T_ORIGINAL, T_SHARPER, T_SHARPEST, T_NEEDS, T_EDGES, T_SHARP, T_SMOOTH, T_SOFTENED, T_SHAPES, T_STEADY, T_WOBBLY, T_STILL, T_COUNTER, T_OFF, T_ON, T_PER_SECOND, T_USE, T_IN_USE, T_MORE, TEXT_COUNT };
+static const char *const texts[][TEXT_COUNT] = {
+    { "PICTURE", "AS THE ORIGINAL", "SHARPER. EXPANSION PAK", "SHARPEST, MAY SLOW DOWN. EXPANSION PAK", "NEEDS THE EXPANSION PAK", "EDGES", "SHARP", "SMOOTH", "SOFTENED ON THEIR WAY TO THE SCREEN",
+      "SHAPES", "STEADY", "WOBBLY", "THEY DO NOT TREMBLE AS THEY MOVE", "FPS COUNTER", "OFF", "ON", "PICTURES SHOWN EACH SECOND", "A: USE IT", "IN USE", "L: MORE OPTIONS" },
+#ifdef LANGUAGES
+    { "IMAGEN", "COMO EL ORIGINAL", "MAS NITIDA. EXPANSION PAK", "LA MAS NITIDA, PUEDE IR LENTA. EXPANSION PAK", "NECESITA EL EXPANSION PAK", "BORDES", "NITIDOS", "SUAVES", "SUAVIZADOS AL SALIR A PANTALLA",
+      "FORMAS", "FIRMES", "INQUIETAS", "NO TIEMBLAN AL MOVERSE", "CONTADOR FPS", "NO", "SI", "IMAGENES POR SEGUNDO", "A: USARLA", "EN USO", "L: MAS OPCIONES" },
+    { "IMAGE", "COMME L'ORIGINAL", "PLUS NETTE. EXPANSION PAK", "LA PLUS NETTE, PEUT RALENTIR. EXPANSION PAK", "EXPANSION PAK REQUIS", "BORDS", "NETS", "LISSES", "ADOUCIS EN ALLANT A L'ECRAN",
+      "FORMES", "STABLES", "TREMBLANTES", "ELLES NE TREMBLENT PAS", "COMPTEUR FPS", "NON", "OUI", "IMAGES PAR SECONDE", "A: UTILISER", "ACTIF", "L: PLUS D'OPTIONS" },
+    { "BILD", "WIE DAS ORIGINAL", "SCHARFER. EXPANSION PAK", "AM SCHARFSTEN, EVTL. LANGSAM. EXPANSION PAK", "BRAUCHT DAS EXPANSION PAK", "KANTEN", "SCHARF", "GLATT", "AUF DEM WEG ZUM BILDSCHIRM GEGLATTET",
+      "FORMEN", "RUHIG", "WACKELIG", "SIE ZITTERN NICHT", "FPS-ANZEIGE", "AUS", "AN", "BILDER PRO SEKUNDE", "A: BENUTZEN", "AKTIV", "L: MEHR OPTIONEN" },
+    { "IMMAGINE", "COME L'ORIGINALE", "PIU NITIDA. EXPANSION PAK", "LA PIU NITIDA, PUO RALLENTARE. EXPANSION PAK", "SERVE L'EXPANSION PAK", "BORDI", "NITIDI", "MORBIDI", "AMMORBIDITI VERSO LO SCHERMO",
+      "FORME", "FERME", "TREMOLANTI", "NON TREMANO MUOVENDOSI", "CONTATORE FPS", "NO", "SI", "IMMAGINI AL SECONDO", "A: USALA", "IN USO", "L: ALTRE OPZIONI" },
+#endif
+};
+static void rows_chosen(void)
+{
+    ROWS = 0;
+#ifdef TEXTURE_CART
+    rows[ROWS++] = PICTURE; rows[ROWS++] = EDGES; rows[ROWS++] = CORNERS; rows[ROWS++] = COUNTER;
+#endif
+#ifdef LANGUAGES
+    if (SEVERAL) rows[ROWS++] = LANGUAGE;
+#endif
+    if (ROWS) rows[ROWS++] = BACK; /* none: no page */
+}
 enum { END = 0x80200000 };
 static uint32_t title_page(void)
 {
@@ -156,13 +192,16 @@ uint16_t options_pad(uint16_t pad)
     static unsigned turn;
     static int sideways; /* pressed on that line, and not let go yet */
     languages_known();
-    if (!(kept & (kept - 1))) return pad; /* nothing to choose */
-    title = title_page();
-    if (!open && now_in() != language) mem_w32(LANGUAGE_AT, (uint32_t)language << 8); /* before the menu appears; and after loading a game saved in another */
-#else
+#endif
+    if (!ROWS) { rows_chosen(); if (!ROWS) return pad; } /* nothing to choose */
+#ifdef TEXTURE_CART /* elsewhere there is no memory for the page but in the title */
     paused = mem_r32(PAUSED_AT) == 1 ? paused + (paused <= SETTLED) : 0;
     if (!paused) draw_let_go();
+#endif
     title = title_page();
+#ifdef LANGUAGES
+    if (SEVERAL && !open && now_in() != language) mem_w32(LANGUAGE_AT, (uint32_t)language << 8); /* before the menu appears; and after loading a game saved in another */
+#else
     if (title) mem_w32(THIRD_SHOWN, 1);
     else if (was) mem_w32(THIRD_SHOWN, 0);
 #endif
@@ -183,6 +222,7 @@ uint16_t options_pad(uint16_t pad)
     else if (rows[row] == PICTURE && (fresh & CROSS) && choice != picture_size && size_fits(choice)) picture_wanted = choice;
     else if (rows[row] == EDGES && (step || (fresh & CROSS))) { smooth = !smooth; picture_wanted = picture_size; }
     else if (rows[row] == CORNERS && (step || (fresh & CROSS))) { wobble = !wobble; picture_wanted = picture_size; }
+    else if (rows[row] == COUNTER && (step || (fresh & CROSS))) counter = !counter;
 #ifdef LANGUAGES
     else if (rows[row] == LANGUAGE && step && now_in() == language) do language = (language + LANGUAGE_COUNT + step) % LANGUAGE_COUNT; while (!(kept >> language & 1));
 #endif
@@ -191,7 +231,7 @@ uint16_t options_pad(uint16_t pad)
 #ifdef LANGUAGES
     /* The game's own menu changes the language, and writes its lines again: it is told that somebody presses left or right on its third line,
      * once for each language on the way. (Its word changed from outside would leave the lines as they were.) */
-    if (open && title && now_in() != language) { memset(pad_sticks, 128, sizeof pad_sticks); return turn++ % 8 < 3 ? (uint16_t)~(now_in() < language ? RIGHT : LEFT) : 0xFFFF; }
+    if (open && title && SEVERAL && now_in() != language) { memset(pad_sticks, 128, sizeof pad_sticks); return turn++ % 8 < 3 ? (uint16_t)~(now_in() < language ? RIGHT : LEFT) : 0xFFFF; }
     if (!open && title && (down & (LEFT | RIGHT)) && ((sideways = sideways || third_chosen(title)))) { pad |= LEFT | RIGHT; pad_sticks[2] = 128; } /* that is done in our page now */
     if (!(down & (LEFT | RIGHT))) sideways = 0;
 #endif
@@ -201,25 +241,26 @@ uint16_t options_pad(uint16_t pad)
 
 typedef struct { uint8_t top[3], bottom[3]; } Ink; /* the game's letters are grey and it colours them, from top to bottom */
 static const Ink ORANGE = { { 255, 176, 32 }, { 232, 40, 0 } }, BROWN = { { 176, 128, 64 }, { 104, 64, 24 } }, BLUE = { { 200, 232, 255 }, { 72, 136, 232 } };
-static void text(int big, float x, float y, float w, float h, const Ink *ink, const char *s) /* w: from one letter to the next */
+static void letter(surface_t *dots, float x, float y, float w, float h, const Ink *ink)
 {
     const float wide = (float)draw_wide / 4, tall = (float)draw_tall;
     float v[4][9];
     int i, k;
+    rdpq_tex_upload(TILE0, dots, 0);
+    for (i = 0; i < 4; i++) {
+        const uint8_t *c = i & 2 ? ink->bottom : ink->top;
+        v[i][0] = (x + (i & 1 ? w : 0)) * wide; v[i][1] = (y + (i & 2 ? h : 0)) * tall;
+        for (k = 0; k < 3; k++) v[i][2 + k] = c[k] / 255.0f;
+        v[i][5] = 1; v[i][6] = i & 1 ? dots->width : 0; v[i][7] = i & 2 ? dots->height : 0; v[i][8] = 1;
+    }
+    rdpq_triangle(&TRIFMT_SHADE_TEX, v[0], v[1], v[2]);
+    rdpq_triangle(&TRIFMT_SHADE_TEX, v[1], v[3], v[2]);
+}
+static void text(int big, float x, float y, float w, float h, const Ink *ink, const char *s) /* w: from one letter to the next */
+{
     for (; *s; s++) {
         const Glyph *g = &art->font[big][(*s - FIRST) & (GLYPHS - 1)];
-        if (g->w) {
-            surface_t dots = surface_make_linear(art->dots + g->at, FMT_IA8, g->w, g->h);
-            rdpq_tex_upload(TILE0, &dots, 0);
-            for (i = 0; i < 4; i++) {
-                const uint8_t *c = i & 2 ? ink->bottom : ink->top;
-                v[i][0] = (x + (i & 1 ? w : 0)) * wide; v[i][1] = (y + (i & 2 ? h : 0)) * tall;
-                for (k = 0; k < 3; k++) v[i][2 + k] = c[k] / 255.0f;
-                v[i][5] = 1; v[i][6] = i & 1 ? g->w : 0; v[i][7] = i & 2 ? g->h : 0; v[i][8] = 1;
-            }
-            rdpq_triangle(&TRIFMT_SHADE_TEX, v[0], v[1], v[2]);
-            rdpq_triangle(&TRIFMT_SHADE_TEX, v[1], v[3], v[2]);
-        }
+        if (g->w) { surface_t dots = surface_make_linear(art->dots + g->at, FMT_IA8, g->w, g->h); letter(&dots, x, y, w, h, ink); }
         x += w * g->step / 16;
     }
 }
@@ -259,6 +300,33 @@ static void letters(void)
     rdpq_mode_filter(FILTER_BILINEAR);
 }
 
+/* The counter goes over the game, when the page and all its letters are not in memory: of those only the ten digits are brought,
+ * 2.5 KB, the first time. Not with the game paused: there it does not draw again where the digits were, and they would stay. */
+void counter_draw(unsigned n)
+{
+    static uint8_t *digits;
+    static Glyph g[10];
+    char line[4];
+    int i;
+    if (paused && !open) return;
+    if (!digits) {
+        const unsigned at = dfs_rom_size("page.bin") > 0 ? dfs_rom_addr("page.bin") : 0;
+        if (!at) return;
+        data_cache_hit_writeback_invalidate(g, sizeof g);
+        dma_read(g, at + offsetof(Art, font[0]['0' - FIRST]), sizeof g);
+        digits = malloc_uncached_aligned(16, 10u * g[0].w * g[0].h); /* one behind another, all as big */
+        if (!digits) return;
+        dma_read(digits, at + offsetof(Art, dots) + g[0].at, 10u * g[0].w * g[0].h);
+    }
+    draw_on_top();
+    letters();
+    snprintf(line, sizeof line, "%u", n > 999 ? 999 : n);
+    for (i = 0; line[i]; i++) {
+        surface_t dots = surface_make_linear(digits + (line[i] - '0') * g[0].w * g[0].h, FMT_IA8, g[0].w, g[0].h);
+        letter(&dots, 16 + 14 * i, 206, 16, 16, &ORANGE);
+    }
+}
+
 /* Before the game draws a picture: it does not draw everywhere (nothing above nor below its window; in its pause, not the corner with the scene),
  * and the page has been there. */
 static void put_back(void)
@@ -275,12 +343,13 @@ void options_draw(void)
 {
     static unsigned now;
     char line[40];
+    const char *const *say;
     int i, in;
     float y;
     if (!art || (!open && paused <= SETTLED)) return;
     if (paused) draw_keep();
     draw_on_top();
-    if (!open) { letters(); text(0, 16, 16, 12, 13, &BLUE, "L: MORE OPTIONS"); return; }
+    if (!open) { letters(); text(0, 16, 16, 12, 13, &BLUE, texts[now_in()][T_MORE]); return; }
     covered = 3; draw_under = put_back;
     now++;
     rdpq_set_mode_standard();
@@ -294,13 +363,15 @@ void options_draw(void)
     picture(art->logo, LOGO_W, LOGO_H, 256 - 102, 14, 204, 90);
     letters();
     in = now_in();
-    middle(1, 110, 26, 26, &BLUE, headings[in]);
-    for (i = 0, y = ROWS > 2 ? 138 : 148; i < ROWS; i++) {
+    say = texts[in];
+    middle(1, ROWS > 4 ? 101 : 110, 26, 26, &BLUE, headings[in]);
+    for (i = 0, y = ROWS > 5 ? 124 : ROWS > 4 ? 126 : ROWS > 2 ? 138 : 148; i < ROWS; i++) {
         const Ink *ink = i == row ? &ORANGE : &BROWN;
-        const char *label = "PICTURE", *value = size_names[choice], *more = size_fits(choice) ? size_words[choice] : "NEEDS THE EXPANSION PAK";
+        const char *label = say[T_PICTURE], *value = size_names[choice], *more = say[size_fits(choice) ? T_ORIGINAL + choice : T_NEEDS];
         if (rows[i] == BACK) { middle(0, ROWS > 2 ? y : 174, 16, 16, ink, backs[in]); continue; }
-        if (rows[i] == EDGES) { label = "EDGES"; value = smooth ? "SMOOTH" : "SHARP"; more = smooth ? "SOFTENED ON THEIR WAY TO THE SCREEN" : "AS THE ORIGINAL"; }
-        if (rows[i] == CORNERS) { label = "SHAPES"; value = wobble ? "WOBBLY" : "STEADY"; more = wobble ? "AS THE ORIGINAL" : "THEY DO NOT TREMBLE AS THEY MOVE"; }
+        if (rows[i] == EDGES) { label = say[T_EDGES]; value = say[smooth ? T_SMOOTH : T_SHARP]; more = say[smooth ? T_SOFTENED : T_ORIGINAL]; }
+        if (rows[i] == CORNERS) { label = say[T_SHAPES]; value = say[wobble ? T_WOBBLY : T_STEADY]; more = say[wobble ? T_ORIGINAL : T_STILL]; }
+        if (rows[i] == COUNTER) { label = say[T_COUNTER]; value = say[counter ? T_ON : T_OFF]; more = say[T_PER_SECOND]; }
 #ifdef LANGUAGES
         if (rows[i] == LANGUAGE) { label = languages[in]; value = names[in]; more = ""; }
 #endif
@@ -308,10 +379,10 @@ void options_draw(void)
         snprintf(line, sizeof line, "< %s >", value);
         text(0, 424 - length(0, 16, line), y, 16, 16, ink, line);
         if (i == row) middle(0, 200, 11, 12, &BLUE, more);
-        y += 15;
+        y += ROWS > 5 ? 12 : ROWS > 4 ? 14 : 15;
     }
-    if (rows[row] == PICTURE && choice != picture_size && size_fits(choice)) snprintf(line, sizeof line, "A: USE IT     B: %s", backs[in]);
-    else snprintf(line, sizeof line, rows[row] == PICTURE && choice == picture_size ? "IN USE     B: %s" : "B: %s", backs[in]);
+    if (rows[row] == PICTURE && choice != picture_size && size_fits(choice)) snprintf(line, sizeof line, "%s     B: %s", say[T_USE], backs[in]);
+    else snprintf(line, sizeof line, rows[row] == PICTURE && choice == picture_size ? "%s     B: %s" : "%.0sB: %s", say[T_IN_USE], backs[in]);
     middle(0, 215, 11, 12, &BROWN, line);
 }
 #endif

@@ -80,7 +80,7 @@ def by_hand(sums):
     """runtime/level_natives.txt: for each piece of this disc with functions written by hand, place -> (name in C, 0 for a
     stretch of a script, 1 where a function of the extra code file begins, 2 where a call it made comes back)."""
     hands, elsewhere = {}, 0
-    with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "runtime", "level_natives.txt"), encoding="utf-8") as f:
+    with open(os.path.join(os.environ.get("HAND") or os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "runtime"), "level_natives.txt"), encoding="utf-8") as f:
         for line in f:
             part = line.split("#")[0].split()
             if not part:

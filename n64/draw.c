@@ -733,10 +733,11 @@ static const Tile *tile_for_rect(uint32_t page, uint32_t clut, int u0, int v0, i
 
 /* The tile holding the patch (u0..u1, v0..v1) of a page, made now if the cache does not have it.
  * Its corner and shrink, to turn the game's texture coordinates into the tile's, are in its patch. */
+static int in_colour; /* photograph */
 static const Tile *tile_for(uint32_t page, uint32_t clut, int u0, int v0, int u1, int v1)
 {
     int depth = (int)((page >> 7) & 3), kind, s = 0, i, cu, cv, tx, ty;
-    int dark = !bl ? 0 : (page & 0x20) ? 3 : !(page & 0x40) ? 0 : depth < 2 ? 2 : 1;
+    int dark = in_colour ? 1 : !bl ? 0 : (page & 0x20) ? 3 : !(page & 0x40) ? 0 : depth < 2 ? 2 : 1;
     uint32_t key, patch, hash;
     Tile *t;
 
@@ -1590,6 +1591,52 @@ static __attribute__((noinline)) void draw_solid_pass(const uint32_t *f, int cor
     bl = saved_bl; overbright = saved_ob;
 }
 
+/* A piece of a photograph that adds to what is behind: the publisher's logo, in pieces of 64 by 64 with 256 colours or more, over black.
+ * As light (light_of) it would have one colour a piece, and as one tile half its dots, because that many do not fit in the
+ * hardware. So it is cut along the lines between tiles of 32 by 32, and each part drawn in its own colours, which over black is the same sum. */
+typedef struct { float x, y, u, v; } Cut;
+static __attribute__((noinline, optimize("Os"))) int cut_along(const Cut *in, int n, Cut *out, int down, float at, float side) /* what is on that side of a line of the texture */
+{
+    int i, m = 0;
+    for (i = 0; i < n; i++) {
+        const Cut *a = &in[i], *b = &in[(i + 1) % n];
+        float p = ((down ? a->v : a->u) - at) * side, q = ((down ? b->v : b->u) - at) * side;
+        if (p >= 0) out[m++] = *a;
+        if ((p > 0 && q < 0) || (p < 0 && q > 0)) {
+            float k = p / (p - q);
+            out[m++] = (Cut){ a->x + (b->x - a->x) * k, a->y + (b->y - a->y) * k, a->u + (b->u - a->u) * k, a->v + (b->v - a->v) * k };
+        }
+    }
+    return m;
+}
+static __attribute__((noinline, optimize("Os"))) void photograph(const uint32_t *f, int off_x, int off_y)
+{
+    Cut whole[3], one[8], two[8];
+    uint32_t page = f[5] >> 16 & 0x1FF;
+    int k, u, v, n;
+    draw_flush();
+    bl = overbright = 0;
+    for (k = 0; k < 3; k++) whole[k] = (Cut){ (float)(sx11(f[1 + k * 3]) + off_x), (float)(sx11(f[1 + k * 3] >> 16) + off_y), (float)(f[2 + k * 3] & 255), (float)(f[2 + k * 3] >> 8 & 255) };
+    for (v = 0; v < 256; v += 32) for (u = 0; u < 256; u += 32) {
+        const Tile *t;
+        Corner p[8];
+        n = cut_along(whole, 3, one, 0, (float)u, 1); /* a side's last dot is 31, and the next one's first 32: between them, the line is at 32 */
+        n = cut_along(one, n, two, 0, (float)(u + 32), -1);
+        n = cut_along(two, n, one, 1, (float)v, 1);
+        n = cut_along(one, n, two, 1, (float)(v + 32), -1);
+        if (n < 3) continue;
+        in_colour = 1;
+        t = tile_for(page, f[2] >> 16, u, v, u + 31, v + 31);
+        in_colour = 0;
+        set_mode(tex_mode(t, 2));
+        use(t);
+        for (k = 0; k < n; k++) p[k] = (Corner){ pair((int)(two[k].x * 4 + 0.5f), (int)(two[k].y * 4 + 0.5f)), paint(f[0], 4, t),
+            pair((int)((two[k].u - (float)(t->patch & 255)) * 32), (int)((two[k].v - (float)(t->patch >> 8 & 255)) * 32)), 0x10000, 0x10000 };
+        for (k = 2; k < n; k++) triangle(TEXTURED | t->kind, &p[0], &p[k - 1], &p[k]);
+        busy = 1;
+    }
+}
+
 static void command(const uint32_t *f, int n, int off_x, int off_y, int clip_x, int clip_y)
 {
     int op = (int)(f[0] >> 24), textured = op & 4;
@@ -1608,6 +1655,7 @@ static void command(const uint32_t *f, int n, int off_x, int off_y, int clip_x, 
         Corner p[4];
         const Tile *t;
         if (op == 0x2E && from_shadow(f, off_x, off_y)) return;
+        if (op == 0x36 && f[5] & PHOTOGRAPH) { photograph(f, off_x, off_y); return; }
         if (textured && corners == 4 && !(op & 0x10) && (f[4] >> 23 & 3) == 2 && from_picture(f, step, off_x, off_y)) return; /* only plain textured quads of direct colours are looked at */
         if (corners == 4 && first_rect_quad(f, off_x, off_y)) return;
 #ifdef R64_FIRST_GAMES

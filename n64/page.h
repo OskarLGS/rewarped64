@@ -1,10 +1,11 @@
 /* What the player can choose (page.c), and what that needs from the others. */
 #include <stdint.h>
 enum { SIZES = 3 }; /* of the picture: main.c says which */
-extern int picture_size, picture_wanted, wobble, smooth;
-extern const char *const size_names[SIZES], *const size_words[SIZES];
+extern int picture_size, picture_wanted, wobble, smooth, counter;
+extern const char *const size_names[SIZES];
 void options_load(void), options_save(void), options_draw(void);
 int size_fits(int size);
+void counter_draw(unsigned n); /* the pictures shown in the last second, in the game's digits */
 uint16_t options_pad(uint16_t pad);
 const uint8_t *load_sector(unsigned sector); /* main.c: the cartridge's memory for saved games */
 void save_sector(unsigned sector, const uint8_t *data);

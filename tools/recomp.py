@@ -567,7 +567,7 @@ def natives():
     "doors" are the pieces that enter the kernel (runtime/n_kernel_doors.c), all in one line and all in its sum, each told its own
     address; "data", in the same way, is what the analysis took for code and is not: the N64 goes without it; "spare", what is by
     hand (each has a line of its own too) and nothing in the game gets to (tools/reach.py): the N64 stops, saying so, if it does."""
-    path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "runtime", "natives.txt")
+    path = os.path.join(os.environ.get("HAND") or os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "runtime"), "natives.txt")  # HAND: tools/handfor.py's folder
     lines = [l.split() for l in open(path) if l.strip() and not l.startswith("#")]
     SCENERY.update({int(p[0], 16): (p[1], [int(x, 16) for x in p[4:]]) for p in lines if p[3:4] == ["scenery"]})
     GROUPS.update({int(p[0], 16): (p[1], p[2], p[3], [int(x, 16) for x in p[4:]]) for p in lines if p[3:4] in (["doors"], ["data"], ["spare"])})

@@ -55,7 +55,8 @@ enum { AT_THE_END = -1, LEFT = -2 };
 
 /* Only for the program's own functions: what a file of the disc brings to memory above it has no name here, and on the
  * N64 a call to it would go to address 0 without a word from the linker. That is for CALL_AT. */
-#define IN_THE_PROGRAM(f) _Static_assert(0x##f##u < 0x8005DDC4u, "not in the program: use CALL_AT")
+enum { PROGRAM_END = 0x8005DDC4u };
+#define IN_THE_PROGRAM(f) _Static_assert(0x##f##u < PROGRAM_END, "not in the program: use CALL_AT")
 #ifdef N64 /* weak: the other games' ROMs do not have it, nor this function in use */
 #define GAME(f) ({ IN_THE_PROGRAM(f); extern uint32_t f_##f(uint32_t) __attribute__((weak)); f_##f(0); })
 #else

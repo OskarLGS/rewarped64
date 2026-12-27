@@ -9,7 +9,7 @@
 #include "parts.h"
 #include "n_object.h"
 
-enum { COUNT = 0x80061A78u, RECORDS = 0x80061A88u, LEVEL = 0x80060ABCu, RECORD_SIZE = 0x20A0u,
+enum { COUNT = 0x80061A78u, RECORDS = 0x80061A88u, THE_LEVEL = 0x80060ABCu, RECORD_SIZE = 0x20A0u,
        SMALL = 0x16400u, MEDIUM = 0x18000u, BIG = 0x1E400u };
 
 /* How much memory a record of this level gets. */
@@ -48,10 +48,10 @@ uint32_t level_rooms_made(uint32_t pc)
         R[S5] = 0x80010270u;
         R[S0] = RECORDS;
         do {
-            level = r32(LEVEL);
+            level = r32(THE_LEVEL);
             w32(R[S0] + 0x2094u, R[S4]);
             if (level == 0x28) w32(R[S3] + 0x70u, r32(R[S3] + 0x70u) & ~2u);
-            R[A0] = room_for_level(r32(LEVEL));
+            R[A0] = room_for_level(r32(THE_LEVEL));
             DEAD(NO_V0);
             CALL(800112F8, 1, 800164EC);
             w32(R[S0] + 4u, R[V0]);

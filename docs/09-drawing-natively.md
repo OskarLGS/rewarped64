@@ -106,6 +106,17 @@ Now `n64/draw.c` remembers the last two pictures it finished, and which part of 
 
 Also, a texture of direct colours (no palette) whose texels mostly carry no see-through mark is now drawn solid, as the original does with those texels and as was already done for textures with a palette. A copy from anywhere other than a picture (a texture copied onto the screen) is still not drawn: not seen so far.
 
+## A photograph that is light
+
+The publisher's logo in the opening is a photograph in pieces of 64 by 64 dots, some with 256 colours and some with colours written directly, and the game draws them with the mode that *adds* to what is behind. Over black, adding is the same as painting, and that is how the original shows it. Ours came out greyish, each piece with a tint of its own, and with teeth. Two shortcuts that are right for everything else met there:
+
+- **A light has one colour.** The hardware's blender cannot add without running past white, so what adds is drawn with one colour for each piece of texture, and how much of it in each dot (chapter 6). That is what a glow is. A photograph of a globe is not.
+- **A big patch is halved.** The hardware holds 4 KB of texture. 64 by 64 dots of 256 colours are that, and the palette wants half of the room, so the tile was made with every second dot.
+
+Now that model does not go to the second processor with the other objects. It is drawn as commands, with a mark in a bit that says nothing (`PHOTOGRAPH`), and `n64/draw.c` cuts each triangle along the lines between tiles of 32 by 32 and paints every part in its own colours. Black dots are left out. It is told from the rest by what no other model of the game has: textures of direct colours that add. Big textures of 256 colours that add there are in some ten level files, over bright scenery, and painting those would put a picture where there should be a glow, so they stay as they were.
+
+It had been wrong since the first ROM and no check said so: the opening was compared by how much of the picture is lit, and all of it was.
+
 ## Only the half of video memory that holds textures
 
 The original's video memory is 1 MB: a grid of 1,024 by 512 pixels. On the console it was copied whole, and it was the largest thing in the program's memory after the game's own 2 MB, at a time when about 100 KB were left and the next step, a depth buffer, needs about 245 KB. But on the console the pictures are drawn by its own hardware into its own buffers, so much of that copy was never used. Before cutting it, what the game does with its video memory was measured on the PC (a counting version of `gpu.c`, run over `level1b.rec`, the author's second and third games, and the 42 level files, each the way the console runs it):

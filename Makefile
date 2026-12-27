@@ -35,6 +35,12 @@ COUNTED = $(if $(WORK),$(if $(filter spu spu_cart cdrom pack pack_old natives,$*
 # MSYS2 has no Python of its own unless you install one: point this at yours.
 PYTHON = $(firstword $(wildcard /c/Python3*/python.exe) python3)
 
+# The European and the Japanese disc: our functions by hand with their addresses, and the lists, written by tools/handfor.py in HAND.
+HAND = $(if $(filter eur jpn,$(REGION)),build/$(REGION)/hand)
+LISTS = $(or $(HAND),runtime)
+CFLAGS += $(if $(filter eur,$(REGION)),-DR64_EUR) $(if $(filter jpn,$(REGION)),-DR64_JPN)
+USA_EXE = $(wildcard extracted/usa/SCUS_942.44)
+
 RUNTIME = runtime/interp.c runtime/bios.c runtime/hw.c runtime/cdrom.c runtime/pack.c runtime/pack_old.c runtime/gte.c runtime/gpu.c runtime/pad.c runtime/cardfs.c runtime/spu.c runtime/world.c runtime/objects.c runtime/log.c runtime/natives.c runtime/snapshot.c $(if $(SOUND_CART),runtime/spu_cart.c) $(if $(TEXTURE_CART),runtime/gpu_cart.c) $(wildcard runtime/n_*.c runtime/l_*.c)
 # The translated functions come in eight parts (tools/recomp.py, PARTS), compiled side by side with make -j.
 PARTS = 0 1 2 3 4 5 6 7
@@ -84,10 +90,23 @@ $(OUT)/rt_%.o: runtime/%.c $(wildcard runtime/*.h)
 	@mkdir -p $(OUT)
 	$(CC) $(CFLAGS) $(COUNTED) -c -o $@ $<
 
+ifneq (,$(HAND))
+$(HAND)/done: tools/handfor.py tools/otherdisc.py runtime/natives.txt runtime/level_natives.txt runtime/natives_discs.txt $(wildcard runtime/[nl]_*.c runtime/*.h) $(EXE)
+	$(PYTHON) -I tools/handfor.py $(USA_EXE) $(EXE) $(HAND)
+	@touch $@
+$(HAND)/natives.txt $(HAND)/level_natives.txt $(patsubst runtime/%,$(HAND)/%,$(wildcard runtime/[nl]_*.c)): $(HAND)/done ;
+$(OUT)/rt_n_%.o: $(HAND)/n_%.c $(wildcard runtime/*.h)
+	@mkdir -p $(OUT)
+	$(CC) $(CFLAGS) $(COUNTED) -Iruntime -c -o $@ $<
+$(OUT)/rt_l_%.o: $(HAND)/l_%.c $(wildcard runtime/*.h)
+	@mkdir -p $(OUT)
+	$(CC) $(CFLAGS) $(COUNTED) -Iruntime -c -o $@ $<
+endif
+
 # MIPS to C, then C to the PC's own code. The big file is compiled once and kept.
-$(RECOMP) $(RECOMP_PARTS) &: tools/recomp.py tools/analyze.py runtime/natives.txt $(EXE)
+$(RECOMP) $(RECOMP_PARTS) &: tools/recomp.py tools/analyze.py $(LISTS)/natives.txt $(EXE)
 	mkdir -p build/$(REGION)
-	$(PYTHON) -I tools/recomp.py $(EXE) $@
+	HAND=$(HAND) $(PYTHON) -I tools/recomp.py $(EXE) $@
 
 $(OUT)/recomp.o: $(RECOMP) runtime/r64.h
 	mkdir -p $(OUT)
@@ -98,9 +117,9 @@ $(OUT)/recomp_p%.o: build/$(REGION)/recomp_p%.c runtime/r64.h
 
 # The same for the machine code inside the level files.
 # (The big file is only written if it changes: a line more in the list is a small file compiled again, not minutes.)
-$(LEVELS:.c=_hands.c): tools/recomp_levels.py tools/recomp.py tools/analyze.py runtime/level_natives.txt $(EXE)
+$(LEVELS:.c=_hands.c): tools/recomp_levels.py tools/recomp.py tools/analyze.py $(LISTS)/level_natives.txt $(EXE)
 	mkdir -p build/$(REGION)
-	$(PYTHON) -I tools/recomp_levels.py extracted/$(REGION) $(LEVELS)
+	HAND=$(HAND) $(PYTHON) -I tools/recomp_levels.py extracted/$(REGION) $(LEVELS)
 $(LEVELS): $(LEVELS:.c=_hands.c) ;
 $(OUT)/recomp_levels_hands.o: $(LEVELS:.c=_hands.c) runtime/r64.h
 	$(CC) $(CFLAGS) -Iruntime -c -o $@ $<

@@ -15,12 +15,15 @@ HW = 1
 N64_CFLAGS += -DR64_FIRST_GAMES$(if $(filter usa1,$(REGION)), -DR64_OLD_PAGES, -DR64_SECOND_GAME)
 N64_RSPASFLAGS += $(if $(filter usa2,$(REGION)),-DR64_SECOND_GAME) -DR64_FIRST_GAMES # rsp_object.S, rsp_sound.S
 endif
+# The European disc has two kinds of pack: with recordings and textures apart, which needs less memory, there is room for one language; without, for
+# two (docs/08, "The European disc without its machine"). The pack says which it is.
+EUR_CART := $(if $(filter eur,$(REGION)),$(shell tail -c 32 "$(IMAGE)" 2>/dev/null | grep -aq R64T && echo 1))
 # The sound chip without its 512 KB: the recordings are read from the cartridge as they sound (runtime/spu_cart.c, docs/06).
 # IMAGE has to be a pack made with tools/pack.py <image> <out> nodemo sounds. SOUND_CART= puts the chip's memory back.
-SOUND_CART ?= $(if $(filter test_sound.z64,$(MAKECMDGOALS)),,$(if $(filter usa,$(REGION)),1))
+SOUND_CART ?= $(if $(filter test_sound.z64,$(MAKECMDGOALS)),,$(if $(filter usa,$(REGION))$(EUR_CART),1))
 N64_CFLAGS += $(if $(SOUND_CART),-DSOUND_CART)
 # The same for the 512 KB of textures (runtime/gpu_cart.c): the pack with textures too (nodemo sounds textures). TEXTURE_CART= puts them back.
-TEXTURE_CART ?= $(if $(filter usa,$(REGION)),1)
+TEXTURE_CART ?= $(if $(filter usa,$(REGION))$(EUR_CART),1)
 N64_CFLAGS += $(if $(TEXTURE_CART),-DTEXTURE_CART)
 # The SDK fills every variable that the C leaves unset with a pattern, to show mistakes: here it is code and time
 # in the busiest places (docs/06, "What the compiler was told").
@@ -163,7 +166,7 @@ $(BUILD_DIR)/rewarped64.dfs: $(EXE) ../assets/logo.png ../tools/splash.py ../too
 	$(PYTHON) -I ../tools/splash.py ../assets/logo.png $(N64_MKDFS_ROOT)/logo.bin 208 144
 	# what our page of options is painted with (page.c): the letters are the disc's own
 	rm -f $(N64_MKDFS_ROOT)/page.bin
-	$(if $(filter usa eur,$(REGION)),$(PYTHON) -I ../tools/page.py ../assets/logo.png $(dir $(EXE))S0/S0000002.NSF $(N64_MKDFS_ROOT)/page.bin $(if $(filter eur,$(REGION)),160 90,192 136))
+	$(if $(filter usa eur,$(REGION)),$(PYTHON) -I ../tools/page.py ../assets/logo.png $(dir $(EXE))S0/S0000002.NSF $(N64_MKDFS_ROOT)/page.bin $(if $(TEXTURE_CART),192 136,160 90))
 	cp "$(EXE)" $(N64_MKDFS_ROOT)/game.exe
 	cp "$(IMAGE)" $(N64_MKDFS_ROOT)/disc.bin
 	# REC=<recording>: a pad recording the ROM plays instead of reading the controller (for looking at a level without hands)

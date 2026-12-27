@@ -219,8 +219,8 @@ uint32_t player_timer_asked(uint32_t pc)
  * all 32 are in use or a track's set-up says -1 (USA 80053418; the error is printed by 80048110 with a string). */
 uint32_t player_opened(uint32_t pc)
 {
-    static const uint16_t first[17] = { 0x489C, 0x4970, 0x43E4, 0x46CC, 0x4494, 0x3794, 0x380C, 0x3C34, 0x3D04, 0x3DCC, 0x3EB4,
-                                        0x3FE4, 0x4114, 0x4248, 0x42B8, 0x3F5C, 0x4328 };
+    static const uint16_t first[17] = { LOW(8005489C), LOW(80054970), LOW(800543E4), LOW(800546CC), LOW(80054494), LOW(80053794), LOW(8005380C), LOW(80053C34), LOW(80053D04), LOW(80053DCC), LOW(80053EB4),
+                                        LOW(80053FE4), LOW(80054114), LOW(80054248), LOW(800542B8), LOW(80053F5C), LOW(80054328) };
     uint32_t used, n, i;
     switch (pc) {
     case 0:

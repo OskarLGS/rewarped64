@@ -6,7 +6,7 @@ enum { /* what they share */
     POOL = 0x800721F0, POOL_MANY = POOL, POOL_PLAYERS = POOL + 0x04, POOL_BLOCK = POOL + 0x08, POOL_LEFT = POOL + 0x0C, POOL_FREE = POOL + 0x10,
     POOL_MASK = POOL + 0x14, POOL_POINTS = POOL + 0x18, POOL_LAST_4K = POOL + 0x1C, POOL_IN_COLOUR = POOL + 0x20,
     ON_SCREEN = POOL + 0x24, /* the player that fills the screen, if there is one */
-    LEVEL = 0x80060ABC,
+    THE_LEVEL = 0x80060ABC,
     WENT_WELL = 0u - 255u, NO_MEMORY = 0u - 15u,
 };
 
@@ -262,7 +262,7 @@ uint32_t film_players_made(uint32_t pc)
         frame_in(0x20, 0x10, 2);
         R[S1] = 0x80070000; R[S0] = POOL;
         w32(POOL_MANY, 0); w32(POOL_BLOCK, 0); w32(POOL_PLAYERS, 0); w32(ON_SCREEN, 0);
-        if (r32(LEVEL) == 2 || r32(LEVEL) == 0x3C) {
+        if (r32(THE_LEVEL) == 2 || r32(THE_LEVEL) == 0x3C) {
             w32(POOL_MANY, 4);
             R[A0] = 4 * PLAYER;
             CALL(800112F8, 1, 8006F6A0);

@@ -188,9 +188,19 @@ static void picture_next(void)
     draw_begin(fb);
 }
 void picture_open(void) { reopened++; picture_next(); }
+#if defined OUR_PAGE || defined SHOW_COUNTER
+static unsigned per_second; /* pictures shown in the last second */
+#endif
 #ifdef OUR_PAGE
 static int page_on; /* not over a recording's pictures: they are compared */
-#define picture_topped() do { if (page_on) options_draw(); draw_flush(); } while (0)
+#ifdef SHOW_COUNTER
+#define COUNTED 1
+#else
+#define COUNTED (counter && page_on)
+#endif
+#define picture_topped() do { if (page_on) options_draw(); if (COUNTED) counter_draw(per_second); draw_flush(); } while (0)
+#elif defined SHOW_COUNTER
+#define picture_topped() do { draw_counter(per_second); draw_flush(); } while (0) /* these games' letters are elsewhere */
 #else
 #define picture_topped() draw_flush()
 #endif
@@ -242,8 +252,8 @@ static __attribute__((noinline, noreturn)) void run_all(void)
     uint16_t pad_before = 0xFFFF;
     FILE *rec, *sticks;
     int replaying;
-#ifdef SHOW_COUNTER
-    uint32_t counted = 0, count_since = 0, per_second = 0;
+#if defined OUR_PAGE || defined SHOW_COUNTER
+    uint32_t counted = 0, count_since = 0;
 #endif
 #ifdef DUMP_PICTURE
     int dumped = 0;
@@ -292,7 +302,10 @@ static __attribute__((noinline, noreturn)) void run_all(void)
     sound_open(); /* mixed by the second processor (docs/06) */
     interp_pc = load_exe("rom:/game.exe");
 #ifdef LEVEL /* go into that level file from a new game (-DLEVEL=0x23, USA; REC= one of tools/autoplay.py's), as R64_POKE in the trace */
-    interp_poke[0] = 0x80014BC8; interp_poke[1] = 5; interp_poke[2] = LEVEL; interp_poke[3] = 1;
+#ifndef LEVEL_LOADER
+#define LEVEL_LOADER 0x80014BC8 /* USA; Europe 0x80014C70, Japan 0x80014D20 (tools/sweep.py) */
+#endif
+    interp_poke[0] = LEVEL_LOADER; interp_poke[1] = 5; interp_poke[2] = LEVEL; interp_poke[3] = 1;
 #endif
 #ifdef R64_SNAPSHOTS /* only in a ROM built with SNAPSHOT=: the code that reads one cost the game's memory a 64 KB step */
     { /* SNAPSHOT=<file> (Makefile): start where the PC's trace left the game, and play the recording from that frame on (docs/06) */
@@ -371,12 +384,11 @@ static __attribute__((noinline, noreturn)) void run_all(void)
         t = C0_COUNT();
         if (gpu_flips != flips) { /* the game shows the buffer it has just drawn: so do we */
             flips = gpu_flips;
-#ifdef SHOW_COUNTER /* for tests and videos: the original has none. The pictures then depend on real time, so a replay's cannot be compared */
+#if defined OUR_PAGE || defined SHOW_COUNTER /* the original has none. The pictures then depend on real time, so a replay's cannot be compared */
             { /* pictures shown in the last second, in the corner */
                 uint32_t ms = get_ticks_ms();
                 counted++;
                 if (ms - count_since >= 1000) { per_second = counted * 1000 / (ms - count_since); counted = 0; count_since = ms; }
-                draw_counter(per_second);
             }
 #endif
 #ifdef DUMP_PICTURE /* -DDUMP_COUNT=<n>: that many pictures in a row from that frame on, to see something that moves; -DDUMP_STEP=<frames>: one every so many, to go through a whole level */

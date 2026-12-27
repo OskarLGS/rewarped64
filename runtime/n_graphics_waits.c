@@ -15,7 +15,7 @@ enum {
     DPCR_AT = 0x8005F4FC,
     QUEUE_HEAD = 0x8005F500, QUEUE_TAIL = 0x8005F504, QUEUE_SLOTS = 0x8006D5B0, /* the queue: who puts in, who takes out, 0x60 bytes each */
     MASK_RUNNING = 0x8005F50C, MASK_GIVEN_UP = 0x8005F510, DEADLINE = 0x8005F514, WAITED = 0x8005F518,
-    TABLE = 0x8005F400, PRINT = 0x8005F404, LEVEL = 0x8005F40A, WIDTH = 0x8005F40C, HEIGHT = 0x8005F40E,
+    TABLE = 0x8005F400, PRINT = 0x8005F404, THE_LEVEL = 0x8005F40A, WIDTH = 0x8005F40C, HEIGHT = 0x8005F40E,
     TOLD_AT_THE_END = 0x8005F410, WHEN_DONE = 0x8005F414, /* 1: the game's function has still to be called when all is done; and that function */
     COPY_PACKET = 0x8005F4A0,  /* the command that copies video memory: from, to and size at +8, +0xC and +0x10 */
     CLEAR_LIST = 0x8006D460, CLEAR_REST = 0x8006D488, SENT_BYTES = 0x8006D4A8,
@@ -224,7 +224,7 @@ uint32_t list_drawn_now(uint32_t pc)
     case 0:
         frame_in(0x18, 0x10, 1);
         R[S0] = R[A0];
-        if (mem_r8(LEVEL) >= 2) {
+        if (mem_r8(THE_LEVEL) >= 2) {
             R[A0] = 0x80010E54u; R[A1] = R[S0];
             CALL_AT(r32(PRINT), 2, 8004F0BC);
         }

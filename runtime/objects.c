@@ -223,6 +223,7 @@ typedef struct {
 #ifdef LIGHT_LAYER
     uint8_t light;             /* 1: all its textures add light; 2: and it has been big: it goes to a list for the layer (n64/light_layer.h), with colours made for that; 0: neither, or not only light */
 #endif
+    uint8_t photo;             /* photographs in pieces that add to what is behind (the publisher's logo, over black): not here, but as commands, which n64/draw.c cuts to measure (photograph) */
     uint8_t small;             /* in parts that can be cut along the water (OBJECT_CUT_CORNERS); 2: tried, and they were too many */
     /* The other processor has room for OBJECT_CORNERS corners: a bigger model goes in parts, one behind another.
      * Of each: its first triangle (an even number: 20 bytes each, and that processor reads from multiples of 8) and
@@ -345,6 +346,11 @@ static RARE SMALL int walk(Model *m, uint32_t word, int two_bases, uint32_t shif
 #endif
         if (!number[tex]) {
             if (textures == sizeof order / sizeof *order) return 0;
+            if (tex && !m->shiny) { /* direct colours that add: nothing else in the game has them */
+                uint32_t uv[3];
+                texture_words(m, texture(tex, m->series, 0), uv, 0);
+                if ((uv[1] & 0x1E00000) == 0x1200000) { m->photo = 1; return 0; }
+            }
             order[textures] = (uint16_t)tex;
             number[tex] = (uint16_t)++textures;
         }
@@ -618,6 +624,7 @@ static RARE SMALL uint32_t light_box(const Model *m, const ObjectCall *o, int *b
 }
 #endif
 
+static int photo; /* the model that draw has at hand is one of those (Model) */
 static RARE int hand_object(int two_bases, uint32_t average, uint32_t screen, int mirror, uint32_t shift, uint32_t mask, uint32_t level_2, const int32_t *water, int turn_it, uint32_t glints)
 {
     const uint32_t *r = cpu.r;
@@ -632,6 +639,7 @@ static RARE int hand_object(int two_bases, uint32_t average, uint32_t screen, in
     int32_t origin_y = (int16_t)(model.origin_xy >> 16) & ~1, origin_y_m = origin_y, r12 = 0, r22 = 0, r32 = 0;
     uint32_t turns[2][8], as_it_was[8];
 
+    photo = 0;
     if (!s || model.mask != (model.poses == 1 ? SECOND ? 0x03FC03FCu : 0x1FE01FE0u : 0x00FF00FFu)) { n_refused++; return 0; }
     if (turn_it) {
         if ((level_2 & 0xFFFF) || !two_turns(turns[0], mirror == 1, (int32_t)level_2 >> 16) || !two_turns(turns[1], 0, 0)) { n_refused++; return 0; }
@@ -652,7 +660,7 @@ static RARE int hand_object(int two_bases, uint32_t average, uint32_t screen, in
         if (!THAT_ONE(m)) { m->small = water != 0; m->apart = 0; }
         m->shiny = (uint8_t)look;
         m->list = r[S2]; m->colors = r[S6]; m->table = r[S1]; m->series = r[S0]; m->loads = loads;
-        m->faces = ~0u; m->faces_m = ~0u; m->faces_s = ~0u;
+        m->faces = ~0u; m->faces_m = ~0u; m->faces_s = ~0u; m->photo = 0;
         again = walk(m, r[T0], two_bases, 0, ~0u, ~0u, 0);
         if (!again && !m->apart) { m->apart = 1; again = walk(m, r[T0], two_bases, 0, ~0u, ~0u, 0); }
         if (!again && m->small == 1) { m->small = 2; again = walk(m, r[T0], two_bases, 0, ~0u, ~0u, 0); }
@@ -661,6 +669,7 @@ static RARE int hand_object(int two_bases, uint32_t average, uint32_t screen, in
     taken = m->used == s->turn && !again; /* already in this picture, perhaps with other textures (two kinds of crate): what was handed over then may still have to be read */
     m->used = s->turn;
     need = mirror ? 2u * m->n_faces : m->n_faces;
+    photo = m->photo;
     if (!m->n_faces || s->faces + need > OBJECT_FACES || object_given - scene_since() > KEPT_MEMORY / 4) { n_refused++; return 0; }
     if (water) for (k = 0; k < m->n_parts; k++) if (m->part[k].n_corners > OBJECT_CUT_CORNERS) { n_refused++; return 0; }
     s->faces += (int)need;
@@ -1170,7 +1179,8 @@ static int draw(uint32_t start)
                 *w++ = c1 | ((uv & 0x600000) == 0x600000 ? 0x34000000 : 0x36000000); *w++ = a.xy; *w++ = mem_r32(t);
                 *w++ = c2; *w++ = b.xy; *w++ = uv;
                 *w++ = c3; *w++ = c.xy; *w++ = mem_r32(t + 8);
-                gpu_ready(words, 3);
+                if (photo) words[5] |= PHOTOGRAPH;
+                else gpu_ready(words, 3);
             }
             len = (uint32_t)(w - words);
         }

@@ -14,7 +14,7 @@
 #include "r64.h"
 #include "scene_ref.h"
 
-enum { HERO = 0x80068E60u, LEVEL = 0x80065E08u, PLACES = 8000, LONGEST = 96, EXIT_TAKES = 1200 /* frames from the way out to the next level's number */, HASH = 1 << 15 };
+enum { HERO = 0x80068E60u, THE_LEVEL = 0x80065E08u, PLACES = 8000, LONGEST = 96, EXIT_TAKES = 1200 /* frames from the way out to the next level's number */, HASH = 1 << 15 };
 #define SIDE 240000 /* of a place, in the game's units: some thirty frames' walk */
 typedef struct { int32_t x, y, z; int parent, tries, depth; unsigned long frame; uint16_t n, pad[LONGEST]; uint8_t way; } Place;
 static Place *place;
@@ -86,7 +86,7 @@ int main(int argc, char **argv)
     interp_compiled = 1; interp_skip_wait = 1; gpu_nodraw = 1; spu_mute = 1; cd_direct = hw_direct = 1; native_on = 1; scene_reference(1);
     if (!(f = fopen(argv[3], "rb"))) fatal("cannot open %s", argv[3]);
     snapshot_load(f); fclose(f);
-    level = mem_r32(LEVEL); where(p); keep(-1, 0, 0, 1, p);
+    level = mem_r32(THE_LEVEL); where(p); keep(-1, 0, 0, 1, p);
     if (argc > 7 && (f = fopen(argv[7], "rb"))) { /* begin with what another run found */
         uint16_t v[LONGEST]; uint8_t c[2]; int n = 0, at = 0;
         fseek(f, 2L * (long)hw_frames, SEEK_SET);
@@ -110,19 +110,19 @@ int main(int argc, char **argv)
             if (press) press--; else if (wait-- <= 0) { uint32_t r = draw(10); button = r < 6 ? JUMP : r < 8 ? SPIN : r < 9 ? SLIDE : SLIDE | JUMP; press = 3 + (int)draw(18); wait = 4 + (int)draw(24); } else button = 0;
             pad[n] = (uint16_t)~(WAYS[way] | (press ? button : 0));
             frame(pad[n++]); played++; where(q);
-            if (mem_r32(LEVEL) != level) break;
+            if (mem_r32(THE_LEVEL) != level) break;
             if (labs((long)q[0] - p[0]) + labs((long)q[1] - p[1]) + labs((long)q[2] - p[2]) > 400000 || (q[0] == p[0] && q[1] == p[1] && q[2] == p[2] && ++still > 40)) {
                 /* Carried away, back at the start after dying, or taken by something: the way out does that too. Now and then, wait and see. */
-                if (still > 40 ? !draw(4) : !draw(60)) for (k = 0; k < EXIT_TAKES && mem_r32(LEVEL) == level; k++) { frame(0xFFFF); played++; waited++; }
-                if (mem_r32(LEVEL) != level) out = 1;
+                if (still > 40 ? !draw(4) : !draw(60)) for (k = 0; k < EXIT_TAKES && mem_r32(THE_LEVEL) == level; k++) { frame(0xFFFF); played++; waited++; }
+                if (mem_r32(THE_LEVEL) != level) out = 1;
                 break;
             }
             if (q[0] != p[0] || q[1] != p[1] || q[2] != p[2]) still = 0;
             memcpy(p, q, sizeof p);
             if (!*slot(cut(q[0]), cut(q[1]), cut(q[2]))) { keep(from, pad, n, way, q); from = n_places - 1; len -= n; n = 0; if (len < 8) break; }
         }
-        if (mem_r32(LEVEL) != level) out = 1;
-        if (out) { printf("OUT of the level: now %X, after %ld tries, %lu frames of play from the snapshot\n", mem_r32(LEVEL), tries, hw_frames - place[0].frame); write_way(from, pad, n < 0 ? 0 : n, waited); return 0; }
+        if (mem_r32(THE_LEVEL) != level) out = 1;
+        if (out) { printf("OUT of the level: now %X, after %ld tries, %lu frames of play from the snapshot\n", mem_r32(THE_LEVEL), tries, hw_frames - place[0].frame); write_way(from, pad, n < 0 ? 0 : n, waited); return 0; }
         if (n_places >= said + 100) { int i, far = 0; said = n_places - n_places % 100; for (i = 0; i < n_places; i++) if (away(i) > away(far)) far = i;
             printf("%d places, %ld tries, %ld frames played in %.0f s; farthest %d places away in %d moves, at %d %d %d, frame %lu\n", n_places, tries, played, difftime(time(0), start), away(far), place[far].depth, place[far].x, place[far].y, place[far].z, place[far].frame - place[0].frame); fflush(stdout); write_way(far, 0, 0, 0); }
     }
