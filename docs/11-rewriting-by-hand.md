@@ -1136,3 +1136,38 @@ python3 -I tools/reach.py extracted/usa/SCUS_942.44 extracted/usa who=80020184  
 So it is 12.5 KB less in the ROM, and no memory yet: the console's copy of the PSX's memory begins at a multiple of 64 KB, and what is saved before it only counts when it adds up to the next step. The two moments run as before (1,003 ms of mean in both, 1,037 and 1,014 the worst). The gain is small because the unused code is: what is unused is mostly short.
 
 Something else is worth more, and is not done. Many functions are named only by others that ours do in one go (`hero_push_from_pad` above is one), so on the console nobody calls them although they are in use in the original. They cannot go while any function of ours may leave the rest of its work to the original (`leave_it`), because the original does call them.
+
+## The other two discs (27-12-2026)
+
+Everything above was written for the USA disc, with its addresses in the C. The European and Japanese discs hold very nearly the same program, moved a little: a few instructions more in one function push all that follow. Writing it three times would be absurd, and so would an `if` at each address. So:
+
+1. **`tools/otherdisc.py` lines the two programs up**, function by function, by what their instructions are when the addresses are left out. The answer is a table: this place of the USA program is that one of the other.
+2. **`tools/handfor.py` makes a copy of our C** with each address changed for its twin, under `build/<disc>/hand/`, and lists like `natives.txt` with that disc's sums. The copies are made again when the source changes and are never committed.
+3. **What really differs is in the source**, once, with names from `runtime/disc.h`: `A_SECOND` is 30 pictures or 25, `TALL` 216 lines or 256. `runtime/natives_discs.txt` has the functions that were read on the other disc and settled that way, with the sum of the original they were read against.
+
+For Europe that was 56 functions, nearly all because of 25 pictures a second and 256 lines: speeds, waits, where the middle of the screen is. A few do more: both later discs keep longer lists of which pages are in memory, and add up each page that comes from the disc, to ask for it again if it came wrong. The console does not add them up. A cartridge does not misread, and pages whose recordings stay in the cartridge would never give the sum that is written in them: the first European ROM asked for the same page for ever.
+
+**An address must look like one.** The tool changes what is written whole, `0x80019AAC`. Our C also had addresses made in two parts, as the original makes them (`0x80020000 - 0x6554`), and names with an address inside (`f_80035D08`). Those stayed as in the USA, and none of the comparisons saw the first: twelve levels with 0 different, and then level `10` jumped into the middle of a table. A comparison starts each function from the original's memory and registers and throws ours away after; an address that ours hands over to be called later is never called. So a second kind of test was needed, and is cheap: **ours alone, every level file, to the end**. The files of a disc that stop are the ones to look at.
+
+**Two games, one address.** `natives.txt` also has the first two games' functions, and one of them begins where one of the third's does. The translator kept one line for each address, the last. So one function of the USA disc was quietly translated again, and the table of the ways in to ours ("Batch 28") was not written, because it is only written when nothing is left; the build went on with the one of two days before. Now an address may have several lines, the sum says which, and the tool says what is missing.
+
+What came out, with Spanish alone in the pack, milliseconds for 60 frames, which at 50 a second should be 1,200:
+
+| Level file, from frame 6,000 | Mean | Work alone |
+|---|---|---|
+| `03` | 1,197 | 744 |
+| `10` | 1,203 | 780 |
+| `1D` | 1,203 | 765 |
+| `17` | 1,201 | 727 |
+| `26` | 1,200 | 634 |
+| `12` | 1,198 | 615 |
+| `1F` | 1,198 | 571 |
+| `19` | 1,203 | 553 |
+| `0C` | 1,201 | 536 |
+| `25` | 1,197 | 445 |
+
+`02` and `0A` were leaving the level in those seconds, and loading (1,295; work 525 and 551). The author had guessed it: with 50 pictures to make where the others have 60, there is more room in each, and here a third of the time is free. 1,849 KB of memory are left.
+
+**Not the same yet as the USA one:** of the level files' code, 217 stretches by hand serve as they are and 157 do not: some are only moved inside their piece, others changed. Those go translated by the compiler, from the cartridge. That is right and quick enough, but not by hand. Not checked: a person playing it, a PAL console, and the other four languages on the N64. The Japanese disc is next.
+
+To time the other discs: `REGION=eur PACK=$PWD/build/eur/es.pack sh tools/bench.sh 03 10`.

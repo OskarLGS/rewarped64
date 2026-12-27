@@ -6,7 +6,7 @@ This short guide walks you through building and running the game from **your own
 
 - A raw dump of one of the supported PSX discs (single-track `.bin`, 2,352 bytes per sector, or `.bin.ecm`). Put it in the repository root; git ignores it.
   - **USA (`SCUS-94244`):** recommended; the only disc whose whole game currently fits inside a 64 MB N64 cartridge.
-  - **Europe (`SCES-01420`):** playable on PC (`REGION=eur`, 50 Hz); on N64 you must keep one or two languages with `only=`.
+  - **Europe (`SCES-01420`):** playable on PC (`REGION=eur`, 50 Hz); on N64 a ROM has one language, which you choose when you make the pack (`only=`).
   - **Japan (`SCPS-10073`) and Japan shop demo (`PAPX-90070`):** build and pass automatic tests on PC; not yet played by a person.
   - Check your SHA-1 against the table in the [README](../README.md#which-discs).
 - **For the N64 ROM:** an **Expansion Pak** (8 MB RAM). With only 4 MB the ROM stops on the start-up screen and tells you so.
@@ -86,19 +86,17 @@ Expected: `GTE checks passed`, `reverb/extras/quick road/chance checks passed`, 
    python3 -I tools/pack.py "<image>.bin" build/usa/quick.pack nodemo quick sounds textures
 
    # Europe, keeping one language (en, es, fr, de or it; also closes the hidden demo entry):
-   python3 -I tools/pack.py "<image>.bin" build/eur/es.pack only=es
-   # or two, to choose between them in the title's OPTIONS (it starts in the first):
-   python3 -I tools/pack.py "<image>.bin" build/eur/en-es.pack only=en+es
+   python3 -I tools/pack.py "<image>.bin" build/eur/es.pack only=es sounds textures
    ```
-   - **Expected result:** `tools/pack.py` finishes only after rebuilding every sector and verifying it matches the source image (USA: 61.4 MB, or 59.0 without `quick`, which only makes loads shorter; Europe: about 55.4 MB with Spanish alone, 61.5 with English and Spanish).
-   - *(The USA ROM needs `sounds` and `textures`: it reads both from the cartridge when they are wanted, and `make` stops with a message if the pack was made without it. The other discs do not have it yet.)*
+   - **Expected result:** `tools/pack.py` finishes only after rebuilding every sector and verifying it matches the source image (USA: 61.4 MB, or 59.0 without `quick`, which only makes loads shorter; Europe: about 61.8 MB with one language).
+   - *(Both ROMs need `sounds` and `textures`: they read them from the cartridge when they are wanted, and `make` stops with a message if the pack was made without. The Japanese disc has no ROM yet.)*
 
 2. **Build the ROM:**
    ```sh
    export N64_INST="$HOME/n64/toolchain"   # Windows MSYS2: /c/n64/toolchain
    make -C n64 IMAGE=../build/usa/quick.pack
-   # Europe (with a folder of its own, and the original's CD drive, which that disc still needs):
-   make -C n64 REGION=eur DRIVE=1 BUILD_DIR=../build/n64eur IMAGE=../build/eur/en-es.pack
+   # Europe (with a folder of its own):
+   make -C n64 REGION=eur BUILD_DIR=../build/n64eur IMAGE=../build/eur/es.pack
    ```
    - **Expected result:** `n64/rewarped64.z64` (64.5 million bytes for USA; Europe single language stays under the 67,108,864-byte cartridge limit).
    - For SummerCart64 / flashcarts with 128 KB SRAM saving enabled, the ROM must not exceed **66,977,792 bytes** (the last 128 KB of the 64 MB SDRAM hold the save memory).
@@ -155,7 +153,6 @@ Up and down choose a line; left and right change it; `B` goes back. The choice i
 | `PICTURE` | `512X240`, as the original; `512X480`, sharper; `640X480`, sharpest, but some scenes may be slow on a console. Press `A` to use it. The last two need the Expansion Pak |
 | `EDGES` | `SHARP`, as the original, or `SMOOTH` |
 | `SHAPES` | `STEADY`, or `WOBBLY`: they tremble as they move, as on the PSX |
-| `LANGUAGE` | European disc, with two languages in the pack; the only line there for now |
 
 How it works, and what each thing costs: [chapter 15](15-options.md).
 
@@ -178,5 +175,5 @@ How it works, and what each thing costs: [chapter 15](15-options.md).
 - **Not yet tested on real hardware or Project64:** the N64 port (including its TLB memory mapping and RSP microcode) has only been run in `ares`.
 - **Hardly tried by a person:** the author has played several levels of an older version in `ares`. Nobody has judged the sound since it is read from the cartridge, nor felt the vibration of a gamepad or a Rumble Pak.
 - **Graphics gaps on N64:** texture windows are missing, and light that adds to the picture (glows, explosions) is paler than the original's.
-- **Disc size:** Europe (full 5 languages) and Japan do not yet fit inside a 64 MB cartridge. Europe fits with one or two languages (`only=`).
+- **Disc size:** the five European languages do not fit together inside a 64 MB cartridge: a ROM has the one you choose (`only=`).
 - **Save memory:** PC supports slot 1 (`card1.mcd`); N64 stores that same 128 KB card in cartridge SRAM (`sram1m`). Controller Pak saving is not implemented yet.

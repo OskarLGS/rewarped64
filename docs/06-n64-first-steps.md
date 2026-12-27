@@ -1334,4 +1334,4 @@ With the sound on the RSP too, that evening: 1.65 on average from 600 to 1,560 (
 - The most entries a list of sound needed at half rate was 552 over one session and 1,230 over another. The ROM prints how many did not fit.
 - The interpreter ran 58,000 instructions of level code in 60 frames of level 1, before any of that code was linked in.
 - To try on the PC the pages of sound that come without their recordings, as the console asks for them: `make SOUND_CART=1 CC="gcc -DNO_SAMPLES"`.
-- The other regions' ROMs: `make -C n64 REGION=eur DRIVE=1 BUILD_DIR=../build/n64eur IMAGE=../build/eur/es.pack`, `make -C n64 REGION=usa1 BUILD_DIR=../build/n64usa1 IMAGE=../build/usa1/disc.pack`. A folder for each, or the objects of the other disc are used again; and no hyphen in its name, or it does not link.
+- The other regions' ROMs: `make -C n64 REGION=eur BUILD_DIR=../build/n64eur IMAGE=../build/eur/es.pack`, `make -C n64 REGION=usa1 BUILD_DIR=../build/n64usa1 IMAGE=../build/usa1/disc.pack`. A folder for each, or the objects of the other disc are used again; and no hyphen in its name, or it does not link.

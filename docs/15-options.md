@@ -8,9 +8,7 @@ Until now every choice was made when the ROM was built. This chapter is about le
 | Edges | sharp (the original's), smooth | at once, after a moment of black |
 | Shapes | steady, wobbly (the original's) | at once |
 | FPS counter | off (the original's), on | at once |
-| Language (European disc only) | those the cartridge has | at once |
-
-The first four rows are the USA ROM's; the European one has only the last ("What the European ROM lacks", below).
+| Language (European disc, with two in the pack) | those the cartridge has | at once |
 
 ## Where the page goes
 
@@ -102,9 +100,16 @@ That disc asks for the language in the title too: a third line, changed with lef
 
 **The game changes its own language.** A variable says which one it is. Written before the menu appears, it is enough: that is how the choice kept in the cartridge comes back. Written afterwards it is not, because the menu has already made its lines of text. So then the page does what a player would: it tells the game that somebody is pressing left or right on that line, as many times as it takes, and the game does the rest. Left and right pressed by the real player on that line are kept from it, since that is done in our page now.
 
-### What the European ROM lacks
+Since the same day a ROM made the usual way has one language (chapter 8), and then the row is not there. The page has the other four, in that language: until that afternoon the European ROM still carried the original's sound and video memory and there was no room for them.
 
-It still carries the original's sound and video memory, and its CD drive (chapter 8), so in the title it has only some 160 KB free. No bigger picture fits, and the logo had to be made smaller for the page to fit at all. Where that version says that it is paused is known but not used: there the page opens only from the title. All that is waiting for that disc's turn (roadmap, "One disc first").
+### 256 lines
+
+The European game draws 256 lines, where the USA one has 216 with black above and below. A PAL television shows them all; ours had 240, and the counters at the bottom were cut in half. So on that disc a picture has 256 lines (512 in the big sizes), and what the screen does with them depends on the console:
+
+- **On a PAL one**, a line of the picture is a line of the television, as on the PSX, with a little black above and below. The SDK would have squeezed them into the space of 240: two registers of the video chip are written again after it.
+- **On an NTSC one** there are only 240 to be had. The chip fits 256 into them by mixing neighbours; without the mixing it would leave out one line in sixteen, and letters show it.
+
+The page was laid out for 240 lines and is stretched to 256. In the ROM's header the region is now PAL, which is how an emulator knows which console to be.
 
 ## Where the choice is kept
 
@@ -126,6 +131,7 @@ By script, in ares, with builds that press the buttons by themselves (`EXTRA=-DP
 - title: the third line, the page, another size, close, and then "load game" still opens;
 - the choice is there after switching off and on;
 - without the Expansion Pak (made believe): the big sizes cannot be used, and one chosen before goes back;
-- the European ROM with English and Spanish: the page and the menu change language, and the second start is in Spanish. Every sector of its pack was compared with the disc's.
+- the European ROM with English and Spanish: the page and the menu change language, and the second start is in Spanish. Every sector of its pack was compared with the disc's;
+- the European ROM in Spanish alone: the menu's third line, the page without the language's row, and a level on a PAL and on an NTSC console, with the counters whole.
 
-Not checked: any of it on a real console; flicker with 480 lines; how the smoothing looks on a television; the size's choice on the first screen, which nobody has looked at since it was written; the speech in the second language, by ear; and any level on the European ROM. The whirl into a level at 640 dots was seen with a faint seam, and has not been looked at again.
+Not checked: any of it on a real console; flicker with 480 lines; how the smoothing looks on a television; the size's choice on the first screen, which nobody has looked at since it was written; and the speech in the second language, by ear. The whirl into a level at 640 dots was seen with a faint seam, and has not been looked at again.
