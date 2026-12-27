@@ -652,6 +652,7 @@ extern int spu_list_end;
 enum { spu_list_back = 2 * LIST_STRETCHES };
 #endif
 extern unsigned long spu_list_lost;     /* stretches there was no room for: not heard */
+extern unsigned long spu_unborn;        /* voices let go before their first sample */
 void pad_report(void);
 void card_open(const char *path);                           /* the memory card file; 0 = a fresh card, never saved */
 void card_write_sector(unsigned sector, const uint8_t *data);

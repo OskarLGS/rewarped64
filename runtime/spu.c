@@ -59,6 +59,7 @@ static struct { /* what every call of the quick road looks at comes first: two l
 static int main_vol[2], main_wait[2];
 static int noise_level, noise_timer;
 static unsigned asked;             /* extras the program has used: 1 noise, 2 pitch modulation, 4 volume sweep */
+unsigned long spu_unborn;          /* voices let go before their first sample: nobody hears them */
 static unsigned long n_keyon, n_ended, n_uploaded, n_over;
 
 unsigned long spu_quick_n, spu_slow_n; /* samples taken by each road */
@@ -887,6 +888,12 @@ uint32_t spu_read(uint32_t off)
     int v = (int)(off >> 4);
     if (off < 0x180 && (off & 0xC) == 0xC) sync_voices(1u << v); /* what moves by itself: only this voice */
     else if (off == 0x19C || off == 0x19E) sync_voices(0xFFFFFFu);
+#ifdef N64
+    /* A voice just told to start is heard already. The game starts a sound and, later in the same picture, takes a voice at 0
+     * for one that has ended, and lets it go. On the PSX some samples have gone by in between; here, with all of the
+     * code by hand, sometimes not one, and most of the effects died before they were born (docs/06, "Sounds that died at birth"). */
+    if (off < 0x180 && (off & 0xF) == 0xC && voice[v].phase == ATTACK && !voice[v].level) return 1;
+#endif
     if (off < 0x180 && (off & 0xF) == 0xC) return (uint32_t)voice[v].level; /* current envelope level */
     if (off < 0x180 && (off & 0xF) == 0xE) return voice[v].loop >> 3;
     if (off == 0x19C) return endx & 0xFFFF;
@@ -912,6 +919,10 @@ static void key(uint32_t bits, int on)
     for (i = 0; i < 24; i++) {
         if (!(bits & (1u << i))) continue;
         if (!on) {
+#ifdef KEY_LOG
+            printf("LETGO %lu v%d phase %d level %d\n", hw_frames, i, voice[i].phase, voice[i].level);
+#endif
+            if (voice[i].phase == ATTACK && !voice[i].level) spu_unborn++;
             if (voice[i].phase != OFF) { voice[i].phase = RELEASE; voice[i].wait = 0; env_held[i] = 0; }
             continue;
         }

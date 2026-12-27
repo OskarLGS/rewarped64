@@ -459,6 +459,7 @@ The comparison itself is described above ("One way in for all of them", and for 
 
 Each of these was fallen into at least once; the section named tells the story.
 
+- **Time that no longer goes by.** Code by hand takes less of the console's clock than the original took, on the N64 nearly none. Whatever the original left to time (start something and look at it a moment later) has to be looked for by hand: it cost nearly all the sound effects ([chapter 6](06-n64-first-steps.md#sounds-that-died-at-birth)).
 - **A branch's delay slot that sets a register** is easy to lose, also on the way out of a loop ("Functions that jump through tables, and the nodes"; "Floors, lines of a plan, voices and distances").
 - **Division by a constant** is a multiplication and a shift in the original, and undoing it by hand can give a neighbour of the right number (next section).
 - **An argument not declared in a `CALL`** is missing for the check too (next section).

@@ -576,6 +576,18 @@ The start of level 1 is quicker, because a page of sound no longer has to be unp
 
 **Snapshots** hold the chip's memory as it was: not one upload, but what is left of many, one on top of another. So when one is loaded, every block that is not silence is looked up as the possible start of a recording. Of the few KB that are left over (recordings that a later upload has half covered) a part is copied and the rest is not heard; in 84 snapshots of level files, all the sound that followed was the same.
 
+### Sounds that died at birth
+
+"Nearly all the sound effects are missing, in the game and in the menus": the author, 27-12-2026, playing the ROM. The music and the voices were right, and every check of the sound had passed.
+
+**What was compared was not what is heard.** The checks looked at which sounds are started, and all of them were: 12,773 of 12,773 over a level. On the PC the samples were compared too, and there they were right. What comes out of the console had never been recorded. It can be: ares gives its sound to a library (SDL) that knows how to write it to a file instead (`tools/listen.sh`). With a picture of each recording, frequencies against time, one above the other, the opening showed at once the blows and noises that were in the PC's and not in the console's.
+
+**Why.** The game starts an effect, and a little later in the same picture it goes over the sounds that are playing and asks the chip how loud each voice is. One at zero that had been told to start has ended, so its voice is let go. A voice does start from zero, but on the PSX some samples have gone by between the two moments, and a sample is enough: these effects reach full volume with the first. The chip here advances with the clock, and the clock with what each function by hand says it costs. On the console, with all the code by hand and nothing translated in between, the clock often had not moved by even one sample. Zero, let go, never heard. Speech and what begins by another way escaped, and music does not ask. The PC's build charges more time, so it was never seen there: it was one more thing that only looked the same because nobody was watching the right side.
+
+**The repair** is in the hardware layer, where the liberty was taken: a voice that has been told to start and has not made its first sample yet says 1, not 0 (`spu_read` in `runtime/spu.c`, on the N64 only). It is heard, or will be in a moment, and that is what the game is asking.
+
+**So that it does not come back unseen**, the ROM counts the voices let go before their first sample and prints it with the rest of the sound. The only ones left are the 24 voices together each time the game silences the whole chip (at power-on, and when it loads): 72 over 12,900 frames of a recorded session. A figure that is not a multiple of 24 is this mistake again.
+
 Not done: the first two games still keep the 512 KB. They share the page format, so the same way should serve, but their uploads have not been looked at.
 
 ### The textures stay in the cartridge

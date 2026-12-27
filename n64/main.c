@@ -469,7 +469,7 @@ static __attribute__((noinline, noreturn)) void run_all(void)
                 for (k = 0; k < 6; k++) for (i = 0; i < 1024; i++) if (prof_rsp[k][i]) debugf("rsp %08lX %03X %u\n", (unsigned long)prof_first[k], i * 4, prof_rsp[k][i]); }
 #endif
             /* sound, for a script that cannot hear: samples made, how many the output took, the loudest (of 32767), stretches there was no room for */
-            debugf("  sound: %u samples made, %u taken, loudest %d; list entries lost so far %lu\n", sound_made, sound_taken, sound_peak, spu_list_lost);
+            debugf("  sound: %u samples made, %u taken, loudest %d; list entries lost so far %lu, voices let go unheard %lu\n", sound_made, sound_taken, sound_peak, spu_list_lost, spu_unborn);
 #ifdef SOUND_CART /* all but the first should be 0 or nearly, and the last two always */
             { static uint32_t before; debugf("  recordings: %lu lines from the cartridge, %u lists a frame late, %u waited for; bytes not known so far %lu, lines with no room %lu\n", (unsigned long)(sound_fetched() - before), sound_late, sound_stood, spu_unheard, spu_crowded); before = sound_fetched(); sound_late = sound_stood = 0; }
 #endif
