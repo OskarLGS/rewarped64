@@ -384,10 +384,11 @@ Falling:
 	sllv s0, s0, t8
 	addiu s0, -1                    # mask = (1 << slow) - 1
 	and v0, v0, s0                  # ph &= mask
-5:	srlv s0, t7, t9                 # lvl -= lvl >> down
+5:	subu s0, zero, t7               # lvl += -lvl >> down
+	srav s0, s0, t9
 	addiu t0, -1
 	bnez t0, 5b
-	subu t7, t7, s0
+	addu t7, s0
 6:	addu t4, t5
 	addiu t6, 2
 	bne t6, t3, 3b
