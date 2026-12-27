@@ -37,6 +37,7 @@ uint8_t spu_ram[SPU_RAM] __attribute__((aligned(16)));
 /* What is looked at for every voice goes next to `voice` on the N64 (n64/data.ld): elsewhere it fell in the same places of
  * the data cache as the small variables below, and that alone was 2% of the time in level 1. */
 #define BY_VOICE __attribute__((section(".bss.voice"))) __attribute__((aligned(16)))
+static int16_t loop_n[24] BY_VOICE; /* blocks of the loop that the mixer goes round by itself (control); 0: none; -1: it does, but must be told where to go at the next block */
 static CartRun run_of[24] BY_VOICE; /* the stretch of memory each voice is reading, and where it ends (spu_cart.c) */
 #endif
 #if !defined(SOUND_CART) || !defined(N64)
@@ -169,6 +170,7 @@ static void after_upload(void) /* the block a voice is in stays as it is; what c
         run_of[i].place += b - run_of[i].first;
         run_of[i].first = run_of[i].last = b;
         run_of[i].flags = (uint8_t)rec_flags(b >> 4);
+        if (loop_n[i]) loop_n[i] = -1;
     }
 }
 #endif
@@ -181,7 +183,12 @@ static void control(int i, int kind, uint32_t addr) /* kind: MIX_START, MIX_JUMP
     d.pcm = (uint32_t)i * 64; d.at = (uint32_t)kind; d.n = LIST_UNPACK;
 #ifdef SOUND_CART
     (void)addr;
-    addr = run_of[i].place + spu_ram_at; /* called when the voice has just got there (enter) */
+    addr = run_of[i].place + (voice[i].addr & (SPU_RAM - 16)) - run_of[i].first + spu_ram_at;
+    if (kind != MIX_ON) { /* a voice that comes back to the start of a loop that is all in one run: many are one or two blocks long */
+        uint32_t n = ((run_of[i].last - run_of[i].first) >> 4) + 1;
+        loop_n[i] = kind == MIX_JUMP && run_of[i].flags == 3 && (voice[i].addr & (SPU_RAM - 16)) == run_of[i].first && voice[i].addr == voice[i].loop && n < 256 ? (int16_t)n : 0;
+        d.vol[2] = loop_n[i];
+    }
 #else
     addr = (addr & (SPU_RAM - 16)) + spu_ram_at; /* the chip reads the block a voice is in from a multiple of 16 */
 #endif
@@ -440,7 +447,7 @@ static void step(int i, uint32_t pitch)
             if (run_of[i].mark) voice[i].loop = voice[i].addr;
             jumped = run_of[i].place != next;
         }
-        if (list) moved_on(i, jumped);
+        if (list) moved_on(i, jumped || loop_n[i] < 0);
         if (!list || sample_by_sample) load_block(i);
 #endif
     }
@@ -519,6 +526,9 @@ static void run_voice_list(int i, int s0, int s1, int up, int sh, int first)
         if (room < 0) {
             uint32_t far = pos + pitch * (uint32_t)(s1 - s);
             if (far < BLOCK) room = s1 - s + 1;
+#ifdef SOUND_CART
+            else if (loop_n[i] > 0) room = s1 - s + 1;
+#endif
             else {
 #ifdef SOUND_CART
                 limit = BLOCK + ((run_of[i].last - (voice[i].addr & (SPU_RAM - 16))) >> 4) * BLOCK;
@@ -598,7 +608,13 @@ static void run_voice_list(int i, int s0, int s1, int up, int sh, int first)
         if (!room) { step(i, pitch); held = env_held[i]; room = -1; continue; }
         room -= len;
         voice[i].pos = pos + pitch * (uint32_t)len;
-        for (; voice[i].pos >= BLOCK; voice[i].pos -= BLOCK) voice[i].addr += 16, behind[i]++;
+        for (; voice[i].pos >= BLOCK; voice[i].pos -= BLOCK) {
+            behind[i]++;
+#ifdef SOUND_CART
+            if (loop_n[i] > 0 && (voice[i].addr & (SPU_RAM - 16)) == run_of[i].last) { voice[i].addr = voice[i].loop; endx |= 1u << i; continue; }
+#endif
+            voice[i].addr += 16;
+        }
         if (every) {
             gone += len;
 #ifdef R64_FIRST_GAMES
@@ -993,7 +1009,12 @@ void spu_write(uint32_t off, uint32_t v)
     if ((off == 0x194 || off == 0x196) && (v & 0xFFFF)) asked |= 1;
     if ((off == 0x190 || off == 0x192) && (v & 0xFFFF)) asked |= 2;
     if (((off < 0x180 && (off & 0xF) < 4) || off == 0x180 || off == 0x182) && (v & 0x8000)) asked |= 4;
-    if (off < 0x180 && (off & 0xF) == 0xE) voice[off >> 4].loop = (v & 0xFFFF) << 3;
+    if (off < 0x180 && (off & 0xF) == 0xE) {
+        voice[off >> 4].loop = (v & 0xFFFF) << 3;
+#ifdef SOUND_CART
+        if (loop_n[off >> 4]) loop_n[off >> 4] = -1;
+#endif
+    }
     else switch (off) {
     case 0x188: key(v & 0xFFFF, 1); break;
     case 0x18A: key((v & 0xFF) << 16, 1); break;

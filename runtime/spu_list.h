@@ -6,7 +6,7 @@
 static int list_clamp(int64_t v) { return v < -32768 ? -32768 : v > 32767 ? 32767 : (int)v; }
 
 /* The voice's next block, expanded where the one before was: its last sample first, then its 28. */
-static void spu_list_unpack(int16_t *p, uint32_t *next)
+static void spu_list_unpack(int16_t *p, uint32_t *next, uint8_t *loop)
 {
     static const int f0[8] = { 0, 60, 115, 98, 122 }, f1[8] = { 0, 0, -52, -55, -60 };
 #ifdef SOUND_CART
@@ -27,6 +27,7 @@ static void spu_list_unpack(int16_t *p, uint32_t *next)
         p[i + 1] = (int16_t)(old = v);
     }
     *next += 16;
+    if (loop[1] && !--loop[1]) { loop[1] = loop[0]; *next -= loop[0] * 16u; }
 }
 
 static void spu_list_mix(const SoundList *l, int n, int16_t *out)
@@ -34,6 +35,7 @@ static void spu_list_mix(const SoundList *l, int n, int16_t *out)
     static int32_t sum[136][2]; /* a chunk: up to 128 sums, from number 0 or 1 */
     static int16_t pcm[24][32]; /* the block every voice is in: the last sample of the one before, then its 28 */
     static uint32_t next[24];   /* and where the one after it is */
+    static uint8_t loop[24][2]; /* the blocks of its loop (0: none), and those left until it goes back */
     const Stretch *s;
     uint32_t i;
     for (s = l->stretch; n-- > 0; s++) {
@@ -47,8 +49,8 @@ static void spu_list_mix(const SoundList *l, int n, int16_t *out)
         } else if (s->n == LIST_UNPACK) {
             uint32_t a;
             memcpy(&a, s->vol, 4);
-            if (s->at == MIX_ON) spu_list_unpack(pcm[v], &next[v]);
-            else next[v] = a;
+            if (s->at == MIX_ON) spu_list_unpack(pcm[v], &next[v], loop[v]);
+            else next[v] = a, loop[v][0] = loop[v][1] = (uint8_t)s->vol[2];
             if (s->at == MIX_START) pcm[v][27] = pcm[v][28] = 0;
         } else {
             uint32_t at = s->at;
@@ -59,7 +61,7 @@ static void spu_list_mix(const SoundList *l, int n, int16_t *out)
             for (i = 0; i < s->n; i++, at += s->stride) {
                 const int16_t *p;
                 int x;
-                for (; at >= 28 << 12; at -= 28 << 12) spu_list_unpack(pcm[v], &next[v]);
+                for (; at >= 28 << 12; at -= 28 << 12) spu_list_unpack(pcm[v], &next[v], loop[v]);
                 p = pcm[v] + (at >> 12);
                 x = p[0] + (((p[1] - p[0]) * (int)(at & 0xFFF)) >> 12);
 #ifdef R64_FIRST_GAMES

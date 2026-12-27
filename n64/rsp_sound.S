@@ -7,7 +7,8 @@
 #
 # The recordings are read here, straight from the sound chip's memory, a block of 16 bytes at a time as
 # the samples asked for need them (Cross). Each voice has 64 bytes of its own in the pool: the block it
-# is in, expanded (bytes 0 to 57), and the address of the next one (60).
+# is in, expanded (bytes 0 to 57), the blocks of its loop and how many are left of it (58, 59), and the address
+# of the next one (60).
 #
 # A stretch goes in groups of eight samples, numbered like the sums, so nothing has to be shifted into line.
 # Looking samples up cannot be done eight at a time: that takes eight instructions for each (Seek), straight
@@ -442,6 +443,9 @@ Control:
 	li t1, 2
 	beq t4, t1, 2f
 	li dirty, 1
+	lbu t2, 21(entry)               # the blocks of its loop, if it has one: twice, the second to be counted
+	sb t2, %lo(BLOCK)+58
+	sb t2, %lo(BLOCK)+59
 	beqz t4, 1f
 	sw t0, %lo(BLOCK)+60
 	sh zero, %lo(BLOCK)+54
@@ -483,8 +487,17 @@ Cross:
 	sw s2, %lo(SAVE)+24
 	sw ra, %lo(SAVE)+28
 	lw s0, %lo(BLOCK)+60
-	addiu t0, s0, 16
-	sw t0, %lo(BLOCK)+60            # the one after
+	lbu t1, %lo(BLOCK)+59
+	beqz t1, 1f
+	addiu t0, s0, 16                # the one after
+	addiu t1, -1
+	bnez t1, 2f                     # or, at the end of a loop, its first
+	nop
+	lbu t1, %lo(BLOCK)+58
+	sll s3, t1, 4
+	subu t0, s3
+2:	sb t1, %lo(BLOCK)+59
+1:	sw t0, %lo(BLOCK)+60
 	li t0, DMA_SIZE(16, 1)
 	jal DMAIn
 	li s4, %lo(PACKED)

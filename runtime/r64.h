@@ -614,7 +614,8 @@ typedef struct {
  * mixer expands the next block, in spu_ram, and takes 28 << 12 off. With n = LIST_UNPACK the entry says
  * something about the voice whose place is `pcm`, by `at`: MIX_START, it starts at the block whose address
  * is in vol[0] and vol[1] (as one 32-bit word: spu_ram_at plus the place in spu_ram), with nothing before
- * it; MIX_JUMP, its next block is that one (a recording that loops back); MIX_ON, expand the next block
+ * it; MIX_JUMP, its next block is that one (a recording that loops back), and if vol[2] is not 0, after that many blocks
+ * from there it comes back by itself, for as long as nothing else is said; MIX_ON, expand the next block
  * now (one the voice went through without a sample being asked of it). */
 #ifdef R64_SMALL /* the N64 makes half the samples: at most 1,275 entries seen (build/level3.rec), most of them envelopes rising */
 enum { LIST_STRETCHES = 1280, LIST_UNPACK = 255 };

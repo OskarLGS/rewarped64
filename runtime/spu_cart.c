@@ -236,7 +236,7 @@ static int line(uint32_t l, int must) /* the place where a line of the cartridge
  * hear: 0 when nothing is mixed from it, and nothing need be brought. */
 void rec_enter(uint32_t b, CartRun *r, int hear)
 {
-    int p = find(b), s;
+    int p = find(b), s = 0;
     uint32_t off = b - from[p], left = (uint32_t)(from[p + 1] - b), n = (what[p] & NUMBER) + off, w = what[p], room;
     r->mark = !off && (w & MARK);
     switch (w & KIND) {
@@ -249,6 +249,7 @@ void rec_enter(uint32_t b, CartRun *r, int hear)
     default: room = LINE_BLOCKS; r->place = SILENCE;
     }
     r->flags = left <= room ? (w & END ? 1 : 0) | (w & REPEAT ? 2 : 0) : 0;
+    if (s < 0) r->flags |= 4; /* not here: silence for now, to be asked again each time round a loop */
     if (room > left) room = left;
     r->first = b * 16;
     r->last = (b + room - 1) * 16;

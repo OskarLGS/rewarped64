@@ -30,6 +30,7 @@ int order_table_cleared(void)
     uint32_t at = R[A0], next = at & NO_MORE, blocks = R[A1] >> 6, i;
 
     do {
+        about_to_fill(MEM_AT(at), 256);
 #pragma GCC unroll 8
         for (i = 0; i < 64; i++, at += 4) w32(at, next += 4);
     } while (--blocks);
