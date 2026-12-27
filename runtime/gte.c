@@ -263,7 +263,44 @@ void gte_point(uint32_t xy, uint32_t z0, uint32_t *screen, uint32_t *far)
     *screen = d[SXY0 + 2]; *far = d[SZ0 + 3];
 }
 
-/* The same for n corners of a pose kept as objects.c does (a and b: for every eight, 8 x, 8 y, 8 z; the sum of both, times 16, from
+/* Is any corner of the box that starts there, 0x1FE0 a side, on the screen and at 0xC8 or more? One product of the matrix for all: from a corner to
+ * the next only a side is added. What is too near is known before the division. */
+int gte_box_seen(uint32_t xy, uint32_t z0)
+{
+    enum { SIDE = 0x1FE0, MOST = 0x7FFF - SIDE };
+    static const uint8_t corners[8] = { 0, 1, 3, 2, 6, 4, 5, 7 }; /* bits: x, y, z; in the order that finds one soonest */
+    const int32_t x = (int16_t)xy, y = (int32_t)xy >> 16, z = (int16_t)z0;
+    const uint32_t h = c[H] & 0xFFFF;
+    const int one_by_one = x > MOST || y > MOST || z > MOST || (y & 1); /* some number goes round, or is not what the original makes of it */
+    int64_t from[3], side[3][3];
+    uint32_t i, k;
+    for (i = 0; i < 3; i++) {
+        const int32_t a = HALF(c, 3 * i), b = HALF(c, 3 * i + 1), e = HALF(c, 3 * i + 2);
+        from[i] = ((int64_t)(int32_t)c[TRANSLATION + i] << 12) + (int64_t)(a * x) + b * y + e * z;
+        side[i][0] = a * SIDE; side[i][1] = b * SIDE; side[i][2] = e * SIDE;
+    }
+    for (k = 0; k < 8; k++) {
+        const uint32_t w = corners[k];
+        uint32_t at, far;
+        if (!one_by_one) {
+#define ALONG(i) ((from[i] + (w & 1 ? side[i][0] : 0) + (w & 2 ? side[i][1] : 0) + (w & 4 ? side[i][2] : 0)) >> 12)
+            int64_t m3 = ALONG(2), m1, m2;
+            if (m3 < 0xC8 && m3 > -0x7F000000) continue; /* (below that, the coprocessor's sum goes round and comes out far away) */
+            m1 = ALONG(0); m2 = ALONG(1);
+#undef ALONG
+            if (FIT(m1, m2, m3)) {
+                uint32_t n = h < (uint32_t)m3 * 2 ? divide(h, (uint32_t)m3) : 0x1FFFF;
+                if ((uint64_t)(wide(n, m1) + (int32_t)c[OFX]) >> 16 < 0x200 && (uint64_t)(wide(n, m2) + (int32_t)c[OFY]) >> 16 < TALL) return 1;
+                continue;
+            }
+        }
+        gte_point((w & 1 ? (xy + SIDE) & 0xFFFEFFFF : xy) + (w & 2 ? (uint32_t)SIDE << 16 : 0), w & 4 ? z0 + SIDE : z0, &at, &far);
+        if (at >> 16 < TALL && (at & 0xFFFF) < 0x200 && far >= 0xC8) return 1;
+    }
+    return 0;
+}
+
+/* gte_point for n corners of a pose kept as objects.c does (a and b: for every eight, 8 x, 8 y, 8 z; the sum of both, times 16, from
  * the origin): only where they fall, with all that does not change in hand. */
 void gte_shape(const uint8_t *a, const uint8_t *b, uint32_t n, uint32_t oxy, uint32_t oz, uint32_t *out)
 {

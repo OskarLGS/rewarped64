@@ -393,7 +393,7 @@ static void set(int reg, uint32_t v)
 
 static void against_reference(long steps)
 {
-    static unsigned long clean[64], flagged[64], points;
+    static unsigned long clean[64], flagged[64], points, boxes[2];
     static const uint8_t known[] = { 0x01, 0x30, 0x06, 0x2D, 0x2E, 0x10, 0x2A, 0x12, 0x0C, 0x28, 0x3D, 0x3E };
     long n;
     int i;
@@ -412,6 +412,18 @@ static void against_reference(long steps)
         memcpy(keep, gte_reg, sizeof keep); /* the short road for our own routines: the same place and depth */
         gte_point(gte_reg[0], gte_reg[1], &point[0], &point[1]);
         memcpy(gte_reg, keep, sizeof keep);
+        { /* and a box, asked at once or corner by corner */
+            uint32_t k, at, far, xy = n % 3 ? gte_reg[0] & ~0x10000u : gte_reg[0], z = gte_reg[1];
+            int is = 0;
+            for (k = 0; k < 8; k++) {
+                gte_point((k & 1 ? (xy + 0x1FE0) & 0xFFFEFFFF : xy) + (k & 2 ? 0x1FE00000 : 0), k & 4 ? z + 0x1FE0 : z, &at, &far);
+                memcpy(gte_reg, keep, sizeof keep);
+                is |= at >> 16 < TALL && (at & 0xFFFF) < 0x200 && far >= 0xC8;
+            }
+            boxes[is]++;
+            if (gte_box_seen(xy, z) != is) { printf("box %08X %08X: should be %d\n", (unsigned)xy, (unsigned)z, is); failures++; return; }
+            memcpy(gte_reg, keep, sizeof keep);
+        }
         if (rnd() & 1) {
             op = game[rnd() % N_GAME];
             command_constant(op);
@@ -432,7 +444,7 @@ static void against_reference(long steps)
         if (ref_read(C + 31)) flagged[op & 63]++; else clean[op & 63]++;
     }
     /* The comparison is worth nothing for a command that only ever overflowed, or never did. */
-    printf("short road: %lu points\n", points);
+    printf("short road: %lu points; boxes: %lu seen, %lu not\n", points, boxes[1], boxes[0]);
     printf("command: times without any flag / with flags\n");
     for (i = 0; i < (int)sizeof known; i++) {
         printf("  %02X: %lu / %lu\n", known[i], clean[known[i]], flagged[known[i]]);

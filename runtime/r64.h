@@ -635,7 +635,7 @@ extern unsigned long spu_unheard, spu_crowded; /* both should stay 0 */
 #ifdef N64
 void spu_fetch(uint32_t place, uint32_t at); /* the platform's: SPU_LINE bytes of the recordings to that place of spu_room, in its own time, in order */
 #endif
-typedef struct { uint32_t place, first, last; uint8_t flags, mark; } CartRun; /* blocks that follow one another in spu_room: from which place, the first and the last (addresses of the chip), the flags of the last, and whether the first is a loop point */
+typedef struct { uint32_t place, first, last; uint8_t flags, mark; int16_t round; } CartRun; /* round is spu.c's: the blocks of the loop that the mixer goes round by itself, 0 if none, -1 if it does but must be told where to go at the next block. The rest: blocks that follow one another in spu_room: from which place, the first and the last (addresses of the chip), the flags of the last, and whether the first is a loop point */
 void rec_init(void);
 void rec_upload(uint32_t to, uint32_t guest, const uint8_t *buf, uint32_t blocks);
 void rec_poke(uint32_t at, uint32_t v);
@@ -753,6 +753,7 @@ GTE_INLINE void gte_command(uint32_t op)
 void gte_report(void);
 uint32_t gte_sides(uint32_t xy, uint32_t z, uint32_t w, uint32_t h);          /* off the screen? without the division */
 int gte_light(int32_t x, int32_t y, int32_t z, int16_t *out);              /* NCCT for our own routines: the light on a normal (the first game's builds only) */
+int gte_box_seen(uint32_t xy, uint32_t z);
 void gte_point(uint32_t xy, uint32_t z, uint32_t *screen, uint32_t *far); /* RTPS for our own routines: place on the screen and depth, nothing else */
 void gte_shape(const uint8_t *a, const uint8_t *b, uint32_t n, uint32_t oxy, uint32_t oz, uint32_t *out); /* the same for a whole pose */
 /* RTPT for the specks that fly past (n_draw_streaks.c): lines around the camera, both ends moved by the same amount. */

@@ -301,18 +301,8 @@ static const struct { uint16_t draw; uint8_t two, water; uint16_t piece, seen, u
 enum { WAYS = sizeof ways / sizeof *ways };
 #define CODE(low) (((low) < 0x8000 ? 0x80040000u : 0x80030000u) | (low))
 
-/* Is any corner of the box, 0x1FE0 a side, on the screen and not too near (8003DEF4)? */
-static int seen(void)
-{
-    static const uint8_t corners[8] = { 0, 1, 3, 2, 6, 4, 5, 7 }; /* bits: x, y, z; in the order that finds one soonest */
-    uint32_t xy = pad(P_BOX), z = pad(P_BOX + 4), i;
-    for (i = 0; i < 8; i++) {
-        uint32_t c = corners[i], at, far;
-        gte_point((c & 1 ? (xy + 0x1FE0) & 0xFFFEFFFF : xy) + (c & 2 ? 0x1FE00000 : 0), c & 4 ? z + 0x1FE0 : z, &at, &far);
-        if (at >> 16 < TALL && (at & 0xFFFF) < 0x200 && far >= 0xC8) return 1;
-    }
-    return 0;
-}
+/* Is any corner of the object's box on the screen and not too near (8003DEF4)? */
+static int seen(void) { return gte_box_seen(pad(P_BOX), pad(P_BOX + 4)); }
 
 #ifndef R64_SMALL
 /* The colours of the model where the original's loop wants them (ours does it itself, if it needs them). */
