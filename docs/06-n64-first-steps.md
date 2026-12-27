@@ -548,7 +548,9 @@ Memory left stays 384 KB in level 1 (356 KB later in the run), with 0 list entri
 | Sound on the second processor, before | 374 | 273 |
 | after | 173 | 130 |
 | Its lists on the main one, before | 160 | 61 |
-| after | @A | @B |
+| after | 79 | 63 |
+
+In `10` few notes are long, so its lists were short already; there the gain is all the second processor's.
 
 The way to be sure was the same as always: the random scores of `make test` and `test_sound.z64`, `EXTRA=-DSOUND_CHECK` inside the three games, and on the PC the whole sound of five level files, with lists and without, equal to the last bit.
 
@@ -1157,6 +1159,20 @@ Now the place is taken by chance among the ones not in use (`next_free` in `n64/
 - `13`, 1,216: done since, 755 against 1,166 of the same code without the change (26-12-2026). It was one object, a bank of clouds of some 500 triangles, each corner of which fades as the camera comes near. The second processor's program for objects knew one fog for each object, not one for each corner, so it went triangle by triangle through the main processor. Now it has a fog for each corner: chapter 9, "Clouds one flies into".
 - `27` (1,120) and `1C` (1,054; 1,043 and 992 since 26-12-2026): no single thing. The profile is a long list of functions with 10 to 30 ms each. What they share is **waiting for code**, 250 to 280 ms of that second, because a second full of different things runs through more code than the 16 KB of the cache. That is a matter of where functions are placed (`tools/cachetrace/again.sh`), and it is done from the moments given to it: these seconds were not among them. Four of the heaviest are now in its list. With the functions placed again, work, mean and worst second: `13s1` 701, 736; `27s1` 823, 1,043; `1Cs1` 660, 992; `04s2` 687, 780; `0Es1` 734, 900; `0Fs1` 748, 891. Only one second passes 1,000.
 - What is dear everywhere has been gone over before: choosing the scenery's polygons (`hand_over`, 100 to 140 ms in the open levels, chapter 9) and the voices (`run_voice_list`, 20 to 70). Both were looked at again, with nothing new to try.
+
+**And on 27-12-2026** the seconds that were left came under 1,000. Most of it is the sound ("The same sound with less than half the work"). The rest is one more function: whether an object is seen is asked of the eight corners of its box, and each went through the whole product of the matrix, then two divisions. From a corner to the next only one side of the box is added, so one product does for all (`gte_box_seen`), and a corner that is too near is known before dividing: three million made-up boxes give the same answer. Then the functions were placed again. Work, mean and worst second:
+
+| Moment | That morning | Now |
+|---|---|---|
+| `27s1:7140` | 832, 1,053 | 744, 958 |
+| `1Cs1:11520` | 675, 1,007 | 622, 946 |
+| `0Es1:10440` | 743, 914 | 661, 839 |
+| `0Fs1:10500` | 767, 905 | 762, 900 |
+| `02s2:10380` | 705, 857 | 687, 842 |
+| `10:6000` | 771, 798 | 776, 803 |
+| `1D:6000` | 688, 761 | 680, 750 |
+
+Some 20 ms in each are a sum of the picture that only a ROM with a recording works out. The second processor, which a console will slow down more than the emulator does, went from 927 to 741 ms in the first of them.
 
 **What this does not say.** The automatic player does not get everywhere, and each visit is only five seconds long: a boss's last phase, or the end of a level, may be heavier. And the pictures were not compared with the original's again: `test_draw.c` compares the drawing commands and the tiles, and passes.
 

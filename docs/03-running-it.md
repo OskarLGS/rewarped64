@@ -250,8 +250,9 @@ Each one stopped everything and each one was a line or two.
 
 8. **The speech that never ended.** The opening scene froze on its first shot, still drawing 30 frames per second. The game was waiting for a voice of the sound chip to finish the character's line, and our placeholder chip never started it. A chip with no sound still has to keep time.
 9. **A measuring tool that lied.** The trace's sampler ran the interpreter one instruction at a time, and the interpreter advanced the hardware clock by 256 instructions at the start of every call. Sampled time flew 256 times too fast and the profile showed an interrupt storm that did not exist. The countdown to the next clock step now survives between calls.
+10. **Notes that never faded away.** (27-12-2026, eight days after the sound was written.) An envelope that falls "exponentially" loses at each step a part of what is left: the step times the level, divided by 0x8000. The descriptions of the chip write it as a division, and in C a division drops the fraction *towards zero*. The chip shifts the bits, and with a negative number that rounds the other way, away from zero. The difference is less than one unit in 32,768 at each step. But these steps take off between one and eight units: a note faded more slowly than it should, and at an eighth of its loudness the step came out as zero, so it stayed there, humming, until somebody stopped it. No test of ours could see it, for all our roads did the same sum: the slow one, the quick one, the lists for the N64 and the second processor. It came up while looking for speed, when a list had to say how far such an envelope falls, and was settled by reading how two emulators do it. *What is compared only with itself is not checked.*
 
-The lesson in all of them: the program depends on behaviour that is written down nowhere in the program itself. A trace that prints what was asked and what was answered is how you find it.
+The lesson in nearly all of them: the program depends on behaviour that is written down nowhere in the program itself. A trace that prints what was asked and what was answered is how you find it.
 
 ## Known gaps
 
