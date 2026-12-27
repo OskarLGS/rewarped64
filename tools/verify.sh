@@ -69,6 +69,19 @@ if [ "$want" != pc ] && [ -n "$N64_INST" ] && ! skip "$rom" N64; then
   time_of beach usa1 usa1/disc.pack usa1/frame3000.snap first1.rec 3060 3660
   time_of river usa2 usa2/disc.pack usa2/frame8400.snap second1.rec 8460 8880
   wait; tell level1 14880 1040; tell beach 3060 1230; tell river 8460 1830
+  # from power-on, as a player does: the times above are from snapshots, and on 27-12-2026 a ROM with good ones did not start
+  if [ -n "$CT" ]; then
+    for r in usa eur jpn; do
+      p=; for f in "$data/$r/quick.pack" "$data/$r/cart.pack" "$data/$r"/*-cart.pack; do [ -z "$p" ] && [ -f "$f" ] && p=$f; done
+      [ -n "$p" ] || { line ok "$r: no pack, its start is NOT checked"; continue; }
+      d=../build/n64$r; [ $r = usa ] && d=../build/n64
+      rm -f n64/rewarped64.z64 $log/start-$r.log
+      make -C n64 -j"$jobs" REGION=$r BUILD_DIR=$d IMAGE="$p" SNAPSHOT= REC= EXTRA= > $log/rom-start-$r.log 2>&1 || { line BAD "ROM $r does not build"; continue; }
+      cp n64/rewarped64.z64 $log/start-$r.z64; ( timeout 900 "$CT" $log/start-$r.z64 - 0 900 > $log/start-$r.log 2>&1; rm $log/start-$r.z64 ) &
+    done; wait
+    for r in usa eur jpn; do [ -f $log/start-$r.log ] || continue
+      if grep -aq 'FATAL\|unmapped' $log/start-$r.log || ! grep -aq '^frame 840:' $log/start-$r.log; then line BAD "$r: its start"; else line ok "$r: starts, 900 frames"; fi; done
+  fi
   [ $bad = 0 ] && date '+%d-%m-%Y %H:%M' > "$done/$rom"; [ $was = 0 ] || bad=1
 fi
 exit $bad

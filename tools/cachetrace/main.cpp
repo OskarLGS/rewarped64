@@ -1,7 +1,7 @@
 /* ares's N64 without its window, writing down what each instruction of the ROM costs and why (docs/06, "Placed from
  * what really happens"). Built by build.sh with ares's own sources and ares.patch.
  *
- *   cachetrace <rom> <report> <from> <to>    from and to: numbers of the ROM's own lines "frame N: ... ms for 60 frames"
+ *   cachetrace <rom> <report> <from> <to>    from and to: numbers of the ROM's own lines "frame N: ... ms for 60 frames", or the first after them
  *
  * What the ROM prints goes to the standard output. Up to `from` it runs as ares does; from there to `to`, with its
  * interpreter, slower and exact. The report, one line each, addresses as places in memory (hexadecimal):
@@ -183,8 +183,8 @@ struct Host : ares::Platform {
           rsp_ran / 187500.0, rsp_waited / 187500.0, moved[0] / 1024.0, moves[0], moved[1] / 1024.0, moves[1], cartridge_clocks / 187500.0, drawn.words / 128, drawn.loaded / 1024, (drawn.pixels + drawn.mixed) / 512);
         rsp_ran = rsp_waited = moved[0] = moved[1] = moves[0] = moves[1] = cartridge_clocks = 0;
         double left = drawn.clocks - drawn.before; drawn = {}; drawn.clocks = 0; drawn.before = -left;
-        if(frame == from && path[0] != '-') { trace_on = true; if(getenv("RUNS")) runs = fopen(getenv("RUNS"), "wb"); }
-        if(frame == to) { if(trace_on) report(path); if(runs) fclose(runs); fflush(stdout); _exit(0); }
+        if(frame >= from && !trace_on && path[0] != '-') { trace_on = true; if(getenv("RUNS")) runs = fopen(getenv("RUNS"), "wb"); }
+        if(frame >= to) { if(trace_on) report(path); if(runs) fclose(runs); fflush(stdout); _exit(0); }
       }
       text = "";
     }

@@ -39,7 +39,7 @@ def rom(moment, frame, to):
     snap, rec = names(moment)
     if not os.path.exists(snap):
         sys.exit(f"no snapshot of {moment}: tools/bench.sh {moment}")
-    subprocess.run(["make", "-C", "n64", f"-j{JOBS}", "SNAPSHOT=" + snap, "REC=" + rec, "IMAGE=" + PACK, f"SHOT={frame}", "EXTRA=" + os.environ.get("EXTRA", "")], cwd=ROOT, env=env, check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    subprocess.run(["make", "-C", "n64", f"-j{JOBS}", "REGION=usa", "SNAPSHOT=" + snap, "REC=" + rec, "IMAGE=" + PACK, f"SHOT={frame}", "EXTRA=" + os.environ.get("EXTRA", "")], cwd=ROOT, env=env, check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     shutil.move(ROOT + "/n64/rewarped64.z64", to)
 
 

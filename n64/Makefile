@@ -56,6 +56,13 @@ R64_CFLAGS = $(N64_CFLAGS) -Wno-error $(OPT) -I../runtime
 # INSPECTOR=1: the SDK's own pages when the program stops by mistake, in place of our one (print.c). 9 KB.
 $(BUILD_DIR)/print.o: CFLAGS += -Os $(if $(INSPECTOR),-DINSPECTOR)
 # Objects are rebuilt when the options change (make only looks at file dates otherwise).
+# A folder is of one disc: an object of another (its addresses are not these) would go in the ROM without a word (docs/11, "The other two discs")
+ifeq (,$(filter clean,$(MAKECMDGOALS)))
+ifneq (,$(filter-out $(REGION),$(shell cat $(BUILD_DIR)/disc 2>/dev/null)))
+$(error $(BUILD_DIR) has the disc "$(shell cat $(BUILD_DIR)/disc)", not "$(REGION)": give BUILD_DIR another folder, or delete that one)
+endif
+$(shell mkdir -p $(BUILD_DIR) && echo $(REGION) > $(BUILD_DIR)/disc)
+endif
 $(BUILD_DIR)/options: FORCE
 	@mkdir -p $(BUILD_DIR)
 	@[ "$$(cat $@ 2>/dev/null)" = "$(EXTRA) $(OPT) $(if $(SNAPSHOT),snapshots) $(if $(DRIVE),drive) $(if $(HW),hw) $(if $(CHECKS),checks) $(LEVEL_CODE) $(CARTRIDGE_LEVELS) $(if $(SOUND_CART),cart) $(if $(TEXTURE_CART),textures) $(if $(INSPECTOR),inspector)" ] || echo "$(EXTRA) $(OPT) $(if $(SNAPSHOT),snapshots) $(if $(DRIVE),drive) $(if $(HW),hw) $(if $(CHECKS),checks) $(LEVEL_CODE) $(CARTRIDGE_LEVELS) $(if $(SOUND_CART),cart) $(if $(TEXTURE_CART),textures) $(if $(INSPECTOR),inspector)" > $@
