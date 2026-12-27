@@ -19,8 +19,8 @@ Asked by the author on 27-12-2026: the European and the Japanese versions must h
 The three are nearly the same program. `tools/otherdisc.py` finds where each of our functions is in the other two, and `tools/handfor.py` makes a copy of our code with that disc's addresses, under `build/`. `runtime/natives_discs.txt` says which functions were looked at one by one. State on 27-12-2026:
 
 - **Europe:** its ROM runs without drive and without sound chip, all the program by hand, at full speed with a third of the time to spare ([chapter 11](11-rewriting-by-hand.md), "The other two discs"). Left: 157 stretches of the level files' code that go translated, some 65 of them only moved; and a person who plays it.
-- **Japan:** some 20 functions and 20 pieces changed; 297 the same, the rest moved. Its PC build does not compile yet with our code.
-- **Left:** Japan's functions, and then what was done for Europe. Room is not a problem: Europe 61.8 MB with one language, Japan 61.5.
+- **Japan:** the same since that evening: its ROM starts, plays the eight level files tried at full speed, and saves; the page of options is in Japanese (chapter 11, "Japan"). Left: 75 stretches of the level files' code, and a person who plays it.
+- Room is not a problem: Europe 61.8 MB with one language, Japan 61.5.
 
 Done when: each of the two starts a ROM without `DRIVE=1`, with nothing translated in it, its 42 level files compared with 0 different, and timed like the USA one.
 

@@ -242,6 +242,16 @@ The first dumped picture, from the opening, shows the scene textured as on the P
 
 With textures the console runs the opening at about 17 frames a second and the self-playing demo at 6 to 7, measured by the program itself in the emulator.
 
+### A counter that came round
+
+(27-12-2026, long after the rest of this part.) In the Japanese ROM, after writing a name on the keyboard to save, the sign that says "saving" had a square of rubbish on it. The original has not.
+
+Each place in the cache of tiles carries a number, its **turn**, which goes up when the place is filled with something else. A triangle prepared some pictures ago remembers place and turn: if the turn is still the same, the tile is still its own. The turn had 5 bits, for it shares a word with other things. So after 32 fillings it says the same again, and a triangle takes for its own whatever is there now. As a rule a place is not filled 32 times while somebody remembers it. Here it was: the Japanese letters sit at the edge of the part of video memory that the picture is drawn over, and a tile that crossed that edge was thrown away with every picture and made again, 240 to 500 of them a second.
+
+Two mistakes, then, each hiding behind the other, and both repaired. A tile no longer begins in the part drawn over, so the letters are made once. And the turn has 16 bits, which cost no memory: there was room beside it. To be sure of the cause and not only of the cure, the first repair was taken out again for one run: 499 tiles made in the worst second, and the sign clean.
+
+The USA ROM had the second mistake as well. Nobody had seen it, or nobody had known what it was.
+
 ## Asking the console where its time goes
 
 Guessing what is slow had failed four times, and putting a stopwatch around one suspect at a time only answers the question you thought of. A profiler answers the one you did not.

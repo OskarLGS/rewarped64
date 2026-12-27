@@ -5,9 +5,10 @@ This short guide walks you through building and running the game from **your own
 ## What you need
 
 - A raw dump of one of the supported PSX discs (single-track `.bin`, 2,352 bytes per sector, or `.bin.ecm`). Put it in the repository root; git ignores it.
-  - **USA (`SCUS-94244`):** recommended; the only disc whose whole game currently fits inside a 64 MB N64 cartridge.
+  - **USA (`SCUS-94244`):** recommended; the one tried the most, on PC and N64.
   - **Europe (`SCES-01420`):** playable on PC (`REGION=eur`, 50 Hz); on N64 a ROM has one language, which you choose when you make the pack (`only=`).
-  - **Japan (`SCPS-10073`) and Japan shop demo (`PAPX-90070`):** build and pass automatic tests on PC; not yet played by a person.
+  - **Japan (`SCPS-10073`):** PC (`REGION=jpn`) and N64, where the whole game fits; not yet played by a person.
+  - **Japan, shop demo (`PAPX-90070`):** builds and passes automatic tests on PC; no ROM.
   - Check your SHA-1 against the table in the [README](../README.md#which-discs).
 - **For the N64 ROM:** an **Expansion Pak** (8 MB RAM). With only 4 MB the ROM stops on the start-up screen and tells you so.
 
@@ -87,9 +88,12 @@ Expected: `GTE checks passed`, `reverb/extras/quick road/chance checks passed`, 
 
    # Europe, keeping one language (en, es, fr, de or it; also closes the hidden demo entry):
    python3 -I tools/pack.py "<image>.bin" build/eur/es.pack only=es sounds textures
+
+   # Japan (without the disc's extras, two programs that are not the game):
+   python3 -I tools/pack.py "<image>.bin" build/jpn/cart.pack sounds textures
    ```
-   - **Expected result:** `tools/pack.py` finishes only after rebuilding every sector and verifying it matches the source image (USA: 61.4 MB, or 59.0 without `quick`, which only makes loads shorter; Europe: about 61.8 MB with one language).
-   - *(Both ROMs need `sounds` and `textures`: they read them from the cartridge when they are wanted, and `make` stops with a message if the pack was made without. The Japanese disc has no ROM yet.)*
+   - **Expected result:** `tools/pack.py` finishes only after rebuilding every sector and verifying it matches the source image (USA: 61.4 MB, or 59.0 without `quick`, which only makes loads shorter; Europe: about 61.8 MB with one language; Japan: 61.5).
+   - *(The three ROMs need `sounds` and `textures`: they read them from the cartridge when they are wanted, and `make` stops with a message if the pack was made without.)*
 
 2. **Build the ROM:**
    ```sh
@@ -97,6 +101,8 @@ Expected: `GTE checks passed`, `reverb/extras/quick road/chance checks passed`, 
    make -C n64 IMAGE=../build/usa/quick.pack
    # Europe (with a folder of its own):
    make -C n64 REGION=eur BUILD_DIR=../build/n64eur IMAGE=../build/eur/es.pack
+   # Japan (the same):
+   make -C n64 REGION=jpn BUILD_DIR=../build/n64jpn IMAGE=../build/jpn/cart.pack
    ```
    - **Expected result:** `n64/rewarped64.z64` (64.5 million bytes for USA; Europe single language stays under the 67,108,864-byte cartridge limit).
    - For SummerCart64 / flashcarts with 128 KB SRAM saving enabled, the ROM must not exceed **66,977,792 bytes** (the last 128 KB of the 64 MB SDRAM hold the save memory).

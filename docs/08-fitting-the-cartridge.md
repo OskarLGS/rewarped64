@@ -287,6 +287,8 @@ Why copy them 22 times? On a CD room is cheap and moving the laser is not: with 
 
 Behind each of those lines, and of no other speech, come 128 bytes that are not sound. We do not know what they are for. They are what fooled the packer.
 
+Since the same evening that pack is a ROM that starts and plays (chapter 11, "Japan"). Left out of it are the disc's extras, two programs that are not the game: a player with four trailers, 64 MB, and a menu of little programs for the PSX's pocket memory card.
+
 ## What is left to squeeze
 
 Not needed any more for the USA disc, but the European one has 32 MB more speech:

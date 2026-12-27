@@ -20,11 +20,13 @@ There are two ways in.
 
 **From the title, with a third line.** The title's menu says "new game" and "load game". On the USA disc it can also show a third line, the hidden way into the bundled demo of another game, which our cartridges leave out (chapter 8). A word in memory says whether that line is shown, and the menu looks at it when it appears. So we set the word, write our own text over the line's, and the game itself draws it, colours it and moves the cursor to it. We only have to notice that somebody presses the button while the cursor is there. The cursor lives in the menu's object, which can be anywhere in memory; it is found by what is always the same in it, the address of its code. Looking for it takes some 30 ms, so it is done only when a button is pressed, and the place is remembered.
 
+On the Japanese disc the third line is there already, always shown: "extras", the way to two other programs that the cartridge leaves out (chapter 11, "Japan"). So it only has to be given another text and another errand.
+
 ## What it is painted with
 
 - **The sky** is ours, made by `tools/page.py` when the ROM is built: 64 by 48 dots, stretched to the whole screen with the chip's smoothing, which is all that a soft background needs. The stars are drawn one by one, move at different speeds and twinkle.
 - **The logo** is the project's.
-- **The letters are the game's**, and they are not in this repo. `tools/page.py` takes them from the player's own disc when the ROM is made, as the rest of the game is. They are grey there, and the game colours them from top to bottom; so do we. That alphabet has only capitals, digits and a few signs. The two arrows are one glyph and its mirror image.
+- **The letters are the game's**, and they are not in this repo. `tools/page.py` takes them from the player's own disc when the ROM is made, as the rest of the game is. They are grey there, and the game colours them from top to bottom; so do we. That alphabet has only capitals, digits and a few signs. The two arrows are one glyph and its mirror image. The Japanese disc has besides an alphabet of its own, the two sets of syllables, 16 dots by 16; there the page is written in them. The little marks that change a syllable's sound (*ka* into *ga*) are letters apart, as in the game, and go beside the one they change.
 
 It all comes to some 165 KB (120 on the European disc, whose logo is smaller), and it is in memory only while the game is paused or the page is open. If there is no memory for it, there is no page, and the game goes on.
 
@@ -132,6 +134,7 @@ By script, in ares, with builds that press the buttons by themselves (`EXTRA=-DP
 - the choice is there after switching off and on;
 - without the Expansion Pak (made believe): the big sizes cannot be used, and one chosen before goes back;
 - the European ROM with English and Spanish: the page and the menu change language, and the second start is in Spanish. Every sector of its pack was compared with the disc's;
-- the European ROM in Spanish alone: the menu's third line, the page without the language's row, and a level on a PAL and on an NTSC console, with the counters whole.
+- the European ROM in Spanish alone: the menu's third line, the page without the language's row, and a level on a PAL and on an NTSC console, with the counters whole;
+- the Japanese ROM: every row of the page, the title's third line, and a game saved with a name, which is there after switching off.
 
 Not checked: any of it on a real console; flicker with 480 lines; how the smoothing looks on a television; the size's choice on the first screen, which nobody has looked at since it was written; and the speech in the second language, by ear. The whirl into a level at 640 dots was seen with a faint seam, and has not been looked at again.

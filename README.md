@@ -19,7 +19,7 @@ The game is the third of its series, the one that travels through time, released
 |---|---|---|
 | North America | SCUS-94244 | The reference. First level played to the end by a person. All 42 level files entered and run by the automatic test: translated code and interpreter agree in every one. |
 | Europe | SCES-01420 | First level played to the end by a person. All 46 level files pass the automatic test. 50 Hz picture. Its N64 ROM, with the language chosen when it is made, starts and plays by itself in twelve level files at full speed (27-12-2026, in the emulator); nobody has played it. |
-| Japan | SCPS-10073 | Builds unchanged. All 42 level files pass the automatic test. Not played by a person. |
+| Japan | SCPS-10073 | All 42 level files pass the automatic test. Its N64 ROM starts, saves, and plays by itself in eight level files at full speed (27-12-2026, in the emulator); nobody has played it. |
 | Japan, shop demo | PAPX-90070 | Builds unchanged. All 14 level files pass the automatic test. Not played by a person. |
 
 To check which disc you have, compare the SHA-1 of the whole image (a raw `.bin` with 2,352 bytes per sector, single track) or of its executable (the file on the disc named after the product code, as `tools/isols.py` extracts it):

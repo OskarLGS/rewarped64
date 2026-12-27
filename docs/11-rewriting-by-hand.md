@@ -1151,23 +1151,52 @@ For Europe that was 56 functions, nearly all because of 25 pictures a second and
 
 **Two games, one address.** `natives.txt` also has the first two games' functions, and one of them begins where one of the third's does. The translator kept one line for each address, the last. So one function of the USA disc was quietly translated again, and the table of the ways in to ours ("Batch 28") was not written, because it is only written when nothing is left; the build went on with the one of two days before. Now an address may have several lines, the sum says which, and the tool says what is missing.
 
-What came out, with Spanish alone in the pack, milliseconds for 60 frames, which at 50 a second should be 1,200:
+What came out, with Spanish alone in the pack and all 256 lines drawn (chapter 15), milliseconds for 60 frames, which at 50 a second should be 1,200:
 
 | Level file, from frame 6,000 | Mean | Work alone |
 |---|---|---|
-| `03` | 1,197 | 744 |
-| `10` | 1,203 | 780 |
-| `1D` | 1,203 | 765 |
-| `17` | 1,201 | 727 |
-| `26` | 1,200 | 634 |
-| `12` | 1,198 | 615 |
-| `1F` | 1,198 | 571 |
-| `19` | 1,203 | 553 |
-| `0C` | 1,201 | 536 |
-| `25` | 1,197 | 445 |
+| `03` | 1,199 | 777 |
+| `10` | 1,203 | 806 |
+| `1D` | 1,203 | 795 |
+| `17` | 1,203 | 748 |
+| `26` | 1,197 | 658 |
+| `12` | 1,200 | 636 |
+| `1F` | 1,198 | 594 |
+| `19` | 1,202 | 570 |
+| `0C` | 1,203 | 546 |
+| `25` | 1,203 | 458 |
 
-`02` and `0A` were leaving the level in those seconds, and loading (1,295; work 525 and 551). The author had guessed it: with 50 pictures to make where the others have 60, there is more room in each, and here a third of the time is free. 1,849 KB of memory are left.
+`02` and `0A` were leaving the level in those seconds, and loading (1,296 and 1,300; work 538 and 566). The author had guessed it: with 50 pictures to make where the others have 60, there is more room in each, and here a third of the time is free. 1,801 KB of memory are left.
 
-**Not the same yet as the USA one:** of the level files' code, 217 stretches by hand serve as they are and 157 do not: some are only moved inside their piece, others changed. Those go translated by the compiler, from the cartridge. That is right and quick enough, but not by hand. Not checked: a person playing it, a PAL console, and the other four languages on the N64. The Japanese disc is next.
+**Not the same yet as the USA one:** of the level files' code, 217 stretches by hand serve as they are and 157 do not: some are only moved inside their piece, others changed. Those go translated by the compiler, from the cartridge. That is right and quick enough, but not by hand. Not checked: a person playing it, a PAL console, and the other four languages on the N64.
 
 To time the other discs: `REGION=eur PACK=$PWD/build/eur/es.pack sh tools/bench.sh 03 10`.
+
+### Japan
+
+The same road, and shorter: 60 pictures a second and 216 lines, as in the USA, so only some 20 functions needed reading. Twelve level files compared with the original have 0 different, and with ours alone every level file goes to the end. (The numbers `08`, `09`, `2B` to `39`, `3E` and `3F` are not levels on this disc: of the four tried, the original stops at the same place.) Then the ROM showed a black screen, and there were four lessons in getting past it.
+
+**What nobody uses is a fact about one disc.** "Batch 30" found the functions that the USA game never gets to, and the N64 goes without them. Two of the music player's, one that changes how a track's instrument sounds and one that sets the tempo, are in that list because no tune on the USA disc asks for it. On the Japanese disc one does, and as soon as the game starts. So `runtime/natives_discs.txt` has a new word, `used`: these, spare over there, are wanted here. `tools/reach.py` now reads the other discs, their tunes included, and its last line says whether something spare is reached; it must say "none".
+
+**The letters that were not there.** The menus came out with no text. The Japanese alphabet is 16 rows of picture at the very bottom of video memory, rows 240 to 255. The console does not keep what is brought there on the USA disc, because nothing is ever drawn from it. For this disc it does, 32 KB (`GPU_KEPT` in `runtime/r64.h`).
+
+**A square of rubbish on the sign that says "saving"** came of that, and of an older mistake which the USA ROM had too. Chapter 6, "A counter that came round".
+
+**The third line of the title.** On this disc it says "extras" and leaves the game for one of two other programs: a player with four trailers, 64 MB of film, and a menu that copies little programs to the PSX's pocket memory card, the one with a screen and buttons. Neither is the game, neither would fit, and the second has nothing to do on an N64. They are left out, as the bundled demo of another game is on the other discs, and the line opens our page of options, in Japanese (chapter 15).
+
+And a trap of our own making: **one build folder, two discs.** A tool called with `REGION=jpn` compiled into the folder of the USA one, and the next USA ROM, half of each, did not start. The figures had not noticed, because they are taken from snapshots, well past the start. Now each folder remembers its disc and refuses another, and `tools/verify.sh` starts the ROM of each disc from power-on and runs 900 frames.
+
+Milliseconds for 60 frames; full speed is 1,000. The last column is what the drawing chip would take on a console (chapter 6, "And the chip that paints"):
+
+| Level file, from frame 6,000 | Mean | Work alone | Drawing chip |
+|---|---|---|---|
+| `03` | 1,001 | 686 | 441 |
+| `10` | 1,002 | 841 | 510 |
+| `1D` | 1,007 | 759 | 545 |
+| `17` | 1,006 | 813 | 432 |
+| `26` | 998 | 554 | 358 |
+| `12` | 998 | 652 | 427 |
+| `1F` | 998 | 718 | 399 |
+| `19` | 1,005 | 578 | 360 |
+
+1,817 KB of memory are left. **Not the same yet as the USA one:** 75 stretches of the level files' code go translated, among them the text of saving and loading, which is written otherwise there. Not checked: a person playing it, and the sound by ear.
