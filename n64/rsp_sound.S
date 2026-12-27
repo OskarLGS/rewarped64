@@ -9,14 +9,13 @@
 # the samples asked for need them (Cross). Each voice has 64 bytes of its own in the pool: the block it
 # is in, expanded (bytes 0 to 57), and the address of the next one (60).
 #
-# A stretch is done in two passes. Looking samples up cannot be done eight at a time, so the first pass
-# does that one by one, and leaves what it found in four arrays. The second goes over those arrays eight
-# samples at a time: in between two samples of the recording, by the envelope, by the two volumes, and
-# onto the sums. The arrays and the sums are numbered alike, so nothing has to be shifted into line; the
-# places of a group of eight that the stretch does not reach have an envelope of zero, and add nothing.
-#
-# ponytail: the first pass takes about 18 cycles a sample, a third of them for an envelope that usually
-# stands still. A second loop without it would save those if this processor ever runs short of time.
+# A stretch goes in groups of eight samples, numbered like the sums, so nothing has to be shifted into line.
+# Looking samples up cannot be done eight at a time: that takes eight instructions for each (Seek), straight
+# into two vectors, the sample before the place we are at and the one after it. All the rest is done for the
+# eight at once, and this processor can start an instruction of each kind together: so while the samples of
+# a group are fetched (Group), those of the group before it are put in between, by the envelope, by the two
+# volumes, and onto the sums. The first group and the last sum have code of their own (First, Last). The
+# places of a group that the stretch does not reach have an envelope of zero, and add nothing.
 
 #include <rsp_queue.inc>
 
@@ -35,6 +34,8 @@
 
 	.align 4
 ONES:    .half 1, 0xFFFF, 2, 32, 0xF000, 16, 0, 0
+UP_TO_7: .half 0, 1, 2, 3, 4, 5, 6, 7
+MASKS:   .half 0, 0, 0, 0, 0, 0, 0, 0,  -1, -1, -1, -1, -1, -1, -1, -1,  0, 0, 0, 0, 0, 0, 0, 0   # read from any place of it
 	# the sound chip's five ways of guessing a sample from the two before it, in 64ths: << 8 and << 9 (see Cross)
 FILTERS: .half 0, 0,  60 << 8, 0,  115 << 8, -52 << 9,  98 << 8, -55 << 9,  122 << 8, -60 << 9,  0, 0,  0, 0,  0, 0
 
@@ -42,14 +43,16 @@ FILTERS: .half 0, 0,  60 << 8, 0,  115 << 8, -52 << 9,  98 << 8, -55 << 9,  122 
 	.align 4
 TO_END:  .ds.b 16                 # (two bytes: what follows must start at a multiple of 16) fetches left up to the end of the ring
 ENTRIES: .ds.b STRETCH * FETCHED
-BLOCK:   .ds.b 80                 # the voice's 64 bytes from the pool, and what Cross writes past the end
+BLOCK:   .ds.b 64                 # the voice's 64 bytes from the pool
 PACKED:  .ds.b 32                 # a block of a recording as it is stored
 SAVE:    .ds.b 48                 # Cross keeps the registers of the stretch here (48: what follows must start at a multiple of 16)
-	# what the first pass finds for each sample, and the second reads as vectors
+#ifdef R64_FIRST_GAMES
+	# for an envelope that falls ever slower (Falling): what the first pass finds for each sample, and the second reads as vectors
 BEFORE:  .ds.b PLACES * 2         # the sample of the recording before the place we are at
 AFTER:   .ds.b PLACES * 2         # the one after it
 PART:    .ds.b PLACES * 2         # how far between the two, as a fraction of 0x10000
 LEVEL:   .ds.b PLACES * 2         # the envelope, doubled: also a fraction of 0x10000
+#endif
 	# sums, 32 bits each in two halves: for every eight places left low, left high, right low, right high
 SUMS:    .ds.b PLACES * 8
 OUT:     .ds.b PLACES * 4
@@ -65,6 +68,9 @@ OUT:     .ds.b PLACES * 4
 #define last        k0            /* the last pair put out */
 #define dirty       k1            /* BLOCK has changed since it came from the pool */
 #define span        fp            /* 28 << 12: a block's samples, in the units of a stretch's place */
+#define limit       v0            /* where the block ends, for t4 in Seek */
+#define stop        v1            /* and from which place of the group on it does not matter: see Crossing */
+#define stop_end    s2            /* the same for the last group */
 
 #define v_before    $v01
 #define v_after     $v02
@@ -90,10 +96,33 @@ OUT:     .ds.b PLACES * 4
 #define v_odd       $v22
 #define v_s         $v23
 #define v_one       $v24
-#define v_other     $v25
+#define v_other     $v25          /* $v18 to $v25 are Cross's */
+#define v_nums      $v26          /* 0 to 7 */
+#define v_line      $v27          /* what goes with the stretch: see Have */
+#define v_time      $v28          /* the envelope's time, doubled */
+#define v_top       $v29          /* its level at time 0, doubled */
+#define v_mask      $v30          /* which places of the group are the stretch's */
+#define v_mask_end  $v31          /* the same in its last group */
 
 	# a0: list   a1: entries in it, and above them how many eights there are up to the end of the ring (0: it is in none)   a2: the voices'
 	# blocks, and right after them the start of the ring   a3: where the output goes
+	# One sample is Seek, Even, Two and Three; the rest's work goes between them. t4: where we are, in 4096ths, and above them BLOCK,
+	# so that shifted it is the sample's address. At the end of the block, Crossing, which comes back to what follows Seek
+	.macro Seek
+	subu t0, t4, limit
+	bgezal t0, Crossing
+	srl s3, t4, 11
+	.endm
+	.macro Even
+	andi s3, 0xFFE
+	.endm
+	.macro Two n
+	lsv v_before.e\n, 0,s3
+	.endm
+	.macro Three n
+	lsv v_after.e\n, 2,s3
+	addu t4, t5
+	.endm
 	.func Sound_Mix
 Sound_Mix:
 	srl t0, left, 16
@@ -101,6 +130,7 @@ Sound_Mix:
 	sh t0, %lo(TO_END)
 	li t0, %lo(ONES)
 	lqv v_ones, 0x00,t0
+	lqv v_nums, 0x10,t0
 	li t0, %lo(SUMS)
 	li t1, %lo(SUMS) + PLACES * 8
 1:	sqv vzero, 0x00,t0
@@ -157,6 +187,161 @@ Have:
 	beq t3, t0, Control
 	nop
 
+#ifdef R64_FIRST_GAMES
+	lbu t8, 14(entry)
+	andi t0, t8, 0x80
+	bnez t0, Falling
+	nop
+#endif
+	# v_line: 0 the number of the first sample in its group, 1 the fraction it is at, and for the envelope 2 one over
+	# how slow and 3 how deep; from a group to the next, 4 the time that goes by and 5 the fraction that is added
+	lhu t5, 8(entry)                # from one to the next
+	vaddc v_vol2, v_vol, v_vol      # (vadd would cut it to 15 bits and a sign.) Also the time at the start and from one to the next, doubled
+	lbu t8, 14(entry)
+	andi t7, t6, 7
+	lbu t9, 15(entry)
+	mtc2 t7, v_line.e0
+	sll t0, t4, 4
+	mtc2 t0, v_line.e1
+	li t0, 0x8000
+	srlv t0, t0, t8
+	mtc2 t0, v_line.e2
+	li t1, 2
+	sllv t1, t1, t9
+	mtc2 t1, v_line.e3
+	vsubc v_l, v_nums, v_line.e0    # each place's number, counted from the first sample
+	lhu t0, 26(entry)
+	sll t1, t5, 4
+	mtc2 t1, v_x.e0
+	sll t1, t5, 7
+	mtc2 t1, v_line.e5
+	sll t0, 4
+	vmudh v_time, v_l, v_vol2.e5
+	mtc2 t0, v_line.e4
+	vor v_x, vzero, v_x.e0
+	lhu t0, 12(entry)               # the level
+	addu t3, t6
+	addiu t3, -1                    # the last one's number
+	vaddc v_time, v_time, v_vol2.e4
+	sll t0, 1
+	vmudn v_part, v_x, v_l
+	mtc2 t0, v_top.e0
+	srl s1, t6, 3
+	srl t6, t3, 3
+	subu t6, s1                     # groups after the first
+	vmudl v_l, v_time, v_line.e2    # times it has fallen
+	andi t3, 7
+	vaddc v_part, v_part, v_line.e1
+	addiu t3, 1                     # how many places the last group reaches
+	sll s1, 6
+	vor v_top, vzero, v_top.e0
+	addiu s1, %lo(SUMS) - 64
+	vmudn v_l, v_l, v_line.e3       # and how far
+	sll t1, t7, 1
+	li t0, %lo(MASKS) + 16
+	vxor v_rest, v_part, v_ones.e1  # before * (1 - part) + after * part, where 1 - part does not fit: one short, and one more
+	subu t0, t1
+	lqv v_mask, 0x00,t0             # the places from the first sample on
+	lrv v_mask, 0x10,t0
+	vsubc v_level, v_top, v_l
+	sll t1, t3, 1
+	li t0, %lo(MASKS) + 32
+	subu t0, t1
+	lqv v_mask_end, 0x00,t0         # and those up to the last
+	lrv v_mask_end, 0x10,t0
+	vand v_level, v_level, v_mask
+	sll t0, t3, 2                   # from what address on Crossing is called for a place that is not the stretch's
+	sll t1, t3, 5
+	bnez t6, 1f
+	li stop, %lo(After)
+	vand v_level, v_level, v_mask_end
+	subu t1, t0                     # 28 bytes a place in First
+	addiu stop, t1, %lo(First) + 12
+1:	addu t1, t0                     # and 44 in Group
+	sll t0, 1
+	addu t1, t0
+	addiu stop_end, t1, %lo(Lanes) + 12
+	li t0, %lo(BLOCK)
+	sll t0, 11
+	addu t4, t0
+	addu limit, t0, span
+	sll t0, t7, 5
+	sll t1, t7, 2
+	subu t0, t1
+	addiu t0, %lo(First)
+	jr t0
+	vor v_mask, vzero, v_ones.e1
+First:
+	.irp n, 0, 1, 2, 3, 4, 5, 6, 7
+	Seek; Even; Two \n; Three \n
+	.endr
+Group:                                  # t6: groups to go. v_before to v_level: the one that is fetched; s1 + 64: its sums
+	vmudm v_x, v_after, v_part
+	addiu t6, -1
+	vmadm v_x, v_before, v_rest
+	addiu s1, 64
+	vmadm v_x, v_before, v_ones.e0
+	bltz t6, Last
+	vmudm v_x, v_x, v_level
+	bnez t6, Lanes
+	nop
+	move stop, stop_end
+	vor v_mask, vzero, v_mask_end
+Lanes:                                  # the volume doubled, taken as positive: 0x10000 too much if it was not, which the -1 takes back
+	Seek; vaddc v_part, v_part, v_line.e5; Even; vaddc v_time, v_time, v_line.e4; Two 0; vnop; Three 0; lqv v_suml, 0x00,s1
+	Seek; vmudm v_l, v_x, v_vol2.e0; Even; vmadh v_l, v_x, v_vol.e1; Two 1; vsar v_lh, COP2_ACC_HI; Three 1; lqv v_sumlh, 0x10,s1
+	Seek; vmudm v_r, v_x, v_vol2.e2; Even; vmadh v_r, v_x, v_vol.e3; Two 2; vsar v_rh, COP2_ACC_HI; Three 2; lqv v_sumr, 0x20,s1
+	Seek; vaddc v_suml, v_suml, v_l; Even; vadd v_sumlh, v_sumlh, v_lh; Two 3; vxor v_rest, v_part, v_ones.e1; Three 3; lqv v_sumrh, 0x30,s1
+	Seek; vmudl v_l, v_time, v_line.e2; Even; vaddc v_sumr, v_sumr, v_r; Two 4; vadd v_sumrh, v_sumrh, v_rh; Three 4; sqv v_suml, 0x00,s1
+	Seek; vmudn v_l, v_l, v_line.e3; Even; vnop; Two 5; vnop; Three 5; sqv v_sumlh, 0x10,s1
+	Seek; vsubc v_level, v_top, v_l; Even; vnop; Two 6; vnop; Three 6; sqv v_sumr, 0x20,s1
+	Seek; vand v_level, v_level, v_mask; Even; vnop; Two 7; vnop; Three 7; sqv v_sumrh, 0x30,s1
+After:
+	b Group
+	nop
+Last:                                   # the last group's, with nothing else to fetch
+	lqv v_suml,  0x00,s1
+	lqv v_sumlh, 0x10,s1
+	lqv v_sumr,  0x20,s1
+	vmudm v_l, v_x, v_vol2.e0
+	lqv v_sumrh, 0x30,s1
+	vmadh v_l, v_x, v_vol.e1
+	vsar v_lh, COP2_ACC_HI
+	vmudm v_r, v_x, v_vol2.e2
+	vmadh v_r, v_x, v_vol.e3
+	vsar v_rh, COP2_ACC_HI
+	vaddc v_suml, v_suml, v_l
+	vadd v_sumlh, v_sumlh, v_lh
+	vaddc v_sumr, v_sumr, v_r
+	vadd v_sumrh, v_sumrh, v_rh
+	sqv v_suml,  0x00,s1
+	sqv v_sumlh, 0x10,s1
+	sqv v_sumr,  0x20,s1
+	sqv v_sumrh, 0x30,s1
+	j Next
+	addiu entry, STRETCH
+
+	# The place asked for is past the end of the block: on to the next one, or more than one. Unless the place is
+	# past the end of the stretch: then nothing is brought, for the block after may not be there yet.
+Crossing:
+	subu t0, ra, stop
+	sll t0, 20                      # (addresses of instructions have 12 bits)
+	bgez t0, 2f
+	sw ra, %lo(SAVE)+36
+1:	jal Cross
+	subu t4, span
+	subu t0, t4, limit
+	bgez t0, 1b
+	lw ra, %lo(SAVE)+36
+	jr ra
+	srl s3, t4, 11
+2:	lui limit, 0x7FFF
+	jr ra
+	srl s3, t4, 11
+
+#ifdef R64_FIRST_GAMES
+	# An envelope that falls ever slower, which has to be followed sample by sample: in two passes
+Falling:
 	lhu t5, 8(entry)                # from one to the next
 	lhu t7, 12(entry)               # the envelope: level, and how it falls
 	lbu t8, 14(entry)
@@ -169,40 +354,6 @@ Have:
 	andi s1, t6, 0x1F0
 	addiu s2, s1, %lo(BEFORE)
 	sqv vzero, LEVEL-BEFORE,s2      # places of the first eight that come before ours
-#ifdef R64_FIRST_GAMES
-	andi t0, t8, 0x80
-	bnez t0, ExpLoop
-	nop
-#endif
-1:
-	sltu t0, t4, span               # past the end of the block: the next one
-	bnez t0, 2f
-	nop
-	jal Cross
-	subu t4, span
-	b 1b
-	nop
-2:	srl s3, t4, 11
-	andi s3, 0x3E
-	lh s0, %lo(BLOCK)(s3)
-	lh s4, %lo(BLOCK)+2(s3)
-	sll t0, t4, 4
-	sh t0, %lo(PART)(t6)
-	srlv t0, v0, t8
-	sllv t0, t0, t9
-	subu t0, t7, t0
-	sll t0, 1
-	sh t0, %lo(LEVEL)(t6)
-	sh s0, %lo(BEFORE)(t6)
-	sh s4, %lo(AFTER)(t6)
-	addu t4, t5
-	addiu t6, 2
-	bne t6, t3, 1b
-	addu v0, v1
-#ifdef R64_FIRST_GAMES
-	b 9f
-	nop
-ExpLoop:
 	andi t8, 0x7F                   # slow
 3:
 	sltu t0, t4, span
@@ -238,8 +389,6 @@ ExpLoop:
 	addiu t6, 2
 	bne t6, t3, 3b
 	nop
-9:
-#endif
 
 	addiu t0, t3, %lo(LEVEL)
 	sqv vzero, 0x00,t0              # and those after: an unaligned store stops at the end of its sixteen bytes
@@ -282,6 +431,7 @@ ExpLoop:
 	addiu s3, 64
 	j Next
 	addiu entry, STRETCH
+#endif
 
 	# Something about the voice, by t4: MIX_JUMP (0) its next block is the one at the address in the entry,
 	# MIX_START (1) the same, with nothing before it, MIX_ON (2) expand the next block now.
@@ -305,44 +455,40 @@ Control:
 	# samples before it, so they can only be made one after the other; but each takes four instructions:
 	#     (older * f1 + old * f0 + 32) / 64 + bits * scale, cut to 16 bits
 	# in the accumulator, where the results count from bit 16 up. vmulf and vmacf double, and vmulf adds the
-	# half that rounds: so f1 goes in << 9. f0 would not fit like that: it goes in << 8, twice.
-	.macro Sample to, e, older, old, bits
-	vmulf v_s, v_f1, \older
-	vmacf v_s, v_f0, \old
-	vmacf v_s, v_f0, \old
+	# half that rounds: so f1 goes in << 9. f0 would not fit like that: it goes in << 8, twice, and last, for the
+	# sample it multiplies has only just been made. The two samples before take turns in v_one and v_other, each
+	# in all of its register's places, and the new one goes over the older; the other is put in memory meanwhile.
+	.macro Sample n, new, old, bits
+	vmulf v_s, v_f1, \new\().e0
 	vmadh v_s, v_scale, \bits
-	vmov \to\().e\e, v_s.e\e
+	ssv \old\().e0, 2 * (\n - 1),s3
+	vmacf v_s, v_f0, \old\().e0
+	vmacf \new, v_f0, \old\().e0
 	.endm
-	.macro Eight to, before, b0, b1, b2, b3   # two from each byte, the low half first
-	Sample \to, 0, \before\().e6, \before\().e7, v_even.e\b0
-	Sample \to, 1, \before\().e7, \to\().e0, v_odd.e\b0
-	Sample \to, 2, \to\().e0, \to\().e1, v_even.e\b1
-	Sample \to, 3, \to\().e1, \to\().e2, v_odd.e\b1
-	Sample \to, 4, \to\().e2, \to\().e3, v_even.e\b2
-	Sample \to, 5, \to\().e3, \to\().e4, v_odd.e\b2
-	Sample \to, 6, \to\().e4, \to\().e5, v_even.e\b3
-	Sample \to, 7, \to\().e5, \to\().e6, v_odd.e\b3
+	.macro Byte n                   # two from each, the low half first
+	Sample 2 * \n, v_one, v_other, v_even.e\n
+	Sample 2 * \n + 1, v_other, v_one, v_odd.e\n
 	.endm
 Cross:
-	sw t3, %lo(SAVE)+0
 	sw t5, %lo(SAVE)+4
 	sw t6, %lo(SAVE)+8
+#ifdef R64_FIRST_GAMES
+	sw t3, %lo(SAVE)+0
 	sw t7, %lo(SAVE)+12
 	sw t8, %lo(SAVE)+16
 	sw t9, %lo(SAVE)+20
+#endif
 	sw s2, %lo(SAVE)+24
 	sw ra, %lo(SAVE)+28
 	lw s0, %lo(BLOCK)+60
 	addiu t0, s0, 16
-	sw t0, %lo(SAVE)+32             # the one after (what is expanded below runs over byte 60)
+	sw t0, %lo(BLOCK)+60            # the one after
 	li t0, DMA_SIZE(16, 1)
 	jal DMAIn
 	li s4, %lo(PACKED)
 	li s3, %lo(BLOCK)
-	lsv v_other.e6, 54,s3           # the last two samples of the block before
-	lsv v_other.e7, 56,s3
-	lh t5, 56(s3)
-	sh t5, 0(s3)
+	lsv v_one.e0, 54,s3             # the last two samples of the block before
+	lsv v_other.e0, 56,s3
 	lbu t6, %lo(PACKED)             # how the block is packed: scale, filter
 	andi t7, t6, 15
 	sltiu t0, t7, 13
@@ -360,37 +506,39 @@ Cross:
 	mtc2 t8, v_f0.e0
 	mtc2 t9, v_f1.e0
 	mtc2 t0, v_scale.e0
-	li s2, %lo(PACKED) + 2
+	li s2, %lo(PACKED)
 	vor v_f0, vzero, v_f0.e0
 	vor v_f1, vzero, v_f1.e0
 	vor v_scale, vzero, v_scale.e0
-	addiu s3, 2
-	li t3, 2                        # twice sixteen samples; the last four of them mean nothing
+	addiu s3, 2 - 8                 # the block's first two bytes are not samples: the first time in at Byte 2, whose
+	li t3, 1                        # first store is the old last sample, the one kept before the block's own
 4:	luv v_odd, 0x00,s2              # eight bytes, each << 7
 	vmudn v_even, v_odd, v_ones.e3  # the low four bits to the top
 	vmudn v_odd, v_odd, v_ones.e2
 	vand v_odd, v_odd, v_ones.e4    # and the high four
 	vmudm v_even, v_even, v_ones.e5 # with their sign, -8 to 7
+	bnez t3, 5f
 	vmudm v_odd, v_odd, v_ones.e5
-	Eight v_one, v_other, 0, 1, 2, 3
-	Eight v_other, v_one, 4, 5, 6, 7
-	addiu t3, -1
-	sqv v_one, 0x00,s3
-	srv v_one, 0x10,s3
-	sqv v_other, 0x10,s3
-	srv v_other, 0x20,s3
+	.irp n, 0, 1
+	Byte \n
+	.endr
+5:	.irp n, 2, 3, 4, 5, 6, 7
+	Byte \n
+	.endr
+	addiu s2, 8
 	addiu s3, 32
 	bnez t3, 4b
-	addiu s2, 8
-	lw t0, %lo(SAVE)+32
-	sw t0, %lo(BLOCK)+60
+	li t3, 0
+	ssv v_other.e0, -2,s3
 	li dirty, 1
-	lw t3, %lo(SAVE)+0
 	lw t5, %lo(SAVE)+4
 	lw t6, %lo(SAVE)+8
+#ifdef R64_FIRST_GAMES
+	lw t3, %lo(SAVE)+0
 	lw t7, %lo(SAVE)+12
 	lw t8, %lo(SAVE)+16
 	lw t9, %lo(SAVE)+20
+#endif
 	lw s2, %lo(SAVE)+24
 	lw ra, %lo(SAVE)+28
 	jr ra
