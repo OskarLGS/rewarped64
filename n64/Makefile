@@ -17,7 +17,7 @@ N64_RSPASFLAGS += $(if $(filter usa2,$(REGION)),-DR64_SECOND_GAME) -DR64_FIRST_G
 endif
 # The European and the Japanese disc (docs/11, "The other two discs"): our functions by hand with their addresses, and the lists of
 # them, written by tools/handfor.py in HAND. DISCS: the ones of which everything is by hand and in the cartridge, as the USA one.
-DISCS = usa eur
+DISCS = usa eur jpn
 HAND = $(if $(filter eur jpn,$(REGION)),../build/$(REGION)/hand)
 LISTS = $(or $(HAND),../runtime)
 N64_CFLAGS += $(if $(filter eur,$(REGION)),-DR64_EUR) $(if $(filter jpn,$(REGION)),-DR64_JPN)
@@ -86,7 +86,7 @@ $(BUILD_DIR)/first_obj.o: CFLAGS += -DHAND
 $(BUILD_DIR)/main.o $(BUILD_DIR)/draw.o $(BUILD_DIR)/first_obj.o $(BUILD_DIR)/guest.o: CFLAGS += -I../runtime
 $(BUILD_DIR)/page.o: CFLAGS += -I../runtime -Os
 # Our page of options over the game's pause (page.c): only where it is known how this disc's game says that it is paused.
-$(BUILD_DIR)/main.o $(BUILD_DIR)/page.o: CFLAGS += $(if $(filter usa,$(REGION)),-DOUR_PAGE) $(if $(filter eur,$(REGION)),-DOUR_PAGE -DLANGUAGES)
+$(BUILD_DIR)/main.o $(BUILD_DIR)/page.o: CFLAGS += $(if $(filter usa jpn,$(REGION)),-DOUR_PAGE) $(if $(filter eur,$(REGION)),-DOUR_PAGE -DLANGUAGES)
 $(BUILD_DIR)/rt_n_%.o: R64_CFLAGS += -DHAND # functions rewritten by hand: straight to the game's memory (r64.h)
 # Called once a picture for each object, and by then gone from the instruction cache: what they cost is being brought in, so small
 # is fast (docs/11). These stay as the rest of the runtime:
@@ -182,7 +182,7 @@ $(BUILD_DIR)/rewarped64.dfs: $(EXE) ../assets/logo.png ../tools/splash.py ../too
 	$(PYTHON) -I ../tools/splash.py ../assets/logo.png $(N64_MKDFS_ROOT)/logo.bin 208 144
 	# what our page of options is painted with (page.c): the letters are the disc's own
 	rm -f $(N64_MKDFS_ROOT)/page.bin
-	$(if $(filter usa eur,$(REGION)),$(PYTHON) -I ../tools/page.py ../assets/logo.png $(dir $(EXE))S0/S0000002.NSF $(N64_MKDFS_ROOT)/page.bin $(if $(TEXTURE_CART),192 136,160 90))
+	$(if $(filter usa eur jpn,$(REGION)),$(PYTHON) -I ../tools/page.py ../assets/logo.png $(dir $(EXE))S0/S0000002.NSF $(N64_MKDFS_ROOT)/page.bin $(if $(TEXTURE_CART),192 136,160 90))
 	cp "$(EXE)" $(N64_MKDFS_ROOT)/game.exe
 	cp "$(IMAGE)" $(N64_MKDFS_ROOT)/disc.bin
 	# REC=<recording>: a pad recording the ROM plays instead of reading the controller (for looking at a level without hands)
@@ -199,8 +199,8 @@ N64_LDFLAGS := $(subst -Tn64.ld,-T$(BUILD_DIR)/n64.ld,$(N64_LDFLAGS))
 # "Placed from what really happens"); sh tools/cachetrace/again.sh makes it again after a change. AT(n) there: go on at n bytes
 # from the start. If the program has grown past it, a whole turn of the instruction cache farther (16 KB), where everything
 # has its place again; three turns at most, or it stays where it falls.
-LAYOUT ?= $(if $(filter usa eur usa1 usa2,$(REGION)),traced,hand)
-CODE_LD = $(if $(filter traced,$(LAYOUT)),code_$(REGION:eur=usa).ld,code.ld) # (the European program is the USA one, but for its numbers)
+LAYOUT ?= $(if $(filter usa eur jpn usa1 usa2,$(REGION)),traced,hand)
+CODE_LD = $(if $(filter traced,$(LAYOUT)),code_$(patsubst jpn,usa,$(REGION:eur=usa)).ld,code.ld) # (the European and Japanese programs are the USA one, but for their numbers)
 $(BUILD_DIR)/code.ld: FORCE
 	@mkdir -p $(BUILD_DIR)
 	@sed -e 's/^AT(\(0x[0-9A-F]*\))/. = ALIGN(32); . = . <= \1 ? \1 : . <= \1 + 0x4000 ? \1 + 0x4000 : . <= \1 + 0x8000 ? \1 + 0x8000 : . <= \1 + 0xC000 ? \1 + 0xC000 : .;/' $(CODE_LD) > $@.new

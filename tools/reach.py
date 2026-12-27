@@ -38,6 +38,7 @@ import sys
 
 sys.path.append(os.path.dirname(os.path.abspath(__file__)))
 from analyze import Exe, discover, explore, new_stats, simm, valid  # noqa: E402
+from otherdisc import Alignment, find_gp  # noqa: E402
 from recomp_levels import MARKER, Unit, gool_entries  # noqa: E402
 
 STEP = 32  # bytes from one piece to the next in the drawing code's rows of little pieces
@@ -70,6 +71,7 @@ DOUBTFUL = {
 }
 PRINTED = {(0x8004C284, 0x8005F3C0)}  # (function, address) of a table that the function only prints, read by hand
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
+LISTS = os.path.join(ROOT, "runtime")  # where natives.txt is
 
 
 def named_loosely(words, address, get):
@@ -453,10 +455,28 @@ def tunes(folder):
     return seen, many
 
 
+def elsewhere(exe):
+    """The addresses above are the USA disc's. For another disc of the third game they are put where that one has them, and the list of
+    functions by hand is the one tools/handfor.py made for it."""
+    global LISTS
+    region = os.path.basename(os.path.dirname(os.path.abspath(exe)))
+    LISTS = os.path.join(ROOT, "build", region, "hand")
+    al = Alignment(glob.glob(os.path.join(ROOT, "extracted", "usa", "SCUS_*.*"))[0], exe)
+
+    def there(x):
+        if isinstance(x, int):
+            return x if x < 0x80010000 else al.find(x)[0] or sys.exit(f"{x:08X}: not found on the other disc")
+        return type(x)(map(there, x)) if isinstance(x, (tuple, set)) else {there(k): v for k, v in x.items()} if isinstance(x, dict) else x
+
+    for name in ("MODULE", "CLOSED", "HANDLERS", "KIND", "IN_TUNES", "IN_SCRIPTS", "CROSSED", "DOUBTFUL", "PRINTED"):
+        globals()[name] = there(globals()[name])
+    globals()["GP"] = find_gp(Exe(exe))
+
+
 def natives():
     """runtime/natives.txt: address -> (name, has C of its own?), and those of the lines "cd" and "hw"."""
     names, library, spare = {}, set(), set()
-    with open(os.path.join(ROOT, "runtime", "natives.txt"), encoding="utf-8") as f:
+    with open(os.path.join(LISTS, "natives.txt"), encoding="utf-8") as f:
         for p in (l.split() for l in f if l.strip() and l[0] != "#"):
             others = [int(x, 16) for x in p[p.index("drops") + 1 if "drops" in p else 4 if p[3:4] in (["scenery"], ["doors"], ["whole"]) else len(p):] if len(x) == 8]
             if p[3:4] == ["spare"]:
@@ -489,6 +509,8 @@ def seen_running(code, options):
 
 def main():
     options = dict(a.split("=", 1) for a in sys.argv[3:])
+    if "SCUS" not in os.path.basename(sys.argv[1]):
+        elsewhere(sys.argv[1])
     code = Code(sys.argv[1], sys.argv[2])
     functions, data, who = levels(code, sys.argv[2])
     code.level = functions, data

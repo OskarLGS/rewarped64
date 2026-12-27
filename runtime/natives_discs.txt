@@ -75,3 +75,7 @@ jpn 8001C3F8 1660d57837230baf4704aa1c0324bc7c places 8001C798 8001C7A8 8001C800 
 jpn 800322D0 f49bba5e1dd056abace8d10ead5d2c9f also 80032960 # disc_directory_read
 jpn 80035D08 e2e0c77bd4b09b404ce8ed85930a1039 also 80036C0C 80036C30 drops 80036BE4 # script_kind_commands
 jpn 8001405C 6a802800810a4d581a7bf939a869de11 new page_lent parts 800140E4 800140EC # the Japanese disc's own
+# "used": functions that the USA disc never gets to ("spare" in natives.txt) and this one does, or may: tools/reach.py says which. The
+# Japanese tunes have two kinds of event that the USA ones do not: from which side a track sounds, and the tempo.
+jpn 80011FC8 - used 80053D04 800546CC # track_tone_set, track_tempo_set
+eur 80011FC8 - used 8005AF0C # bank_loaded_there

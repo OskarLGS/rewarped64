@@ -9,9 +9,10 @@ pictures, and a record of 20 bytes for each character from the space on: colour,
 place and the column, how far the next one goes, how high it stands (runtime/n_text_layout.c reads them).
 
 Out, high byte first: the sky, SKY_W x SKY_H of 4 bytes; the logo, as wide and high as asked, of 4 bytes; and for each font, 64 lines of
-8 bytes (width, height, how far the next one goes in 1/16 of a letter, 0, where its dots start), and after both the dots, a
-byte each: brightness and how solid it is, 4 bits each. The sizes are also in n64/page.c."""
-import math, os, random, struct, sys
+8 bytes (width, height, how far the next one goes in 1/16 of a letter, 0, where its dots start); on the Japanese disc, as many for
+its other letters (kana); and then the dots, a byte each: brightness
+and how solid it is, 4 bits each. The sizes are also in n64/page.c."""
+import math, os, random, struct, sys, unicodedata
 sys.path[:] = [p for p in sys.path if os.path.abspath(p or ".") != os.path.dirname(os.path.abspath(__file__))]  # our dis.py is not Python's
 sys.path.append(os.path.dirname(os.path.abspath(__file__)))
 import splash  # noqa: E402
@@ -94,6 +95,39 @@ def glyph(data, at, page):
     return w, h, step * 16 // 400, bytes(dots)
 
 
+KANA_FIRST, KANA = 0x3041, 0xBE  # in the order of Unicode
+KANA_AT = {0x80: "あいうえおかきくけこさしすせそたちつてとなにぬねのはひふへほまみむめもやゆよらりるれろわをんぁぃぅぇぉゃゅょっー",
+           0xC0: "アイウエオカキクケコサシスセソタチツテトナニヌネノハヒフヘホマミムメモヤユヨラリルレロワヲンァィゥェォャュョッ"}
+MARKS = {"\u3099": 0xBD, "\u309A": 0xBC}  # the two that change a letter's sound
+
+
+def kana(data):
+    """The Japanese disc's other letters: 16 x 16 dots, in 16 lines of 2 KB as they go to the video memory from 0, 240 on; the letter
+    0x80 is the fifth, and the palette is there too, in the second line. The game writes a letter with a mark as two, one over the
+    other (runtime/n_text_layout.c); here they are made one."""
+    colours = struct.unpack_from("<16H", data, 2048)
+    place = {c: first + i for first, letters in KANA_AT.items() for i, c in enumerate(letters)}
+
+    def dots(code):
+        row, column = divmod(code - 0x7C, 16)
+        out = []
+        for i in range(256):
+            u = column * 16 + i % 16
+            c = colours[data[i // 16 * 2048 + row * 128 + u // 2] >> 4 * (u & 1) & 15]
+            out.append(min(15, max(c & 31, c >> 5 & 31, c >> 10 & 31)) << 4 | (15 if c else 0))
+        return out
+
+    for i in range(KANA):
+        letter, *marks = unicodedata.normalize("NFD", chr(KANA_FIRST + i))
+        if letter not in place or any(m not in MARKS for m in marks):
+            yield 0, 0, 16, b""
+            continue
+        picture = dots(place[letter])
+        for m in marks:
+            picture = [b if b & 15 else a for a, b in zip(picture, dots(MARKS[m]))]
+        yield 16, 16, 16, bytes(picture)
+
+
 def main():
     if len(sys.argv) < 6:
         sys.exit(__doc__.split("\n\n")[1])
@@ -101,6 +135,11 @@ def main():
     for font in fonts(open(sys.argv[2], "rb").read()):
         for i in range(GLYPHS):
             w, h, step, d = font.get(chr(FIRST + i), (0, 0, 16, b""))
+            tables += struct.pack(">4BI", w, h, step, 0, len(dots))
+            dots += d
+    others = os.path.join(os.path.dirname(sys.argv[2]), "KDAT.DAT")
+    if os.path.exists(others):
+        for w, h, step, d in kana(open(others, "rb").read()):
             tables += struct.pack(">4BI", w, h, step, 0, len(dots))
             dots += d
     size = int(sys.argv[4]), int(sys.argv[5])

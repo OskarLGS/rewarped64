@@ -61,7 +61,7 @@ void options_save(void)
     if (memcmp(load_sector(SECTOR), s, sizeof s)) save_sector(SECTOR, s);
 }
 
-#ifdef OUR_PAGE /* the discs whose addresses are known: USA; and Europe, with LANGUAGES */
+#ifdef OUR_PAGE /* the discs whose addresses are known: USA; Europe, with LANGUAGES; and Japan */
 enum { START = 1 << 3, UP = 1 << 4, RIGHT = 1 << 5, DOWN = 1 << 6, LEFT = 1 << 7, L = 1 << 10, CROSS = 1 << 14, SQUARE = 1 << 15 }; /* of the original's pad */
 enum { PICTURE, EDGES, CORNERS, COUNTER, LANGUAGE, BACK };
 static uint8_t rows[6];
@@ -77,7 +77,17 @@ enum { LOGO_W = 160, LOGO_H = 90 }; /* that version has some 160 KB to spare in 
 enum { LOGO_W = 192, LOGO_H = 136 };
 #endif
 typedef struct { uint8_t w, h, step, none; uint32_t at; } Glyph;
-typedef struct { uint8_t sky[SKY_H * SKY_W * 4], logo[LOGO_H * LOGO_W * 4]; Glyph font[2][GLYPHS]; uint8_t dots[]; } Art;
+#ifdef R64_JPN
+enum { KANA_FIRST = 0x3041, KANA = 0xBE }; /* its other letters, in the order of Unicode; also in tools/page.py */
+#endif
+typedef struct {
+    uint8_t sky[SKY_H * SKY_W * 4], logo[LOGO_H * LOGO_W * 4];
+    Glyph font[2][GLYPHS];
+#ifdef R64_JPN
+    Glyph kana[KANA];
+#endif
+    uint8_t dots[];
+} Art;
 static Art *art;
 static void art_in(void)
 {
@@ -92,6 +102,7 @@ static void art_out(void) { if (art) { draw_wait(); free_uncached(art); art = 0;
 /* The title's menu. Its page comes from the disc to one of the places the game has for pages, 64 KB each; in it are the texts of the lines, one behind
  * another. The third is ours: on the USA's disc it was that of the other game's demo, which the pack leaves out, and a word of the
  * game's says whether it is shown (it is looked at when the menu appears); on the European one it was the language, which our page has instead.
+ * On the Japanese one, the extras: two more programs, with films, that the cartridge has no room for.
  * MENU: the object that is the menu is one whose code is at that place of the page; it has the line chosen in its stack, times 256. */
 #ifdef LANGUAGES
 enum { PAGES = 0x8006AE58, TEXTS = 0x7C6C, TEXTS_LONG = 226, FIRST_WORD = 0x56554F4E, SECOND_WORD = 0x454C4C45, MENU = 0x4AD4, LANGUAGE_AT = 0x80069304, LANGUAGE_COUNT = 5 };
@@ -118,6 +129,11 @@ static void languages_known(void)
     kept = end[4];
     if (language < 0 || !(kept >> language & 1)) language = end[8];
 }
+#elif defined R64_JPN
+enum { PAUSED_AT = 0x80060C74, PAGES = 0x8006AF50, TEXTS = 0x7A54, TEXTS_LONG = 40, FIRST_WORD = 0x8BA68F80, SECOND_WORD = 0xB7CFCC87, MENU = 0x4A6C };
+static const char *const headings[1] = { "オプション" }, *const backs[1] = { "もどる" }; /* options; back */
+static const char third[] = "\xC4\xDB\xBC\xCB\xF5\xED"; /* options, as the game numbers its letters */
+static int now_in(void) { return 0; }
 #else
 enum { PAUSED_AT = 0x8006087C, PAGES = 0x8006AC4C, TEXTS = 0xF754, TEXTS_LONG = 40, FIRST_WORD = 0x2057454E, SECOND_WORD = 0x454D4147, MENU = 0xCA74, THIRD_SHOWN = 0x800691EC };
 static const char *const headings[1] = { "OPTIONS" }, *const backs[1] = { "BACK" };
@@ -127,6 +143,10 @@ static int now_in(void) { return 0; }
 /* What the rows about the picture say; in the disc's languages, as it numbers them. The letters have no accents. */
 enum { T_PICTURE, T_ORIGINAL, T_SHARPER, T_SHARPEST, T_NEEDS, T_EDGES, T_SHARP, T_SMOOTH, T_SOFTENED, T_SHAPES, T_STEADY, T_WOBBLY, T_STILL, T_COUNTER, T_OFF, T_ON, T_PER_SECOND, T_USE, T_IN_USE, T_MORE, TEXT_COUNT };
 static const char *const texts[][TEXT_COUNT] = {
+#ifdef R64_JPN /* the same, in the letters that the game has: no kanji */
+    { "がめん", "オリジナルと おなじ", "くっきり  メモリーかくちょうパック", "いちばん くっきり おそいことも  メモリーかくちょうパック", "メモリーかくちょうパックが ひつよう", "りんかく", "くっきり", "なめらか", "がめんに だすとき なめらかにする",
+      "かたち", "あんてい", "ゆらゆら", "うごいても ふるえない", "FPS カウンター", "オフ", "オン", "1びょうに うつる えのかず", "A: つかう", "しようちゅう", "L: オプション" },
+#else
     { "PICTURE", "AS THE ORIGINAL", "SHARPER. EXPANSION PAK", "SHARPEST, MAY SLOW DOWN. EXPANSION PAK", "NEEDS THE EXPANSION PAK", "EDGES", "SHARP", "SMOOTH", "SOFTENED ON THEIR WAY TO THE SCREEN",
       "SHAPES", "STEADY", "WOBBLY", "THEY DO NOT TREMBLE AS THEY MOVE", "FPS COUNTER", "OFF", "ON", "PICTURES SHOWN EACH SECOND", "A: USE IT", "IN USE", "L: MORE OPTIONS" },
 #ifdef LANGUAGES
@@ -138,6 +158,7 @@ static const char *const texts[][TEXT_COUNT] = {
       "FORMEN", "RUHIG", "WACKELIG", "SIE ZITTERN NICHT", "FPS-ANZEIGE", "AUS", "AN", "BILDER PRO SEKUNDE", "A: BENUTZEN", "AKTIV", "L: MEHR OPTIONEN" },
     { "IMMAGINE", "COME L'ORIGINALE", "PIU NITIDA. EXPANSION PAK", "LA PIU NITIDA, PUO RALLENTARE. EXPANSION PAK", "SERVE L'EXPANSION PAK", "BORDI", "NITIDI", "MORBIDI", "AMMORBIDITI VERSO LO SCHERMO",
       "FORME", "FERME", "TREMOLANTI", "NON TREMANO MUOVENDOSI", "CONTATORE FPS", "NO", "SI", "IMMAGINI AL SECONDO", "A: USALA", "IN USO", "L: ALTRE OPZIONI" },
+#endif
 #endif
 };
 static void rows_chosen(void)
@@ -163,12 +184,18 @@ static uint32_t title_page(void)
 static void third_named(uint32_t page)
 {
     uint32_t a = page + TEXTS, end = a + TEXTS_LONG;
+#ifdef R64_JPN /* ours is longer than its own: it goes over the two texts that follow, which are of the wait for the extras */
+    const char *ours = third;
+    for (int n = 0; n < 2; a++) if (!mem_r8(a)) n++;
+    for (; a < end; a++) mem_w8(a, *ours ? (uint8_t)*ours++ : 0);
+#else
     int n = 0;
     for (; a < end && n < 3 * (int)sizeof order; n++) {
         const char *ours = n % 3 == 2 ? headings[order[n / 3]] : 0;
         for (; a < end && mem_r8(a); a++) if (ours) mem_w8(a, *ours ? (uint8_t)*ours++ : ' ');
         a++;
     }
+#endif
 }
 /* Is the third line the one chosen? All the memory is looked through (some 30 ms): only when a button is pressed. */
 static int third_chosen(uint32_t page)
@@ -202,7 +229,7 @@ uint16_t options_pad(uint16_t pad)
     title = title_page();
 #ifdef LANGUAGES
     if (SEVERAL && !open && now_in() != language) mem_w32(LANGUAGE_AT, (uint32_t)language << 8); /* before the menu appears; and after loading a game saved in another */
-#else
+#elif !defined R64_JPN /* where it is always shown */
     if (title) mem_w32(THIRD_SHOWN, 1);
     else if (was) mem_w32(THIRD_SHOWN, 0);
 #endif
@@ -257,15 +284,24 @@ static void letter(surface_t *dots, float x, float y, float w, float h, const In
     rdpq_triangle(&TRIFMT_SHADE_TEX, v[0], v[1], v[2]);
     rdpq_triangle(&TRIFMT_SHADE_TEX, v[1], v[3], v[2]);
 }
+static const Glyph *next_glyph(int big, const char **s)
+{
+    const uint8_t *c = (const uint8_t *)*s;
+#ifdef R64_JPN
+    if (*c >= 0xE0) { *s += 3; return &art->kana[(((c[0] & 15) << 12 | (c[1] & 63) << 6 | (c[2] & 63)) - KANA_FIRST) % KANA]; }
+#endif
+    (*s)++;
+    return &art->font[big][(*c - FIRST) & (GLYPHS - 1)];
+}
 static void text(int big, float x, float y, float w, float h, const Ink *ink, const char *s) /* w: from one letter to the next */
 {
-    for (; *s; s++) {
-        const Glyph *g = &art->font[big][(*s - FIRST) & (GLYPHS - 1)];
+    while (*s) {
+        const Glyph *g = next_glyph(big, &s);
         if (g->w) { surface_t dots = surface_make_linear(art->dots + g->at, FMT_IA8, g->w, g->h); letter(&dots, x, y, w, h, ink); }
         x += w * g->step / 16;
     }
 }
-static float length(int big, float w, const char *s) { float n = 0; for (; *s; s++) n += w * art->font[big][(*s - FIRST) & (GLYPHS - 1)].step / 16; return n; }
+static float length(int big, float w, const char *s) { float n = 0; while (*s) n += w * next_glyph(big, &s)->step / 16; return n; }
 static void middle(int big, float y, float w, float h, const Ink *ink, const char *s) { text(big, 256 - length(big, w, s) / 2, y, w, h, ink, s); }
 
 /* The stars go slowly to the left, the bright ones faster, and each twinkles in its own time. */
@@ -343,7 +379,7 @@ static void put_back(void)
 void options_draw(void)
 {
     static unsigned now;
-    char line[40];
+    char line[96];
     const char *const *say;
     int i, in;
     float y;

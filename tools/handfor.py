@@ -41,7 +41,8 @@ class Program:
             self.own[f].append(a)
         mine = [p for p in lines_of("natives_discs.txt") if p[0] == region]
         self.new = [[p[1], p[2]] + p[4:] for p in mine if p[3:4] == ["new"]]  # functions the USA program does not have
-        self.done = {int(p[1], 16): (p[2], p[3:4], p[4:]) for p in mine if p[3:4] != ["new"]}
+        self.done = {int(p[1], 16): (p[2], p[3:4], p[4:]) for p in mine if p[3:4] not in (["new"], ["used"])}
+        self.used = {x for p in mine if p[3:4] == ["used"] for x in p[4:]}  # what only the USA one never gets to: not "spare" here
 
     def changed(self, p):
         """Where a line's functions are not the same on both, or None."""
@@ -86,6 +87,8 @@ def lists(al, region, out, here, other):
         others |= {(p[0], p[1]) for p in turn if p[0] in (of_group if p[3:4] in GROUPS else alone)}
     others |= {(p[0], p[1]) for p in lines_of("natives.txt") if int(p[0], 16) not in prog.owner and p[3:4] not in (["data"], ["doors"])}
     for p in lines_of("natives.txt"):
+        if p[3:4] == ["spare"]:
+            p = [x for x in p if x not in prog.used]
         pc = int(p[0], 16)
         if not al.here.has(pc):
             continue
