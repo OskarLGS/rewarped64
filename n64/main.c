@@ -209,7 +209,7 @@ static void list_sent(void) { if (++lists == 2 && !draw_closed) picture_close();
 
 /* The size the player chose (page.c names them). The big ones have twice the lines, one half in each turn of the screen, and
  * give the drawing chip 1.6 and 1.8 times as much work (docs/15); there is room for two of those. */
-static const resolution_t sizes[SIZES] = { { 512, 240, false }, { 512, 480, true }, { 640, 480, true } };
+static const resolution_t sizes[SIZES] = { { 512, SCREEN_LINES, false }, { 512, 2 * SCREEN_LINES, true }, { 640, 2 * SCREEN_LINES, true } };
 /* The game's own option to move the picture sideways on the television (its options screen; every step 10 of the PSX's ticks). All the width is 2,560 of
  * them there and 640 dots here. Not over the colour burst on the left (its end: VI_BURST) nor past the end of the line, whose length is in quarters of a dot. */
 static int moved_to; /* 0x260: nowhere */
@@ -225,11 +225,22 @@ static void picture_moved(void)
     if (x < least) x = least;
     *h_video = (uint32_t)x << 16 | (uint32_t)(x + last - first < most ? x + last - first : most);
 }
+#ifdef R64_EUR /* its 256 lines go into the 240 of an NTSC screen: mixed, or one in sixteen would be missing */
+#define UNSMOOTHED (get_tv_type() == TV_PAL ? FILTERS_DISABLED : FILTERS_RESAMPLE)
+#else
+#define UNSMOOTHED FILTERS_DISABLED
+#endif
 static int pictures, smooth_now; /* how many there are; and whether the screen's chip smooths them */
 static void pictures_made(void)
 {
     pictures = picture_size ? 2 : SCREEN_PICTURES;
-    display_init(sizes[picture_size], DEPTH_16_BPP, (uint32_t)pictures, GAMMA_NONE, smooth ? FILTERS_RESAMPLE_ANTIALIAS : FILTERS_DISABLED);
+    display_init(sizes[picture_size], DEPTH_16_BPP, (uint32_t)pictures, GAMMA_NONE, smooth ? FILTERS_RESAMPLE_ANTIALIAS : UNSMOOTHED);
+#ifdef R64_EUR
+    if (get_tv_type() == TV_PAL) { /* a line for each line, as on a PSX; the SDK would fit them in the 240 of the others' */
+        *(volatile uint32_t *)0xA4400028 = (332 - SCREEN_LINES) << 16 | (332 + SCREEN_LINES); /* from which half line to which: PAL's middle is 332 */
+        *(volatile uint32_t *)0xA4400034 = picture_size ? 0x800 : 0x400;
+    }
+#endif
     moved_to = 0x260; /* the screen's chip has just been set up again */
     smooth_now = smooth;
     gpu_list_sent = pictures < 3 ? list_sent : 0;
@@ -472,8 +483,8 @@ static __attribute__((noinline, noreturn)) void run_all(void)
 #endif
         if (hw_frames % 60 == 0) { /* how fast, and a state number to compare with the PC (trace with R64_NODRAW=1) */
             uint32_t now = get_ticks_ms();
-            debugf("frame %lu: %lu ms for 60 frames (%lu per second, 60 needed); pictures %lu\n", hw_frames, (unsigned long)(now - then),
-                   (hw_frames - frames_then) * 1000ul / (unsigned long)(now - then ? now - then : 1), flips);
+            debugf("frame %lu: %lu ms for 60 frames (%lu per second, %d needed); pictures %lu\n", hw_frames, (unsigned long)(now - then),
+                   (hw_frames - frames_then) * 1000ul / (unsigned long)(now - then ? now - then : 1), hw_pal ? 50 : 60, flips);
             /* where the time went (ms): everything the game ran, of which drawing commands; waiting to show the picture */
             debugf("  ms: game %lu (drawing %lu), sound %lu, showing %lu; primitives %lu, tiles converted %lu, loaded %lu, mode changes %lu\n",
                    (unsigned long)(t_run / 46875), (unsigned long)(draw_stat[0] / 46875), (unsigned long)(t_sound / 46875), (unsigned long)(t_show / 46875),

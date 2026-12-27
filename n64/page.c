@@ -5,6 +5,7 @@
 #include <libdragon.h>
 #include "r64.h"
 #include "page.h"
+#define PAGE_TALL (SCREEN_LINES / 240.0f) /* everything here is worked out for 240 lines */
 
 #ifndef PICTURE_SIZE
 #define PICTURE_SIZE 0
@@ -243,7 +244,7 @@ typedef struct { uint8_t top[3], bottom[3]; } Ink; /* the game's letters are gre
 static const Ink ORANGE = { { 255, 176, 32 }, { 232, 40, 0 } }, BROWN = { { 176, 128, 64 }, { 104, 64, 24 } }, BLUE = { { 200, 232, 255 }, { 72, 136, 232 } };
 static void letter(surface_t *dots, float x, float y, float w, float h, const Ink *ink)
 {
-    const float wide = (float)draw_wide / 4, tall = (float)draw_tall;
+    const float wide = (float)draw_wide / 4, tall = (float)draw_tall * PAGE_TALL;
     float v[4][9];
     int i, k;
     rdpq_tex_upload(TILE0, dots, 0);
@@ -280,7 +281,7 @@ static void stars(unsigned now)
         r ^= r << 13; r ^= r >> 17; r ^= r << 5;
         near = r >> 28 & 3;
         x = (float)(((r & 0x1FF) * 16 + 8192 - now * (near + 1) / 4 % 8192) % 8192) / 16 * (float)draw_wide / 4;
-        y = (float)(r >> 9 & 0xFF) * 240 / 256 * (float)draw_tall;
+        y = (float)(r >> 9 & 0xFF) * SCREEN_LINES / 256 * (float)draw_tall;
         light = now * 2 + (r >> 17 & 0xFF); light = light & 64 ? 63 - (light & 63) : light & 63;
         light += 50 + near * 40;
         rdpq_set_prim_color(RGBA32(light, light, light + 20 > 255 ? 255 : light + 20, 255));
@@ -290,7 +291,7 @@ static void stars(unsigned now)
 static void picture(const uint8_t *px, int w, int h, float x, float y, float to_w, float to_h)
 {
     surface_t s = surface_make_linear((void *)px, FMT_RGBA32, (uint16_t)w, (uint16_t)h);
-    rdpq_tex_blit(&s, x * (float)draw_wide / 4, y * (float)draw_tall, &(rdpq_blitparms_t){ .scale_x = to_w * (float)draw_wide / 4 / (float)w, .scale_y = to_h * (float)draw_tall / (float)h, .filtering = true });
+    rdpq_tex_blit(&s, x * (float)draw_wide / 4, y * (float)draw_tall * PAGE_TALL, &(rdpq_blitparms_t){ .scale_x = to_w * (float)draw_wide / 4 / (float)w, .scale_y = to_h * (float)draw_tall * PAGE_TALL / (float)h, .filtering = true });
 }
 static void letters(void)
 {
@@ -336,7 +337,7 @@ static void put_back(void)
     draw_on_top();
     if (draw_back()) return;
     rdpq_set_mode_fill(RGBA32(0, 0, 0, 255));
-    rdpq_fill_rectangle(0, 0, 512 * draw_wide / 4, 240 * draw_tall);
+    rdpq_fill_rectangle(0, 0, 512 * draw_wide / 4, SCREEN_LINES * draw_tall);
 }
 /* On top of a picture that has everything else in it. */
 void options_draw(void)

@@ -10,6 +10,11 @@ uint16_t options_pad(uint16_t pad);
 const uint8_t *load_sector(unsigned sector); /* main.c: the cartridge's memory for saved games */
 void save_sector(unsigned sector, const uint8_t *data);
 void draw_on_top(void), draw_wait(void); /* draw.c */
+#ifdef R64_EUR
+#define SCREEN_LINES 256 /* the European game's pictures are that tall */
+#else
+#define SCREEN_LINES 240 /* the USA one's have 216, in the middle */
+#endif
 extern int draw_wide, draw_tall;
 void draw_keep(void), draw_let_go(void);
 int draw_back(void);

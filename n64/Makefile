@@ -213,6 +213,7 @@ $(BUILD_DIR)/rewarped64.elf: $(OBJS) $(BUILD_DIR)/n64.ld
 $(BUILD_DIR)/rewarped64.elf: N64_LDFLAGS += --wrap sbrk  # memory for the start-up screen on a console with 4 MB (splash.c)
 rewarped64.z64: N64_ROM_TITLE = "Rewarped 64"
 rewarped64.z64: N64_ROM_SAVETYPE = sram1m
+rewarped64.z64: N64_ROM_REGION = $(if $(filter eur,$(REGION)),P) # an emulator chooses the console by it
 rewarped64.z64: N64_ROM_CONTROLLER1 = n64,pak=rumble  # saved games are in the cartridge: the controller's slot is for vibration (emulators and flashcarts read this)
 rewarped64.z64: $(BUILD_DIR)/rewarped64.dfs
 
