@@ -275,6 +275,8 @@ On the N64 (21-12-2026, in ares): the Spanish ROM starts, shows its title menu i
 
 The same tool packs the European disc into 79.7 MB and the Japanese one into 76.6 MB (88.1 and 88.4 in the first version). Both pass the same checks: every sector equal through the C reader (92,245 and 88,702 of them), and a recording played from the pack ends in the state it gives from the image, in both engines. Neither fits a 64 MB cartridge. Speech is the reason: 30.2 MB of the European pack and 26.2 MB of the Japanese one.
 
+**The Japanese disc does fit** (27-12-2026). The author asked why one language should take 26 MB when each of the five European ones takes 6. It should not. The disc has 10 MB of speech, 13 minutes, against 8 MB on the USA one: it adds some thirty spoken hints, and those are copied whole into each of some twenty level files. The packer keeps what repeats once, but here it did not see that it repeated. A line of speech on this disc has 128 bytes more behind the sound, which no other disc has. The packer took the last part of a line for its sound, so the sound itself stayed glued to the head of the page, and the head has the page's own number: every copy looked different. Cut at the first part, the whole game with recordings and textures left as they are (`sounds textures`) is 61.5 MB, less than what the cartridge takes and with nothing lost. The USA pack is the same to the byte. The number had been written here as a fact about the disc for a week; it was one about the tool.
+
 ## What is left to squeeze
 
 Not needed any more for the USA disc, but the European one has 32 MB more speech:

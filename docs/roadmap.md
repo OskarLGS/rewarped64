@@ -20,7 +20,7 @@ The three are nearly the same program. `tools/otherdisc.py` finds where each of 
 
 - **Europe:** some 58 functions of the program do something different, nearly all because of its 256 lines and 25 pictures a second in place of 216 and 30; of the level files' pieces of code 179 are the same, some 65 only moved, some 130 changed.
 - **Japan:** some 20 functions and 20 pieces changed; 297 the same, the rest moved. Its PC build does not compile yet with our code.
-- **Left:** those functions; `n64/Makefile` using the copies; the levels compared one by one as on the USA disc (`R64_NATIVE=check`); a cartridge where it all fits (below).
+- **Left:** those functions; `n64/Makefile` using the copies; the levels compared one by one as on the USA disc (`R64_NATIVE=check`). Room is not a problem any more: Europe 61.8 MB with one language, Japan 61.5.
 
 Done when: each of the two starts a ROM without `DRIVE=1`, with nothing translated in it, its 42 level files compared with 0 different, and timed like the USA one.
 
@@ -99,8 +99,8 @@ Done when: level 1 of `build/level1b.rec` runs at 30 pictures a second in ares.
 
 ## Phase 3: the cartridge, all discs
 
-1. ~~Europe and Japan packed~~: 88.1 and 88.4 MB, same states as from the image. Too big for 64 MB: speech alone is 30 and 26 MB.
-2. ~~One language~~: `pack.py ... only=en|es|fr|de|it` keeps one language of the European disc, with no selector: 55.4 million bytes in Spanish (chapter 8; limit for a ROM, 67,108,864). Left: try it on the N64, and somebody to listen to it. The same for Japan (88.4 MB, 26 of them speech in a single language) needs another idea: step 3.
+1. ~~Europe and Japan packed~~: 88.1 and 88.4 MB, same states as from the image. Too big for 64 MB: speech alone is 30 and 26 MB. Japan does fit since 27-12-2026, 61.5 MB with `sounds textures`: its speech was 10 MB, kept many times over by a wrong cut (chapter 8).
+2. ~~One language~~: `pack.py ... only=en|es|fr|de|it` keeps one language of the European disc, with no selector: 55.4 million bytes in Spanish (chapter 8; limit for a ROM, 67,108,864). Left: try it on the N64, and somebody to listen to it. Decided 27-12-2026: one language in each ROM, chosen by the player when making it, with all the improvements (61.8 MB with `sounds textures`).
 3. ~~Sound stored at no more than 22,050 Hz~~: studied, dropped. Only 35 recordings always play faster, 0.10 MB in all (chapter 8; the 2.2 MB once given here were a mistake of the measurement). What did pay, losing nothing: each recording kept once and the compressor's settings chosen per piece, 8 to 12 MB less per disc.
 4. ~~Draw order lists removed~~: they say what is visible, not only the order. They stay.
 5. **Memory from the cartridge** (the author, 22-12-2026; `docs/decisions.md`), in this order, each behind a switch until it is as good as what it replaces: ~~the sound chip's 512 KB of recordings, read as they sound~~ (done 23-12-2026 for the third game, chapter 6, "The recordings stay in the cartridge": 448 KB more free); ~~the 512 KB of textures~~ (done 24-12-2026 for the third game, chapter 6, "The textures stay in the cartridge"); the game's own 2 MB, piece by piece, brought when it touches a piece that is not there (the console's address translation can tell).

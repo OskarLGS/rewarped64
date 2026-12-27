@@ -317,10 +317,15 @@ def pieces(upload):
 
 def sounds_apart(page):
     """A sound page as the game will upload it: (bytes, whether it is a recording to be left as it is), all adding up to the page.
-    Effects go up with their whole page; an instruments' or speech entry, from its last item on."""
-    starts = [0] if page[2] == SOUND[0] else [a + struct.unpack_from("<I", page, a + 12 + 4 * struct.unpack_from("<I", page, a + 12)[0])[0] for a, _ in places(page)]
-    out, at = [], 0
-    for start, end in zip(starts, starts[1:] + [PAGE]):
+    Effects go up with their whole page; of an instruments' entry, its last item; of a speech entry, its first: on the Japanese
+    disc 128 bytes more come behind it."""
+    spans, out, at = [(0, PAGE)] if page[2] == SOUND[0] else [], [], 0
+    for a, _ in places(page) if not spans else []:
+        n, = struct.unpack_from("<I", page, a + 12)
+        items = struct.unpack_from(f"<{n + 1}I", page, a + 16)
+        spans.append((a + items[0], a + items[1]) if page[2] == SPEECH and n > 1 else (a + items[n - 1], 0))
+    for k, (start, end) in enumerate(spans):
+        end = end or (places(page)[k + 1][0] if k + 1 < len(spans) else PAGE)
         out += [(page[at:start], False)] + pieces(page[start:end])
         at = start + (end - start) // 16 * 16
     joined = []
