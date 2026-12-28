@@ -18,6 +18,7 @@ enum { W = 320, LOGO_W = 208, LOGO_H = 144, LOGO_Y = 8, COLUMNS = 36 }; /* the l
 extern void *__real_sbrk(int n);
 void *__wrap_sbrk(int n)
 {
+#ifndef R64_PIECES /* with them the program ends far below the 4 MB, and the heap is where it always is */
     extern char *__heap_end, *__heap_top; /* libdragon's, system.c; empty until the first request */
     if (!__heap_end && !is_memory_expanded()) {
 #ifdef TEXTURE_CART /* video memory is not kept: the game's own memory, as much of it as lies in the first 4 MB (and not our stack, at their end) */
@@ -29,6 +30,7 @@ void *__wrap_sbrk(int n)
         __heap_top = (char *)gpu_vram() + GPU_VRAM_W * (GPU_VRAM_H - GPU_KEPT) * 2;
 #endif
     }
+#endif
     return __real_sbrk(n);
 }
 

@@ -512,6 +512,9 @@ static __attribute__((noinline, noreturn)) void run_all(void)
             { extern unsigned room_used[3]; debugf("  room used: %u small tiles, %u big, %u triangles of the commands\n", room_used[0], room_used[1], room_used[2]); memset(room_used, 0, sizeof room_used); }
 #endif
             { heap_stats_t h; sys_get_heap_stats(&h); debugf("  memory left: %d KB\n", (h.total - h.used) >> 10); }
+#ifdef R64_PIECES
+            debugf("  the program's memory: %lu pieces of 4 KB there, at most %lu written, %lu brought so far\n", guest_pieces, guest_most, guest_brought);
+#endif
             guest_faults = 0;
             if (reopened) debugf("  pictures drawn on after they were shown: %d\n", reopened);
             reopened = 0;

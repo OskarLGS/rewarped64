@@ -157,7 +157,11 @@ void draw_begin(surface_t *fb)
          * of the big tiles as fit go there (docs/06, "Gaps closed"). It is 0 to 61 KB that nobody else can have. */
         extern uint8_t gap_before_ram[]; /* (n64/Makefile) */
         uint8_t *gap = (uint8_t *)(((uintptr_t)gap_before_ram + 63) & ~(uintptr_t)63);
+#ifdef R64_PIECES
+        int in_gap = 0; /* the game's memory comes out of the heap: no gap */
+#else
         int in_gap = (ram - gap) / BIG_BYTES;
+#endif
         if (in_gap > TILES - SMALL) in_gap = TILES - SMALL;
         data_cache_hit_writeback_invalidate(gap, (size_t)in_gap * BIG_BYTES);
         pool = malloc_uncached(SMALL * SMALL_BYTES + (TILES - SMALL - in_gap) * BIG_BYTES);
@@ -2337,7 +2341,7 @@ static int surface_draw(Scene *s, const Surface *o)
     const SurfacePattern *patterns = 0;
     const Tile *t = 0;
     int32_t view[8], i, k, n = o->sea ? 32 : 64, cell = o->sea ? 0x100 : 0x400, along = o->along_x ? o->from_x : o->from_z, across = o->along_x ? o->from_z : o->from_x;
-    uint32_t c_along = o->along_x ? o->cell_x : o->cell_z, c_across = o->along_x ? o->cell_z : o->cell_x, at, map = PhysicalAddr(in_game(o->map)), size;
+    uint32_t c_along = o->along_x ? o->cell_x : o->cell_z, c_across = o->along_x ? o->cell_z : o->cell_x, at, map = guest_physical(in_game(o->map)), size;
     if (surface_turn == s->turn) return 0; /* one in a picture */
     for (i = 0; i < 3; i++) if (gte_read(32 + 5 + i)) return 0;
     if (o->sea) { if (!(t = sea_tile(o))) return 0; } else if (!(patterns = land_patterns(o))) return 0;
@@ -2363,7 +2367,7 @@ static int surface_draw(Scene *s, const Surface *o)
     q->lines = at + sizeof b.block;
     q->size = o->along_x ? (uint32_t)n * 4 + 8 - 1 : (uint32_t)(n - 1) << 12 | (8 - 1);
     q->pitch = (uint32_t)n * 4;
-    q->second = o->sea ? PhysicalAddr(in_game(o->waves)) - map : at + sizeof b;
+    q->second = o->sea ? guest_physical(in_game(o->waves)) - map : at + sizeof b;
     if (o->sea) {
         q->how = (t->page >> 9 & 0x7FFF) << 17 | TEXTURED | t->kind | (uint32_t)mode_code(10) << 3;
         q->tile = PhysicalAddr(t->texels); q->colour = 0xFFFFFF00;

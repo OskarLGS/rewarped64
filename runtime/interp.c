@@ -12,7 +12,10 @@
 #include "r64.h"
 
 Cpu cpu;
-uint8_t ram[RAM_SIZE] __attribute__((aligned(4096))), scratch[0x400] __attribute__((aligned(8)));
+uint8_t scratch[0x400] __attribute__((aligned(8)));
+#ifndef R64_PIECES /* else n64/guest.c says where it is */
+uint8_t ram[RAM_SIZE] __attribute__((aligned(4096)));
+#endif
 uint32_t interp_pc;
 
 uint8_t *mem_ptr(uint32_t addr)

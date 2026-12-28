@@ -38,7 +38,13 @@ enum { V0 = 2, V1, A0, A1, A2, A3, T0, T1, T2, GP = 28, SP, FP, RA };
 #endif
 extern Cpu cpu GP_AREA;
 #ifdef N64 /* each where the address translation wants it (guest_map, n64/guest.c) */
+#ifdef R64_PIECES /* an address that the processor translates, and not a variable: guest_physical says where a place of it really is */
+extern uint8_t ram[RAM_SIZE];
+enum { PIECES_END = 0x60000 }; /* up to here (the original's program), by pieces of 4 KB; from here on, all of it and in one stretch */
+#else
 extern uint8_t ram[RAM_SIZE] __attribute__((section(".guest_ram"), aligned(0x10000)));
+#endif
+uint32_t guest_physical(const void *place); /* for who does not translate: the second processor, the cartridge */
 extern uint8_t scratch[0x400] __attribute__((section(".sdata.first"), aligned(0x2000)));
 #else
 extern uint8_t ram[RAM_SIZE], scratch[0x400];
@@ -257,6 +263,8 @@ register uint32_t guest_home __asm__("$23"); /* (s7: enter_translated) */
 #ifdef N64
 #define GUEST_HOME 0xC0000000u
 void guest_map(void);                  /* before any translated code runs */
+int guest_program(uint32_t load, uint32_t size); /* what the pieces have in them the first time: rom:/game.exe, there. Not 0: it does not fit */
+extern uint32_t guest_pieces, guest_most, guest_brought; /* pieces in memory; the most written ones at once; brought so far */
 extern unsigned long guest_faults;     /* accesses done the long way so far */
 #endif
 

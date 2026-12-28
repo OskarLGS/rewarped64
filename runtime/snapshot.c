@@ -66,7 +66,7 @@ void snap_guest(uint8_t *mem, uint32_t n) /* main memory or the scratchpad: word
         k = n - i < sizeof b ? n - i : (uint32_t)sizeof b;
         if (!snap_loading) for (j = 0; j < k; j += 4) le_w32(b + j, ram_r32(mem + i + j));
         move(b, k);
-        if (snap_loading) for (j = 0; j < k; j += 4) ram_w32(mem + i + j, le_r32(b + j));
+        if (snap_loading) for (j = 0; j < k; j += 4) if (ram_r32(mem + i + j) != le_r32(b + j)) ram_w32(mem + i + j, le_r32(b + j)); /* only what is another: a piece that is as in the cartridge can go back there (n64/guest.c) */
     }
 }
 

@@ -40,6 +40,7 @@ static int n_words, n_waits, piped; /* piped: the pipeline has drained since the
 #define CachedAddr(p) (p)
 #define UncachedAddr(p) (p)
 #define gap_before_ram ram /* no gap here: every tile from malloc */
+#define guest_physical(p) PhysicalAddr(p)
 #define malloc_uncached_aligned(align, n) malloc(n)
 #define DEFINE_RSP_UCODE(name) static struct { uint8_t *data, *data_end; } name /* never sent anywhere; draw_scenes is not called here */
 #define free_uncached free

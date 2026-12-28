@@ -154,6 +154,88 @@ guest_vector:
     nop
     .size guest_vector, . - guest_vector
 
+#ifdef R64_PIECES
+# With the bottom of the game's memory in pieces, exceptions start here. (In a section of its own: the other has its place.)
+    .section .text.guest_first, "ax", @progbits
+    .globl guest_first
+    .type guest_first, @function
+guest_first:
+    mfc0 k0, $13                /* a piece of the game's memory that is not in the table, or written for the first time? (guest_piece, guest.c) */
+    andi k0, k0, 0x7C
+    addiu k0, k0, -4            /* 1, 2, 3 */
+    sltiu k0, k0, 12
+    beqz k0, 3f
+    mfc0 k0, $8
+    lui k1, %hi(ram)
+    subu k0, k0, k1
+    srl k0, k0, 21
+    beqz k0, guest_missing
+    nop
+3:  j guest_vector
+    nop
+    .size guest_first, . - guest_first
+
+# The piece is brought right here, with everything stopped, and the instruction is tried again: whoever it belongs to does
+# not know. All the registers a C function may change are kept.
+    .section .text.guest_missing, "ax", @progbits
+    .type guest_missing, @function
+guest_missing:
+    addiu sp, sp, -192
+    sd $1, 32(sp)
+    sd $2, 40(sp)
+    sd $3, 48(sp)
+    sd $4, 56(sp)
+    sd $5, 64(sp)
+    sd $6, 72(sp)
+    sd $7, 80(sp)
+    sd $8, 88(sp)
+    sd $9, 96(sp)
+    sd $10, 104(sp)
+    sd $11, 112(sp)
+    sd $12, 120(sp)
+    sd $13, 128(sp)
+    sd $14, 136(sp)
+    sd $15, 144(sp)
+    sd $24, 152(sp)
+    sd $25, 160(sp)
+    sd $31, 168(sp)
+    mfhi v0
+    mflo v1
+    sd v0, 176(sp)
+    sd v1, 184(sp)
+    mfc0 a1, $13
+    mfc0 a0, $8
+    andi a1, a1, 0x7C
+    jal guest_piece
+    srl a1, a1, 2
+    ld v0, 176(sp)
+    ld v1, 184(sp)
+    mthi v0
+    mtlo v1
+    ld $2, 40(sp)
+    ld $3, 48(sp)
+    ld $4, 56(sp)
+    ld $5, 64(sp)
+    ld $6, 72(sp)
+    ld $7, 80(sp)
+    ld $8, 88(sp)
+    ld $9, 96(sp)
+    ld $10, 104(sp)
+    ld $11, 112(sp)
+    ld $12, 120(sp)
+    ld $13, 128(sp)
+    ld $14, 136(sp)
+    ld $15, 144(sp)
+    ld $24, 152(sp)
+    ld $25, 160(sp)
+    ld $31, 168(sp)
+    ld $1, 32(sp)
+    addiu sp, sp, 192
+    eret
+    nop
+    .size guest_missing, . - guest_missing
+#endif
+
 # Every register is somebody's here. Only at is free: the compiler never keeps anything in it.
     .section .text.guest_fault, "ax", @progbits
     .type guest_fault, @function

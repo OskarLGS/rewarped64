@@ -1,6 +1,6 @@
 # 14. In four megabytes?
 
-An N64 comes with 4 MB of memory. A small box sold apart, the Expansion Pak, makes them 8, and our ROM needs it. This chapter is a study: where the 8 MB go, how much of its own memory the game really uses, what could be given back, and whether all that adds up to a ROM for a console without the box. The first two steps have been taken, and the hardest has been tried on the PC ("The experiment that decides", below). All of it is about the USA disc on 25-12-2026; what was learnt two days later is in "Two pictures at full speed", "Smaller caches" and "The sum at the end of 27-12-2026", near the end, and changes the sum.
+An N64 comes with 4 MB of memory. A small box sold apart, the Expansion Pak, makes them 8, and our ROM needs it. This chapter is a study: where the 8 MB go, how much of its own memory the game really uses, what could be given back, and whether all that adds up to a ROM for a console without the box. The first two steps have been taken, and the hardest has been tried on the PC ("The experiment that decides", below). All of it is about the USA disc on 25-12-2026; what was learnt two days later is in "Two pictures at full speed", "Smaller caches", "The sum at the end of 27-12-2026" and "The holes given back", near the end, and changes the sum.
 
 **The short answer: no, not at the speed and with the picture we have today.** Every idea here together ends some 340 KB over. With pictures of 320 dots across instead of 512 it is still some 100 over. Only with two of those in memory instead of three does it fit, by about 40 KB, which is less than the error of the sum, and with two pictures the game slowed down by a quarter to a third (no longer: see below). But the steps are worth taking for the 8 MB build too: the first ones give more than one megabyte for better graphics.
 
@@ -238,7 +238,7 @@ Inside level 1 the ROM leaves 1,913 KB free today (m), so it needs 6,279, and **
 
 For the first time the sum reaches, with the whole picture. But it reaches with 2 KB to spare, a quarter of it is estimated, and the smaller caches still cost up to 17% more work in the worst moments. On paper it fits; nothing more can be said.
 
-**A simpler way to the holes.** Now that all the code is ours, everything reaches the game's memory through one name, `ram`. If that name were an address that the console translates, each piece of 4 KB could have memory behind it or not, and what the holes free would go to the heap, without moving our variables one by one. It is the same machinery that the pages by pieces need. Not written yet. What it has to mind: the second processor and the cartridge do not translate addresses (the map of land and sea cells, in `n64/draw.c`), and each translation that is missing costs time.
+**A simpler way to the holes** (done the next day: below)**.** Now that all the code is ours, everything reaches the game's memory through one name, `ram`. If that name were an address that the console translates, each piece of 4 KB could have memory behind it or not, and what the holes free would go to the heap, without moving our variables one by one. It is the same machinery that the pages by pieces need. What it has to mind: the second processor and the cartridge do not translate addresses (the map of land and sea cells, in `n64/draw.c`), and each translation that is missing costs time.
 
 **The short cut that is not one.** With that, could the pages do without coming and going? A free place needs no memory, nor does a page of textures or sound but for its head, and a page may end before its 64 KB do. `R64_HELD=<file>` in the trace writes down for each frame how much that leaves. In the 42 level files, 6,000 frames each with the robot (m):
 
@@ -249,6 +249,33 @@ For the first time the sum reaches, with the whole picture. But it reaches with 
 | Level files that need more than 768 at some moment | 37 of 42 |
 
 No: the places are full of real pages nearly all the time, and pages of textures and sound hardly stay in them. (1,428 is more than 21 times 64 because pages do not start at a multiple of 4 KB, and touch one piece more each.) So pages by pieces, brought again from the cartridge, cannot be avoided. That needs the pack cut in blocks of 8 KB, measured above to fit.
+
+## The holes given back
+
+*28-12-2026.* The "simpler way to the holes" is written, and it is what the ROM of the third game does now. **304 KB more are free in level 1, with the same picture and at the same speed** (m: 1,864 KB free without it and 2,168 with it, the same source built both ways; the placement of the code moves these figures by 16 KB steps).
+
+**What the game looks at.** The first 384 KB of its memory are the kernel's and the original program. Counted with `R64_TOUCHED` over the recorded game and the 42 level files, once they are running: 18 pieces of 4 KB out of 96. Most are only read: tables that lie among the code, and a few numbers of the kernel's. Only 8 were written in the recorded game (m).
+
+**How it is done** (`n64/guest.c`, `n64/mem.S`; the switch is `R64_PIECES`, and `make -C n64 PIECES=` builds without it).
+
+- `ram` is no longer a variable of 2 MB. It is a number, 40000000, one of the addresses that the processor looks up in its translation table before going to memory. All our code already said `ram + something`, so nothing in it had to change.
+- From 384 KB on, the game's memory is always there, in one stretch, in 13 entries of the table with two pages of 64 KB each. They stay in it, so those addresses cost nothing.
+- Below, nothing is there at first. An instruction that touches a missing piece stops with an exception. We find a place for the piece, fill it with what the executable in the cartridge has there (or zeros, outside it), write the entry, and the instruction is tried again. Whoever it belonged to does not notice.
+- There are 20 places, 80 KB. When all are taken, the oldest piece that nobody has written goes: it can always be brought again. To know which were written, a piece is first given for reading only, and the first write stops too.
+- 12 pairs of pieces are in use and the table has 18 entries left for them. So once a level runs, hardly any instruction stops: 155 pieces were brought in 5,000 frames, 152 of them before the first second was over.
+
+Nobody made a list of holes, and none is needed: a piece that some corner of the game asks for that our runs never saw just comes, in about a millisecond.
+
+**Two things to mind.**
+
+- *The data cache.* It holds 8 KB and finds things by the lower 13 bits of the address, but a piece is 4 KB, 12 bits. A place seen by its real address and by the game's could be in two spots of the cache at once, with two different contents. So an even piece only goes to an even place.
+- *Who does not translate.* The second processor reads the land's and the sea's maps straight from the game's memory. It has to be told where they really are: `guest_physical`. (They are in the part that is in one stretch.)
+
+**Checked.** 82 pictures of the recorded game were compared between the two builds (m). 4 were not the same, all of the title screen, where something moves with the real time: the build without pieces, made twice, differs from itself in the same way. The heaviest moments do the same work as before: level file `27` at its worst, 739 ms of 1,000 in the mean second and 947 in the worst, against 742 and 952.
+
+On the way, a trap in our own tools: the first comparison said "no difference" because `make` had not built anything again, and the same ROM had been compared with itself. The new option was missing from the list of those that force it (`build/n64/options`). What gave it away was the memory left, the same in both.
+
+This is also the first half of the pages by pieces: the exception, the places and the entries are the same. What is missing for the level pages is keeping what the game wrote in them, and a pack that can be unpacked by blocks.
 
 ## What this does not know
 
