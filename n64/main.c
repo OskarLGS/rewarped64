@@ -175,6 +175,43 @@ static void longer_queue(void)
     rspq_ctx->words = QUEUE;
 }
 
+#ifdef R64_FOUR
+/* The drawing commands go to the drawing chip through two buffers of 64 KB, which the second processor fills in turns. Here they are the
+ * two halves of one. The SDK has no option for it: the length is a number in the second processor's programs, in two instructions
+ * one behind the other wherever a buffer is begun, and the first two places are in that processor's memory. */
+enum { SDK_BUFFER = 0x10000, BUFFER = SDK_BUFFER / 2, LOAD_64K = 0x3C010001 /* lui at, 1 */, LOAD_32K = 0x34018000 /* ori at, zero, 8000 */ };
+static int shorter(uint32_t *from, uint32_t *to) /* in a program: how many times it says it */
+{
+    uint32_t *w;
+    int n = 0;
+    for (w = from; w + 1 < to; w++) if (w[0] == LOAD_64K && (w[1] & 0xFC1F07FF) == 0x00010020 /* add ?, ?, at */) w[0] = LOAD_32K, n++;
+    data_cache_hit_writeback(from, (unsigned long)((char *)to - (char *)from));
+    return n;
+}
+static void shorter_programs(void) /* before the SDK starts them */
+{
+    extern rsp_ucode_t rsp_rdpq, rsp_scene, rsp_object, rsp_land, rsp_sea;
+    rsp_ucode_t *const all[] = { &rsp_rdpq, &rsp_scene, &rsp_object, &rsp_land, &rsp_sea };
+    unsigned i;
+    int n = 0;
+    for (i = 0; i < sizeof all / sizeof all[0]; i++) n += shorter((uint32_t *)all[i]->code, (uint32_t *)all[i]->code_end);
+    debugf("drawing buffers: %d places changed\n", n);
+}
+static void shorter_buffers(void) /* and once they are started, before anything is drawn */
+{
+    extern void *rspq_rdp_dynamic_buffers[2];
+    volatile uint32_t *const its = (volatile uint32_t *)0xA4000000, *const status = (volatile uint32_t *)0xA4040010;
+    uint32_t a = PhysicalAddr(rspq_rdp_dynamic_buffers[0]), b = PhysicalAddr(rspq_rdp_dynamic_buffers[1]);
+    int i, n = 0;
+    rspq_flush();
+    while (!(*status & 1)) {} /* it has read all there was, and sleeps */
+    for (i = 0; i < 1024; i++) if (its[i] == b || its[i] == a + SDK_BUFFER) its[i] = a + BUFFER, n++;
+    if (n != 2) fatal("the SDK's drawing buffers are not where they were: %d", n);
+    free_uncached(rspq_rdp_dynamic_buffers[1]);
+    rspq_rdp_dynamic_buffers[1] = (char *)rspq_rdp_dynamic_buffers[0] + BUFFER;
+}
+#endif
+
 /* Two pictures: the game sends each of them whole, in two lists, and asks for it to be shown some 30 ms later. Handed to the screen then, it
  * waited for the screen's next turn, and until that turn there was nowhere to draw the next one, unless there was a third. Handed to the screen
  * as soon as its second list is sent, it has been on it for a while when the game asks, and the one before is free. */
@@ -240,6 +277,10 @@ static void pictures_made(void)
         *(volatile uint32_t *)0xA4400028 = (332 - SCREEN_LINES) << 16 | (332 + SCREEN_LINES); /* from which half line to which: PAL's middle is 332 */
         *(volatile uint32_t *)0xA4400034 = picture_size ? 0x800 : 0x400;
     }
+#endif
+#ifdef R64_FOUR /* the same: 216 lines where the 240 have their middle, and black around them */
+    *(volatile uint32_t *)0xA4400028 = ((get_tv_type() == TV_PAL ? 332 : 274) - SCREEN_LINES) << 16 | ((get_tv_type() == TV_PAL ? 332 : 274) + SCREEN_LINES);
+    *(volatile uint32_t *)0xA4400034 = 0x400;
 #endif
     moved_to = 0x260; /* the screen's chip has just been set up again */
     smooth_now = smooth;
@@ -310,8 +351,17 @@ static __attribute__((noinline, noreturn)) void run_all(void)
     draw_wide = picture_size == 2 ? 5 : 4; draw_tall = picture_size ? 2 : 1;
 #endif
     pictures_made();
+#ifdef R64_FOUR
+    shorter_programs();
+#endif
     rdpq_init();
+#ifdef R64_FOUR
+    shorter_buffers();
+#endif
     longer_queue();
+#ifdef COUNT_ROOM
+    { uint32_t *w; for (w = (uint32_t *)(0x80000000u + (uint32_t)get_memory_size() - 0x4000); w < (uint32_t *)__builtin_frame_address(0) - 256; w++) *w = 0x57AC57AC; }
+#endif
 
     native_on = 1; /* our own drawing routines instead of the game's, where there are any */
     gpu_draw = draw_command;
@@ -389,9 +439,13 @@ static __attribute__((noinline, noreturn)) void run_all(void)
             };
             static unsigned long began;
             unsigned i;
-            if (!began && PAGE_TEST != 2) began = hw_frames;
-            pad_buttons = 0xFFFF; page_on = 1;
-            for (i = 0; i < sizeof hands / sizeof *hands; i++) if (hw_frames - began - hands[i].at < 5) pad_buttons &= (uint16_t)~(1u << hands[i].button);
+#ifndef PAGE_FROM /* with a recording from the start: the frame at which the hands take over */
+#define PAGE_FROM 0
+#endif
+            page_on = PAGE_TEST == 2 || hw_frames >= PAGE_FROM;
+            if (!began && PAGE_TEST != 2 && page_on) began = hw_frames;
+            if (page_on) pad_buttons = 0xFFFF;
+            if (page_on) for (i = 0; i < sizeof hands / sizeof *hands; i++) if (hw_frames - began - hands[i].at < 5) pad_buttons &= (uint16_t)~(1u << hands[i].button);
         }
 #else
         page_on = !replaying;
@@ -407,7 +461,7 @@ static __attribute__((noinline, noreturn)) void run_all(void)
                 debugf("pad %04X from frame %lu, kind %u, sticks %u %u %u %u\n", pad_before = pad_buttons, frame, now[2], now[3], now[4], now[5], now[6]);
             }
         }
-#ifdef LEVEL
+#if defined LEVEL && !defined R64_POOL /* (with it, the heap by hand says what the pieces are for: n_level_entered.c looks) */
         interp_compiled = !interp_poke[0]; /* the place is waited for in the interpreter */
 #endif
         interp_stop = 0;
@@ -453,7 +507,7 @@ static __attribute__((noinline, noreturn)) void run_all(void)
                 uint32_t sum = 0; /* and a sum of all of it, to tell two builds' pictures apart */
                 if (!draw_closed) rdpq_detach();
                 draw_wait();
-                for (i = 0; i < (unsigned)(fb->stride / 2 * fb->height); i++) { lit += (px[i] & 0xFFFE) != 0; sum = (sum ^ (px[i] & 0xFFFE)) * 16777619u; }
+                for (i = fb->height == 240 ? 12u * (unsigned)(fb->stride / 2) : 0; i < (unsigned)(fb->stride / 2 * (fb->height == 240 ? 228 : fb->height)); i++) { /* the game's 216 lines */ lit += (px[i] & 0xFFFE) != 0; sum = (sum ^ (px[i] & 0xFFFE)) * 16777619u; }
                 debugf("picture %lu: %u of %u pixels lit, sum %08lX, frame %lu\n", flips, lit, (unsigned)(fb->width * fb->height), (unsigned long)sum, hw_frames);
 #ifdef DUMP_PICTURE /* that picture as text on the debug channel, for a script to turn into an image: -DDUMP_PICTURE=420 */
                 if (dump) { /* the first pictures from that frame on, each after a line that says which */
@@ -525,7 +579,10 @@ static __attribute__((noinline, noreturn)) void run_all(void)
 #endif
             debugf("  memory accesses done the long way: %lu\n", guest_faults); /* (guest.c) many: some function talks to the hardware and the translator did not see it */
 #ifdef COUNT_ROOM
+            { const uint32_t *w = (const uint32_t *)(0x80000000u + (uint32_t)get_memory_size() - 0x4000); int n = 0; for (; *w == 0x57AC57AC; w++) n += 4; debugf("  stack never used: %d of its last 16,384 bytes\n", n); }
             { extern unsigned room_used[3]; debugf("  room used: %u small tiles, %u big, %u triangles of the commands\n", room_used[0], room_used[1], room_used[2]); memset(room_used, 0, sizeof room_used); }
+            { void objects_count(void); objects_count(); }
+            { extern unsigned kinds_used[7]; debugf("  kinds: %u units; %u %u %u %u %u %u\n", kinds_used[6], kinds_used[0], kinds_used[1], kinds_used[2], kinds_used[3], kinds_used[4], kinds_used[5]); memset(kinds_used, 0, 7 * sizeof *kinds_used); }
 #endif
             { heap_stats_t h; sys_get_heap_stats(&h); debugf("  memory left: %d KB\n", (h.total - h.used) >> 10); }
 #ifdef R64_POOL

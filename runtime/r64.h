@@ -345,6 +345,9 @@ void pack_page_map(uint32_t page, PackMap *map);
 void pack_part(const PackMap *map, uint32_t from, uint32_t to, uint8_t *out);
 void guest_slots(uint32_t at, uint32_t n), guest_emptied(uint32_t at, uint32_t size), guest_picture(void), guest_idle(void), guest_from_snapshot(void);
 int guest_lands(uint32_t to, int page), guest_skips(uint32_t at);
+void *guest_lend(void), guest_given_back(void *place), *guest_lend_room(uint32_t bytes), guest_room_back(void);
+uint32_t guest_page_with(uint32_t at, uint32_t first, uint32_t second);
+int guest_heap_at(uint32_t a);
 extern uint32_t guest_away, guest_apart, guest_apart_most, guest_opened, guest_ticks, guest_stays, guest_tidied;
 #endif
 int pack_open(FILE *file);                      /* sectors on the disc, 0 if the file is not a packed disc */
@@ -464,10 +467,13 @@ extern struct SceneHooks {     /* all zero: this platform takes commands */
 #ifndef SCENE_ROOM /* to try less: EXTRA="-DSCENE_ROOM=2048 -DOBJECT_ROOM=0x40000" (docs/14) */
 #define SCENE_ROOM 4096
 #endif
+#ifndef SCENE_MOST
+#define SCENE_MOST 2304 /* with two pictures in memory, two pictures' worth is enough: 1536 (a list is not begun before the last but one is drawn) */
+#endif
 #ifndef OBJECT_ROOM
 #define OBJECT_ROOM 0x80000
 #endif
-enum { SCENE_KEPT = SCENE_ROOM, SCENE_PASSING = SCENE_ROOM < 4096 ? 2304 : 2048 /* three pictures' worth: with fewer kept more are made for the occasion, seen 2,059 (1,056 with 4,096) */, SCENE_RECORDS = SCENE_KEPT + SCENE_PASSING };
+enum { SCENE_KEPT = SCENE_ROOM, SCENE_PASSING = SCENE_ROOM < 4096 ? SCENE_MOST : 2048 /* three pictures' worth: with fewer kept more are made for the occasion, seen 2,059 (1,056 with 4,096) */, SCENE_RECORDS = SCENE_KEPT + SCENE_PASSING };
 Scene *scene_at(uint32_t addr); /* the list still to be drawn whose table has that place in it, or 0 */
 int first_hand_over(uint32_t list, uint32_t n, uint32_t table, uint32_t bias, uint32_t moves, uint32_t uvs, uint32_t *last, uint32_t *lowest); /* the first game's scenery as a list (n_first_scenery.c); 0: no */
 #ifdef R64_FIRST_GAMES
@@ -505,12 +511,18 @@ typedef struct {               /* one object of one picture. Its matrix and the 
 enum { DARK_FROM = 0xC00, FADES_IN = 0x800, OBJECT_THIRD = 0x555 };
 enum { OBJECT_CORNERS = 448, OBJECT_CUT_CORNERS = 296 /* rsp_object.S */, OBJECT_PARTS = 8, OBJECT_FACES = 3072, OBJECT_DRAWN = 2400,
 #if defined(PROFILE) && defined(R64_SNAPSHOTS) /* the profiler's 76 KB do not fit next to the snapshot reader otherwise (docs/06): objects remade a little more often */
-    OBJECT_MEMORY = 0x40000, OBJECT_PASSING = 0 };
+    OBJECT_MEMORY = 0x40000, OBJECT_PASSING = 0, OBJECT_TURNS = 4 };
 #else
 #if defined R64_FIRST_GAMES && defined R64_SMALL /* their textures are still in memory: no room for more */
-    OBJECT_MEMORY = 0x30000, OBJECT_PASSING = 0 };
+    OBJECT_MEMORY = 0x30000, OBJECT_PASSING = 0, OBJECT_TURNS = 4 };
 #else
-    OBJECT_MEMORY = OBJECT_ROOM, OBJECT_PASSING = OBJECT_ROOM / 4 /* of it, the end: for what is written anew for every picture (object_passing) */ };
+    OBJECT_MEMORY = OBJECT_ROOM, 
+#ifdef R64_FOUR
+    OBJECT_PASSING = 0xA000, OBJECT_TURNS = 2 /* two pictures in memory: a list is not begun before the last but one is drawn */
+#else
+    OBJECT_PASSING = OBJECT_ROOM / 4, OBJECT_TURNS = 4
+#endif
+    /* of it, the end: for what is written anew for every picture (object_passing) */ };
 #endif
 #endif /* at most: corners in a part of an object, parts, triangles of all the objects in a picture, and those of them that are drawn (the rest look away or are outside: measured, one in four at least) */
 /* The land under the levels flown over, or the sea (n_surface.c, which explains it): a grid of 48 by 48 cells of which the platform
@@ -671,7 +683,11 @@ extern int spu_list_n;                  /* what is in it so far */
 extern int spu_list_room;                      /* how much it can hold: LIST_STRETCHES unless the platform says less after spu_list_start */
 #ifdef N64 /* there the lists share a ring (n64/sound.c): after spu_list_end entries this one goes on spu_list_back entries before */
 extern int spu_list_end;
+#ifdef R64_FOUR
+enum { spu_list_back = 1536 }; /* a list may be 1,280 long, but not three in a row */
+#else
 enum { spu_list_back = 2 * LIST_STRETCHES };
+#endif
 #endif
 extern unsigned long spu_list_lost;     /* stretches there was no room for: not heard */
 extern unsigned long spu_unborn;        /* voices let go before their first sample */

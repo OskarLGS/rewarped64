@@ -94,10 +94,19 @@ static void art_in(void)
     int size;
     if (art) return;
     size = dfs_rom_size("page.bin");
+#ifdef R64_FOUR
+    if (size <= 0 || !(art = guest_lend_room((uint32_t)size + 16))) return;
+#else
     if (size <= 0 || !(art = malloc_uncached((size_t)size + 16))) return; /* no memory: no page */
+#endif
     dma_read(art, dfs_rom_addr("page.bin"), (unsigned)size);
 }
-static void art_out(void) { if (art) { draw_wait(); free_uncached(art); art = 0; } }
+#ifdef R64_FOUR /* it lives in the game's own memory meanwhile: pool.c */
+#define art_free(a) guest_room_back()
+#else
+#define art_free(a) free_uncached(a)
+#endif
+static void art_out(void) { if (art) { draw_wait(); art_free(art); art = 0; } }
 
 /* The title's menu. Its page comes from the disc to one of the places the game has for pages, 64 KB each; in it are the texts of the lines, one behind
  * another. The third is ours: on the USA's disc it was that of the other game's demo, which the pack leaves out, and a word of the
@@ -175,6 +184,9 @@ static void rows_chosen(void)
 enum { END = 0x80200000 };
 static uint32_t title_page(void)
 {
+#ifdef R64_POOL /* each page is looked at once, when it comes: looking at all in every frame would bring their pieces for nothing */
+    return guest_page_with(TEXTS, FIRST_WORD, SECOND_WORD);
+#endif
     uint32_t p;
     for (p = PAGES; p + 0x10000 <= END; p += 0x10000)
         if (mem_r32(p + TEXTS) == FIRST_WORD && mem_r32(p + TEXTS + 4) == SECOND_WORD) return p;
@@ -203,7 +215,12 @@ static int third_chosen(uint32_t page)
     static uint32_t menu = 0x80070000;
 #define CHOSEN(a) (mem_r32(a) == 1 && mem_r32((a) + 0xC) == page + MENU && mem_r32((a) + 0xE4) == 2 << 8)
     if (CHOSEN(menu)) return 1; /* where it was the last time */
-    for (menu = 0x80070000; menu < END - 0x100; menu += 4) if (CHOSEN(menu)) return 1;
+    for (menu = 0x80070000; menu < END - 0x100; menu += 4) {
+#ifdef R64_POOL
+        if (!(menu & 0xFFF) && !guest_heap_at(menu)) { menu += 0x1000 - 4; continue; } /* nothing there, and looking would make it be */
+#endif
+        if (CHOSEN(menu)) return 1;
+    }
     menu = 0x80070000;
     return 0;
 }

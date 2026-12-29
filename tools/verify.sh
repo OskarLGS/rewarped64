@@ -56,6 +56,7 @@ fi
 if [ "$want" != pc ] && [ -n "$N64_INST" ] && ! skip "$rom" N64; then
   was=$bad; bad=0; mkdir -p build/test; : > build/test/libdragon.h
   gcc -O1 -o build/test/draw.exe -Ibuild/test -Iruntime n64/test_draw.c runtime/gte.c -lm > $log/draw.log 2>&1 && build/test/draw.exe >> $log/draw.log 2>&1 && line ok "drawing commands (test_draw)" || line BAD "drawing commands (test_draw)"
+  gcc -O1 -DR64_FOUR -o build/test/draw4.exe -Ibuild/test -Iruntime n64/test_draw.c runtime/gte.c -lm > $log/draw4.log 2>&1 && build/test/draw4.exe >> $log/draw4.log 2>&1 && line ok "drawing commands, 4 MB build" || line BAD "drawing commands, 4 MB build (test_draw4)"
   time_of() { # <name> <region> <pack> <snapshot> <recording> <from> <to> <most ms>
     d=../build/n64$2; [ $2 = usa ] && d=../build/n64
     rm -f $log/time-$1.log # or a ROM that does not build would be given the times of the last that did

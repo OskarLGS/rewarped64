@@ -103,6 +103,7 @@ void fatal(const char *f, ...) { fail(f); exit(1); }
 uint8_t ram[RAM_SIZE]; /* the land and the sea ask for it: not tested here either */
 #define ONE_PASS /* the textures drawn in two, solid and mixed, are not tested here */
 #include "draw.c"
+void scene_forget(void) {} /* the 4 MB build borrows the scenery's room for the page of options */
 void picture_open(void) {}
 
 static void change_target(void *to)

@@ -64,6 +64,7 @@ def order(path, answer, script="n64/code_usa.ld"):
         print(f"AT(0x{at - START:X}) {name(p)}")
         at += up(p[1])
     print("*recomp.o(.text .text.*)\n*recomp_p*.o(.text .text.*)\n*recomp_module.o(.text .text.*)\n*test_memory.o(.text .text.*)")
+    print("*rt_n_*.o(.text .text.*)") # the functions by hand nobody asked for: a read with nothing behind is only served in what lies before guest_code_words
     print("guest_code_words = ABSOLUTE((. - guest_code) / 4);")
 
 

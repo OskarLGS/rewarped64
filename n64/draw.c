@@ -46,7 +46,18 @@ enum { BIG = 128 }; /* with 96 a level with several moving textures made 130 to 
 #ifndef SMALL_TILES
 #define SMALL_TILES 256
 #endif
-enum { SMALL = SMALL_TILES, TILES = SMALL + BIG, SMALL_TEXELS = 512, SMALL_BYTES = 512 + 32, BIG_TEXELS = 2048, BIG_BYTES = 2048 + 512 };
+#ifdef R64_FOUR
+/* With little memory there are no places of two sizes: one stretch of units as big as a small tile, and each tile takes as many in a
+ * row as its kind needs (see find). What the levels need at once, in units, is in docs/14, "The build for 4 MB". */
+#ifndef TILE_UNITS
+#define TILE_UNITS 560
+#endif
+enum { UNITS = TILE_UNITS, TILES = 320 }; /* no more than 512 of these: a primitive says its tile in nine bits */
+static const uint8_t units_of[KINDS] = { 4, 5, 4, 1, 3, 4 };
+#else
+enum { TILES = SMALL_TILES + BIG };
+#endif
+enum { SMALL = SMALL_TILES, SMALL_TEXELS = 512, SMALL_BYTES = 512 + 32, BIG_TEXELS = 2048, BIG_BYTES = 2048 + 512 };
 
 typedef struct {
     uint32_t page, patch;           /* texture page and palette; corner of the patch, how much it is shrunk and its kind */
@@ -111,7 +122,7 @@ static void set_window(int h)
 {
     window_h = h;
     top = (screen_h - window_h) / 2;
-    rdpq_set_scissor(0, top * draw_tall, screen_w * draw_wide / 4, (top + window_h) * draw_tall);
+    rdpq_set_scissor(0, top > 0 ? top * draw_tall : 0, screen_w * draw_wide / 4, (top + window_h < screen_h ? top + window_h : screen_h) * draw_tall);
 }
 static void picture_done(surface_t *next), run_turn(void);
 /* The picture was handed to the screen before the game asked for it to be shown (main.c, "Two pictures"). If the game draws again
@@ -124,7 +135,7 @@ void picture_open(void);
 #define OPEN() do { if (draw_closed) picture_open(); } while (0)
 #endif
 #ifdef COUNT_ROOM
-unsigned room_used[3];
+unsigned room_used[3], kinds_used[KINDS + 1];
 static int run_next, run_end;
 #endif
 
@@ -143,8 +154,12 @@ void draw_begin(surface_t *fb)
     {
         extern unsigned room_used[3];
         unsigned n[2] = { 0, 0 };
-        for (i = 0; i < TILES; i++) if (tiles[i].live && tiles[i].used + 1 >= now) n[i >= SMALL]++;
+        for (i = 0; i < TILES; i++) if (tiles[i].live && tiles[i].used + 1 >= now) n[tiles[i].kind != 3]++;
         for (i = 0; i < 2; i++) if (n[i] > room_used[i]) room_used[i] = n[i];
+        { extern unsigned kinds_used[KINDS + 1]; unsigned c[KINDS] = { 0 }, sum; static const uint8_t units[KINDS] = { 4, 5, 4, 1, 3, 4 };
+          for (i = 0; i < TILES; i++) if (tiles[i].live && tiles[i].used + 1 >= now) c[tiles[i].kind]++;
+          for (sum = 0, i = 0; i < KINDS; i++) sum += c[i] * units[i];
+          if (sum > kinds_used[KINDS]) { kinds_used[KINDS] = sum; for (i = 0; i < KINDS; i++) kinds_used[i] = c[i]; } }
         n[0] = run_end ? (unsigned)(run_next - (run_end - RUN_ROOM)) : 0;
         if (n[0] > room_used[2]) room_used[2] = n[0];
     }
@@ -162,9 +177,13 @@ void draw_begin(surface_t *fb)
 #else
         int in_gap = (ram - gap) / BIG_BYTES;
 #endif
-        if (in_gap > TILES - SMALL) in_gap = TILES - SMALL;
+        if (in_gap > BIG) in_gap = BIG;
         data_cache_hit_writeback_invalidate(gap, (size_t)in_gap * BIG_BYTES);
-        pool = malloc_uncached(SMALL * SMALL_BYTES + (TILES - SMALL - in_gap) * BIG_BYTES);
+#ifdef R64_FOUR
+        pool = malloc_uncached(UNITS * SMALL_BYTES);
+#else
+        pool = malloc_uncached(SMALL * SMALL_BYTES + (BIG - in_gap) * BIG_BYTES);
+#endif
         shadow_px = malloc_uncached_aligned(64, 64 * 64);
 #ifdef R64_FIRST_GAMES
         ci8_pool = malloc_uncached(CI8_TEX * 1024 + CI8_PAL * 512);
@@ -271,7 +290,15 @@ static void picture_done(surface_t *next)
  * before. Our page of options goes over those pictures, and the player may change their size. So before the first thing of ours a clean
  * picture is put aside, and when the page is closed it goes back under each of them (page.c). */
 static struct { uint16_t *px; int stride; } clean;
-void draw_let_go(void) { if (clean.px) { draw_wait(); free_uncached(clean.px); clean.px = 0; } }
+#ifdef R64_FOUR
+/* No memory for it: it borrows the scenery's polygons'. Paused, the game draws no scenery, and afterwards they are made again. */
+static uint16_t *clean_room(size_t bytes) { if (bytes > SCENE_RECORDS * sizeof(SceneRecord)) return 0; scene_forget(); return (uint16_t *)(void *)scene_hooks.records; }
+#define clean_free(px) ((void)0)
+#else
+#define clean_room(bytes) malloc_uncached_aligned(64, bytes)
+#define clean_free(px) free_uncached(px)
+#endif
+void draw_let_go(void) { if (clean.px) { draw_wait(); clean_free(clean.px); clean.px = 0; } }
 /* 0: there is none. */
 int draw_back(void)
 {
@@ -285,7 +312,7 @@ int draw_back(void)
 static __attribute__((noinline, optimize("Os"))) void clean_from(const uint16_t *from, int stride, int wide, int tall)
 {
     const int across = screen_w * draw_wide / 4, down = screen_h * draw_tall;
-    uint16_t *px = malloc_uncached_aligned(64, (size_t)(across * down * 2)), *to = px;
+    uint16_t *px = clean_room((size_t)(across * down * 2)), *to = px;
     int x, y;
     if (px) for (y = 0; y < down; y++, to += across) {
         const uint16_t *line = from + y * tall / draw_tall * stride;
@@ -554,6 +581,7 @@ void draw_wait(void)
  * and take those of the last picture that this one has not asked for. After a wait any would do, but the
  * ones already asked for in this picture are needed in the next one too: with them given away as well, a level that uses
  * 166 small tiles a picture made nearly all of them again in each, and waited in each, and never got out of it. */
+#ifndef R64_FOUR
 static __attribute__((noinline)) int next_free(int small, uint32_t before)
 {
     static uint32_t chance = 1; /* always the same series: a run can be repeated */
@@ -566,24 +594,86 @@ static __attribute__((noinline)) int next_free(int small, uint32_t before)
     }
     return -1;
 }
-static Tile *place(int small)
+#endif
+static void let_go(int i) /* what is in that place is not a tile any more */
+{
+    int16_t *p = &first[tiles[i].hash];
+    while (*p >= 0 && *p != i) p = &tiles[*p].next;
+    if (*p >= 0) *p = tiles[i].next;
+    if (loaded == &tiles[i]) loaded = 0;
+    tiles[i].turn++;
+}
+#ifdef R64_FOUR
+static int16_t holder[UNITS];     /* whose each unit is: its number, plus one; 0: nobody's */
+static uint16_t unit_at[TILES];      /* where a tile's begin */
+static uint8_t unit_n[TILES];        /* and how many; 0: that number is free */
+static int whose(int u) { return holder[u] - 1; }
+static void empty(int i)             /* a tile gives up its units and its number */
+{
+    int k;
+    if (tiles[i].live) { tiles[i].live = 0; rows[i].y0 = rows[i].y1 = 0; rows[i].py = 0xFFFF; }
+    let_go(i);
+    tiles[i].next = -1; tiles[i].used = 0;
+    for (k = 0; k < unit_n[i]; k++) holder[unit_at[i] + k] = 0;
+    unit_n[i] = 0;
+}
+/* n units in a row for a tile, none wanted since `before`; -1: there are not. First those that are nobody's, for a small tile from one
+ * end and for the others from the other, or the small ones would end up scattered and leave no four in a row. Then a tile as big
+ * or bigger, by chance (see above); then whatever lies together. */
+static __attribute__((noinline)) int find(int n, uint32_t before)
+{
+    static uint32_t chance = 1;
+    int u, i, k, run;
+    if (n == 1) { for (u = 0; u < UNITS; u++) if (whose(u) < 0) return u; }
+    else for (u = UNITS - 1, run = 0; u >= 0; u--) if (whose(u) >= 0) run = 0; else if (++run == n) return u;
+    chance = chance * 1664525 + 1013904223;
+    i = (int)((chance >> 16) * (uint32_t)TILES >> 16);
+    for (run = 0, k = TILES; k; k--) {
+        if (unit_n[i] >= n && tiles[i].used < before) {
+            if (unit_n[i] == n) return unit_at[i];
+            run = i + 1; /* bigger than it need be: if there is no other */
+        }
+        if (++i == TILES) i = 0;
+    }
+    if (run) return unit_at[run - 1];
+    for (u = UNITS - 1, run = 0; u >= 0; u--) if ((i = whose(u)) >= 0 && tiles[i].used >= before) run = 0; else if (++run == n) return u;
+    return -1;
+}
+static Tile *place(int kind)
 {
     static uint32_t waited; /* the last picture in which everything sent before was waited for */
-    int i = next_free(small, waited == now ? now : now - 1);
-    int16_t *p;
+    int n = units_of[kind], u = find(n, waited == now ? now : now - 1), i, k;
+    Tile *t;
+    if (u < 0 && waited != now) { draw_wait(); waited = now; u = find(n, now); }
+    while (u < 0) { draw_wait(); now += 2; loaded = 0; u = find(n, now - 1); } /* one picture needs more than there are: any */
+    for (k = 0; k < n; k++) if ((i = whose(u + k)) >= 0) empty(i);
+    for (i = 0; i < TILES && unit_n[i]; i++) {}
+    if (i == TILES) { /* no number: that of one at rest, and there is always one: no scene has as many as TILES */
+        for (i = 0; i < TILES - 1 && tiles[i].used >= now - 1; i++) {}
+        empty(i);
+    }
+    unit_at[i] = (uint16_t)u; unit_n[i] = (uint8_t)n;
+    for (k = 0; k < n; k++) holder[u + k] = (int16_t)(i + 1);
+    t = &tiles[i];
+    t->texels = pool + u * SMALL_BYTES;
+    t->palette = (uint64_t *)(t->texels + kinds[kind].bytes);
+    return t;
+}
+#else
+static Tile *place(int kind)
+{
+    static uint32_t waited; /* the last picture in which everything sent before was waited for */
+    int small = kind == 3, i = next_free(small, waited == now ? now : now - 1);
     Tile *t;
     if (i < 0 && small) i = next_free(0, now - 1);
     if (i < 0 && waited != now) { draw_wait(); waited = now; i = next_free(small, now); }
     while (i < 0) { draw_wait(); now += 2; loaded = 0; i = next_free(small, now - 1); } /* one picture needs more than there are: any (loaded: tile_for hands that one out without marking it) */
     t = &tiles[i];
-    p = &first[t->hash];
-    while (*p >= 0 && *p != i) p = &tiles[*p].next;
-    if (*p >= 0) *p = t->next;
-    if (loaded == t) loaded = 0;
-    t->turn++;
+    let_go(i);
     t->palette = (uint64_t *)(t->texels + (small ? SMALL_TEXELS : BIG_TEXELS));
     return t;
 }
+#endif
 
 static void live(Tile *t) /* its texels have just been made */
 {
@@ -772,7 +862,7 @@ static const Tile *tile_for(uint32_t page, uint32_t clut, int u0, int v0, int u1
 
     draw_stat[2]++;
     tx = (int)(page & 15) * 64; ty = (int)((page >> 4) & 1) * 256;
-    t = place(kind == 3);
+    t = place(kind);
     t->page = key; t->patch = patch; t->kind = (uint8_t)kind; t->used = now;
     t->hash = (uint8_t)hash; t->next = first[hash]; first[hash] = (int16_t)(t - tiles);
     t->px0 = (uint16_t)((clut & 0x3F) * 16); t->px1 = (uint16_t)(t->px0 + (depth ? 256 : 16)); t->py = (uint16_t)((clut >> 6) & 0x1FF);
@@ -1131,7 +1221,7 @@ static __attribute__((noinline)) const Tile *solid_twin(const Tile *mixed, uint3
     {
         uint32_t saved_used = mixed->used;
         ((Tile *)mixed)->used = now + 1; /* protect mixed tile if place() falls back to pass 1 */
-        t = place(kind == 3);
+        t = place(kind);
         ((Tile *)mixed)->used = saved_used;
     }
     t->page = key; t->patch = patch; t->kind = (uint8_t)kind; t->used = now;
@@ -1295,7 +1385,7 @@ static __attribute__((noinline, optimize("Os"))) void shadow_end(void)
     sh_active = 0;
     if (busy) rdpq_sync_pipe();
     rdpq_set_color_image(drawing);
-    if (window_h) __rdpq_set_scissor((uint32_t)(top * draw_tall * 4), (uint32_t)((screen_w * draw_wide) << 12) | (uint32_t)((top + window_h) * draw_tall * 4));
+    if (window_h) set_window(window_h);
     mode = -1;
     loaded = 0;
     busy = 1;
@@ -2256,7 +2346,7 @@ static const Tile *sea_tile(const Surface *o)
     if (!t || !t->live || t->turn != turn || t->page != key) {
         uint64_t v = 0;
         if ((page >> 7 & 3) != 1) return 0;
-        t = place(0);
+        t = place(1);
         turn = t->turn;
         draw_stat[2]++;
         t->page = key; t->patch = 1u << 24; /* nobody else finds it */

@@ -20,7 +20,7 @@
 
 __asm__(".globl ram\nram = 0x40000000"); /* 80000000 + GUEST_HOME (guest.c) */
 enum { PIECE = 0x1000, ALL = RAM_SIZE / PIECE, LOW = PIECES_END / PIECE, PLACES = R64_POOL / 4 & ~1, PAGE = 0x10000, MOST_SLOTS = 21,
-       OPEN = 2, WRITE = 4, ANY = 0x19, /* of an entry: valid; may be written; kept in the cache, for everybody */ NONE = 0xFFFF };
+       OPEN = 2, WRITE = 4, ANY = 0x19, /* of an entry: valid; may be written; kept in the cache, for everybody */ NONE = 0xFFFF, LENT = 0xFFFF /* in holds: guest_lend */ };
 uint32_t guest_lo[ALL] __attribute__((aligned(8)));
 static uint8_t *places;
 static uint16_t place_of[ALL];                /* plus one; 0: it is not there */
@@ -28,6 +28,7 @@ static uint8_t written[ALL];
 static uint16_t apart[ALL];                   /* its first chunk of words put apart, plus one */
 static struct { uint16_t piece; } holds[PLACES]; /* plus one; 0: free */
 static uint32_t used[PLACES], now = 1;
+static uint32_t kept = NONE;                  /* a piece that may not go just now */
 static uint32_t program_at, program, program_end;
 static uint32_t slots_at, n_slots;            /* the level pages' places: where in memory, how many */
 static struct { uint16_t is; PackMap map; } slot[MOST_SLOTS]; /* the page in it, plus one: 0 none we know */
@@ -37,7 +38,7 @@ uint32_t guest_pieces, guest_most, guest_brought, guest_away, guest_apart, guest
  * are what was there plus a number that a few before had added too (where its page is, which texture it got). So a piece's
  * are a line of bytes, in chunks: for each word one byte, how many words after the last (five bits, 0: the next two bytes
  * say it) and which of the last five numbers was added (three bits); 5: another, in the next two bytes; 6: in four; 7: the end. */
-enum { ROOM = 62, CHUNKS = 48 * 16, RECENT = 5, SHORT = 5, LONG, END }; /* 48 KB; 35 if every written piece were away */
+enum { ROOM = 62, CHUNKS = 40 * 16, RECENT = 5, SHORT = 5, LONG, END }; /* 40 KB; 35 if every written piece were away */
 typedef struct { uint16_t next; uint8_t b[ROOM]; } Chunk;
 static Chunk *chunks;
 static uint16_t chunk_free; /* plus one */
@@ -57,6 +58,25 @@ static void entry(uint32_t p) /* its line in the table; and if the processor has
     __asm__ volatile("nop; nop; tlbwi; nop; nop; nop");
 }
 
+#ifdef CHECK_POOL /* on a console with 8 MB: each piece that goes is also kept whole, and when it comes back it is compared */
+static uint8_t *whole_of[ALL];
+static uint8_t whole_good[ALL];
+static void check_gone(uint32_t p)
+{
+    if (!whole_of[p] && !(whole_of[p] = malloc(PIECE))) return;
+    memcpy(whole_of[p], at_place(p), PIECE); whole_good[p] = 1;
+}
+static void check_back(uint32_t p)
+{
+    static int said;
+    const uint32_t *was = (const uint32_t *)(void *)whole_of[p], *is = at_place(p);
+    uint32_t i, n = 0, first = 0;
+    if (!whole_good[p]) return;
+    for (i = 0; i < PIECE / 4; i++) if (is[i] != was[i] && !n++) first = i;
+    if (n && said++ < 40) debugf("POOL: piece %06X came back with %u words changed, the first at %06X: %08X, was %08X\n", (unsigned)(p * PIECE), (unsigned)n, (unsigned)(p * PIECE + first * 4), (unsigned)is[first], (unsigned)was[first]);
+}
+#endif
+
 static void forget(uint32_t p) /* what was put apart of it */
 {
     uint32_t c = apart[p];
@@ -70,6 +90,9 @@ static void forget(uint32_t p) /* what was put apart of it */
 
 static void drop(uint32_t p) /* its contents are nobody's any more */
 {
+#ifdef CHECK_POOL
+    whole_good[p] = 0;
+#endif
     forget(p);
     if (!place_of[p]) return;
     holds[place_of[p] - 1].piece = 0;
@@ -155,15 +178,17 @@ static void put_back(uint32_t p, uint32_t *to)
 }
 
 /* An even piece only goes to an even place: see guest.c. */
-static void bring(uint32_t p)
+static uint32_t vacate(uint32_t odd, uint32_t from) /* a free place, whoever had it; from: for whom, for the message */
 {
-    uint32_t odd = p & 1, k, i, best, oldest, from = p * PIECE, to = from + PIECE, *w;
+    uint32_t k, best, oldest;
 again:
     best = NONE; oldest = 0;
     for (k = odd; k < PLACES; k += 2) {
         uint32_t old = holds[k].piece, age;
         if (!old) { best = k; break; }
+        if (old == LENT) continue;
         old--;
+        if (old == kept) continue;
         if (old < LOW ? written[old] : !of_pages(old)) continue;
         if (used[k] == ~0u) continue;
         age = now - used[k] + 1;
@@ -173,9 +198,65 @@ again:
     if (holds[best].piece) {
         uint32_t old = holds[best].piece - 1u;
         if (written[old] && !put_apart(old)) { used[best] = ~0u; goto again; } /* no room for its words: it stays */
+#ifdef CHECK_POOL
+        check_gone(old);
+#endif
         holds[best].piece = 0; place_of[old] = 0; written[old] = 0; guest_pieces--; guest_away++;
         entry(old);
     }
+    return best;
+}
+
+/* Something of ours needs memory for a while: a place of the pool, 4 KB, until it is given back. */
+void *guest_lend(void)
+{
+    static uint32_t odd;
+    uint32_t k = vacate(odd ^= 1, 0);
+    holds[k].piece = LENT;
+    guest_pieces++;
+    return places + k * PIECE;
+}
+void guest_given_back(void *place)
+{
+    uint32_t k = (uint32_t)((uint8_t *)place - places) / PIECE;
+    holds[k].piece = 0;
+    guest_pieces--;
+}
+
+/* The same for many in a row, the last places: once. Who is there and may go, goes; the rest move to other places. Past the cache. 0: there is no room. */
+static uint32_t room_n;
+void *guest_lend_room(uint32_t bytes)
+{
+    uint32_t n = (bytes + PIECE - 1) / PIECE, k, to, p, stay = 0;
+    n += n & 1; /* it begins at an even place */
+    for (k = 0; k < PLACES; k++) stay += holds[k].piece && (holds[k].piece == LENT || (holds[k].piece > LOW ? !of_pages(holds[k].piece - 1u) : written[holds[k].piece - 1u]));
+    if (room_n || stay + n + 16 > PLACES) return 0;
+    room_n = n;
+    for (k = PLACES - n; k < PLACES; k++) { if (holds[k].piece == LENT) { room_n = 0; return 0; } }
+    for (k = PLACES - n; k < PLACES; k++) if (holds[k].piece) used[k] = ~0u; /* not a place to move to */ else holds[k].piece = LENT, guest_pieces++;
+    for (k = PLACES - n; k < PLACES; k++) if (holds[k].piece != LENT) {
+        p = holds[k].piece - 1u;
+        to = vacate(k & 1, p * PIECE);
+        memcpy(places + to * PIECE, places + k * PIECE, PIECE);
+        holds[to].piece = (uint16_t)(p + 1); used[to] = now; place_of[p] = (uint16_t)(to + 1);
+        guest_pieces++; /* one more place in use: the old one stays taken */
+        holds[k].piece = LENT;
+        entry(p);
+    }
+    data_cache_hit_writeback_invalidate(places + (PLACES - n) * PIECE, n * PIECE);
+    return UncachedAddr(places + (PLACES - n) * PIECE);
+}
+void guest_room_back(void)
+{
+    uint32_t k;
+    for (k = PLACES - room_n; k < PLACES; k++) { holds[k].piece = 0; used[k] = 0; guest_pieces--; }
+    room_n = 0;
+}
+
+static void bring(uint32_t p)
+{
+    uint32_t i, best, from = p * PIECE, to = from + PIECE, *w;
+    best = vacate(p & 1, from);
     holds[best].piece = (uint16_t)(p + 1); place_of[p] = (uint16_t)(best + 1); written[p] = 0; used[best] = now;
     if (++guest_pieces > guest_most) guest_most = guest_pieces;
     guest_brought++;
@@ -189,6 +270,9 @@ again:
     } else if (of_pages(p)) {
         made(p, w);
         put_back(p, w);
+#ifdef CHECK_POOL
+        check_back(p);
+#endif
     } else {
         memset(w, 0, PIECE);
         written[p] = 1; guest_stays++;
@@ -210,7 +294,7 @@ void guest_picture(void) /* a new picture: the level pages' pieces are closed, t
 {
     uint32_t k;
     now++;
-    for (k = 0; k < PLACES; k++) if (holds[k].piece && of_pages(holds[k].piece - 1u)) guest_lo[holds[k].piece - 1] &= ~(uint32_t)OPEN;
+    for (k = 0; k < PLACES; k++) if (holds[k].piece && holds[k].piece != LENT && of_pages(holds[k].piece - 1u)) guest_lo[holds[k].piece - 1] &= ~(uint32_t)OPEN;
     C0_WRITE_ENTRYLO0(1); C0_WRITE_ENTRYLO1(1);
     for (k = 1; k < 32; k++) {
         C0_WRITE_ENTRYHI(0x60000000 + k * 0x2000);
@@ -222,7 +306,7 @@ void guest_picture(void) /* a new picture: the level pages' pieces are closed, t
 void guest_idle(void) /* there is time left in this picture: a written piece that has rested for a while is put apart now, and then it can go at once */
 {
     uint32_t k, p, best = NONE;
-    for (k = 0; k < PLACES; k++) if (holds[k].piece && written[p = holds[k].piece - 1u] && p >= LOW && of_pages(p) && now - used[k] > 8 && used[k] != ~0u && (best == NONE || used[k] < used[best])) best = k;
+    for (k = 0; k < PLACES; k++) if (holds[k].piece && holds[k].piece != LENT && written[p = holds[k].piece - 1u] && p >= LOW && of_pages(p) && now - used[k] > 8 && used[k] != ~0u && (best == NONE || used[k] < used[best])) best = k;
     if (best == NONE || guest_pieces < PLACES - 8) return;
     p = holds[best].piece - 1u;
     if (!put_apart(p)) { used[best] = ~0u; return; }
@@ -256,8 +340,13 @@ int guest_lands(uint32_t to, int page)
     if (!n_slots || base < slots_at || (base - slots_at) % PAGE || (k = (base - slots_at) / PAGE) >= n_slots) return 0;
     for (p = base / PIECE; p * PIECE < base + PAGE; p++) {
         if (p * PIECE >= base && (p + 1) * PIECE <= base + PAGE) drop(p);
-        else if (!place_of[p]) bring(p); /* shared with another place, or with the heap: as it is now, before this one changes */
+        else { /* shared with another place, or with the heap: as it is now, before this one changes. Bringing the last must not send
+                * the first away: its words apart would be of the page that was here, and be added to the new one's */
+            if (!place_of[p]) bring(p);
+            if (kept == NONE) kept = p;
+        }
     }
+    kept = NONE;
     slot[k].is = 0;
     if (page >= 0) { pack_page_map((uint32_t)page, &slot[k].map); slot[k].is = (uint16_t)(page + 1); }
     for (p = base / PIECE; p * PIECE < base + PAGE; p++) if (place_of[p]) { /* those: the new page's part, over it */
@@ -268,6 +357,26 @@ int guest_lands(uint32_t to, int page)
         entry(p);
     }
     return 1;
+}
+
+/* For our page of options: the page of the pack, of those there, that has two words at `at` (its address, or 0); and whether the game has
+ * something of its own in the piece at `a`. */
+uint32_t guest_page_with(uint32_t at, uint32_t first, uint32_t second)
+{
+    static uint16_t looked[MOST_SLOTS];
+    static uint8_t has[MOST_SLOTS];
+    uint32_t k, base;
+    for (k = 0; k < n_slots; k++) if (slot[k].is) {
+        base = 0x80000000u + slots_at + k * PAGE;
+        if (looked[k] != slot[k].is) { looked[k] = slot[k].is; has[k] = mem_r32(base + at) == first && mem_r32(base + at + 4) == second; }
+        if (has[k]) return base;
+    }
+    return 0;
+}
+int guest_heap_at(uint32_t a)
+{
+    uint32_t p = (a & (RAM_SIZE - 1)) / PIECE;
+    return place_of[p] && !(n_slots && p * PIECE >= slots_at && (p + 1) * PIECE <= slots_at + n_slots * PAGE);
 }
 
 int guest_program(uint32_t load, uint32_t size)

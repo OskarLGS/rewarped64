@@ -8,6 +8,7 @@
 #include "page.h"
 #include "build.h" /* made by the Makefile: BUILD_VERSION, BUILD_DISC, BUILD_OPTIONS */
 
+enum { STACK_ROOM = 16 << 10 };
 enum { W = 320, LOGO_W = 208, LOGO_H = 144, LOGO_Y = 8, COLUMNS = 36 }; /* the logo's size is also in the Makefile */
 
 /* On a console with 4 MB the program starts (what is loaded from the cartridge ends below 2 MB), but the
@@ -29,6 +30,16 @@ void *__wrap_sbrk(int n)
         __heap_end = (char *)(((uintptr_t)gpu_vram() + 63) & ~(uintptr_t)63);
         __heap_top = (char *)gpu_vram() + GPU_VRAM_W * (GPU_VRAM_H - GPU_KEPT) * 2;
 #endif
+    }
+#endif
+#ifdef R64_FOUR /* the SDK leaves 64 KB for the stack; 8 are used (EXTRA=-DCOUNT_ROOM says it) */
+    {
+        extern char *__heap_end, *__heap_top;
+        extern int __heap_total_size;
+        static int longer;
+        void *at = __real_sbrk(0);
+        if (!longer && __heap_top) longer = 1, __heap_top += 0x10000 - STACK_ROOM, __heap_total_size += 0x10000 - STACK_ROOM;
+        if (!n) return at;
     }
 #endif
     return __real_sbrk(n);
@@ -61,6 +72,11 @@ static const char *plugged(void)
 void splash(void)
 {
     const int expanded = is_memory_expanded();
+#ifdef R64_FOUR
+    const int enough = 1;
+#else
+    const int enough = expanded;
+#endif
     const uint32_t logo = dfs_rom_addr("/logo.bin");
     const char *said = 0, *now;
     uint32_t start, passed;
@@ -96,10 +112,10 @@ void splash(void)
         line(s, 154, white, version);
         line(s, 166, grey, disc);
         line(s, 176, grey, options);
-        line(s, 187, expanded ? green : red, text);
+        line(s, 187, enough ? green : red, text);
         line(s, 197, grey, now);
         if (size_fits(1)) { char size[COLUMNS + 1]; snprintf(size, sizeof size, "Picture:  < %s%s >", size_names[picture_size], picture_size ? "" : ", original"); line(s, 209, white, size); }
-        line(s, 221, white, !expanded ? "The game needs the Expansion Pak." : stopped ? size_fits(1) ? "A: go on    Left, right: picture" : "A: go on" : "A: go on    B: stop here");
+        line(s, 221, white, !enough ? "The game needs the Expansion Pak." : stopped ? size_fits(1) ? "A: go on    Left, right: picture" : "A: go on" : "A: go on    B: stop here");
 #ifdef DUMP_SPLASH /* as text: to look at it without a screen */
         { static int dumped; int x;
           if (passed >= 1500 && !dumped++) for (y = 0; y < s->height; y++) {
@@ -109,9 +125,9 @@ void splash(void)
           } }
 #endif
         display_show(s);
-        if (b.b && !stopped && expanded) { stopped = 1; debugf("splash: stopped after %lu ms\n", (unsigned long)passed); }
-        if (b.a && expanded) break;
-    } while (stopped || !expanded || passed < 3000);
+        if (b.b && !stopped && enough) { stopped = 1; debugf("splash: stopped after %lu ms\n", (unsigned long)passed); }
+        if (b.a && enough) break;
+    } while (stopped || !enough || passed < 3000);
     debugf("splash: over after %lu ms\n", (unsigned long)passed);
     display_close();
 }

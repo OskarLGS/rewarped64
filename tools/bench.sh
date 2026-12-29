@@ -7,6 +7,7 @@
 # A moment made by tools/heavy.py snap (10v25:6220) is named in the same way: its snapshot is in build/bench, with its recording.
 #   REGION=eur PACK=<that disc's pack> ...    the European disc (60 of its frames are 1,200 ms, not 1,000); jpn: the Japanese one
 #   POOL=896 PACK=<a pack made with cut>       the build for 4 MB, the game's memory by pieces (docs/14)
+#   FOUR=1 PACK=...                             the whole of that build; "left" is then of 8 MB: over 4,096 KB it fits (a snapshot needs more than 4 MB to be read)
 # One line per moment: mean, worst second, the same of the work alone (`game`, in the seconds when no page of a level arrives), what the drawing chip
 # would take on a console (docs/06, "And the chip that paints"), memory left, change since the last run with SAVE=1. BAD: the program stopped; its log says where.
 # PACK=<file>: with that pack instead of build/usa/quick.pack. Snapshots are made once and kept in build/bench. Wants N64_INST and CT, the cachetrace program (tools/cachetrace/build.sh).
@@ -21,7 +22,8 @@ jpn) exe=SCPS_100.73 level=80014D20;;
 *) echo "bench.sh: no such REGION"; exit 2;; esac
 [ $region = usa ] || { [ -n "$PACK" ] || { echo "bench.sh: PACK, that disc's"; exit 2; }; own=/$region; trace=build/pc-$region/trace; n64=build/n64$region; }
 rec=$PWD/build/bench/auto.rec; b=$PWD/build/bench$own; mkdir -p "$b"; PATH=$N64_INST/bin:$PATH; pack=${PACK:-$PWD/build/usa/quick.pack}; jobs=${JOBS:-$(nproc)}; [ -z "$TASKS" ] || export PROF=1 TASKS
-[ -z "$POOL" ] || n64=${n64}pool # make's POOL: from the environment
+[ -z "$POOL" ] || n64=${n64}pool # make's POOL and FOUR: from the environment
+[ -z "$FOUR" ] || n64=${n64}four
 [ -f "$rec" ] || python3 -I tools/autoplay.py "$rec" 12000 1
 [ -z "$own" ] || cp "$rec" "$b/auto.rec"
 [ -x $trace ] || make -j"$jobs" REGION=$region > "$b/make.log" 2>&1 || exit 1

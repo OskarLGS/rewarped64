@@ -315,6 +315,48 @@ A second in which few pieces come costs almost what it did. What is dear is a pi
 - With one pack two moments stopped for lack of room for the words put apart, and with another they did not. The pool was blamed for a morning, and the unpacking after it. It was the measuring program: with a cartridge longer than 64 MB, the four bytes through which a ROM asks whether anybody hears its messages lie in the middle of what is being read. They fell in the compressed snapshot, everything after them came out wrong, and each word that did not match looked like something the game had written. The repair is in `tools/cachetrace/ares.patch`. The clue: the same code with the same level failed or not depending on *where in the cartridge* things were.
 - The second processor reads the land's and the sea's maps and knows nothing of pieces. They are copied for it first (`surface_map` in `n64/draw.c`).
 
+## The build for 4 MB
+
+*29-12-2026.* **It starts, and it plays, on an emulated console with 4 MB.** The recorded game goes from power-on to its end, 17,000 frames, on ares without the Expansion Pak, with the same picture and at nearly the same speed. `make -C n64 FOUR=1`, with the pack of the section before. Only the USA disc; not tried on a console.
+
+With the level pages by pieces 5,296 KB were needed, 1,200 too many. This is where they came from (m):
+
+| What | KB back |
+|---|---|
+| Two pictures instead of three ("Two pictures at full speed") | 240 |
+| Room for the scenery and for the objects, half; scenery for one picture, 1,536 polygons and not 2,304, because with two pictures only two can be waiting | 462 |
+| Tiles: one stretch of 560 small units, not 128 big places and 256 small ones | 161 |
+| Ready triangles of the commands: 192 a picture. What does not fit takes the slower way | 78 |
+| No room for a whole page: the few who read a page by sectors get them made from parts | 64 |
+| The drawing commands' two buffers, 32 KB each | 64 |
+| Pictures of 216 rows, what the game draws | 48 |
+| The stack: some 6 KB are used at most, and 64 were kept: 16 | 48 |
+| The sound lists' ring, 1,536 entries and not 2,560 | 32 |
+| Room for words put apart, 40 KB | 8 |
+
+Some 16 KB are left over. Little, but nothing asks for more once the game has started: who needs memory for a while borrows it from the pool.
+
+**How the less obvious ones are done.**
+
+- *The drawing commands' buffers.* The SDK gives them 64 KB each and has no option. The length is a number inside the second processor's programs: "load 10000, add it". Before they are started we look for those two instructions, one behind the other, and change the first to "load 8000" (four places in all); then the places of the two halves are written in that processor's memory, while it sleeps. If anything is not where it was, the program stops and says so. On a console, when the drawing chip is more than 32 KB of commands behind, the second processor will wait for it, where it used to wait at 64. ares cannot show what that costs.
+- *Pictures of 216 rows.* Our drawing already knew that the game's picture may be lower than the screen, and centres it. So the picture is made of 216 and the video chip is told to show it where the middle 216 of the 240 were.
+- *Tiles that take what they need.* This went through three stages. With 80 big places the company's animation at the start came out with other things' textures in it: it wants 92 in one picture. So five small places in a row could become a big one and go back. That mended the animation, but three level files ran at half their speed (below): they want up to 197 small ones and 97 big ones, and each tile that has to be made again reads its texels from the cartridge again. Then we counted by kinds. A tile of 32 by 32 in 256 colours is 1.5 KB and had a place of 2.5. Now there are no places: there is one stretch of units as big as the smallest tile (544 bytes), and each kind takes as many in a row as it needs, 1, 3, 4 or 5 (`find`, `n64/draw.c`). Small ones are given out from one end and the others from the other, or the small ones would end up scattered with no four in a row left between them. The busiest level needs 542 units at once; the company's animation, 388.
+- *Objects that do not grow old so soon.* The models and poses in use live in a ring that is written round and round, and nothing older than half a turn is trusted, because the second processor may still have to read what is being written over. In half of 192 KB there was no room for the 100 KB that one level shows at once: every model was too old each time it was wanted, all of them were made again, and that made the others old. It ran at 1,400 ms a second, with nothing in the log to say why. Two pictures instead of three allow less in reserve for what is written anew in each (40 KB, not 64), and a picture on its way can take a quarter of the ring at most, so 9/16 of a turn is still safe. With the same memory: 1,010 ms.
+- *The pool lends.* When the game leaves a level it writes a few textures itself: 64 blocks of 512 bytes, for three seconds. Asked of the general memory, the game stopped there. Now they live in pieces of the pool, which go back to it afterwards (`guest_lend`, `n64/pool.c`).
+
+**Two mistakes that only some levels showed.**
+
+- *A piece shared by two pages.* The places for pages do not begin at a multiple of 4 KB, so a page's first piece and its last are shared with its neighbours. When a page comes, those two are brought first, with what they had. In two of the level files, bringing the second sent the first away, and what had been written in it was put apart as "the old page, plus these differences". Then the new page took the place, and the differences were added to the wrong page. The level stopped with "there is no such instruction" in a script. Now the first cannot go while the second comes. `EXTRA=-DCHECK_POOL` (it wants 8 MB) found it: each piece that goes is also kept whole, and compared when it comes back.
+- *A read of nothing.* The original sometimes reads through a pointer that is null, and gets something harmless. Here that is an exception, and we answer it, but only for code that lies in a certain stretch of the program. Functions that the placing lists do not name fell outside it. The lists now end with a line that takes all of them (`tools/cachetrace/layout.py`).
+
+**How it was checked.** `tools/cachetrace` has a console without the box too (`NOPAK=1`). In ares, 177 pictures of the recorded game were compared with the normal ROM's: 8 differ. Five are of the title's animation, which goes with the real time; looked at in one frame, the two builds give the same. The other three are one still picture of the start, where seven dots of nearly black are black.
+
+The 42 level files, each from power-on on a console of 4 MB, are being run with all of this together; the results go here.
+
+**The page of options** wants 390 KB while it is open: a clean copy of the picture, and its letters. The copy borrows the scenery's polygons, because while the game is paused it draws no scenery, and they are made again afterwards. The letters live in 42 places in a row of the pool: whoever was there and can go, goes, and the rest move (`guest_lend_room`). The larger pictures say there that they need the Expansion Pak. Writing this showed a mistake that no recording could: with a person playing, the page looks in every frame at each place for level pages, to know if the title is there. With the memory by pieces, looking brings the piece. Now each page is looked at once, when it comes. And a test with the page opened in the middle of a level found another: choosing smooth edges closed the screen and made its two pictures again, of the same size. The second did not fit in the place it had just left, for a few bytes the SDK asks for around it, and the game stopped. Smoothing is three bits of the video chip, so now only those are written (`smoothing`, `n64/main.c`), and in the normal build the screen no longer goes black for it either.
+
+**What is missing.** The heavy moments are slower than in the normal build (the table of the section before, plus what the smaller rooms cost). And a console.
+
 ## What this does not know
 
 - The robot does not play like a person and does not finish levels. "Never touched" means never in these runs.

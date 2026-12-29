@@ -36,6 +36,9 @@ uint32_t level_entered(uint32_t pc) /* s3 the manager, s4 and s2 the level */
     uint32_t m, v, i, t;
     switch (pc) {
     case 0:
+#if defined LEVEL && defined R64_POOL /* n64/main.c: the poke, with nothing interpreted */
+        if (interp_poke[0] && interp_poke[3]-- == 0) R[A1] = interp_poke[2], interp_poke[0] = 0;
+#endif
         frame_in(0x138, 0x118, 6);
         R[S3] = m = R[A0];
         R[S4] = R[S2] = R[A1];

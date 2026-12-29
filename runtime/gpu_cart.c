@@ -128,6 +128,36 @@ uint16_t tex_get(int x, int y)
     return (uint16_t)(p[0] | p[1] << 8);
 }
 
+/* The blocks that the game writes. With the game's memory by pieces (n64/pool.c) they live in places of that: as many as are written, and only
+ * while they are (seen: 64 of them, for three seconds). */
+#if defined R64_POOL && defined N64
+enum { EACH = 4096 / BLOCK, SLABS = SHEETS * BLOCKS / EACH };
+static struct { uint8_t *at; uint32_t taken; } slab[SLABS]; /* taken: a bit for each block */
+static uint8_t *block_new(void)
+{
+    int i, k, none = -1;
+    for (i = 0; i < SLABS; i++) {
+        if (!slab[i].at) { if (none < 0) none = i; continue; }
+        for (k = 0; k < EACH; k++) if (!(slab[i].taken >> k & 1)) { slab[i].taken |= 1u << k; return slab[i].at + k * BLOCK; }
+    }
+    if (none < 0) return 0;
+    slab[none].at = guest_lend(); slab[none].taken = 1;
+    return slab[none].at;
+}
+static void block_free(uint8_t *b)
+{
+    int i;
+    for (i = 0; i < SLABS; i++) if (slab[i].at && b >= slab[i].at && b < slab[i].at + 4096) {
+        slab[i].taken &= ~(1u << (b - slab[i].at) / BLOCK);
+        if (!slab[i].taken) { guest_given_back(slab[i].at); slab[i].at = 0; }
+        return;
+    }
+}
+#else
+#define block_new() malloc(BLOCK)
+#define block_free(b) free(b)
+#endif
+
 void tex_set(int x, int y, uint16_t c)
 {
     uint8_t *p;
@@ -135,7 +165,7 @@ void tex_set(int x, int y, uint16_t c)
     if (!sheet[s].own && !(sheet[s].own = calloc(BLOCKS, sizeof(uint8_t *)))) fatal("no memory for a texture written by the game");
     if (!sheet[s].own[b]) {
         const uint8_t *was = block(x, y);
-        if (!(p = malloc(BLOCK))) fatal("no memory for a texture written by the game");
+        if (!(p = block_new())) fatal("no memory for a texture written by the game");
         memcpy(p, was, BLOCK);
         sheet[s].own[b] = p;
         tex_own++;
@@ -155,7 +185,7 @@ int tex_page(int x, int y, int w, int h, const uint32_t *head)
     page = pack_texture(head[1], head[3]);
     if (page < 0) { tex_unknown++; return 0; } /* it will be written pixel by pixel over the one before */
     if (sheet[s].own) {
-        for (b = 0; b < BLOCKS; b++) if (sheet[s].own[b]) { free(sheet[s].own[b]); tex_own--; }
+        for (b = 0; b < BLOCKS; b++) if (sheet[s].own[b]) { block_free(sheet[s].own[b]); tex_own--; }
         free(sheet[s].own);
         sheet[s].own = 0;
     }

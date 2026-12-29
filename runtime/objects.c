@@ -239,8 +239,16 @@ uint32_t object_given;
 static unsigned long n_handed, n_walked, n_unpacked, n_painted, n_refused, n_sil_fast;
 #define KEPT(type, at) ((type *)(void *)(object_hooks.memory + (at)))
 enum { KEPT_MEMORY = OBJECT_MEMORY - OBJECT_PASSING };
+#ifdef R64_FOUR
+/* With so little, half a turn was not enough for what a level shows at once (some 100 KB), and all of it was made again without end. A picture
+ * on its way takes a quarter at most (hand_object, sil_list), so what is this old has still a fifth of a turn left when it has been read. */
+#define FRESH(given) (object_given - (given) < KEPT_MEMORY / 16 * 9)
+#define AGEING(given) (object_given - (given) > KEPT_MEMORY / 2)
+#else
 #define FRESH(given) (object_given - (given) < KEPT_MEMORY / 2)
-#define AGEING(given) (object_given - (given) > KEPT_MEMORY / 8 * 3) /* what is still in use then is copied to the front (copied): a tenth of the work of making it again */
+#define AGEING(given) (object_given - (given) > KEPT_MEMORY / 8 * 3)
+#endif
+/* AGEING: what is still in use then is copied to the front (copied): a tenth of the work of making it again */
 
 uint32_t object_memory(uint32_t bytes)
 {
@@ -259,12 +267,26 @@ uint32_t object_passing(uint32_t turn, uint32_t bytes)
     uint32_t at;
     if (whose != turn) { whose = turn; used = 0; }
     bytes = (bytes + 15) & ~15u;
-    if (used + bytes > OBJECT_PASSING / 4) return object_memory(bytes);
-    at = KEPT_MEMORY + turn % 4 * (OBJECT_PASSING / 4) + used;
+#ifdef COUNT_ROOM
+    { extern unsigned objects_room[6]; static uint32_t all, w2, g; if (w2 != turn) { w2 = turn; all = 0; if (object_given - g > objects_room[0]) objects_room[0] = object_given - g; g = object_given; } all += bytes; if (all > objects_room[1]) objects_room[1] = all; }
+#endif
+    if (used + bytes > OBJECT_PASSING / OBJECT_TURNS) return object_memory(bytes);
+    at = KEPT_MEMORY + turn % OBJECT_TURNS * (OBJECT_PASSING / OBJECT_TURNS) + used;
     used += bytes;
     return at;
 }
 
+#ifdef COUNT_ROOM
+unsigned objects_room[6]; /* the most in a picture: given, passing, refused; and what is alive: models, poses (KB) */
+void objects_count(void)
+{
+    uint32_t i, m = 0, p = 0;
+    for (i = 0; i < 256; i++) if (models[i].n_faces && models[i].at && FRESH(models[i].at)) m += models[i].n_faces * 20u * (1u + (models[i].faces_m != ~0u && FRESH(models[i].at_m)) + (models[i].faces_s != ~0u && FRESH(models[i].at_s))) + models[i].n_textures * 40u;
+    for (i = 0; i < 512; i++) if (poses[i].given && FRESH(poses[i].given)) p += (poses[i].n + 7) / 8 * 24;
+printf("  objects: given at most %u in a picture, passing %u, refused %lu; alive: models %lu KB, poses %lu KB; walked %lu, unpacked %lu, painted %lu, given in all %lu KB\n", objects_room[0], objects_room[1], n_refused, (unsigned long)m >> 10, (unsigned long)p >> 10, n_walked, n_unpacked, n_painted, (unsigned long)object_given >> 10);
+    objects_room[0] = objects_room[1] = 0;
+}
+#endif
 void objects_forget(void) { memset(models, 0, sizeof models); memset(poses, 0, sizeof poses); } /* after a snapshot is loaded */
 
 static uint32_t loads_at(uint32_t a, uint32_t b, uint32_t c) { return cd_loaded[a >> 16 & 31] | (uint32_t)cd_loaded[b >> 16 & 31] << 8 | (uint32_t)cd_loaded[c >> 16 & 31] << 16; }

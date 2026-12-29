@@ -1322,4 +1322,5 @@ AT(0xB0200) *rt_n_movement.o(.text.outside)
 *recomp_p*.o(.text .text.*)
 *recomp_module.o(.text .text.*)
 *test_memory.o(.text .text.*)
+*rt_n_*.o(.text .text.*) /* those nobody was seen in: they too may read where there is nothing */
 guest_code_words = ABSOLUTE((. - guest_code) / 4);

@@ -834,4 +834,5 @@ AT(0xC7DE0) *recomp_p6.o(.text.f_8004F048)
 *recomp_p*.o(.text .text.*)
 *recomp_module.o(.text .text.*)
 *test_memory.o(.text .text.*)
+*rt_n_*.o(.text .text.*) /* those nobody was seen in: they too may read where there is nothing */
 guest_code_words = ABSOLUTE((. - guest_code) / 4);

@@ -13,7 +13,11 @@ void draw_on_top(void), draw_wait(void); /* draw.c */
 #ifdef R64_EUR
 #define SCREEN_LINES 256 /* the European game's pictures are that tall */
 #else
+#ifdef R64_FOUR
+#define SCREEN_LINES 216 /* only the game's: 48 KB less for the two (docs/14, "The build for 4 MB") */
+#else
 #define SCREEN_LINES 240 /* the USA one's have 216, in the middle */
+#endif
 #endif
 extern int draw_wide, draw_tall;
 void draw_keep(void), draw_let_go(void);

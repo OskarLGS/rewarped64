@@ -10,6 +10,8 @@
  *   R <sum of the program> <place in it> <clocks the second processor (RSP) spent there, 187.5 million a second>
  *   B <address of 32 bytes> <clocks the RSP was busy while the main processor was there>
  * RUNS=<file>: also every run of instructions, in order: where from and how many, two words each. For place.cpp.
+ * Killed (as timeout does), it says where the program was.
+ * NOPAK=1: a console with 4 MB, without the Expansion Pak.
  * With no report ("-") nothing is counted: a quick way to have a ROM's times, the same as ares's to 0.2%.
  *
  * After each of those lines comes one of ours, "drawing: ...": how long the drawing chip would have been busy on a console. ares
@@ -19,6 +21,8 @@
  * did meanwhile. All this is counted out here: it costs the ROM nothing. tasks.py puts it all in one table. */
 #include <n64/n64.hpp>
 #include <nall/file.hpp>
+#include <csignal>
+#include <unistd.h>
 using namespace nall;
 
 enum { SIZE = 0x800000 };
@@ -191,6 +195,13 @@ struct Host : ares::Platform {
   }
 };
 
+static void where(int) { //killed: a ROM that hangs may never come back from run()
+  static bool said; if(said) return; said = true; //(timeout sends it twice)
+  auto& cpu = ares::Nintendo64::cpu;
+  printf("\nstopped from outside: the processor at %08x, called from %08x, stack %08x; the second processor at %03x%s\n", (u32)cpu.ipu.pc, (u32)cpu.ipu.r[31].u64, (u32)cpu.ipu.r[29].u64, (u32)ares::Nintendo64::rsp.ipu.pc, ares::Nintendo64::rsp.status.halted ? ", asleep" : "");
+  fflush(stdout); _exit(3);
+}
+
 int main(int argc, char** argv) {
   if(argc < 5) { fprintf(stderr, "usage: cachetrace <rom> <report or -> <from> <to>\n"); return 2; }
   Host host;
@@ -206,12 +217,13 @@ int main(int argc, char** argv) {
   host.cartridge->append("save.ram", 131072);
   ares::Node::System root;
   ares::Nintendo64::option("Homebrew Mode", "true");
-  ares::Nintendo64::option("Expansion Pak", "true");
+  ares::Nintendo64::option("Expansion Pak", getenv("NOPAK") ? "false" : "true");
   if(!ares::Nintendo64::load(root, "[Nintendo] Nintendo 64 (NTSC)")) return 1;
   auto slot = root->find<ares::Node::Port>("Cartridge Slot"); slot->allocate(); slot->connect();
   auto port = root->find<ares::Node::Port>("Controller Port 1");
   auto pad = port->allocate("Gamepad"); port->connect();
   auto pak = pad->find<ares::Node::Port>("Pak"); pak->allocate("Rumble Pak"); pak->connect();
   root->power();
+  signal(SIGTERM, where);
   for(;;) { ares::Nintendo64::cpu.recompiler.enabled = !trace_on; root->run(); }
 }

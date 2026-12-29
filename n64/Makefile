@@ -44,6 +44,13 @@ N64_CFLAGS += $(if $(ALL_OURS),-DR64_ALL_OURS)
 PIECES ?= $(ALL_OURS)
 N64_CFLAGS += $(if $(PIECES),-DR64_PIECES)
 N64_ASFLAGS += $(if $(PIECES),-DR64_PIECES) # (mem.S)
+# FOUR=1: what a console without the Expansion Pak needs (docs/14, "The build for 4 MB"): the memory by pieces and every room smaller.
+ifneq (,$(FOUR))
+POOL ?= 896
+N64_RSPASFLAGS += -DR64_FOUR # rsp_scene.S: where a palette is
+ROOMS ?= -DSCREEN_PICTURES=2 -DRUN_ROOM=192 -DSCENE_ROOM=2048 -DSCENE_MOST=1536 -DOBJECT_ROOM=0x40000
+N64_CFLAGS += -DR64_FOUR $(ROOMS)
+endif
 # POOL=<KB>: all of it by pieces, the level pages too, in so much memory (pool.c; docs/14). It wants a pack made with cut.
 N64_CFLAGS += $(if $(POOL),-DR64_POOL=$(POOL))
 N64_ASFLAGS += $(if $(POOL),-DR64_POOL)
@@ -72,7 +79,7 @@ $(shell mkdir -p $(BUILD_DIR) && echo $(REGION) > $(BUILD_DIR)/disc)
 endif
 $(BUILD_DIR)/options: FORCE
 	@mkdir -p $(BUILD_DIR)
-	@[ "$$(cat $@ 2>/dev/null)" = "$(EXTRA) $(OPT) $(if $(SNAPSHOT),snapshots) $(if $(DRIVE),drive) $(if $(HW),hw) $(if $(CHECKS),checks) $(LEVEL_CODE) $(CARTRIDGE_LEVELS) $(if $(SOUND_CART),cart) $(if $(TEXTURE_CART),textures) $(if $(PIECES),pieces) $(if $(POOL),pool$(POOL)) $(if $(INSPECTOR),inspector)" ] || echo "$(EXTRA) $(OPT) $(if $(SNAPSHOT),snapshots) $(if $(DRIVE),drive) $(if $(HW),hw) $(if $(CHECKS),checks) $(LEVEL_CODE) $(CARTRIDGE_LEVELS) $(if $(SOUND_CART),cart) $(if $(TEXTURE_CART),textures) $(if $(PIECES),pieces) $(if $(POOL),pool$(POOL)) $(if $(INSPECTOR),inspector)" > $@
+	@[ "$$(cat $@ 2>/dev/null)" = "$(EXTRA) $(OPT) $(if $(SNAPSHOT),snapshots) $(if $(DRIVE),drive) $(if $(HW),hw) $(if $(CHECKS),checks) $(LEVEL_CODE) $(CARTRIDGE_LEVELS) $(if $(SOUND_CART),cart) $(if $(TEXTURE_CART),textures) $(if $(PIECES),pieces) $(if $(POOL),pool$(POOL)) $(if $(FOUR),four $(ROOMS)) $(if $(INSPECTOR),inspector)" ] || echo "$(EXTRA) $(OPT) $(if $(SNAPSHOT),snapshots) $(if $(DRIVE),drive) $(if $(HW),hw) $(if $(CHECKS),checks) $(LEVEL_CODE) $(CARTRIDGE_LEVELS) $(if $(SOUND_CART),cart) $(if $(TEXTURE_CART),textures) $(if $(PIECES),pieces) $(if $(POOL),pool$(POOL)) $(if $(FOUR),four $(ROOMS)) $(if $(INSPECTOR),inspector)" > $@
 FORCE:
 $(OBJS): $(BUILD_DIR)/options Makefile
 $(BUILD_DIR)/rsp_land.o $(BUILD_DIR)/rsp_sea.o: rsp_surface.inc
