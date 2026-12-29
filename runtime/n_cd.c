@@ -90,6 +90,12 @@ int cd_lib_read(void)
 #endif
     for (i = 0; i < n; i++, to += size) {
         const uint8_t *data = raw + 12;
+#ifdef R64_POOL /* a page comes whole to one of its places: by pieces, when they are looked at (n64/pool.c) */
+        if (size == 2048 && n - i >= 32 && guest_lands(to, -1) && !pack_put_sounds(where + i, to)) {
+            int page = pack_page_of(where + i);
+            if (page >= 0) { guest_lands(to, page); cd_landed(to, 0x10000); i += 31; to += 31 * 2048; continue; }
+        }
+#endif
 #ifdef NO_SAMPLES
         if (size == 2048 && n - i >= 32 && pack_put_sounds(where + i, to)) { cd_landed(to, 0x10000); i += 31; to += 31 * 2048; continue; }
 #endif

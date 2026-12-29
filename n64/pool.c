@@ -1,0 +1,312 @@
+/* All of the game's 2 MB by pieces of 4 KB, for a console with 4 MB (docs/14, "The level pages by pieces"). make POOL=<KB>.
+ *
+ * The game believes that its memory is there, with 20 or 21 places of 64 KB for the pages of the level files. In truth there
+ * are PLACES pieces, and a piece gets one of them when it is touched:
+ *
+ *   the program's (below PIECES_END)   from the executable in the cartridge; it can go again while nobody has written it
+ *   the level pages'                   made from the pack (pack.c, pack_part) and what the game had written there put back;
+ *                                      it can always go: what is not as in the pack is put apart then (chunks)
+ *   the rest (heap, stack)             zeros, and it stays until the game empties its heap (guest_emptied)
+ *
+ * The one that goes is the one longest unused: at every picture the level pages' pieces are closed (guest_picture), and the
+ * first touch of each opens it again and says so. guest_lo is the table of all this as the processor wants it, two
+ * pieces an entry; guest_refill (mem.S) copies from it to the processor's own 32 entries, and what is closed or missing there
+ * ends in guest_piece. */
+#include <libdragon.h>
+#include <malloc.h>
+#include <string.h>
+#include "r64.h"
+#ifdef R64_POOL
+
+__asm__(".globl ram\nram = 0x40000000"); /* 80000000 + GUEST_HOME (guest.c) */
+enum { PIECE = 0x1000, ALL = RAM_SIZE / PIECE, LOW = PIECES_END / PIECE, PLACES = R64_POOL / 4 & ~1, PAGE = 0x10000, MOST_SLOTS = 21,
+       OPEN = 2, WRITE = 4, ANY = 0x19, /* of an entry: valid; may be written; kept in the cache, for everybody */ NONE = 0xFFFF };
+uint32_t guest_lo[ALL] __attribute__((aligned(8)));
+static uint8_t *places;
+static uint16_t place_of[ALL];                /* plus one; 0: it is not there */
+static uint8_t written[ALL];
+static uint16_t apart[ALL];                   /* its first chunk of words put apart, plus one */
+static struct { uint16_t piece; } holds[PLACES]; /* plus one; 0: free */
+static uint32_t used[PLACES], now = 1;
+static uint32_t program_at, program, program_end;
+static uint32_t slots_at, n_slots;            /* the level pages' places: where in memory, how many */
+static struct { uint16_t is; PackMap map; } slot[MOST_SLOTS]; /* the page in it, plus one: 0 none we know */
+uint32_t guest_pieces, guest_most, guest_brought, guest_away, guest_apart, guest_apart_most, guest_opened, guest_ticks, guest_stays, guest_tidied;
+
+/* What the game wrote and the pack does not have. In 42 level files up to 25,000 words, which would be 150 KB; but 19 in 20 of them
+ * are what was there plus a number that a few before had added too (where its page is, which texture it got). So a piece's
+ * are a line of bytes, in chunks: for each word one byte, how many words after the last (five bits, 0: the next two bytes
+ * say it) and which of the last five numbers was added (three bits); 5: another, in the next two bytes; 6: in four; 7: the end. */
+enum { ROOM = 62, CHUNKS = 48 * 16, RECENT = 5, SHORT = 5, LONG, END }; /* 48 KB; 35 if every written piece were away */
+typedef struct { uint16_t next; uint8_t b[ROOM]; } Chunk;
+static Chunk *chunks;
+static uint16_t chunk_free; /* plus one */
+
+static uint32_t *at_place(uint32_t p) { return (uint32_t *)(void *)(places + (place_of[p] - 1u) * PIECE); }
+static int of_pages(uint32_t p) { return n_slots && p * PIECE + PIECE > slots_at && p * PIECE < slots_at + n_slots * PAGE; }
+
+static void entry(uint32_t p) /* its line in the table; and if the processor has it among its own, there too */
+{
+    guest_lo[p] = place_of[p] ? (((uint32_t)places & 0x1FFFFFFF) / PIECE + place_of[p] - 1u) << 6 | ANY | OPEN | (written[p] ? WRITE : 0) : 1;
+    p &= ~1u;
+    C0_WRITE_ENTRYHI((uint32_t)ram + p * PIECE);
+    __asm__ volatile("nop; nop; tlbp; nop; nop; nop");
+    if ((int32_t)C0_INDEX() < 0) return;
+    C0_WRITE_ENTRYLO0(guest_lo[p]);
+    C0_WRITE_ENTRYLO1(guest_lo[p + 1]);
+    __asm__ volatile("nop; nop; tlbwi; nop; nop; nop");
+}
+
+static void forget(uint32_t p) /* what was put apart of it */
+{
+    uint32_t c = apart[p];
+    while (c) {
+        uint32_t next = chunks[c - 1].next;
+        chunks[c - 1].next = chunk_free; chunk_free = (uint16_t)c;
+        c = next; guest_apart--;
+    }
+    apart[p] = 0;
+}
+
+static void drop(uint32_t p) /* its contents are nobody's any more */
+{
+    forget(p);
+    if (!place_of[p]) return;
+    holds[place_of[p] - 1].piece = 0;
+    place_of[p] = 0; written[p] = 0; guest_pieces--;
+    entry(p);
+}
+
+/* What the cartridge says is in it: the parts of one or two pages (they do not start at a multiple of 4 KB). Zeros elsewhere. */
+static void made(uint32_t p, uint32_t *to)
+{
+    uint32_t from = p * PIECE, end = from + PIECE, k, i;
+    memset(to, 0, PIECE);
+    for (k = from > slots_at ? (from - slots_at) / PAGE : 0; k < n_slots && slots_at + k * PAGE < end; k++) {
+        uint32_t base = slots_at + k * PAGE, a = from > base ? from : base, b = end < base + PAGE ? end : base + PAGE;
+        if (slot[k].is) pack_part(&slot[k].map, a - base, b - base, (uint8_t *)to + (a - from));
+    }
+    for (i = 0; i < PIECE / 4; i++) to[i] = __builtin_bswap32(to[i]);
+}
+
+static uint32_t same_again(uint32_t *recent, uint32_t k, uint32_t more) /* the k-th, or a new one, to the front */
+{
+    for (; k; k--) recent[k] = recent[k - 1];
+    return recent[0] = more;
+}
+
+static uint32_t chunk_at, chunk_n; /* where the line of bytes is being written: the chunk, plus one, and the byte in it */
+static int say(uint32_t p, uint32_t byte)
+{
+    if (!chunk_at || chunk_n == ROOM) {
+        uint32_t next = chunk_free;
+        if (!next) return 0;
+        chunk_free = chunks[next - 1].next; chunks[next - 1].next = 0;
+        if (chunk_at) chunks[chunk_at - 1].next = (uint16_t)next; else apart[p] = (uint16_t)next;
+        chunk_at = next; chunk_n = 0;
+        if (++guest_apart > guest_apart_most) guest_apart_most = guest_apart;
+    }
+    chunks[chunk_at - 1].b[chunk_n++] = (uint8_t)byte;
+    return 1;
+}
+
+static int put_apart(uint32_t p) /* the words that are not as the cartridge says; 0: no room */
+{
+    static uint32_t was[PIECE / 4] __attribute__((aligned(16)));
+    const uint32_t *is = at_place(p);
+    uint32_t recent[RECENT] = { 0 }, i, k, more, gap, last = ~0u;
+    int ok = 1;
+    made(p, was);
+    forget(p);
+    chunk_at = 0;
+    for (i = 0; i < PIECE / 4; i++) if (is[i] != was[i]) {
+        more = is[i] - was[i]; gap = i - last; last = i;
+        for (k = 0; k < RECENT && recent[k] != more; k++) {}
+        if (k == RECENT) k = more + 0x8000 < 0x10000 ? SHORT : LONG;
+        ok &= say(p, (gap < 32 ? gap : 0) | k << 5);
+        if (gap >= 32) ok &= say(p, gap >> 8) & say(p, gap & 255);
+        if (k == LONG) ok &= say(p, more >> 24) & say(p, more >> 16 & 255);
+        if (k >= RECENT) ok &= say(p, more >> 8 & 255) & say(p, more & 255);
+        same_again(recent, k < RECENT ? k : RECENT - 1, more);
+    }
+    if (last != ~0u) ok &= say(p, END << 5);
+    if (!ok) forget(p);
+    return ok;
+}
+
+static void put_back(uint32_t p, uint32_t *to)
+{
+    uint32_t recent[RECENT] = { 0 }, c = apart[p], n = 0, i = ~0u, b, k, more;
+#define HEAR() (n == ROOM ? (c = chunks[c - 1].next, n = 1, chunks[c - 1].b[0]) : chunks[c - 1].b[n++])
+    if (!c) return;
+    while (b = HEAR(), (k = b >> 5) != END) {
+        if (b & 31) i += b & 31; else { b = HEAR(); i += b << 8 | HEAR(); }
+        if (k < RECENT) more = recent[k];
+        else {
+            more = 0;
+            if (k == LONG) { more = HEAR(); more = more << 8 | HEAR(); }
+            more = more << 8 | HEAR(); more = more << 8 | HEAR();
+            if (k == SHORT) more = (uint32_t)(int32_t)(int16_t)more;
+            k = RECENT - 1;
+        }
+        to[i] += same_again(recent, k, more);
+    }
+#undef HEAR
+}
+
+/* An even piece only goes to an even place: see guest.c. */
+static void bring(uint32_t p)
+{
+    uint32_t odd = p & 1, k, i, best, oldest, from = p * PIECE, to = from + PIECE, *w;
+again:
+    best = NONE; oldest = 0;
+    for (k = odd; k < PLACES; k += 2) {
+        uint32_t old = holds[k].piece, age;
+        if (!old) { best = k; break; }
+        old--;
+        if (old < LOW ? written[old] : !of_pages(old)) continue;
+        if (used[k] == ~0u) continue;
+        age = now - used[k] + 1;
+        if (best == NONE || age > oldest) best = k, oldest = age;
+    }
+    if (best == NONE) fatal("no place for the piece %06X of the game's memory: %u to stay, %u chunks of words apart", (unsigned)from, (unsigned)guest_stays, (unsigned)guest_apart);
+    if (holds[best].piece) {
+        uint32_t old = holds[best].piece - 1u;
+        if (written[old] && !put_apart(old)) { used[best] = ~0u; goto again; } /* no room for its words: it stays */
+        holds[best].piece = 0; place_of[old] = 0; written[old] = 0; guest_pieces--; guest_away++;
+        entry(old);
+    }
+    holds[best].piece = (uint16_t)(p + 1); place_of[p] = (uint16_t)(best + 1); written[p] = 0; used[best] = now;
+    if (++guest_pieces > guest_most) guest_most = guest_pieces;
+    guest_brought++;
+    w = at_place(p);
+    if (p < LOW) {
+        if (from < program) from = program;
+        if (to > program_end) to = program_end;
+        data_cache_hit_invalidate(w, PIECE);
+        if (from < to) dma_read((uint8_t *)w + from % PIECE, program_at + (from - program), to - from);
+        for (i = 0; i < PIECE; i += 4) w[i / 4] = p * PIECE + i >= from && p * PIECE + i < to ? __builtin_bswap32(w[i / 4]) : 0;
+    } else if (of_pages(p)) {
+        made(p, w);
+        put_back(p, w);
+    } else {
+        memset(w, 0, PIECE);
+        written[p] = 1; guest_stays++;
+    }
+}
+
+/* From the exception, with interrupts as they were (mem.S). why: 1 a write where only reading was allowed, 2 or 3 it is closed or not there (3: to write) */
+void guest_piece(uint32_t a, uint32_t why)
+{
+    uint32_t p = (a - (uint32_t)ram) / PIECE, t = C0_COUNT();
+    if (!place_of[p]) bring(p); else guest_opened++;
+    used[place_of[p] - 1] = now;
+    if (why != 2) written[p] = 1;
+    entry(p);
+    guest_ticks += C0_COUNT() - t;
+}
+
+void guest_picture(void) /* a new picture: the level pages' pieces are closed, to see which are wanted in it */
+{
+    uint32_t k;
+    now++;
+    for (k = 0; k < PLACES; k++) if (holds[k].piece && of_pages(holds[k].piece - 1u)) guest_lo[holds[k].piece - 1] &= ~(uint32_t)OPEN;
+    C0_WRITE_ENTRYLO0(1); C0_WRITE_ENTRYLO1(1);
+    for (k = 1; k < 32; k++) {
+        C0_WRITE_ENTRYHI(0x60000000 + k * 0x2000);
+        C0_WRITE_INDEX(k);
+        __asm__ volatile("nop; nop; tlbwi; nop; nop");
+    }
+}
+
+void guest_idle(void) /* there is time left in this picture: a written piece that has rested for a while is put apart now, and then it can go at once */
+{
+    uint32_t k, p, best = NONE;
+    for (k = 0; k < PLACES; k++) if (holds[k].piece && written[p = holds[k].piece - 1u] && p >= LOW && of_pages(p) && now - used[k] > 8 && used[k] != ~0u && (best == NONE || used[k] < used[best])) best = k;
+    if (best == NONE || guest_pieces < PLACES - 8) return;
+    p = holds[best].piece - 1u;
+    if (!put_apart(p)) { used[best] = ~0u; return; }
+    written[p] = 0; guest_tidied++;
+    entry(p);
+}
+
+void guest_slots(uint32_t at, uint32_t n) /* the game has just asked for that many places for pages, there: nothing in them yet */
+{
+    uint32_t p;
+    if (n > MOST_SLOTS) fatal("%u places for pages", (unsigned)n);
+    slots_at = at & (RAM_SIZE - 1); n_slots = n;
+    memset(slot, 0, sizeof slot);
+    for (p = slots_at / PIECE; of_pages(p); p++) {
+        if (p * PIECE >= slots_at && (p + 1) * PIECE <= slots_at + n * PAGE) drop(p);
+        else if (!place_of[p]) bring(p), written[p] = 1, entry(p); /* shared with the heap */
+    }
+}
+
+void guest_emptied(uint32_t at, uint32_t size) /* the game's heap, all of it, starts again from nothing */
+{
+    uint32_t p, from = at & (RAM_SIZE - 1), end = from + size;
+    n_slots = 0;
+    for (p = 0; p < ALL; p++) if (p * PIECE >= from && (p + 1) * PIECE <= end) drop(p); else forget(p);
+}
+
+/* A whole page comes to one of the places. page: its number in the pack, or -1: something else is going to be written there. 0: it is not one of them. */
+int guest_lands(uint32_t to, int page)
+{
+    uint32_t p, k, base = to & (RAM_SIZE - 1), i;
+    if (!n_slots || base < slots_at || (base - slots_at) % PAGE || (k = (base - slots_at) / PAGE) >= n_slots) return 0;
+    for (p = base / PIECE; p * PIECE < base + PAGE; p++) {
+        if (p * PIECE >= base && (p + 1) * PIECE <= base + PAGE) drop(p);
+        else if (!place_of[p]) bring(p); /* shared with another place, or with the heap: as it is now, before this one changes */
+    }
+    slot[k].is = 0;
+    if (page >= 0) { pack_page_map((uint32_t)page, &slot[k].map); slot[k].is = (uint16_t)(page + 1); }
+    for (p = base / PIECE; p * PIECE < base + PAGE; p++) if (place_of[p]) { /* those: the new page's part, over it */
+        uint32_t a = p * PIECE > base ? p * PIECE : base, b = (p + 1) * PIECE < base + PAGE ? (p + 1) * PIECE : base + PAGE, *w = at_place(p) + a % PIECE / 4;
+        if (page >= 0) pack_part(&slot[k].map, a - base, b - base, (uint8_t *)w); else memset(w, 0, b - a);
+        for (i = 0; i < (b - a) / 4; i++) w[i] = __builtin_bswap32(w[i]);
+        written[p] = 1; used[place_of[p] - 1] = now;
+        entry(p);
+    }
+    return 1;
+}
+
+int guest_program(uint32_t load, uint32_t size)
+{
+    uint32_t i, n;
+    program = load & (RAM_SIZE - 1); program_end = program + size;
+    program_at = dfs_rom_addr("game.exe") + 0x800;
+    if (program >= PIECES_END || program_end > RAM_SIZE || (program & 3) || (size & 3)) return 1;
+    n = program_end > PIECES_END ? program_end - PIECES_END : 0; /* what lies past the program's pieces is written once and for all */
+    program_end -= n;
+    for (i = 0; i < n; i += 4) ram_w32(ram + PIECES_END + i, __builtin_bswap32(io_read(program_at + program_end - program + i)));
+    return 0;
+}
+
+int pieces_open(void)
+{
+    uint32_t i;
+    if (!(places = memalign(PIECE * 2, PLACES * PIECE)) || !(chunks = malloc(CHUNKS * sizeof *chunks))) fatal("no memory for the game's");
+    for (i = 0; i < ALL; i++) guest_lo[i] = 1;
+    for (i = 0; i < CHUNKS; i++) chunks[i].next = (uint16_t)(i + 1 < CHUNKS ? i + 2 : 0);
+    chunk_free = 1;
+    return 0;
+}
+
+/* A snapshot has the pages in memory as they were. The pack says the same but for what the game had written, so only that has to be
+ * written (snapshot.c, which compares): first the places take the pages that the game's own table says (n_page_slots.c). */
+enum { TABLE = 0x80061030u, FIRST_SECTOR = 0x80061050u, HERE = 0x14 };
+void guest_from_snapshot(void)
+{
+    uint32_t n = mem_r32(TABLE + 0x28), at = mem_r32(TABLE + 0x2C), i;
+    if (!n || n > MOST_SLOTS || at % 4 || at >> 24 != 0x80) return;
+    guest_slots(at, n);
+    for (i = 0; i < n; i++) if (mem_r16(TABLE + i * 0x2C + 0x30) == HERE) guest_lands(at + i * PAGE, pack_page_of(mem_r32(FIRST_SECTOR) + (mem_r32(TABLE + i * 0x2C + 0x40) >> 1) * 32));
+}
+int guest_skips(uint32_t a) /* that word of the snapshot is of no page, or of what is never in memory */
+{
+    uint32_t k = (a - slots_at) / PAGE;
+    return n_slots && a >= slots_at && k < n_slots && (!slot[k].is || (slot[k].map.only_head && a - slots_at - k * PAGE >= 2048));
+}
+
+uint32_t guest_physical(const void *place) { fatal("%p has no fixed place", place); return 0; }
+#endif

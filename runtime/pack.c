@@ -666,6 +666,78 @@ void pack_ahead(int idle) /* called at every picture; idle: there is time left i
 }
 #endif
 
+#ifdef R64_POOL
+/* ---- A part of a page, for a program that keeps pages by pieces (n64/pool.c). An entry unpacks whole or not at all, so the pack has
+ * to be made with cut: 8 KB at most each. The last few are kept, because the next piece wanted is often a neighbour. ---- */
+enum { CUT = 8192, SMALL = 2048, BLOCKS_KEPT = 3 };
+static uint8_t block_room[BLOCKS_KEPT][CUT] __attribute__((aligned(16))), small_room[SMALL] __attribute__((aligned(16)));
+static uint32_t block_is[BLOCKS_KEPT], small_is, block_used[BLOCKS_KEPT], block_now; /* the entry in each, plus one */
+
+int pack_page_of(uint32_t lba)
+{
+    uint32_t i;
+    for (i = 0; i < n_extents; i++) if (lba - extents[i * 4] < extents[i * 4 + 1]) return extents[i * 4 + 2] == 1 && !((lba - extents[i * 4]) & 31) ? (int)(extents[i * 4 + 3] + (lba - extents[i * 4]) / 32) : -1;
+    return -1;
+}
+
+void pack_page_map(uint32_t p, PackMap *m)
+{
+    Recipe r;
+    Entry e;
+    uint32_t o = recipe_open(&r, p), k = 0, next = 0;
+    m->table = (uint16_t)o; m->recipe = r.at; m->n = (uint16_t)r.n; m->only_head = 0;
+    for (; r.left; k++) {
+        uint32_t size;
+        recipe_next(&r, &e);
+        size = e.size & 0xFFFFFF;
+        if (e.size >> 24 == 254) m->only_head = 1;
+        for (; next < 16 && next * 4096 < o + size; next++) { m->first[next].k = (uint16_t)k; m->first[next].at = (uint16_t)o; }
+        o += size;
+    }
+    for (; next < 16; next++) { m->first[next].k = (uint16_t)k; m->first[next].at = 0; }
+}
+
+static const uint8_t *whole(uint32_t id, const Entry *e) /* an entry, unpacked */
+{
+    uint32_t size = e->size & 0xFFFFFF, i, old = 0;
+    if (size <= SMALL) {
+        if (small_is != id + 1) { small_is = 0; at(e->where); unpack(small_room, size, e->next - e->where, e->size >> 24); small_is = id + 1; }
+        return small_room;
+    }
+    if (size > CUT) fatal("this pack has its entries whole: make it with cut");
+    for (i = 0; i < BLOCKS_KEPT; i++) {
+        if (block_is[i] == id + 1) { block_used[i] = ++block_now; return block_room[i]; }
+        if (block_used[i] < block_used[old]) old = i;
+    }
+    block_is[old] = 0; at(e->where); unpack(block_room[old], size, e->next - e->where, e->size >> 24);
+    block_is[old] = id + 1; block_used[old] = ++block_now;
+    return block_room[old];
+}
+
+void pack_part(const PackMap *m, uint32_t from, uint32_t to, uint8_t *out) /* the page's bytes from..to (within 4 KB); out: zeros */
+{
+    Entry e;
+    uint32_t o, k, ids[8], have = 0, first = 0;
+    if (m->only_head) { if (from < 16) { at(20 + 16 * n_extents + 4 * n_pages + 8 * (at(m->recipe), word())); at(word() + from); get(out, 16 - from); } return; }
+    if (from < m->table) { uint32_t n = (to < m->table ? to : m->table) - from; at(m->recipe - m->table + from); get(out, n); }
+    o = m->first[from >> 12].at; k = m->first[from >> 12].k;
+    for (; k < m->n && o < to; k++) {
+        uint32_t size, a, b, id;
+        if (k - first >= have) { have = m->n - k < 8 ? m->n - k : 8; first = k; at(m->recipe + 4 * k); words(ids, have); }
+        id = ids[k - first];
+        if (id >= n_entries) fatal("packed disc: bad data");
+        at(20 + 16 * n_extents + 4 * n_pages + 8 * id); words(&e.where, 3);
+        size = e.size & 0xFFFFFF;
+        a = o > from ? o : from; b = o + size < to ? o + size : to;
+        if (a < b) {
+            if (e.next - e.where == size) { at(e.where + (a - o)); get(out + (a - from), b - a); }
+            else memcpy(out + (a - from), whole(id, &e) + (a - o), b - a);
+        }
+        o += size;
+    }
+}
+#endif
+
 /* ---- The disc, whichever file holds it: a raw image (2352 bytes a sector) or a pack. Read by the drive
  * (cdrom.c) and by the CD library rewritten by hand (n_cd.c), which the N64 uses with no drive at all. ---- */
 static FILE *disc;

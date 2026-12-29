@@ -121,6 +121,9 @@ uint32_t level_entered(uint32_t pc) /* s3 the manager, s4 and s2 the level */
 #endif
         m = R[S3];
         w32(m + M_SLOTS, R[S1]);
+#ifdef R64_POOL
+        guest_slots(r32(m + M_MEMORY), R[S1]);
+#endif
         for (i = 0; (int32_t)i < i32(m + M_SLOTS); i++) {
             t = m + i * BIG_SLOT;
             mem_w16(t + 0x32, 1); mem_w16(t + 0x38, i);

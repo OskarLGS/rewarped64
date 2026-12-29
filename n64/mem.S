@@ -175,12 +175,45 @@ guest_first:
     nop
     .size guest_first, . - guest_first
 
+#ifdef R64_POOL
+# The processor looks for an address among its 32 entries, and it is not there: from the table of all the pieces (pool.c) to a
+# random one of them, two pieces at a time. If the piece is closed or missing the instruction stops again, elsewhere.
+    .section .text.guest_refill, "ax", @progbits
+    .globl guest_refill
+    .type guest_refill, @function
+guest_refill:
+    mfc0 k0, $8
+    lui k1, %hi(ram)
+    subu k0, k0, k1
+    srl k1, k0, 21
+    bnez k1, 1f
+    srl k0, k0, 13
+    sll k0, k0, 3
+    lui k1, %hi(guest_lo)
+    addu k1, k1, k0
+    lw k0, %lo(guest_lo)(k1)
+    lw k1, %lo(guest_lo + 4)(k1)
+    mtc0 k0, $2
+    mtc0 k1, $3
+    nop
+    nop
+    tlbwr
+    nop
+    nop
+    nop
+    eret
+    nop
+1:  j guest_first
+    nop
+    .size guest_refill, . - guest_refill
+#endif
+
 # The piece is brought right here, with everything stopped, and the instruction is tried again: whoever it belongs to does
 # not know. All the registers a C function may change are kept.
     .section .text.guest_missing, "ax", @progbits
     .type guest_missing, @function
 guest_missing:
-    addiu sp, sp, -192
+    addiu sp, sp, -208
     sd $1, 32(sp)
     sd $2, 40(sp)
     sd $3, 48(sp)
@@ -206,8 +239,29 @@ guest_missing:
     mfc0 a1, $13
     mfc0 a0, $8
     andi a1, a1, 0x7C
+#ifdef R64_POOL                 /* it may take several milliseconds (pool.c): interrupts go on meanwhile, if they were on */
+    mfc0 v0, $12
+    mfc0 v1, $14
+    sw v0, 192(sp)
+    sw v1, 196(sp)
+    li AT, ~2                   /* no longer "in an exception" */
+    and v0, v0, AT
+    mtc0 v0, $12
+    nop
+    nop
+    nop
+#endif
     jal guest_piece
     srl a1, a1, 2
+#ifdef R64_POOL
+    lw v0, 192(sp)
+    lw v1, 196(sp)
+    mtc0 v0, $12
+    nop
+    nop
+    nop
+    mtc0 v1, $14
+#endif
     ld v0, 176(sp)
     ld v1, 184(sp)
     mthi v0
@@ -230,7 +284,7 @@ guest_missing:
     ld $25, 160(sp)
     ld $31, 168(sp)
     ld $1, 32(sp)
-    addiu sp, sp, 192
+    addiu sp, sp, 208
     eret
     nop
     .size guest_missing, . - guest_missing

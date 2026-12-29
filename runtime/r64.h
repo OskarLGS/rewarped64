@@ -334,9 +334,18 @@ int pack_put_sounds(uint32_t lba, uint32_t to);
 void pack_covered(uint32_t from, uint32_t bytes);
 int pack_uploaded(uint32_t guest, uint32_t n, const PackSound **list);
 #endif
-#if defined N64 && defined SOUND_CART /* the third game's USA disc: its pages are known by number */
+#if defined N64 && defined SOUND_CART && !defined R64_POOL /* the third game's USA disc: its pages are known by number */
 #define PACK_AHEAD
 void pack_ahead(int idle);
+#endif
+#ifdef R64_POOL /* a part of a page, without making all of it (n64/pool.c) */
+typedef struct { uint32_t recipe; uint16_t table, n, only_head; struct { uint16_t k, at; } first[16]; } PackMap; /* first: for each 4 KB of the page, the entry it starts in, and where that one starts */
+int pack_page_of(uint32_t lba);                 /* the page that starts at that sector: its number in the pack, or -1 */
+void pack_page_map(uint32_t page, PackMap *map);
+void pack_part(const PackMap *map, uint32_t from, uint32_t to, uint8_t *out);
+void guest_slots(uint32_t at, uint32_t n), guest_emptied(uint32_t at, uint32_t size), guest_picture(void), guest_idle(void), guest_from_snapshot(void);
+int guest_lands(uint32_t to, int page), guest_skips(uint32_t at);
+extern uint32_t guest_away, guest_apart, guest_apart_most, guest_opened, guest_ticks, guest_stays, guest_tidied;
 #endif
 int pack_open(FILE *file);                      /* sectors on the disc, 0 if the file is not a packed disc */
 void pack_sector(uint32_t lba, uint8_t *out);
@@ -819,6 +828,7 @@ extern const struct level_hand level_hands[];
 extern const uint32_t level_nhands;
 void level_written(uint32_t at, uint32_t bytes); /* memory written in bulk: moves mem_epoch on if there was level code there */
 extern uint32_t mem_epoch;                /* moved on by DMA and kernel calls: level code may have changed (interp.c) */
+extern int level_code_stays;             /* it is only looked at again when something was written over it, not every 64 frames (hw.c) */
 extern const struct level_unit level_units[];
 extern const struct level_key level_keys[];
 extern const uint32_t level_nkeys;

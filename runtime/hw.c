@@ -111,6 +111,7 @@ static __attribute__((noinline)) void t2_fire(void)
     else hw_raise(6);
 }
 
+int level_code_stays; /* the trace's R64_STAYS: no, only when something is written there (docs/14) */
 void hw_tick(int cycles)
 {
     uint64_t next;
@@ -124,7 +125,7 @@ void hw_tick(int cycles)
         spu_settle();
         next_vblank += FRAME;
         hw_frames++;
-        if (!(hw_frames & 63)) mem_epoch++; /* level code is looked at again now and then, whatever happened (interp.c, level_find) */
+        if (!(hw_frames & 63) && !level_code_stays) mem_epoch++; /* level code is looked at again now and then, whatever happened (interp.c, level_find) */
         interp_stop = 1; /* noticed with hw_raise, below */
         kernel_vblank();
         hw_raise(0);

@@ -313,6 +313,7 @@ int main(int argc, char **argv)
         printf("started from %s at frame %lu\n", getenv("R64_SNAPSHOT_IN"), hw_frames);
     }
     pages_even = getenv("R64_EVEN") != NULL;
+    level_code_stays = getenv("R64_STAYS") != NULL;
     if (getenv("R64_POOL")) pool_open(getenv("R64_POOL"), argv[2]); /* R64_POOL=<KB>: the level pages in a pool of pieces (trace_pool.c, docs/14) */
     while (n < budget && interp_pc != RETURN_TO_HOST) { /* same stepping as the window, frame by frame */
         unsigned long frame = hw_frames;

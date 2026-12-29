@@ -15,7 +15,7 @@
 
 uint32_t guest_pc GP_AREA, guest_bad GP_AREA; /* the last instruction stopped, and the address it wanted (n64/mem.S) */
 unsigned long guest_faults;
-void guest_vector(void), guest_first(void);
+void guest_vector(void), guest_first(void), guest_refill(void);
 #ifdef R64_PIECES
 #define FIRST guest_first
 #else
@@ -36,16 +36,18 @@ static void translate(int n, uint32_t guest, const uint8_t *even, const uint8_t 
     C0_TLBWI();
 }
 
-static void hook(uint32_t vector)
+static void hook(uint32_t vector, void (*to)(void))
 {
     uint32_t *at = (uint32_t *)vector;
-    at[0] = 0x08000000 | ((uint32_t)FIRST >> 2 & 0x03FFFFFF); /* j */
+    at[0] = 0x08000000 | ((uint32_t)to >> 2 & 0x03FFFFFF); /* j */
     at[1] = 0;
     data_cache_hit_writeback(at, 8);
     inst_cache_hit_invalidate(at, 8);
 }
 
-#ifdef R64_PIECES
+#ifdef R64_POOL
+int pieces_open(void); /* pool.c */
+#elif defined R64_PIECES
 /* The first 384 KB of the game's memory are the kernel's and the original program: 72 KB are looked at while playing, and
  * the rest is code that ours has replaced (docs/14, "The holes given back"). So a piece of 4 KB is there only if somebody
  * has touched it: the first time the instruction stops, guest_missing (mem.S) calls guest_piece, and it goes on. What a
@@ -175,9 +177,15 @@ void guest_map(void)
 #endif
     translate(n++, 0x1F800000, scratch, 0, 0x1000); /* ponytail: the smallest page is 4 KB, so the 3 KB after the scratchpad reach our own small variables; the game never goes there (counted on the PC) */
     for (a = 0; n < 32; a += 0x2000) translate(n++, 0x60000000 + a, 0, 0, 0x1000); /* the rest, with nothing: addresses nobody looks up */
-    hook(0x80000080); /* translation missing, 64-bit addresses */
-    hook(0x80000000); /* the same, 32-bit */
-    hook(0x80000180); /* the rest */
+#ifdef R64_POOL
+    __asm__ volatile("mtc0 %0, $6; mtc0 $0, $5; nop; nop" : : "r"(1)); /* the first entry stays (wired), the others change hands; pages of 4 KB */
+    hook(0x80000080, guest_refill);
+    hook(0x80000000, guest_refill);
+#else
+    hook(0x80000080, FIRST); /* translation missing, 64-bit addresses */
+    hook(0x80000000, FIRST); /* the same, 32-bit */
+#endif
+    hook(0x80000180, FIRST); /* the rest */
 }
 
 void guest_access(uint64_t *r, uint32_t pc, uint32_t a)

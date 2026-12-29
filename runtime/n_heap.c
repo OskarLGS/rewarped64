@@ -12,6 +12,9 @@ int arena_set(void)
 {
     uint32_t start = R[A0], size = R[A1], whole = (size >> 2) << 2;
 
+#ifdef R64_POOL
+    guest_emptied(start, size);
+#endif
     w32(ARENA, start);
     w32(start, 0);
     R[V0] = whole;

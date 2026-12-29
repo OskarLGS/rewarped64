@@ -44,8 +44,11 @@ N64_CFLAGS += $(if $(ALL_OURS),-DR64_ALL_OURS)
 PIECES ?= $(ALL_OURS)
 N64_CFLAGS += $(if $(PIECES),-DR64_PIECES)
 N64_ASFLAGS += $(if $(PIECES),-DR64_PIECES) # (mem.S)
+# POOL=<KB>: all of it by pieces, the level pages too, in so much memory (pool.c; docs/14). It wants a pack made with cut.
+N64_CFLAGS += $(if $(POOL),-DR64_POOL=$(POOL))
+N64_ASFLAGS += $(if $(POOL),-DR64_POOL)
 PARTS = $(if $(ALL_OURS),,0 1 2 3 4 5 6 7) # the translated functions, in parts compiled side by side (tools/recomp.py)
-OBJS = $(BUILD_DIR)/main.o $(BUILD_DIR)/page.o $(BUILD_DIR)/print.o $(BUILD_DIR)/splash.o $(BUILD_DIR)/draw.o $(BUILD_DIR)/sound.o $(BUILD_DIR)/rsp_sound.o $(BUILD_DIR)/rsp_scene.o $(BUILD_DIR)/rsp_object.o $(if $(filter usa1 usa2,$(REGION)),,$(BUILD_DIR)/rsp_land.o $(BUILD_DIR)/rsp_sea.o) $(if $(filter usa1,$(REGION)),$(BUILD_DIR)/first_obj.o $(BUILD_DIR)/rsp_first_obj.o) $(BUILD_DIR)/mem.o $(BUILD_DIR)/guest.o $(RUNTIME:%=$(BUILD_DIR)/rt_%.o) $(BUILD_DIR)/recomp.o $(PARTS:%=$(BUILD_DIR)/recomp_p%.o) $(BUILD_DIR)/recomp_module.o $(if $(CARTRIDGE_LEVELS),$(BUILD_DIR)/levels.o)
+OBJS = $(BUILD_DIR)/main.o $(BUILD_DIR)/page.o $(BUILD_DIR)/print.o $(BUILD_DIR)/splash.o $(BUILD_DIR)/draw.o $(BUILD_DIR)/sound.o $(BUILD_DIR)/rsp_sound.o $(BUILD_DIR)/rsp_scene.o $(BUILD_DIR)/rsp_object.o $(if $(filter usa1 usa2,$(REGION)),,$(BUILD_DIR)/rsp_land.o $(BUILD_DIR)/rsp_sea.o) $(if $(filter usa1,$(REGION)),$(BUILD_DIR)/first_obj.o $(BUILD_DIR)/rsp_first_obj.o) $(BUILD_DIR)/mem.o $(BUILD_DIR)/guest.o $(if $(POOL),$(BUILD_DIR)/pool.o) $(RUNTIME:%=$(BUILD_DIR)/rt_%.o) $(BUILD_DIR)/recomp.o $(PARTS:%=$(BUILD_DIR)/recomp_p%.o) $(BUILD_DIR)/recomp_module.o $(if $(CARTRIDGE_LEVELS),$(BUILD_DIR)/levels.o)
 PYTHON ?= $(firstword $(wildcard /c/Python3*/python.exe) python3)
 # All the level files' code translated and in the cartridge, a level's at a time in memory (below; docs/06, "Code from level
 # files"). The other discs have only the pieces of LEVEL_CODE, always in memory.
@@ -69,7 +72,7 @@ $(shell mkdir -p $(BUILD_DIR) && echo $(REGION) > $(BUILD_DIR)/disc)
 endif
 $(BUILD_DIR)/options: FORCE
 	@mkdir -p $(BUILD_DIR)
-	@[ "$$(cat $@ 2>/dev/null)" = "$(EXTRA) $(OPT) $(if $(SNAPSHOT),snapshots) $(if $(DRIVE),drive) $(if $(HW),hw) $(if $(CHECKS),checks) $(LEVEL_CODE) $(CARTRIDGE_LEVELS) $(if $(SOUND_CART),cart) $(if $(TEXTURE_CART),textures) $(if $(PIECES),pieces) $(if $(INSPECTOR),inspector)" ] || echo "$(EXTRA) $(OPT) $(if $(SNAPSHOT),snapshots) $(if $(DRIVE),drive) $(if $(HW),hw) $(if $(CHECKS),checks) $(LEVEL_CODE) $(CARTRIDGE_LEVELS) $(if $(SOUND_CART),cart) $(if $(TEXTURE_CART),textures) $(if $(PIECES),pieces) $(if $(INSPECTOR),inspector)" > $@
+	@[ "$$(cat $@ 2>/dev/null)" = "$(EXTRA) $(OPT) $(if $(SNAPSHOT),snapshots) $(if $(DRIVE),drive) $(if $(HW),hw) $(if $(CHECKS),checks) $(LEVEL_CODE) $(CARTRIDGE_LEVELS) $(if $(SOUND_CART),cart) $(if $(TEXTURE_CART),textures) $(if $(PIECES),pieces) $(if $(POOL),pool$(POOL)) $(if $(INSPECTOR),inspector)" ] || echo "$(EXTRA) $(OPT) $(if $(SNAPSHOT),snapshots) $(if $(DRIVE),drive) $(if $(HW),hw) $(if $(CHECKS),checks) $(LEVEL_CODE) $(CARTRIDGE_LEVELS) $(if $(SOUND_CART),cart) $(if $(TEXTURE_CART),textures) $(if $(PIECES),pieces) $(if $(POOL),pool$(POOL)) $(if $(INSPECTOR),inspector)" > $@
 FORCE:
 $(OBJS): $(BUILD_DIR)/options Makefile
 $(BUILD_DIR)/rsp_land.o $(BUILD_DIR)/rsp_sea.o: rsp_surface.inc
@@ -94,7 +97,7 @@ $(BUILD_DIR)/shot: FORCE
 $(BUILD_DIR)/main.o: $(BUILD_DIR)/shot
 $(BUILD_DIR)/main.o: CFLAGS += $(if $(SHOT),-DDUMP_PICTURE=$(SHOT))
 $(BUILD_DIR)/first_obj.o: CFLAGS += -DHAND
-$(BUILD_DIR)/main.o $(BUILD_DIR)/draw.o $(BUILD_DIR)/first_obj.o $(BUILD_DIR)/guest.o: CFLAGS += -I../runtime
+$(BUILD_DIR)/main.o $(BUILD_DIR)/draw.o $(BUILD_DIR)/first_obj.o $(BUILD_DIR)/guest.o $(BUILD_DIR)/pool.o: CFLAGS += -I../runtime
 $(BUILD_DIR)/page.o: CFLAGS += -I../runtime -Os
 # Our page of options over the game's pause (page.c): only where it is known how this disc's game says that it is paused.
 $(BUILD_DIR)/main.o $(BUILD_DIR)/page.o: CFLAGS += $(if $(filter usa jpn,$(REGION)),-DOUR_PAGE) $(if $(filter eur,$(REGION)),-DOUR_PAGE -DLANGUAGES)

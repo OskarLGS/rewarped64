@@ -402,6 +402,9 @@ static __attribute__((noinline, noreturn)) void run_all(void)
 #endif
         interp_stop = 0;
         t = C0_COUNT();
+#ifdef R64_POOL
+        guest_picture();
+#endif
         while (hw_frames == frame && interp_pc != RETURN_TO_HOST) interp_run(interp_pc, ~0ull);
         t_run += C0_COUNT() - t;
         vibrate();
@@ -456,6 +459,9 @@ static __attribute__((noinline, noreturn)) void run_all(void)
 #endif
                 if (!draw_closed) display_show(fb);
             } else if (!draw_closed) rdpq_detach_show();
+#ifdef R64_POOL
+            { static uint32_t run_then; if (t_run - run_then < 22 * 46875) guest_idle(); run_then = t_run; }
+#endif
 #ifdef PACK_AHEAD
             { static uint32_t run_then; pack_ahead(t_run - run_then < 14 * 46875); run_then = t_run; }
 #endif
@@ -512,7 +518,14 @@ static __attribute__((noinline, noreturn)) void run_all(void)
             { extern unsigned room_used[3]; debugf("  room used: %u small tiles, %u big, %u triangles of the commands\n", room_used[0], room_used[1], room_used[2]); memset(room_used, 0, sizeof room_used); }
 #endif
             { heap_stats_t h; sys_get_heap_stats(&h); debugf("  memory left: %d KB\n", (h.total - h.used) >> 10); }
-#ifdef R64_PIECES
+#ifdef R64_POOL
+            {
+                static uint32_t b, w, o, t;
+                debugf("  the game's memory: %lu pieces there (at most %lu), %lu to stay; %lu brought, %lu sent away, %lu opened, %lu ms; words apart: %lu KB (at most %lu), %lu pieces ahead of time\n", guest_pieces, guest_most, guest_stays,
+                       guest_brought - b, guest_away - w, guest_opened - o, (guest_ticks - t) / 46875, guest_apart / 16, guest_apart_most / 16, guest_tidied);
+                b = guest_brought; w = guest_away; o = guest_opened; t = guest_ticks;
+            }
+#elif defined R64_PIECES
             debugf("  the program's memory: %lu pieces of 4 KB there, at most %lu written, %lu brought so far\n", guest_pieces, guest_most, guest_brought);
 #endif
             guest_faults = 0;

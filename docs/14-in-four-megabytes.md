@@ -277,11 +277,48 @@ On the way, a trap in our own tools: the first comparison said "no difference" b
 
 This is also the first half of the pages by pieces: the exception, the places and the entries are the same. What is missing for the level pages is keeping what the game wrote in them, and a pack that can be unpacked by blocks.
 
+## The level pages by pieces
+
+*29-12-2026.* The second half is written as well, for the USA disc: **all of the game's 2 MB live in a pool of 896 KB**, and nothing of the game was cut. It is not the ROM one gets by default: `make -C n64 POOL=896`, with a pack made with the option `cut`. With it 2,896 KB are free in level 1 of the 8 MB (m), against 2,168 without; for a console of 4 MB some 1,200 KB still have to come from elsewhere ("The sum at the end", above).
+
+**How it is done** (`n64/pool.c`; its head says it too). The same exception as before now serves all the memory, with three kinds of pieces:
+
+- *The program's*, as in "The holes given back".
+- *The level pages'.* When the game asks for a page of 64 KB, nothing is unpacked: we only write down which page is in which place, and where in the pack each 4 KB begin. A piece is made when it is touched. When its place is wanted for another, it goes, and what the game had written in it is put apart.
+- *The rest*: heap and stack. They stay.
+
+The piece that goes is the one longest unused. The processor does not tell which those are, so at every picture we close the pages' pieces: the first touch of each stops for an instant (some 2,000 times a second in all), opens it, and leaves the picture's number beside it.
+
+**A pack that can be opened in the middle.** A compressed entry can only be unpacked from its start, and entries were up to 64 KB long. `cut` stores them in blocks of 8 KB, each compressed by itself. The three last blocks unpacked are kept, because the piece beside is often asked for next. `runtime/test_pieces.c` makes 125,340 parts of pages alone and compares them with the whole pages: 0 differ.
+
+**What the game writes in its pages.** Much more than we thought: in the worst level file 25,000 words over all its pages. Stored as they are, with their place, that is 159 KB, more than what there was to win. But looking at them, 19 in 20 are what the pack had *plus a number that others had added too*: where the page landed, or which place a texture was given. So we keep differences, and remember the last five: most words take one byte, which says how far the word is from the last one and which of the five numbers to add. **35 KB for all the pages of the worst level**, all of them written at once.
+
+To know what was written one has to unpack the piece again and compare. That is half of what a written piece costs, so when a picture ends with time to spare, one of the pieces that has rested is compared then. If it is wanted out later, it just goes.
+
+**What it costs.** Milliseconds for 60 frames (1,000 is full speed), from the second second on (m):
+
+| Moment | Mean | Worst second | Work, mean | Work without the pool |
+|---|---|---|---|---|
+| Level 1, recorded game | 1,003 | 1,037 | 697 | |
+| `03:9000` | 1,020 | 1,147 | 694 | |
+| `1D` | 1,034 | 1,213 | 798 | |
+| `27s1:7140` (the heaviest) | 1,046 | 1,236 | 904 | 739 |
+| `10` | 1,075 | 1,322 | 954 | 784 |
+
+A second in which few pieces come costs almost what it did. What is dear is a piece: some 9 ms, and twice that if its block is one of those with the slower compressor. The heaviest second of `27s1` brings 30 and loses 266 ms on them. So the pool is not yet at full speed everywhere, and what decides is how many pieces come at the same moment, not how many there are. On the other hand loading a level is *faster* than before (1,492 ms against 1,908, and 1,141 against 1,603): what is not looked at is not unpacked.
+
+**Checked.** The whole recorded game, 82 pictures against the normal ROM's: 3 differ, all of the title's animation, which goes with the real time.
+
+**Three mistakes worth telling.**
+
+- It seemed clever to send away first the pieces nobody had written, as they are cheaper to lose. It made everything slower: they were the ones in use. Longest unused, and nothing else.
+- With one pack two moments stopped for lack of room for the words put apart, and with another they did not. The pool was blamed for a morning, and the unpacking after it. It was the measuring program: with a cartridge longer than 64 MB, the four bytes through which a ROM asks whether anybody hears its messages lie in the middle of what is being read. They fell in the compressed snapshot, everything after them came out wrong, and each word that did not match looked like something the game had written. The repair is in `tools/cachetrace/ares.patch`. The clue: the same code with the same level failed or not depending on *where in the cartridge* things were.
+- The second processor reads the land's and the sea's maps and knows nothing of pieces. They are copied for it first (`surface_map` in `n64/draw.c`).
+
 ## What this does not know
 
 - The robot does not play like a person and does not finish levels. "Never touched" means never in these runs.
-- The pool was real on the PC, but the console's times for it are sums, not measurements: pieces times what the compressors took in chapter 8. The pack with cut entries was measured, not made. The time the console needs to notice a missing piece is not counted.
-- On the console the second processor reads some of the pages by itself (the map of land and sea cells, `n64/draw.c`), and it does not see that a piece is missing nor that it left: those would have to be copied first. The PC cannot show such a mistake.
+- The pool runs on the console since 29-12-2026 (above), but only a few level files have been timed with it, and none has been played by a person.
 - "Longest without use" is known on the PC frame by frame. The console's address translation knows it more roughly.
 - All times are ares', which does not count what the graphics chip takes to paint nor its fight with the processor for memory. Nothing here has run on a console, with 4 MB or with 8.
 - The estimates are more likely to shrink than to grow: it is easy to forget what the new way needs for itself.
@@ -301,6 +338,15 @@ The pool, and the size of a pack in blocks (this one takes most of an hour):
 python3 -I tools/pool.py build/pc/trace extracted/usa/SCUS_942.44 "<image>.bin" 80014BC8 384 512 640 rec=build/level1s.rec
 python3 -I tools/pool.py build/pc/trace extracted/usa/SCUS_942.44 "<image>.bin" 80014BC8 384 512 640       # the 42 level files
 python3 -I tools/packblocks.py build/usa/cart.pack room=66250000                                      # with N64_INST set
+```
+
+The pool on the console:
+
+```sh
+python3 -I tools/pack.py "<image>.bin" build/usa/pieces.pack nodemo quick=65000000 sounds textures cut
+gcc -O2 -DR64_POOL -Iruntime -o build/test/pieces runtime/test_pieces.c && build/test/pieces build/usa/pieces.pack
+make -C n64 -j8 POOL=896 BUILD_DIR=../build/n64pool IMAGE=../build/usa/pieces.pack
+POOL=896 PACK=$PWD/build/usa/pieces.pack sh tools/bench.sh 27s1:7140 10 play
 ```
 
 With a step of 60 frames or more `R64_TOUCHED` also says which pieces are no longer as on the disc. `R64_READERS=<first>,<last>` names who reads a stretch of memory: that is how the few users of the original's code were found.

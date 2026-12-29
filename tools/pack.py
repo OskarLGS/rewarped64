@@ -1,6 +1,6 @@
 """Packs a disc image into a small file the programs can read in place of the image.
 
-Usage: python -I tools/pack.py <image>.bin <out>.pack [nodemo | only=en|es|fr|de|it[+...]] [fast | quick[=<bytes>]] [sounds] [textures]
+Usage: python -I tools/pack.py <image>.bin <out>.pack [nodemo | only=en|es|fr|de|it[+...]] [fast | quick[=<bytes>]] [sounds] [textures] [cut]
 
 nodemo also closes the hidden way into the other game's demo, whose files are left out anyway.
 only= does that too and keeps one language of the European disc (see one_language below), or some: only=en+es keeps two, all that a
@@ -14,6 +14,8 @@ or as they are too, until the pack is that long (without a number, QUICK_SIZE). 
 sounds leaves the recordings as they are, one behind another at the end of the pack, with an index: the
 N64 plays them from there while the game runs (runtime/spu_cart.c) and keeps none in memory. USA disc only.
 textures does the same with the pages of textures, for runtime/gpu_cart.c.
+cut stores the entries longer than 8 KB in blocks of that length, each compressed alone, so that a piece of a page can be made
+without the rest (n64/guest.c, docs/14). A recipe is a list of what comes next in a page, so nothing else changes.
 
 What goes in: the game's own files only (the demo of another game and the padding are left
 out: reading them gives zeros). Level files are not stored as files. The game reads them as
@@ -247,6 +249,7 @@ def choose(entries, blobs, sizes, often, room):
     return map(list, zip(*out))
 
 
+CUT = 8192  # the longest entry with cut
 BLOCKS = 254  # top byte of the length word
 
 
@@ -436,8 +439,9 @@ def one_language(pages, lang):
 def main():
     f = open(sys.argv[1], "rb")
     fast, open_sounds, open_textures = ("fast" in sys.argv[3:]), ("sounds" in sys.argv[3:]), ("textures" in sys.argv[3:])
+    cut = CUT if "cut" in sys.argv[3:] else PAGE
     quick = next((int(a[6:] or QUICK_SIZE) for a in sys.argv[3:] if a == "quick" or a.startswith("quick=")), 0)
-    args = sys.argv[:3] + [a for a in sys.argv[3:] if a not in ("fast", "sounds", "textures") and a[:5] != "quick"]
+    args = sys.argv[:3] + [a for a in sys.argv[3:] if a not in ("fast", "sounds", "textures", "cut") and a[:5] != "quick"]
     option = args[3] if len(args) > 3 else ""
     lang = option[5:] if option.startswith("only=") else ""
     langs = lang.split("+")
@@ -490,7 +494,7 @@ def main():
             change(lba, kept)
         for lba, n in levels:
             change(lba, one_language(read_pages(lba, n), lang))
-    through, often = {lba for name, lba, _ in game if name[-12:] in OFTEN}, set()  # the level files in OFTEN, and their entries
+    through, often = {lba for name, lba, _ in game if name[-12:] in OFTEN and cut == PAGE}, set()  # the level files in OFTEN, and their entries
     extents, plain, recipes, known, bare, sheets = [], bytearray(), [], {}, {}, {}  # bare: the recordings to be left as they are; sheets: the pages of textures
     at = 0
     for lba, n in levels + [(end, 0)]:
@@ -515,13 +519,15 @@ def main():
             for page in pages:
                 table, es = parts(page)
                 if page[2] in SOUND and open_sounds and page[:2] == b"\x34\x12":
-                    table, es = b"", [e for e, _ in sounds_apart(page)]
+                    table, es = b"", [e[i:i + (PAGE if sound else cut)] for e, sound in sounds_apart(page) for i in range(0, len(e), PAGE if sound else cut)]
                     bare.update((e, True) for e, sound in sounds_apart(page) if sound)
                 elif page[2] == TEXTURES and open_textures and page[:2] == b"\x34\x12":
                     table, es = b"", [page]
                     sheets[page] = True
                 elif page[2] in SOUND:
                     es = [r for e in es for r in recordings(e)]
+                else:
+                    es = [e[i:i + cut] for e in es for i in range(0, len(e), cut)]
                 ids = [known.setdefault(e, len(known)) for e in es]
                 if lba in through:
                     often.update(es)
