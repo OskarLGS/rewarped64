@@ -5,7 +5,7 @@ Until now every choice was made when the ROM was built. This chapter is about le
 | Row | Choices | From when |
 |---|---|---|
 | Picture | 512×240 (the original's), 512×480, 640×480 | on pressing A, after a moment of black |
-| Edges | sharp (the original's), smooth | at once, after a moment of black |
+| Edges | sharp (the original's), smooth | at once |
 | Shapes | steady, wobbly (the original's) | at once |
 | FPS counter | off (the original's), on | at once |
 | Language (European disc, with two in the pack) | those the cartridge has | at once |

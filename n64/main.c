@@ -252,13 +252,23 @@ static int room_for(int size)
     free(two); free(one);
     return two != 0;
 }
-/* What the player chose, between one picture and the next. For another size or smoothing the screen goes black for a moment. */
+/* Smoothing is only a few bits of the screen's chip, the same that display_init would write. Making the pictures again for it wanted some bytes
+ * more than they had just left, and with 4 MB there are none. Written while the chip shows nothing. */
+static void smoothing(void)
+{
+    volatile uint32_t *const control = (volatile uint32_t *)0xA4400000, *const line = (volatile uint32_t *)0xA4400010;
+    uint32_t bits = smooth ? 1u << 8 | 1u << 4 /* smoothed edges; and the odd dots taken out */ : UNSMOOTHED == FILTERS_DISABLED ? 3u << 8 : 2u << 8;
+    while ((*line & 0x3FE) > 2) { }
+    *control = (*control & ~(3u << 8 | 1u << 4 | 1u << 16)) | bits;
+    smooth_now = smooth;
+}
+/* What the player chose, between one picture and the next. For another size the screen goes black for a moment. */
 static void pictures_change(void)
 {
     int i, was = picture_size;
     draw_wait();
     draw_look(wobble, smooth);
-    if (picture_wanted == was && smooth == smooth_now) { picture_wanted = -1; options_save(); return; }
+    if (picture_wanted == was) { if (smooth != smooth_now) smoothing(); picture_wanted = -1; options_save(); return; }
     for (i = 1; i < pictures; i++) while (!display_try_get()) rspq_flush(); /* all but the one on the screen are ours: none is on its way there */
     display_close();
     picture_size = room_for(picture_wanted) ? picture_wanted : was; /* what was there before fits */
