@@ -117,7 +117,6 @@ far:
     .type guest_vector, @function
 guest_vector:
     mfc0 k0, $13                /* why */
-    bltz k0, 1f                 /* right after a jump: there is no going back there (the compiler never puts these there) */
     andi k0, k0, 0x7C
     addiu k0, k0, -8            /* translation (2, 3) or address (4, 5) */
     sltiu k0, k0, 16
@@ -141,7 +140,12 @@ guest_vector:
     sltu k1, k1, k0
     beqz k1, 1f
     nop
-2:  mfc0 k0, $8                 /* what address */
+2:  mfc0 k1, $13                /* right after a jump: the place is the jump's, and the lowest bit says so (guest_access) */
+    lw k0, %gprel(guest_pc)(gp)
+    srl k1, k1, 31
+    or k0, k0, k1
+    sw k0, %gprel(guest_pc)(gp)
+    mfc0 k0, $8                 /* what address */
     sw k0, %gprel(guest_bad)(gp)
     lui k0, %hi(guest_fault)
     addiu k0, k0, %lo(guest_fault)

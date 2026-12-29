@@ -52,7 +52,10 @@ enum { BIG = 128 }; /* with 96 a level with several moving textures made 130 to 
 #ifndef TILE_UNITS
 #define TILE_UNITS 560
 #endif
-enum { UNITS = TILE_UNITS, TILES = 320 }; /* no more than 512 of these: a primitive says its tile in nine bits */
+#ifndef TILE_NUMBERS
+#define TILE_NUMBERS 384
+#endif
+enum { UNITS = TILE_UNITS, TILES = TILE_NUMBERS }; /* no more than 512 of these: a primitive says its tile in nine bits */
 static const uint8_t units_of[KINDS] = { 4, 5, 4, 1, 3, 4 };
 #else
 enum { TILES = SMALL_TILES + BIG };
@@ -618,8 +621,11 @@ static void empty(int i)             /* a tile gives up its units and its number
     unit_n[i] = 0;
 }
 /* n units in a row for a tile, none wanted since `before`; -1: there are not. First those that are nobody's, for a small tile from one
- * end and for the others from the other, or the small ones would end up scattered and leave no four in a row. Then a tile as big
- * or bigger, by chance (see above); then whatever lies together. */
+ * end and for the others from the other, or the small ones would end up scattered and leave no four in a row. Then those of tiles that
+ * nobody has asked for in a while, RESTED pictures; by chance among them (see above). Without this many went that were asked for
+ * every second or third picture: 180 made again a second in one level, now 60. Then a tile as big or bigger that is only not in use
+ * now; then whatever lies together. */
+enum { RESTED = 8 };
 static __attribute__((noinline)) int find(int n, uint32_t before)
 {
     static uint32_t chance = 1;
@@ -627,6 +633,9 @@ static __attribute__((noinline)) int find(int n, uint32_t before)
     if (n == 1) { for (u = 0; u < UNITS; u++) if (whose(u) < 0) return u; }
     else for (u = UNITS - 1, run = 0; u >= 0; u--) if (whose(u) >= 0) run = 0; else if (++run == n) return u;
     chance = chance * 1664525 + 1013904223;
+    i = (int)((chance >> 16) * (uint32_t)TILES >> 16);
+    for (k = TILES; k; k--) { if (unit_n[i] == n && tiles[i].used + RESTED < before) return unit_at[i]; if (++i == TILES) i = 0; }
+    for (u = UNITS - 1, run = 0; u >= 0; u--) if ((i = whose(u)) >= 0 && tiles[i].used + RESTED >= before) run = 0; else if (++run == n) return u;
     i = (int)((chance >> 16) * (uint32_t)TILES >> 16);
     for (run = 0, k = TILES; k; k--) {
         if (unit_n[i] >= n && tiles[i].used < before) {
@@ -648,8 +657,11 @@ static Tile *place(int kind)
     while (u < 0) { draw_wait(); now += 2; loaded = 0; u = find(n, now - 1); } /* one picture needs more than there are: any */
     for (k = 0; k < n; k++) if ((i = whose(u + k)) >= 0) empty(i);
     for (i = 0; i < TILES && unit_n[i]; i++) {}
-    if (i == TILES) { /* no number: that of one at rest, and there is always one: no scene has as many as TILES */
-        for (i = 0; i < TILES - 1 && tiles[i].used >= now - 1; i++) {}
+    if (i == TILES) { /* no number: that of one at rest, and there is always one: no scene has as many as TILES. By chance too (see above) */
+        static uint32_t chance = 1;
+        chance = chance * 1664525 + 1013904223;
+        i = (int)((chance >> 16) * (uint32_t)TILES >> 16);
+        for (k = TILES - 1; k && tiles[i].used >= now - 1; k--) if (++i == TILES) i = 0;
         empty(i);
     }
     unit_at[i] = (uint16_t)u; unit_n[i] = (uint8_t)n;
@@ -2573,6 +2585,7 @@ void draw_scenes(void)
     scene_hooks.records_at = PhysicalAddr(scene_hooks.records);
     scene_hooks.make = scene_make;
     scene_hooks.still = scene_still;
+    scene_hooks.dropped = draw_wait;
 #ifndef R64_FIRST_GAMES
     scene_hooks.raw = scene_raw;
 #endif

@@ -280,7 +280,7 @@ static void pictures_made(void)
 #endif
 #ifdef R64_FOUR /* the same: 216 lines where the 240 have their middle, and black around them */
     *(volatile uint32_t *)0xA4400028 = ((get_tv_type() == TV_PAL ? 332 : 274) - SCREEN_LINES) << 16 | ((get_tv_type() == TV_PAL ? 332 : 274) + SCREEN_LINES);
-    *(volatile uint32_t *)0xA4400034 = 0x400;
+    *(volatile uint32_t *)0xA4400034 = picture_size ? 0x800 : 0x400;
 #endif
     moved_to = 0x260; /* the screen's chip has just been set up again */
     smooth_now = smooth;

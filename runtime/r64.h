@@ -463,6 +463,7 @@ extern struct SceneHooks {     /* all zero: this platform takes commands */
     void (*raw)(SceneRecord *r, uint32_t what, const uint32_t *words, int corners);
     int (*still)(uint32_t what); /* is what make prepared still good? It will be used in this picture */
     void (*draw)(Scene *s, int end, int slot, int off_x, int off_y);
+    void (*dropped)(void); /* may be zero. A picture that was begun will not be shown: nobody has waited for what it had sent, and its room is given again now */
 } scene_hooks;
 #ifndef SCENE_ROOM /* to try less: EXTRA="-DSCENE_ROOM=2048 -DOBJECT_ROOM=0x40000" (docs/14) */
 #define SCENE_ROOM 4096

@@ -500,7 +500,7 @@ static Scene *begin(uint32_t table, uint32_t screen)
         if (!scenes) fatal("no memory for the scenery's lists");
         for (i = 0; i < 3; i++) if (!(scenes[i].items = malloc(SCENE_MAX * 4))) fatal("no memory for the scenery's lists");
     }
-    if (scenes_in - scenes_out == 2) scenes_out++; /* never drawn: the game changed its mind */
+    if (scenes_in - scenes_out == 2) { scenes_out++; if (scene_hooks.dropped) scene_hooks.dropped(); } /* never drawn: the game changed its mind */
     sc = &scenes[scenes_in++ % 3];
     picture++;
     sc->table = table & (RAM_SIZE - 1);

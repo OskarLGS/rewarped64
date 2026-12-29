@@ -199,6 +199,9 @@ static void where(int) { //killed: a ROM that hangs may never come back from run
   static bool said; if(said) return; said = true; //(timeout sends it twice)
   auto& cpu = ares::Nintendo64::cpu;
   printf("\nstopped from outside: the processor at %08x, called from %08x, stack %08x; the second processor at %03x%s\n", (u32)cpu.ipu.pc, (u32)cpu.ipu.r[31].u64, (u32)cpu.ipu.r[29].u64, (u32)ares::Nintendo64::rsp.ipu.pc, ares::Nintendo64::rsp.status.halted ? ", asleep" : "");
+  if(getenv("DMEM")) for(u32 a = 0; a < 4096; a += 32) { //what the second processor has in its memory
+    printf("dmem %03x:", a); for(u32 i = 0; i < 32; i += 4) printf(" %08x", (u32)ares::Nintendo64::rsp.dmem.read<ares::Nintendo64::Word>(a + i)); printf("\n");
+  }
   fflush(stdout); _exit(3);
 }
 

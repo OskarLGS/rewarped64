@@ -109,6 +109,7 @@
 ## 29-12-2026
 - **The build for 4 MB is made without cuts (the author): no smaller picture, no slower game, nothing left out.** Why: the original did it with less memory; what was over was our own way of doing things, not the game.
 - **First that it works with 4 MB; what 8 MB then have to spare goes to better pictures (the author).** Why: it is one effort for two machines.
+- **The Expansion Pak is for a better game, not a condition for having one (the author).** Why: if it is there, it should be seen: larger pictures, textures, light; and shorter loads and steadiness where memory helps.
 - **It is a build apart (`FOUR=1`), not the ROM one gets by default.** Why: bringing the game's memory by pieces costs time in the heavy moments, and whoever has the 8 MB need not pay it.
 - **Tiles take as many small units as they need, instead of places of two sizes.** Why: with fixed places the levels that want many small ones and those that want many big ones could not both be served, and three ran at half their speed.
 - **Smoothing the edges changes only the video chip's bits; the pictures are not made again.** Why: the size is the same; closing the screen was a moment of black for nothing, and with 4 MB the new pictures did not fit.

@@ -188,8 +188,31 @@ void guest_map(void)
     hook(0x80000180, FIRST); /* the rest */
 }
 
+/* The instruction stopped was right after a jump, which has to be made again: to where. (Functions by hand have loads there: "return what
+ * this points at".) The registers are those from before the load, as the jump saw them. */
+static uint32_t jump_from(const uint64_t *r, uint32_t pc)
+{
+    uint32_t w = *(uint32_t *)pc, op = w >> 26, rs = w >> 21 & 31, rt = w >> 16 & 31, near = pc + 4 + ((uint32_t)(int32_t)(int16_t)w << 2);
+    int64_t s = (int64_t)r[rs], t = (int64_t)r[rt];
+    int yes;
+    if (op == 2 || op == 3) return ((pc + 4) & 0xF0000000) | (w & 0x03FFFFFF) << 2;
+    if (rs == 1 || (rs > 25 && rs < 30) || (op != 0 && op != 1 && (rt == 1 || (rt > 25 && rt < 30)))) fatal("a jump at %08X by a register that is not kept", (unsigned)pc);
+    if (op == 0 && ((w & 63) == 8 || (w & 63) == 9)) return (uint32_t)s;
+    switch (op == 1 ? 64 + (rt & 1) : op & ~16u) { /* 16 more: the "likely" ones, which do not get here if they do not jump */
+    case 64: yes = s < 0; break;
+    case 65: yes = s >= 0; break;
+    case 4: yes = s == t; break;
+    case 5: yes = s != t; break;
+    case 6: yes = s <= 0; break;
+    case 7: yes = s > 0; break;
+    default: yes = 0; fatal("no way back to the jump %08X at %08X", (unsigned)w, (unsigned)pc);
+    }
+    return yes ? near : pc + 8;
+}
+
 void guest_access(uint64_t *r, uint32_t pc, uint32_t a)
 {
+    if (pc & 1) { pc &= ~1u; guest_pc = jump_from(r, pc) - 4; pc += 4; } /* guest_fault goes on 4 after guest_pc */
     uint32_t w = *(uint32_t *)pc, rt = w >> 16 & 31, v = (uint32_t)r[rt];
     a -= GUEST_HOME;
     guest_faults++;
