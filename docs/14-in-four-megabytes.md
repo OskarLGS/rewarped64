@@ -1,8 +1,10 @@
 # 14. In four megabytes?
 
+**How it ended (29-12-2026): yes, in the emulator.** There is a build of the USA disc that plays on an emulated console of 4 MB, in the original's 512 dots, with nothing of the game cut: "The build for 4 MB", near the end. The rest of the chapter is told in the order it happened, and it begins with a "no". It is worth reading for why it was one: the sum was right, and what changed was the ways of doing things that it took for granted.
+
 An N64 comes with 4 MB of memory. A small box sold apart, the Expansion Pak, makes them 8, and our ROM needs it. This chapter is a study: where the 8 MB go, how much of its own memory the game really uses, what could be given back, and whether all that adds up to a ROM for a console without the box. The first two steps have been taken, and the hardest has been tried on the PC ("The experiment that decides", below). All of it is about the USA disc on 25-12-2026; what was learnt two days later is in "Two pictures at full speed", "Smaller caches", "The sum at the end of 27-12-2026" and "The holes given back", near the end, and changes the sum.
 
-**The short answer: no, not at the speed and with the picture we have today.** Every idea here together ends some 340 KB over. With pictures of 320 dots across instead of 512 it is still some 100 over. Only with two of those in memory instead of three does it fit, by about 40 KB, which is less than the error of the sum, and with two pictures the game slowed down by a quarter to a third (no longer: see below). But the steps are worth taking for the 8 MB build too: the first ones give more than one megabyte for better graphics.
+**The short answer, on that day: no, not at the speed and with the picture we have today.** Every idea here together ends some 340 KB over. With pictures of 320 dots across instead of 512 it is still some 100 over. Only with two of those in memory instead of three does it fit, by about 40 KB, which is less than the error of the sum, and with two pictures the game slowed down by a quarter to a third (no longer: see below). But the steps are worth taking for the 8 MB build too: the first ones give more than one megabyte for better graphics.
 
 A word on the figures: **(m)** is measured, **(e)** is estimated, that is, worked out from sizes or from a trial of something similar. 1 KB is 1,024 bytes, 4 MB are 4,096 KB.
 

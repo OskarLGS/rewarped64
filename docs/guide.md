@@ -10,7 +10,7 @@ This short guide walks you through building and running the game from **your own
   - **Japan (`SCPS-10073`):** PC (`REGION=jpn`) and N64, where the whole game fits; not yet played by a person.
   - **Japan, shop demo (`PAPX-90070`):** builds and passes automatic tests on PC; no ROM.
   - Check your SHA-1 against the table in the [README](../README.md#which-discs).
-- **For the N64 ROM:** an **Expansion Pak** (8 MB RAM). With only 4 MB the ROM stops on the start-up screen and tells you so.
+- **For the N64 ROM:** an **Expansion Pak** (8 MB RAM). With only 4 MB the ROM stops on the start-up screen and tells you so. There is a trial build for consoles without it, USA disc only and tried only in emulators: "A ROM for 4 MB", below.
 
 ## 1. Install the tools
 
@@ -116,6 +116,16 @@ Expected: `GTE checks passed`, `reverb/extras/quick road/chance checks passed`, 
    ```
    - **Expected result:** a 3-second start-up screen shows the logo, build version, disc, options, `Expansion Pak: found (8 MB)`, and detected controller accessory. Press **A** to skip or **B** to pause reading it; left and right choose the picture's size (USA).
    - To check the ROM saves, close `ares`'s window normally (killing it forcefully discards the `.ram` save file).
+
+### A ROM for 4 MB (a trial)
+For a console without the Expansion Pak. USA disc only, tried only in emulators; [chapter 14](14-in-four-megabytes.md) tells how it was done. It wants a pack of its own and a build folder of its own:
+```sh
+python3 -I tools/pack.py "<image>.bin" build/usa/pieces.pack nodemo quick=65000000 sounds textures cut
+make -C n64 FOUR=1 BUILD_DIR=../build/n64four IMAGE=../build/usa/pieces.pack
+~/n64/ares/squashfs-root/AppRun --setting Input/Defocus=Block --setting Nintendo64/ExpansionPak=false n64/rewarped64.z64
+```
+- **Expected result:** the start-up screen says `Expansion Pak: NOT FOUND (4 MB)` and the game starts all the same. Picture, speed of play and contents are those of the normal ROM; some heavy moments are slower. On the options page the two larger pictures say that they need the Expansion Pak.
+- The ROM is 66.7 million bytes, under the limit for flashcarts that save.
 
 ## Controls
 
