@@ -84,15 +84,15 @@ Expected: `GTE checks passed`, `reverb/extras/quick road/chance checks passed`, 
 1. **Pack the disc image** so it fits a 64 MB cartridge (a few minutes, pure Python):
    ```sh
    # USA (closes the hidden entry to the bundled demo of another game, and leaves the recordings and the textures where the console can read them from):
-   python3 -I tools/pack.py "<image>.bin" build/usa/quick.pack nodemo quick sounds textures
+   python3 -I tools/pack.py "<image>.bin" build/usa/quick.pack nodemo quick=64800000 sounds textures
 
    # Europe, keeping one language (en, es, fr, de or it; also closes the hidden demo entry):
-   python3 -I tools/pack.py "<image>.bin" build/eur/es.pack only=es sounds textures
+   python3 -I tools/pack.py "<image>.bin" build/eur/es.pack only=es quick=64800000 sounds textures
 
    # Japan (without the disc's extras, two programs that are not the game):
-   python3 -I tools/pack.py "<image>.bin" build/jpn/cart.pack sounds textures
+   python3 -I tools/pack.py "<image>.bin" build/jpn/quick.pack quick=64800000 sounds textures
    ```
-   - **Expected result:** `tools/pack.py` finishes only after rebuilding every sector and verifying it matches the source image (USA: 61.4 MB, or 59.0 without `quick`, which only makes loads shorter; Europe: about 61.8 MB with one language; Japan: 61.5).
+   - **Expected result:** `tools/pack.py` finishes only after rebuilding every sector and verifying it matches the source image (64.8 MB each). `quick=` is how long the pack may be: what is left of the cartridge is spent on making loads shorter. Without it: USA 59.0 MB, Europe about 61.8 with one language, Japan 61.5.
    - *(The three ROMs need `sounds` and `textures`: they read them from the cartridge when they are wanted, and `make` stops with a message if the pack was made without.)*
 
 2. **Build the ROM:**
@@ -102,9 +102,9 @@ Expected: `GTE checks passed`, `reverb/extras/quick road/chance checks passed`, 
    # Europe (with a folder of its own):
    make -C n64 REGION=eur BUILD_DIR=../build/n64eur IMAGE=../build/eur/es.pack
    # Japan (the same):
-   make -C n64 REGION=jpn BUILD_DIR=../build/n64jpn IMAGE=../build/jpn/cart.pack
+   make -C n64 REGION=jpn BUILD_DIR=../build/n64jpn IMAGE=../build/jpn/quick.pack
    ```
-   - **Expected result:** `n64/rewarped64.z64` (64.5 million bytes for USA; Europe single language stays under the 67,108,864-byte cartridge limit).
+   - **Expected result:** `n64/rewarped64.z64` (between 66.6 and 66.8 million bytes: under the 67,108,864 of the cartridge).
    - For SummerCart64 / flashcarts with 128 KB SRAM saving enabled, the ROM must not exceed **66,977,792 bytes** (the last 128 KB of the 64 MB SDRAM hold the save memory).
 
 3. **Run in ares:**

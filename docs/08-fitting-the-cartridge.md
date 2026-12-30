@@ -147,6 +147,17 @@ Two halts were left, long after the drawing had become fast: 4 to 5 seconds on t
 
 The eight pages of the lost life: 728 ms before, 35 now. Of what is left in the first three, some 250 ms are the cartridge and 130 the bytes turned round.
 
+**All that is left of the cartridge, and the other two discs too** (30-12-2026). The Japanese and the European packs had never been made with `quick`: they were some 61.5 MB without it, about what the USA one is with it, and looked full. But that budget was set for ROMs with a snapshot inside, which are for measuring. One to play has room for a pack of 64.8 MB, and `quick=64800000` spends it. Milliseconds of the slowest 60 frames at each place (full speed: 1,000; Europe, 1,200):
+
+| Load | Before | After |
+|---|---|---|
+| Japan, leaving 1B | 3,357 | 2,073 |
+| Japan, from the first screens into the opening | 2,341 | 1,629 |
+| Europe in Spanish, leaving 1B | 1,580 and 1,481 | 1,335 and 1,426 |
+| Europe in Spanish, the same | 1,683 | 1,262 |
+
+(Leaving 1B was timed with packs of 65.0 MB, a little longer.) A European ROM with two languages is at the limit already and cannot have it.
+
 Other levels' pages, at their start and in play, gain only what the budget gave them: two thirds of the time LZMA took them is still there. Not done: unpacking a little of the neighbours in each picture before they are asked for, which would hide that too.
 
 **Two more, that evening.** The second in which a level is left and the room between levels comes in still took 1,570 ms from `1B`. Frame by frame, one picture alone took 513 ms and another, five frames later, 185: 28 pages, and seven of them were sound.

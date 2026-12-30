@@ -8,9 +8,9 @@ cartridge has room for, and the N64's page of options chooses between them (n64/
 fast stores entries with aPLib instead of LZMA: about a fifth bigger (USA 62 MB instead of 52), and
 unpacked many times faster, which the N64 needs (a page of LZMA took it 155 ms). It compresses with
 libdragon's mkasset (found through N64_INST, or in C:/n64/toolchain).
-quick chooses for each entry: the pages that every way out of a level goes through (OFTEN, below; USA disc) as they
+quick chooses for each entry: the pages that every way out of a level goes through (OFTEN, below) as they
 are, not compressed, and of the rest those that save the console most time for each byte they add, with aPLib
-or as they are too, until the pack is that long (without a number, QUICK_SIZE). Any program that reads packs reads it.
+or as they are too, until the pack is that long (without a number, QUICK_SIZE; for a ROM to play, 64800000). Any program that reads packs reads it.
 sounds leaves the recordings as they are, one behind another at the end of the pack, with an index: the
 N64 plays them from there while the game runs (runtime/spu_cart.c) and keeps none in memory. USA disc only.
 textures does the same with the pages of textures, for runtime/gpu_cart.c.

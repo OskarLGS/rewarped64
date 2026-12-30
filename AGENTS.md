@@ -36,7 +36,7 @@ python3 -I tools/isols.py "<image>.bin" extracted/usa          # the disc's file
 make -j8                                                       # PC, USA; REGION=eur, jpn, jpn-demo, usa1, usa2 for the others
 build/pc/rewarped extracted/usa/SCUS_942.44 "<image>.bin"      # play (a third argument N: N frames without a brake, and the speed)
 build/pc/trace extracted/usa/SCUS_942.44 "<image>.bin" 600 [recording]   # 600 million instructions, and the state's sum at the end
-python3 -I tools/pack.py "<image>.bin" build/usa/quick.pack nodemo quick sounds textures   # the pack the USA ROM needs (cart.pack: without quick)
+python3 -I tools/pack.py "<image>.bin" build/usa/quick.pack nodemo quick sounds textures   # the pack the USA ROM needs (cart.pack: without quick; to play, on the three discs: quick=64800000)
 make -C n64 -j8 IMAGE=../build/usa/quick.pack                  # n64/rewarped64.z64: never commit nor publish it
 timeout 150 $ARES --setting Input/Defocus=Block n64/rewarped64.z64   # what the ROM prints comes out in the terminal
 ```
