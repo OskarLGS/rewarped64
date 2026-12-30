@@ -154,7 +154,7 @@ The eight pages of the lost life: 728 ms before, 35 now. Of what is left in the 
 | Japan, leaving 1B | 3,357 | 2,073 |
 | Japan, from the first screens into the opening | 2,341 | 1,629 |
 | Europe in Spanish, leaving 1B | 1,580 and 1,481 | 1,335 and 1,426 |
-| Europe in Spanish, the same | 1,683 | 1,262 |
+| Europe in Spanish, from the first screens into the opening | 1,683 | 1,262 |
 
 (Leaving 1B was timed with packs of 65.0 MB, a little longer.) A European ROM with two languages is at the limit already and cannot have it.
 
