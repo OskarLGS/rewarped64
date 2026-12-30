@@ -54,6 +54,9 @@ endif
 # POOL=<KB>: all of it by pieces, the level pages too, in so much memory (pool.c; docs/14). It wants a pack made with cut.
 N64_CFLAGS += $(if $(POOL),-DR64_POOL=$(POOL))
 N64_ASFLAGS += $(if $(POOL),-DR64_POOL)
+# Big lights on a layer of their own (docs/09), when the player wants them (page.c). LIGHT_LAYER= leaves it out; the build for 4 MB has no room for it.
+LIGHT_LAYER ?= $(if $(FOUR),,$(TEXTURE_CART))
+N64_CFLAGS += $(if $(LIGHT_LAYER),-DLIGHT_LAYER)
 PARTS = $(if $(ALL_OURS),,0 1 2 3 4 5 6 7) # the translated functions, in parts compiled side by side (tools/recomp.py)
 OBJS = $(BUILD_DIR)/main.o $(BUILD_DIR)/page.o $(BUILD_DIR)/print.o $(BUILD_DIR)/splash.o $(BUILD_DIR)/draw.o $(BUILD_DIR)/sound.o $(BUILD_DIR)/rsp_sound.o $(BUILD_DIR)/rsp_scene.o $(BUILD_DIR)/rsp_object.o $(if $(filter usa1 usa2,$(REGION)),,$(BUILD_DIR)/rsp_land.o $(BUILD_DIR)/rsp_sea.o) $(if $(filter usa1,$(REGION)),$(BUILD_DIR)/first_obj.o $(BUILD_DIR)/rsp_first_obj.o) $(BUILD_DIR)/mem.o $(BUILD_DIR)/guest.o $(if $(POOL),$(BUILD_DIR)/pool.o) $(RUNTIME:%=$(BUILD_DIR)/rt_%.o) $(BUILD_DIR)/recomp.o $(PARTS:%=$(BUILD_DIR)/recomp_p%.o) $(BUILD_DIR)/recomp_module.o $(if $(CARTRIDGE_LEVELS),$(BUILD_DIR)/levels.o)
 PYTHON ?= $(firstword $(wildcard /c/Python3*/python.exe) python3)

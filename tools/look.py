@@ -53,13 +53,11 @@ def console(path):
                 rows.append(line[3:].strip())
             elif rows or "CPU EXCEPTION" in line:
                 break
-            if len(rows) == 240:
-                break
         p.kill()
     if not rows:
         return None, 0
     raw = b"".join((int(r[k:k + 4], 16) >> 1).to_bytes(2, "little") for r in rows for k in range(0, len(r), 4))
-    return Image.frombytes("RGB", (len(rows[0]) // 4, len(rows)), raw, "raw", "BGR;15").resize((512, 240)), frame
+    return Image.frombytes("RGB", (len(rows[0]) // 4, len(rows)), raw, "raw", "BGR;15").resize((512, 240), Image.Resampling.BOX), frame  # the big sizes too, brought down
 
 
 def original(moment, frame):

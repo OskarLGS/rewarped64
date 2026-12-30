@@ -1,12 +1,13 @@
 # 15. A page of options
 
-Until now every choice was made when the ROM was built. This chapter is about letting the player choose: a page of our own, inside a game that knows nothing about it, with the size of the picture, two ways to change its look and, on the European disc, the language. All of it dates from 27-12-2026, for the N64 only, and has been run in ares and nowhere else.
+Until now every choice was made when the ROM was built. This chapter is about letting the player choose: a page of our own, inside a game that knows nothing about it, with the size of the picture, three ways to change its look and, on the European disc, the language. It dates from 27-12-2026 (the lights, from 30-12-2026), for the N64 only, and has been run in ares and nowhere else.
 
 | Row | Choices | From when |
 |---|---|---|
 | Picture | 512×240 (the original's), 512×480, 640×480 | on pressing A, after a moment of black |
 | Edges | sharp (the original's), smooth | at once |
 | Shapes | steady, wobbly (the original's) | at once |
+| Lights | simple, rich (nearer the original's) | at once |
 | FPS counter | off (the original's), on | at once |
 | Language (European disc, with two in the pack) | those the cartridge has | at once |
 
@@ -103,6 +104,10 @@ With each pixel of a 16-bit picture the memory keeps a few hidden bits, that onl
 We were writing "fully covered" always. The option writes the true number, and turns the video chip's filter on (`draw_look`). What is solid needs nothing read back for that, so **the graphics chip has the same work**. What is see-through reads the picture anyway, and leaves the number that was there. In a trial of eight seconds in ares each second took what it took before, give or take 2 ms.
 
 It is not the best smoothing there is. It is done with the neighbours that ended up in the picture, not with what was really behind; the edges between two triangles of one surface are softened a little too; and the picture is a touch softer everywhere, because the same filter stretches 512 dots to the width of the screen gradually instead of repeating some of them. Hence a choice, and not the way it always is. A television's cable softens more than this.
+
+## Rich lights
+
+In the original an explosion adds its light to what is behind it. The N64 has no such sum, and ours were paler, above all the big ones. "Rich" adds them in another way, on a picture of their own, and comes much nearer. It gives the graphics chip more work: how it is done, and what it costs, is in [chapter 9](09-drawing-natively.md#light-on-a-layer-of-its-own).
 
 ## Shapes that tremble
 

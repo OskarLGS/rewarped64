@@ -855,9 +855,9 @@ Mean difference to the original in steps of 31. Time per 60 frames: `03` from 1,
 
 **What stays.** An explosion is salmon and not red and yellow: a tile that adds keeps only how much each texel adds and how white it is, not its colour.
 
-## Light on a layer of its own (a trial, off)
+## Light on a layer of its own
 
-`make -C n64 ... EXTRA=-DLIGHT_LAYER`. Without it the program is instruction for instruction the one before. (25-12-2026.)
+Written on 25-12-2026 as a trial, off. Since 30-12-2026 the player chooses it in our page of options (`LIGHTS`: `SIMPLE` or `RICH`; [chapter 15](15-options.md)). It starts as `SIMPLE`. The build for 4 MB does not have it.
 
 **The problem.** To add a light to a picture is a sum for each of red, green and blue, which stops at the brightest. The part of the N64 that mixes with the picture, the blender, does not stop: past the brightest it starts again from black. So we ask it for something else, light × a + picture × (1 - a), which cannot pass. But "a" is one number for the three colours. A strong red light has a high "a", and takes away the ground's green and blue, which a sum would have left alone. Lights that cross lose even more.
 
@@ -888,17 +888,44 @@ Steps from the original, and the estimate of what the drawing chip takes per 60 
 
 - The first version had a layer as wide as the picture and up to 300 squares a picture: `1B` 1.02 steps, but 1,242 ms of the drawing chip in the worst second. Now the layer has half the columns, and there are 150 squares (`LIGHT_CELLS`). With 230: 1,033 ms.
 - When lights at nearly the same distance shared a list, one behind a big ball was drawn over it (`1B`, 2.57 steps, worse than without a layer). Now each has its list while there are squares left, and after that it goes with one *behind* it.
-- A red shield came out white with red specks. Its texture is grey, and greys rounded to five bits a colour are a little off, each its own way: "how near white" went from nothing to all by accident. The old way has the same fault. `EXTRA=-DLIGHT_GREYS` mends it there and costs nothing: `05` at 6,190 from 2.78 to 2.69.
+- A red shield came out white with red specks. Its texture is grey, and greys rounded to five bits a colour are a little off, each its own way: "how near white" went from nothing to all by accident. The old way had the same fault, and since 30-12-2026 is mended too.
 
 **Tried on the PC and left out** (the console's formula in place of the exact sum; steps in `05` at 6,201, 2.50 the old way). Each texel's own colour, or the line of colours, mixed straight into the picture: 4.0 and 3.8, worse, because a purer red takes more away. The light's colour plus a fixed 0.3 for the background: 2.2. The layer with today's whitened colours: 2.4; with one pure colour a texture and no white, 0.64. The usual formula of a "screen", a + b - a × b, for the final sum: 1.4 and too pale.
 
 **What is missing.**
 
-- The worst seconds: the main processor must lose the 45 to 95 ms it gained. Not profiled. The suspects are the search for the line of colours of a new texture and the box of each light, worked out in every picture.
 - Lights that pile up *on the layer* still take from each other: yellow under red turns orange, and a white flash can go behind a red one (`05` at 6,190).
 - A lightning bolt that passes behind and in front of a ball is all in front or all behind.
 - Small lights (the smoke and the sparks of `10`) are as pale as before.
 - Only a few moments of four levels were looked at, in ares, and no real console.
+
+**Made quick enough, and for every size** (30-12-2026). Three things were missing for it to be more than a trial:
+
+- *The search for the line of colours.* The profile said it at once: with the smoke of `10`, 175 ms in a second. Smoke is a drawing that changes, so each picture had new textures, and for each one 36 lines were tried against up to 81 texels. But the new texture has the same sixteen colours as the last. Now what was found is kept by those colours, and of the texels only the different ones are tried: 28 ms, and in `05` and `1B` nothing that can be seen.
+- *The big sizes.* The layer is always half as wide as the picture and as tall as the game's, 320 by 240 at most. Its lights are drawn by the version of the scenery's program that leaves the height alone, the one that pictures with half the lines use (chapter 15). Only the sum, square by square, is done in the picture's own dots.
+- *Changing it while playing.* A model's triangles are kept painted for one way or the other, so when the player changes it they are all forgotten and painted again.
+
+It also came out broken, five days after it was written, and nothing had said so: the option for smooth edges wrote its own drawing modes over the layer's, and a glow became a flat blue disc. Code that is off is not tried by anybody. That is one more reason for the row in the page.
+
+| Steps from the original | `05`, 6,190 | `05`, 6,205 | `1B`, 6,200 | `18`, 6,250 | `10`, 6,200 |
+|---|---|---|---|---|---|
+| Simple, 512 by 240 | 2.78 | 2.73 | 1.70 | 1.86 | 0.71 |
+| Rich, 512 by 240 | 1.41 | 1.22 | 1.12 | 1.47 | 0.75 |
+| Simple, 640 by 480 | 2.91 | 2.81 | 1.88 | 2.03 | 0.76 |
+| Rich, 640 by 480 | 1.57 | 1.35 | 1.33 | 1.66 | 0.81 |
+
+(The big size is brought down to the original's to compare, so it can never be at 0: it has detail that the original lacks.)
+
+What it costs, at 512 by 240, with the code placed again for it (`tools/cachetrace/again.sh`: it had been a tenth slower before, for the caches and not for its work):
+
+| ms of 1,000: mean, worst | `05` | `1B` | `18` | `10` | `03` | level 1 |
+|---|---|---|---|---|---|---|
+| Main processor, simple | 610, 656 | 714, 832 | 708, 848 | 794, 823 | 706, 847 | 653, 721 |
+| Main processor, rich | 656, 782 | 746, 866 | 740, 891 | 829, 885 | 714, 859 | 655, 723 |
+| Drawing chip, simple | 514, 671 | 487, 648 | 463, 594 | 488, 611 | 429, 467 | 482, 531 |
+| Drawing chip, rich | 570, 807 | 663, 943 | 634, 799 | 589, 803 | 447, 487 | 497, 533 |
+
+The drawing chip in `1B` is the tightest, 943 of 1,000 by a calculation that leaves out the waits for the shared memory. So it is the first thing to look at on a real console, and why the option starts as `SIMPLE` even if ares keeps up with everything.
 
 ## Few calls, many triangles
 

@@ -235,7 +235,7 @@ static uint16_t plain_pixel(uint16_t p, int dark, const uint8_t *hue)
         if (b < low) low = b;
         if (hue[2] < pale) pale = hue[2];
         white = low * 255 / m - pale;
-        white = white > 0 ? white * 255 / (255 - pale) : 0;
+        white = white > 0 && pale <= 240 ? white * 255 / (255 - pale) : 0; /* a grey light has no way to white */
         m = (m * 8 + m / 4) * (dark - 2);
         return (uint16_t)(white * 256 + (m > 255 ? 255 : m));
     }

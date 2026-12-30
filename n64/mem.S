@@ -173,7 +173,9 @@ guest_first:
     lui k1, %hi(ram)
     subu k0, k0, k1
     srl k0, k0, 21
-    beqz k0, guest_missing
+    bnez k0, 3f
+    nop
+    j guest_missing             /* (not a branch: the placement may put it further than one reaches) */
     nop
 3:  j guest_vector
     nop

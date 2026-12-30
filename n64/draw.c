@@ -380,6 +380,7 @@ static __attribute__((noinline)) void copy_into(const uint32_t *f, int clip_x, i
 static int sx11(uint32_t v) { return ((int)(v & 0x7FF) ^ 0x400) - 0x400; }
 
 #ifdef LIGHT_LAYER
+extern int lights; /* page.c */
 #include "light_ramp.h"
 #else
 enum { ramp = 0, layer_on = 0, RAMP_KEY = 0 };
@@ -406,9 +407,7 @@ static uint16_t pixel(uint32_t p, int dark, uint32_t pale)
             uint32_t l = r < g ? (r < b ? r : b) : (g < b ? g : b);
             l = l * 255 / m;
             white = l > pale ? (l - pale) * 255 / (255 - pale) : 0;
-#ifdef LIGHT_GREYS
             if (pale > 240) white = 0; /* greys, each rounded to five bits its own way: the corners' colour, or a red light through them is white */
-#endif
         }
         m = m << 3 | m >> 2;
         if (dark == 4) m = m > 127 ? 255 : m * 2;
@@ -568,7 +567,7 @@ static __attribute__((noinline)) void light_of(Tile *t, int depth, int tx, int t
     if (t->hue[2] < t->pale) t->pale = t->hue[2];
     t->twice = brightest <= 16;
 #ifdef LIGHT_LAYER
-    if (ramp) ramp_of(t, seen, n);
+    if (ramp) ramp_of(t, seen, n, depth ? 0 : colours + (cx & (VW - 1)), 16);
 #endif
 #ifdef R64_FIRST_GAMES
     /* Several hues have no colour in common to give to the corners. As the blender wants a texel's amount or its colour, not both,
@@ -1024,6 +1023,7 @@ enum { RUN = RUN_ROOM }; /* triangles in a picture; the rest go through the queu
 static Ready *run;                     /* 0: this way is closed */
 static int run_open, run_next, run_end; /* the first of the run at hand, the next free one, the end of this picture's half */
 static uint32_t run_overlay, run_view;
+static __attribute__((unused)) uint32_t scene_overlays[2]; /* the scenery's program for the size's own height, and for half of it (scene_turn) */
 static void set_mode(int m);
 
 static __attribute__((noinline)) void send_run(void)
@@ -1032,7 +1032,7 @@ static __attribute__((noinline)) void send_run(void)
     data_cache_hit_writeback(&run[run_open], (unsigned long)(run_next - run_open) * sizeof *run);
     if (mode == 1) set_mode(0); /* as in scene_draw */
 #ifdef LIGHT_LAYER
-    rspq_write(run_overlay, 0, layer_on ? light_run_view : run_view, 0, 0, 0, pair(run_open - 1, run_open));
+    rspq_write(layer_on ? scene_overlays[draw_most != 1] : run_overlay, 0, layer_on ? light_run_view : run_view, 0, 0, 0, pair(run_open - 1, run_open));
 #else
     rspq_write(run_overlay, 0, run_view, 0, 0, 0, pair(run_open - 1, run_open));
 #endif
@@ -1195,7 +1195,7 @@ static void box(int x, int y, int w, int h, uint32_t c)
         rdpq_set_mode_fill(colour);
     } else if (filling != c) rdpq_set_fill_color(colour); /* stars and sparks come hundreds in a row */
     filling = c;
-    if (sh_active) rdpq_fill_rectangle(x, y, x + w, y + h);
+    if (sh_active || layer_on) rdpq_fill_rectangle(x, y, x + w, y + h);
     else rdpq_fill_rectangle(x * draw_wide / 4, y * draw_tall, (x + w) * draw_wide / 4, (y + h) * draw_tall);
 }
 
@@ -2016,7 +2016,6 @@ static uint32_t scene_overlay;
 #else
 /* The same program twice for the SDK, each with its own data: they say how much bigger a picture is, and the pictures waiting may be of both heights. */
 static rsp_ucode_t scene_twin;
-static uint32_t scene_overlays[2]; /* the size's own height, half of it */
 static void scene_turn(void) { scene_overlay = run_overlay = scene_overlays[draw_tall != draw_most]; }
 #endif
 
@@ -2622,10 +2621,13 @@ void draw_look(int wobble, int smooth)
     }
     half = wobble ? 0 : 2;
     smooth_edges = smooth;
+#ifdef LIGHT_LAYER
+    if (lights != (object_hooks.light != 0)) { object_hooks.light = lights ? light_list : 0; objects_forget(); } /* the models' triangles were painted for the other way */
+#endif
     for (i = 0; i < 64; i++) if (ready_modes[i]) ready_modes[i] = covered((int)i, ready_modes[i]);
     for (i = 0; i < sizeof used; i++) modes[mode_code(used[i])][5] = (uint32_t)ready_modes[used[i]];
     memcpy(run_seen->modes, modes, sizeof modes);
-#ifndef R64_FIRST_GAMES
+#if !defined R64_FIRST_GAMES && !defined LIGHT_LAYER /* there the lists have modes of their own, and nothing in them goes straight to the screen */
     for (i = 0; i < 2; i++) memcpy(shadow_view[i].modes, modes, sizeof modes);
 #endif
     mode = -1;
