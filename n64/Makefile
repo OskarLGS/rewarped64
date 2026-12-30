@@ -213,8 +213,8 @@ $(BUILD_DIR)/rewarped64.dfs: $(EXE) ../assets/logo.png ../tools/splash.py ../too
 	if [ -n "$(REC)" ]; then cp "$(REC)" $(N64_MKDFS_ROOT)/pad.rec; else : > $(N64_MKDFS_ROOT)/pad.rec; fi
 	# STICKS=<file>: the controller with sticks for that recording, 5 bytes a frame (tools/padlog.py, or the PC's input.sticks)
 	if [ -n "$(STICKS)" ]; then cp "$(STICKS)" $(N64_MKDFS_ROOT)/pad.sticks; else rm -f $(N64_MKDFS_ROOT)/pad.sticks; fi
-	rm -f $(N64_MKDFS_ROOT)/levels.bin
-	$(if $(CARTRIDGE_LEVELS),cp $(BUILD_DIR)/levels.bin $(N64_MKDFS_ROOT)/levels.bin)
+	rm -f $(N64_MKDFS_ROOT)/levels.bin $(N64_MKDFS_ROOT)/levels4.bin
+	$(if $(CARTRIDGE_LEVELS),cp $(BUILD_DIR)/levels.bin $(N64_MKDFS_ROOT)/levels$(if $(FOUR),4).bin)
 	$(N64_MKDFS) $@ $(N64_MKDFS_ROOT) >/dev/null
 
 # Where code sits matters on this console (docs/06): code.ld says what goes where, and is put inside the SDK's linker script.
@@ -242,6 +242,29 @@ rewarped64.z64: N64_ROM_SAVETYPE = sram1m
 rewarped64.z64: N64_ROM_REGION = $(if $(filter eur,$(REGION)),P)
 rewarped64.z64: N64_ROM_CONTROLLER1 = n64,pak=rumble  # saved games are in the cartridge: the controller's slot is for vibration (emulators and flashcarts read this)
 rewarped64.z64: $(BUILD_DIR)/rewarped64.dfs
+
+# make -C n64 both IMAGE=<pack made with cut>: one ROM for consoles with 4 MB and with 8. Both programs, one after the other, the files
+# they share, and first of all choose.c, which loads the one that suits (docs/14, "One ROM for both").
+BOTH_DIR = $(BUILD_DIR)both
+both:
+	$(MAKE) FOUR=1 BUILD_DIR=$(BUILD_DIR)four rewarped64.z64
+	rm -f rewarped64.z64
+	$(MAKE) FOUR= POOL= BUILD_DIR=$(BUILD_DIR) rewarped64.z64
+	$(MAKE) BUILD_DIR=$(BUILD_DIR) joined
+joined: N64_ROM_TITLE = "Rewarped 64"
+joined: N64_ROM_SAVETYPE = sram1m
+joined: N64_ROM_REGION = $(if $(filter eur,$(REGION)),P)
+joined: N64_ROM_CONTROLLER1 = n64,pak=rumble
+joined:
+	rm -rf $(BOTH_DIR); mkdir -p $(BOTH_DIR)
+	ln $(BUILD_DIR)/filesystem/* $(BUILD_DIR)four/filesystem/levels4.bin $(BOTH_DIR) 2>/dev/null || cp $(BUILD_DIR)/filesystem/* $(BUILD_DIR)four/filesystem/levels4.bin $(BOTH_DIR)
+	$(N64_MKDFS) $(BOTH_DIR).dfs $(BOTH_DIR) >/dev/null
+	$(N64_CC) -march=vr4300 -mtune=vr4300 -mabi=o64 -mno-abicalls -G0 -ffreestanding -fno-builtin -Os -Wall -nostdlib -Wl,-T,choose.ld -Wl,--build-id=none -o $(BOTH_DIR).elf choose.c
+	$(N64_STRIP) -s $(BOTH_DIR).elf
+	rm -f rewarped64.z64
+	$(N64_TOOL) $(N64_TOOLFLAGS) --toc --output rewarped64.z64 --align 256 $(BOTH_DIR).elf --align 256 $(BUILD_DIR)/rewarped64.elf.stripped --align 256 $(BUILD_DIR)four/rewarped64.elf.stripped --align 16 $(BOTH_DIR).dfs
+	$(if $(strip $(N64_ED64ROMCONFIGFLAGS)),$(N64_ED64ROMCONFIG) $(N64_ED64ROMCONFIGFLAGS) rewarped64.z64)
+.PHONY: both joined
 
 # The sound checks as a ROM without the game (see test_sound.c): make -C n64 test_sound.z64
 $(BUILD_DIR)/test_sound.o: CFLAGS += -I../runtime -Wno-error

@@ -117,8 +117,16 @@ Expected: `GTE checks passed`, `reverb/extras/quick road/chance checks passed`, 
    - **Expected result:** a 3-second start-up screen shows the logo, build version, disc, options, `Expansion Pak: found (8 MB)`, and detected controller accessory. Press **A** to skip or **B** to pause reading it; left and right choose the picture's size (USA).
    - To check the ROM saves, close `ares`'s window normally (killing it forcefully discards the `.ram` save file).
 
-### A ROM for 4 MB (a trial)
-For a console without the Expansion Pak. USA disc only, tried only in emulators; [chapter 14](14-in-four-megabytes.md) tells how it was done. It wants a pack of its own and a build folder of its own:
+### One ROM for 4 MB and for 8 (USA disc)
+It has two programs and picks one when it starts, by whether there is an Expansion Pak. With it, it is the ROM above; without it, the one made for 4 MB. Tried only in emulators; [chapter 14](14-in-four-megabytes.md) tells how it was done. It wants a pack of its own, a little smaller:
+```sh
+python3 -I tools/pack.py "<image>.bin" build/usa/both.pack nodemo quick=64000000 sounds textures cut
+make -C n64 both IMAGE=../build/usa/both.pack
+```
+- The ROM is 66.3 million bytes, under the limit for flashcarts that save.
+
+### The one for 4 MB alone
+The same, without the other program:
 ```sh
 python3 -I tools/pack.py "<image>.bin" build/usa/pieces.pack nodemo quick=65000000 sounds textures cut
 make -C n64 FOUR=1 BUILD_DIR=../build/n64four IMAGE=../build/usa/pieces.pack

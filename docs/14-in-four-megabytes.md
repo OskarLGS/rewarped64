@@ -372,6 +372,20 @@ How long a tile must rest is a compromise: with eight pictures (up to frame 4,60
 
 **What is missing.** The heavy moments are slower than in the normal build (the table of the section before, plus what the smaller rooms cost). And a console.
 
+## One ROM for both
+
+*30-12-2026.* The author wanted a single ROM, for whoever has the Expansion Pak and whoever has not. There were two ways.
+
+**One program that adapts** would read how much memory there is and size its rooms accordingly. But the two differ in more than sizes. With 8 MB the game's memory lies in one piece, and reading it is one instruction; with 4 it is spread over a pool, and every read may find that its piece is not there. A program that can do both does the second always, and the console with more memory pays for the one with less.
+
+**Two programs in one cartridge** costs room, and little of it. Nearly all the ROM is the disc: textures, recordings and pages, the same for both. What each has of its own is its code, 0.6 MB packed, and the translated pieces of the level files, 0.25. So neither loses anything: each is the program it was.
+
+Somebody has to choose. The SDK's boot code loads the first program it finds in the ROM and jumps to it. Now that first one is 2 KB long (`n64/choose.c`): it reads how much memory the boot code counted, finds the right program in the ROM's table of contents, brings it, unpacks it and jumps. It uses nothing of the SDK, because the program that comes expects to find the memory as the boot code leaves it, all zeros, and its notes untouched. That includes the place where the chooser itself was, and a program cannot wipe itself while it runs from there: its last steps are copied to the second processor's memory and run from it, as the boot code does with its own first ones.
+
+The pack has to be the one in pieces of 8 KB that the pool needs. With 8 MB it makes no difference: five moments of the game take the same work, to a millisecond in a second. It is 64.0 MB long and not 64.8, to make room for the second program, and the ROM is 66.3 million bytes.
+
+`make -C n64 both` builds it, and `tools/verify.sh` starts it on both consoles. Seen in ares too, with the Expansion Pak and without. Not tried: a real console, and above all a flashcart whose menu loads ROMs its own way. Only the USA disc has it, for the 4 MB program has not been made for the other two.
+
 ## What this does not know
 
 - The robot does not play like a person and does not finish levels. "Never touched" means never in these runs.
