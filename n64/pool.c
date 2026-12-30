@@ -184,10 +184,11 @@ static void put_back(uint32_t p, uint32_t *to)
 /* An even piece only goes to an even place: see guest.c. */
 static uint32_t vacate(uint32_t odd, uint32_t from) /* a free place, whoever had it; from: for whom, for the message */
 {
-    uint32_t k, best, oldest;
+    static uint32_t hand[2]; /* of those equally old, the first from here on: always the same one would be wanted back at once */
+    uint32_t i, k, best, oldest;
 again:
     best = NONE; oldest = 0;
-    for (k = odd; k < PLACES; k += 2) {
+    for (i = 0, k = hand[odd] * 2 + odd; i < PLACES / 2; i++, k = k + 2 < PLACES ? k + 2 : odd) {
         uint32_t old = holds[k].piece, age;
         if (!old) { best = k; break; }
         if (old == LENT) continue;
@@ -208,6 +209,7 @@ again:
         holds[best].piece = 0; place_of[old] = 0; written[old] = 0; guest_pieces--; guest_away++;
         entry(old);
     }
+    hand[odd] = best / 2 + 1 < PLACES / 2 ? best / 2 + 1 : 0;
     return best;
 }
 
@@ -272,7 +274,15 @@ static void bring(uint32_t p)
         if (from < to) dma_read((uint8_t *)w + from % PIECE, program_at + (from - program), to - from);
         for (i = 0; i < PIECE; i += 4) w[i / 4] = p * PIECE + i >= from && p * PIECE + i < to ? __builtin_bswap32(w[i / 4]) : 0;
     } else if (of_pages(p)) {
+#ifdef LOG_PIECES /* which pieces come while playing and what each costs: the frame, the page of the pack and its 4 KB, microseconds (tools/pack.py, seen=) */
+        uint32_t t = C0_COUNT(), k = from > slots_at ? (from - slots_at) / PAGE : 0;
         made(p, w);
+        t = (C0_COUNT() - t) / 47;
+        if (k < n_slots && slot[k].is) debugf("piece %lu %u %lu %lu\n", hw_frames, slot[k].is - 1u, from > slots_at ? (from - slots_at) % PAGE : 0, t);
+        else debugf("piece %lu - 0 %lu\n", hw_frames, t);
+#else
+        made(p, w);
+#endif
         put_back(p, w);
 #ifdef CHECK_POOL
         check_back(p);
@@ -283,11 +293,16 @@ static void bring(uint32_t p)
     }
 }
 
+void guest_picture(void);
+static uint32_t since; /* pieces brought since the last time they were closed */
 /* From the exception, with interrupts as they were (mem.S). why: 1 a write where only reading was allowed, 2 or 3 it is closed or not there (3: to write) */
 void guest_piece(uint32_t a, uint32_t why)
 {
     uint32_t p = (a - (uint32_t)ram) / PIECE, t = C0_COUNT();
-    if (!place_of[p]) bring(p); else guest_opened++;
+    if (!place_of[p]) {
+        if (++since > PLACES / 4) guest_picture(); /* a picture as long as a level coming in: what is not wanted any more has to be told in the middle too */
+        bring(p);
+    } else guest_opened++;
     used[place_of[p] - 1] = now;
     if (why != 2) written[p] = 1;
     entry(p);
@@ -297,7 +312,7 @@ void guest_piece(uint32_t a, uint32_t why)
 void guest_picture(void) /* a new picture: the level pages' pieces are closed, to see which are wanted in it */
 {
     uint32_t k;
-    now++;
+    now++; since = 0;
     for (k = 0; k < PLACES; k++) if (holds[k].piece && holds[k].piece != LENT && of_pages(holds[k].piece - 1u)) guest_lo[holds[k].piece - 1] &= ~(uint32_t)OPEN;
     C0_WRITE_ENTRYLO0(1); C0_WRITE_ENTRYLO1(1);
     for (k = 1; k < 32; k++) {

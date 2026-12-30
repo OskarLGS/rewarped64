@@ -120,13 +120,13 @@ Expected: `GTE checks passed`, `reverb/extras/quick road/chance checks passed`, 
 ### One ROM for 4 MB and for 8
 It has two programs and picks one when it starts, by whether there is an Expansion Pak. With it, it is the ROM above; without it, the one made for 4 MB. Tried only in emulators; [chapter 14](14-in-four-megabytes.md) tells how it was done. It wants a pack of its own, a little smaller:
 ```sh
-python3 -I tools/pack.py "<image>.bin" build/usa/both.pack nodemo quick=64000000 sounds textures cut
+python3 -I tools/pack.py "<image>.bin" build/usa/both.pack nodemo quick=64000000 sounds textures cut seen=tools/seen.txt
 make -C n64 both IMAGE=../build/usa/both.pack
 # Europe, with one language:
-python3 -I tools/pack.py "<image>.bin" build/eur/es-both.pack only=es quick=63900000 sounds textures cut
+python3 -I tools/pack.py "<image>.bin" build/eur/es-both.pack only=es quick=63900000 sounds textures cut seen=tools/seen.txt
 make -C n64 both REGION=eur BUILD_DIR=../build/n64eur IMAGE=../build/eur/es-both.pack
 # Japan:
-python3 -I tools/pack.py "<image>.bin" build/jpn/both.pack quick=63900000 sounds textures cut
+python3 -I tools/pack.py "<image>.bin" build/jpn/both.pack quick=63900000 sounds textures cut seen=tools/seen.txt
 make -C n64 both REGION=jpn BUILD_DIR=../build/n64jpn IMAGE=../build/jpn/both.pack
 ```
 - The ROM is between 66.3 and 66.9 million bytes, under the limit for flashcarts that save.

@@ -413,6 +413,33 @@ Full speed is 1,000 ms in Japan and 1,200 in Europe, where televisions show 50 p
 
 **What it is not.** All of the game's memory now goes through the processor's address table, which has 32 entries, and we feared that fetching them was what makes the levels slower than with 8 MB. Counted (`EXTRA=-DCOUNT_REFILLS`): at most 7,300 a second in the three heaviest, some 10 ms. What is left is what the smaller rooms make us do twice, and the pieces brought from the cartridge, 6 to 18 ms each.
 
+## Shorter loads
+
+*30-12-2026.* With 4 MB, entering a level or going from one to another took from 2.5 to more than 5 seconds. A profile said "bringing pieces", which was no news. So we wrote down every piece that came, in which frame, and what it cost (`EXTRA=-DLOG_PIECES`), and three things came out that no total had shown.
+
+**The same piece, 180 times in one picture.** The piece that goes is the one longest unused, and that is measured in pictures. But a level comes in within one very long picture, and there every piece is equally old. In a tie the first one on the list went. It was always the same place, and what had been there was often wanted next: two pieces threw each other out hundreds of times, half a second at a time. Now a tie is settled by turns, as the hand of a clock goes round, and when a picture has brought as many pieces as a quarter of the pool, all are closed in the middle of it, so that it can be seen again who is in use. The worst load of the USA disc went from 5.3 s to 2.7.
+
+**Seventy pieces cost as much as the other six hundred.** The pack keeps most entries in one of two ways: LZMA, smaller, some 20 ms for a block of 8 KB, or aPLib, some 4. Which gets the faster one was decided by how much time it saves for each byte it adds, as if all were wanted equally often. They are not: some 60 blocks come in every level, two or three times. `tools/seen.py` counts the log of the levels played by the robot and writes how many times each entry was wanted (`tools/seen.txt`, by the entry's sum, because the three discs share half of them or more), and `pack.py ... seen=tools/seen.txt` weighs the saving by it. Not by much: the robot does not get to the end of the levels, and a player does. What only one level wants once should not go slow because the robot never saw it. The pack is as long as before.
+
+**The other discs had troubles of their own.**
+
+- *A level's own code, interpreted.* In a few levels of the Japanese and the European disc, whole seconds took four and a half with hardly any piece coming. The profile showed the interpreter, which should have nothing to do. The code of the level files is kept in the cartridge and shares 104 KB of memory; which pieces must not share a place is worked out from a list of what runs in each level, counted on the USA disc and carried over to the others by comparing their code. The largest piece, the one that runs in every level, is not in a level file but in a file of its own, and was left out of the comparison. So it was given a place shared with others, and when both were wanted, one of them was interpreted. It is one line in `tools/handfor.py`. It happened with 8 MB too. There those two discs now have 192 KB for this, because more of their pieces are translated and not by hand, and those are longer.
+- *The gestures of four other languages.* The European pack with one language had 12 MB more to compress than the USA one, so nearly all of it was left with LZMA. Most of that was in one file, the scenes in which the characters speak. The voices of the other languages were already replaced by silence (chapter 8), but each language also has its own movement of faces and hands, 62 sets for each of the five. The scripts only ask for those of the language that is kept. The others are now copies of it, which the pack stores once: 7 MB less, and from 37 MB with LZMA to 23.
+
+**The result** on 4 MB, from power-on and played at random (m). "Entering" is the slowest 60 frames on the way into the level; "after", the slowest from frame 3,000 to 4,500, which in `04`, `1B`, `18` and `23` is a change of level. "Before" has the first of these repairs already, the turns, but not the rest. In milliseconds; full speed is 1,000, and in Europe 1,200:
+
+| | USA, entering | after | Japan, entering | after | Europe, entering | after |
+|---|---|---|---|---|---|---|
+| `03` | 2,209 → 1,673 | 1,032 → 1,036 | 2,935 → 2,290 | 1,235 → 1,168 | 4,186 → 2,001 | 1,331 → 1,235 |
+| `04` | 2,424 → 1,754 | 1,420 → 1,322 | 3,023 → 2,023 | 4,246 → 2,039 | 3,793 → 1,943 | 4,534 → 2,122 |
+| `10` | 2,818 → 1,880 | 1,151 → 1,120 | 3,836 → 2,482 | 1,313 → 1,247 | 4,637 → 2,214 | 1,497 → 1,282 |
+| `1D` | 2,975 → 2,107 | 1,130 → 1,084 | 3,698 → 2,634 | 1,361 → 1,263 | 6,575 → 2,889 | 1,482 → 1,242 |
+| `1B` | 2,571 → 1,797 | 2,861 → 1,850 | 3,217 → 2,328 | 3,774 → 1,957 | 4,811 → 2,156 | 4,238 → 2,104 |
+| `18` | 2,858 → 2,023 | 3,024 → 1,914 | 3,456 → 2,526 | 3,778 → 2,022 | 4,651 → 2,306 | 4,452 → 2,103 |
+| `23` | 2,691 → 1,938 | 3,216 → 1,904 | 3,449 → 2,514 | 4,495 → 2,089 | 5,779 → 2,524 | 5,183 → 2,127 |
+
+Of what is left, about half is not the pool: with 8 MB a level takes more than a second to come in too. Twelve level files of each disc were timed. The slowest while playing are still `1D` and `04`: means of 1,022 and 1,038 ms on the USA disc.
+
 ## What this does not know
 
 - The robot does not play like a person and does not finish levels. "Never touched" means never in these runs.
@@ -428,6 +455,14 @@ make                                                    # Linux: the switch uses
 R64_NATIVE=objects R64_CD=direct R64_HW=direct R64_NODRAW=1 R64_TOUCHED=14820,60 \
   build/pc/trace extracted/usa/SCUS_942.44 build/usa/quick.pack 999999 build/level1s.rec > touched.log
 python3 -I tools/touched.py touched.log
+```
+
+What each piece costs while playing, and the list for the pack (each log is a ROM's that starts in one level file, chapter 3's `LEVEL`):
+
+```sh
+make -C n64 -j8 FOUR=1 BUILD_DIR=../build/n64seen REC=../build/bench/auto.rec IMAGE=../build/usa/both.pack EXTRA="-DLOG_PIECES -DLEVEL=0x04 -DLEVEL_LOADER=0x80014BC8"
+NOPAK=1 $CT n64/rewarped64.z64 - 6000 6000 > 04.log
+python3 -I tools/seen.py build/usa/both.pack *.log > tools/seen.txt
 ```
 
 The pool, and the size of a pack in blocks (this one takes most of an hour):

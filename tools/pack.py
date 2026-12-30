@@ -1,6 +1,6 @@
 """Packs a disc image into a small file the programs can read in place of the image.
 
-Usage: python -I tools/pack.py <image>.bin <out>.pack [nodemo | only=en|es|fr|de|it[+...]] [fast | quick[=<bytes>]] [sounds] [textures] [cut]
+Usage: python -I tools/pack.py <image>.bin <out>.pack [nodemo | only=en|es|fr|de|it[+...]] [fast | quick[=<bytes>]] [sounds] [textures] [cut] [seen=<file>]
 
 nodemo also closes the hidden way into the other game's demo, whose files are left out anyway.
 only= does that too and keeps one language of the European disc (see one_language below), or some: only=en+es keeps two, all that a
@@ -16,6 +16,8 @@ N64 plays them from there while the game runs (runtime/spu_cart.c) and keeps non
 textures does the same with the pages of textures, for runtime/gpu_cart.c.
 cut stores the entries longer than 8 KB in blocks of that length, each compressed alone, so that a piece of a page can be made
 without the rest (n64/guest.c, docs/14). A recipe is a list of what comes next in a page, so nothing else changes.
+seen=tools/seen.txt says which entries the console asked for while playing, and how many times (tools/seen.py makes it, docs/14): with
+quick, what is wanted more often is made quick first.
 
 What goes in: the game's own files only (the demo of another game and the padding are left
 out: reading them gives zeros). Level files are not stored as files. The game reads them as
@@ -55,6 +57,7 @@ import re
 import struct
 import subprocess
 import tempfile
+import zlib
 
 sys.path.append(os.path.dirname(os.path.abspath(__file__)))  # the tools run with python -I. Last: our dis.py is not Python's
 import isols  # noqa: E402
@@ -206,10 +209,14 @@ def cost(kind, size, packed):
     return {"lzma": 4.4 * packed, "aplib": 0.2 * packed + 0.35 * size, "bare": 0.2 * size}[kind] / 1024
 
 
-def choose(entries, blobs, sizes, often, room):
+HEAT = 2.5e6  # with seen: what each time an entry was wanted weighs, over the room there is, beside the 1 that all have. Little (a third) with 7 MB: whoever
+# made the list did not get to the end of the levels, and a player does. More when there is room for few
+
+
+def choose(entries, blobs, sizes, often, room, wanted):
     """The entries again, compressed in the way that suits quick, with at most `room` bytes more. Those left as they are come
     first, in the order of the pages: the console reads neighbours in one go. Every length even: it cannot read odd places."""
-    quick = squeeze_fast(entries)
+    quick, heat = squeeze_fast(entries), min(4, HEAT / max(room, 1))
     now, steps = [], []
     for i, (e, z, s, (a, t)) in enumerate(zip(entries, blobs, sizes, quick)):
         bare = e, len(e)
@@ -226,10 +233,11 @@ def choose(entries, blobs, sizes, often, room):
             ways.append((first - cost("aplib", len(e), len(a)), len(a) - len(z), (a, t)))
         # one step to the way that gains most for each byte, and another from there to the quickest, if that is another
         best = max(ways, key=lambda w: w[0] / max(w[1], 1))
-        steps.append((best[0] / max(best[1], 1), best[1], i, best[2]))
+        times = 1 + heat * wanted.get(e, 0)
+        steps.append((times * best[0] / max(best[1], 1), best[1], i, best[2]))
         top = max(ways, key=lambda w: w[0])
         if top is not best and top[1] > best[1]:
-            steps.append((min((top[0] - best[0]) / (top[1] - best[1]), steps[-1][0]), top[1] - best[1], i, top[2]))
+            steps.append((min(times * (top[0] - best[0]) / (top[1] - best[1]), steps[-1][0]), top[1] - best[1], i, top[2]))
     for _, more, i, way in sorted(steps, key=lambda s: -s[0]):
         if more <= room:
             room -= more
@@ -381,6 +389,7 @@ ASK = struct.pack("<I", 0x1FBE0897)
 THIRD_LINE = struct.pack("<2I", 0x11803E3D, 0x270AEE1F), struct.pack("<2I", 0x11802E3D, 0x32094004)
 LAST_LINE = struct.pack("<3I", 0x270AEE1F, 0x16E1FE3D, 0x1680080E), struct.pack("<3I", 0x32094008, 0x16E1FE3D, 0x1680080E)
 SPEECH, SCRIPT = 5, 11  # a kind of page, a type of entry
+MODELS, GESTURES = 0, 1  # the same: vertices that move
 
 
 def letter(name):
@@ -416,6 +425,12 @@ def one_language(pages, lang):
         for a, _ in places(p) if p[2] == SPEECH else []:
             name = struct.unpack_from("<I", p, a + 4)[0]
             spoken.setdefault(name & 0x1FFFFFF, set()).add(letter(name))
+    acted = {}  # how it is said: the faces and gestures of the scenes that speak, one set for each language -> letter: the entry
+    for p in pages:
+        for a, b in places(p) if p[2] == MODELS else []:
+            name, kind = struct.unpack_from("<2I", p, a + 4)
+            if kind == GESTURES:
+                acted.setdefault(name & 0x1FFFFFF, {})[letter(name)] = p[a:b]
     others, out = set(LETTERS.values()), []
     for p in pages:
         new = bytearray(p)
@@ -427,6 +442,12 @@ def one_language(pages, lang):
                     assert len(said) == 5, "speech in other languages than the five known"
                     if letter(name) not in [LETTERS.get(x, *said - others) for x in langs]:
                         new[a:b] = hush(p[a:b])
+            elif p[2] == MODELS and kind == GESTURES:  # of a language that is not kept: those of one that is, which take no more room
+                same = acted[name & 0x1FFFFFF]
+                if others < set(same) and len(same) == 5 and len(set(map(len, same.values()))) == 1:
+                    kept = [LETTERS.get(x, *set(same) - others) for x in langs]
+                    if letter(name) not in kept:
+                        new[a + 8:b] = same[kept[0]][8:]
             elif kind == SCRIPT and len(langs) == 1:  # with more, the scripts go on asking
                 code, end = struct.unpack_from("<2I", p, a + 20)  # the second item
                 for i in range(a + code, a + end, 4):
@@ -441,7 +462,12 @@ def main():
     fast, open_sounds, open_textures = ("fast" in sys.argv[3:]), ("sounds" in sys.argv[3:]), ("textures" in sys.argv[3:])
     cut = CUT if "cut" in sys.argv[3:] else PAGE
     quick = next((int(a[6:] or QUICK_SIZE) for a in sys.argv[3:] if a == "quick" or a.startswith("quick=")), 0)
-    args = sys.argv[:3] + [a for a in sys.argv[3:] if a not in ("fast", "sounds", "textures", "cut") and a[:5] != "quick"]
+    args = sys.argv[:3] + [a for a in sys.argv[3:] if a not in ("fast", "sounds", "textures", "cut") and a[:5] not in ("quick", "seen=")]
+    seen = {}  # sum of an entry: times
+    for a in sys.argv[3:]:
+        if a.startswith("seen="):
+            with open(a[5:], encoding="utf-8") as lines:
+                seen = {int(x, 16): int(y) for x, y in (line.split() for line in lines if line[0] != "#")}
     option = args[3] if len(args) > 3 else ""
     lang = option[5:] if option.startswith("only=") else ""
     langs = lang.split("+")
@@ -540,9 +566,10 @@ def main():
         if entries:
             blobs, sizes = zip(*(squeeze_fast(entries) if fast else pool.map(squeeze, entries)))
     if quick:
+        wanted = {e: seen[zlib.crc32(e)] for e in entries if zlib.crc32(e) in seen}
         whole = 20 + 16 * len(extents) + 12 * len(recipes) + len(plain) + sum(len(t) + 4 * len(i) for t, i in recipes) + 8 * len(known) \
             + sum(map(len, blobs)) + PAGE * len(sheets) + sum(map(len, bare)) + 16 * len(bare) + 8 * len(sheets) + 64 + len(entries)
-        entries, blobs, sizes = choose(entries, blobs, sizes, often, quick - whole)
+        entries, blobs, sizes = choose(entries, blobs, sizes, often, quick - whole, wanted)
         blobs, sizes = tuple(blobs), tuple(sizes)
     entries += list(sheets) + list(bare)  # last, as they are
     blobs = blobs + tuple(map(in_blocks, sheets)) + tuple(bare)
