@@ -18,6 +18,7 @@
  * ponytail: mixing with the picture is approximate (see paint), no texture window, colours
  * brighter than "as it is" are clamped. */
 #include <libdragon.h>
+#include <malloc.h>
 #include "r64.h"
 
 enum { VW = 1024 };
@@ -113,6 +114,18 @@ static int bl;                      /* the primitive being drawn is see-through 
 enum { draw_wide = 4, draw_tall = 1 }; /* they have no memory for bigger ones, and working it out for each corner cost the river 13% */
 #else
 int draw_wide = 4, draw_tall = 1;
+/* A picture of the big sizes may be painted with half its lines when the chip cannot keep up (main.c decides: docs/15, "Half the lines when
+ * there is no time"). Each picture in memory has its own height, then: how many times the game's. It changes only where the game clears
+ * the picture, for with the game paused it goes on over what was there. */
+int draw_most = 1, draw_next = 1;       /* the size's own; and what the next picture that is cleared will have */
+static struct { const void *px; int tall; } heights[3];
+int draw_height(const void *px)
+{
+    int i;
+    for (i = 0; i < 3; i++) if (heights[i].px == px) return heights[i].tall;
+    return draw_most;
+}
+static void scene_turn(void);
 #endif
 static int screen_w, screen_h;
 #ifdef LIGHT_LAYER
@@ -207,7 +220,13 @@ void draw_begin(surface_t *fb)
         memset(first, -1, sizeof first);
     }
     rdpq_attach(fb, NULL);
-    screen_w = fb->width * 4 / draw_wide; screen_h = fb->height / draw_tall;
+#ifdef R64_FIRST_GAMES
+    screen_w = fb->width; screen_h = fb->height;
+#else
+    screen_w = fb->width * 4 / draw_wide; screen_h = fb->height / draw_most;
+    draw_tall = draw_height(fb->buffer);
+    scene_turn();
+#endif
     if (draw_under) { draw_under(); rdpq_sync_pipe(); rdpq_sync_tile(); rdpq_sync_load(); } /* before the tiles are set up: it may use them */
     if (cleared) window_h = cleared; /* of the last picture: it may have been a lower one than those before */
     cleared = 0;
@@ -273,7 +292,7 @@ void draw_written(int x, int y, int w, int h)
  * each stands for: a copy from one goes from picture to picture, and a quad textured with one is drawn straight
  * from it (from_picture). Video memory keeps no pictures here (gpu.c): anything else textured with one would
  * be black. Never seen. */
-typedef struct { const uint16_t *px; surface_t *surface; int x, y, top, h, stride, keyed; } Shown;
+typedef struct { const uint16_t *px; surface_t *surface; int x, y, top, h, stride, tall, keyed; } Shown;
 static Shown shown[2];                 /* the newest first */
 static surface_t *drawing;
 static int here_x = -1, here_y;        /* the corner of the game's drawing area: video memory (here_x, here_y) is (0, top) in the picture; -1: no command yet */
@@ -282,7 +301,7 @@ static void picture_done(surface_t *next)
 {
     if (drawing && here_x >= 0) {
         shown[1] = shown[0];
-        shown[0] = (Shown){ drawing->buffer, drawing, here_x, here_y, top, window_h ? window_h : screen_h - top, drawing->stride / 2, 0 };
+        shown[0] = (Shown){ drawing->buffer, drawing, here_x, here_y, top, window_h ? window_h : screen_h - top, drawing->stride / 2, draw_tall, 0 };
         draw_written(here_x, here_y, screen_w, shown[0].h); /* tiles made from it before are stale */
     }
     drawing = next;
@@ -292,7 +311,7 @@ static void picture_done(surface_t *next)
 /* With the game paused, what was on the screen stays in a corner of it: the game does not draw there any more, and each picture has it since
  * before. Our page of options goes over those pictures, and the player may change their size. So before the first thing of ours a clean
  * picture is put aside, and when the page is closed it goes back under each of them (page.c). */
-static struct { uint16_t *px; int stride; } clean;
+static struct { uint16_t *px; int stride, wide, tall; } clean;
 #ifdef R64_FOUR
 /* No memory for it: it borrows the scenery's polygons'. Paused, the game draws no scenery, and afterwards they are made again. */
 static uint16_t *clean_room(size_t bytes) { if (bytes > SCENE_RECORDS * sizeof(SceneRecord)) return 0; scene_forget(); return (uint16_t *)(void *)scene_hooks.records; }
@@ -307,26 +326,21 @@ int draw_back(void)
 {
     surface_t s;
     if (!clean.px) return 0;
-    s = surface_make(clean.px, FMT_RGBA16, (uint16_t)clean.stride, (uint16_t)(screen_h * draw_tall), (uint16_t)(clean.stride * 2));
-    rdpq_set_mode_copy(false);
-    rdpq_tex_blit(&s, 0, 0, 0);
+    s = surface_make(clean.px, FMT_RGBA16, (uint16_t)clean.stride, (uint16_t)(screen_h * clean.tall), (uint16_t)(clean.stride * 2));
+    if (clean.tall == draw_tall && clean.wide == draw_wide) rdpq_set_mode_copy(false); else rdpq_set_mode_standard(); /* copying cannot stretch */
+    rdpq_tex_blit(&s, 0, 0, &(rdpq_blitparms_t){ .scale_x = (float)draw_wide / (float)clean.wide, .scale_y = (float)draw_tall / (float)clean.tall });
     return 1;
 }
-static __attribute__((noinline, optimize("Os"))) void clean_from(const uint16_t *from, int stride, int wide, int tall)
+/* The picture as it is now, all but what is ours. It stays as it is when the player changes the size: there may be no room for another. Without memory, black. */
+void draw_keep(void)
 {
-    const int across = screen_w * draw_wide / 4, down = screen_h * draw_tall;
-    uint16_t *px = clean_room((size_t)(across * down * 2)), *to = px;
-    int x, y;
-    if (px) for (y = 0; y < down; y++, to += across) {
-        const uint16_t *line = from + y * tall / draw_tall * stride;
-        if (wide == draw_wide) memcpy(to, line, (size_t)across * 2);
-        else for (x = 0; x < across; x++) to[x] = line[x * wide / draw_wide];
-    }
-    draw_let_go();
-    clean.px = px; clean.stride = across; /* without memory, black */
+    const size_t bytes = (size_t)(drawing->stride * screen_h * draw_tall);
+    if (clean.px) return;
+    draw_wait();
+    clean.px = clean_room(bytes);
+    clean.stride = drawing->stride / 2; clean.wide = draw_wide; clean.tall = draw_tall;
+    if (clean.px) memcpy(clean.px, drawing->buffer, bytes);
 }
-/* The picture as it is now, all but what is ours. */
-void draw_keep(void) { if (!clean.px) { draw_wait(); clean_from(drawing->buffer, drawing->stride / 2, draw_wide, draw_tall); } }
 
 /* The newest picture, other than the one being drawn, that covers that place of video memory (x0, y0 included, x1, y1 not), or 0. */
 static const Shown *shown_at(int x0, int y0, int x1, int y1)
@@ -359,8 +373,8 @@ static __attribute__((noinline)) void copy_into(const uint32_t *f, int clip_x, i
     if (dy + h > (window_h ? top + window_h : screen_h)) h = (window_h ? top + window_h : screen_h) - dy;
     if (w <= 0 || h <= 0) return;
     draw_wait(); /* whatever was sent before goes under it */
-    sx = sx * draw_wide / 4; dx = dx * draw_wide / 4; w = w * draw_wide / 4; sy *= draw_tall; dy *= draw_tall; h *= draw_tall;
-    for (y = 0; y < h; y++) memcpy(to + (dy + y) * (drawing->stride / 2) + dx, p->px + (sy + y) * p->stride + sx, (size_t)w * 2);
+    sx = sx * draw_wide / 4; dx = dx * draw_wide / 4; w = w * draw_wide / 4; dy *= draw_tall; h *= draw_tall;
+    for (y = 0; y < h; y++) memcpy(to + (dy + y) * (drawing->stride / 2) + dx, p->px + (sy * p->tall + y * p->tall / draw_tall) * p->stride + sx, (size_t)w * 2);
 }
 
 static int sx11(uint32_t v) { return ((int)(v & 0x7FF) ^ 0x400) - 0x400; }
@@ -1185,6 +1199,25 @@ static void box(int x, int y, int w, int h, uint32_t c)
     else rdpq_fill_rectangle(x * draw_wide / 4, y * draw_tall, (x + w) * draw_wide / 4, (y + h) * draw_tall);
 }
 
+#ifndef R64_FIRST_GAMES
+/* This picture, about to be cleared, has the other height from here on. Above and below the game's window, black in both. */
+static __attribute__((noinline, optimize("Os"))) void other_height(void)
+{
+    int i, below;
+    draw_tall = draw_next;
+    for (i = 0; i < 2 && heights[i].px && heights[i].px != drawing->buffer; i++) { }
+    heights[i].px = drawing->buffer; heights[i].tall = draw_tall;
+    scene_turn();
+    below = top + window_h;
+    if (top > 0) {
+        rdpq_set_scissor(0, 0, screen_w * draw_wide / 4, screen_h * draw_tall);
+        box(0, 0, screen_w, top, 0);
+        box(0, below, screen_w, screen_h - below, 0);
+    }
+    if (window_h) set_window(window_h);
+}
+#endif
+
 #ifdef LIGHT_LAYER
 void draw_done(void) { if (layer_on) layer_end(); draw_flush(); } /* before a picture is handed over */
 #endif
@@ -1366,9 +1399,9 @@ static __attribute__((noinline)) int from_picture(const uint32_t *f, int step, i
     if (bl) colour = (colour & ~255u) | 128; /* 16 of 32: half of each, cut as the original's (127 is 15 of 32, and picture after picture it adds up) */
     set_mode(FROM_PICTURE);
 #endif
-    const int all_w = ((umax - umin) * draw_wide + 3) / 4, all_h = (vmax - vmin) * draw_tall; /* from here on, in dots of the picture as it is */
-    const float across = 4.0f / (float)draw_wide, down = 1.0f / (float)draw_tall;
-    s0 = s0 * draw_wide / 4; t0 *= draw_tall;
+    const int all_w = ((umax - umin) * draw_wide + 3) / 4, all_h = (vmax - vmin) * p->tall; /* from here on, in dots of that picture as it is */
+    const float across = 4.0f / (float)draw_wide, down = 1.0f / (float)p->tall;
+    s0 = s0 * draw_wide / 4; t0 *= p->tall;
     for (t = 0; t < all_h; t += 32) for (s = 0; s < all_w; s += 32) {
         int w = all_w - s < 32 ? all_w - s : 32, h = all_h - t < 32 ? all_h - t : 32, i;
         Corner c[4];
@@ -1818,6 +1851,9 @@ static void command(const uint32_t *f, int n, int off_x, int off_y, int clip_x, 
          * its height is where the lowest ends. The upper one may come last and end low too (a horizon at row 182 of 216, seen
          * in 0F: the picture shrank, with black bars): so it grows at once, and shrinks only after a whole picture (draw_begin). */
         if (!x && y >= 0 && w >= screen_w && y + h >= 128) {
+#ifndef R64_FIRST_GAMES
+            if (!cleared && draw_next != draw_tall) other_height();
+#endif
             if (y + h > cleared) cleared = y + h < screen_h ? y + h : screen_h;
             if (cleared > window_h) set_window(cleared);
         }
@@ -1975,6 +2011,14 @@ void draw_command(const uint32_t *f, int n, int off_x, int off_y, int clip_x, in
  * ponytail: if one picture needs more tiles than there are, some polygons show another's texture. */
 DEFINE_RSP_UCODE(rsp_scene);
 static uint32_t scene_overlay;
+#ifdef R64_FIRST_GAMES
+#define scene_twin rsp_scene /* one height only */
+#else
+/* The same program twice for the SDK, each with its own data: they say how much bigger a picture is, and the pictures waiting may be of both heights. */
+static rsp_ucode_t scene_twin;
+static uint32_t scene_overlays[2]; /* the size's own height, half of it */
+static void scene_turn(void) { scene_overlay = run_overlay = scene_overlays[draw_tall != draw_most]; }
+#endif
 
 /* The modes these two programs use, as they know them: a number from 0 to 9, at 8 in a record's how. */
 static uint32_t modes[10][6]; /* the commands for each: wait, colours, the rest */
@@ -2533,21 +2577,28 @@ static int surface_draw(Scene *s, const Surface *o)
 /* From the next picture on, they are that much bigger. Nothing may be waiting to be drawn. The program for the scenery and all the triangles
  * grows their places by itself: the numbers are in its data, after the two that say where a place is cut, and that data is
  * read again every time another program has been running, as happens in each picture. */
+static int16_t *scene_numbers(int twin)
+{
+    int16_t *d = (int16_t *)(twin ? scene_twin.data : rsp_scene.data), *end = (int16_t *)(twin ? scene_twin.data_end : rsp_scene.data_end);
+    while (d < end && (d[0] != -4096 || d[1] != 4092)) d += 8;
+    if (d >= end) fatal("rsp_scene.S has changed: where are its numbers?");
+    return d;
+}
 void draw_size(int wide, int tall)
 {
 #ifdef R64_FIRST_GAMES
     (void)wide; (void)tall;
 #else
-    int16_t *d = (int16_t *)rsp_scene.data, *end = (int16_t *)rsp_scene.data_end;
-    int i, wide_was = draw_wide, tall_was = draw_tall;
-    while (d < end && (d[0] != -4096 || d[1] != 4092)) d += 8;
-    if (d >= end) fatal("rsp_scene.S has changed: where are its numbers?");
-    draw_wide = wide; draw_tall = tall;
-    d[4] = (int16_t)((wide - 4) << 14); d[6] = (int16_t)tall;
-    for (i = 0; i < 3; i++) { d[8 + 2 * i] = d[4]; d[17 + 2 * i] = d[6]; }
-    data_cache_hit_writeback(d, 64);
+    int i, k;
+    draw_wide = wide; draw_tall = draw_most = draw_next = tall;
+    for (k = 0; k < 2; k++) {
+        int16_t *d = scene_numbers(k);
+        d[4] = (int16_t)((wide - 4) << 14); d[6] = (int16_t)(k ? 1 : tall);
+        for (i = 0; i < 3; i++) { d[8 + 2 * i] = d[4]; d[17 + 2 * i] = d[6]; }
+        data_cache_hit_writeback(d, 64);
+    }
     memset(shown, 0, sizeof shown); /* those are gone */
-    if (clean.px && (wide != wide_was || tall != tall_was)) clean_from(clean.px, clean.stride, wide_was, tall_was);
+    memset(heights, 0, sizeof heights);
     drawing = 0;
 #endif
 }
@@ -2558,11 +2609,17 @@ void draw_size(int wide, int tall)
 void draw_look(int wobble, int smooth)
 {
     static const uint8_t used[] = { 0, 8, 2, 6, 10, 14, 26, 30, 34, 38 };
-    int16_t *d = (int16_t *)rsp_scene.data;
     unsigned i;
-    while (d[0] != -4096 || d[1] != 4092) d += 8; /* draw_size has found it before */
-    d[7] = wobble ? -4 : -1;
-    data_cache_hit_writeback(d, 16);
+#ifdef R64_FIRST_GAMES
+    enum { PROGRAMS = 1 };
+#else
+    enum { PROGRAMS = 2 };
+#endif
+    for (i = 0; i < PROGRAMS; i++) {
+        int16_t *d = scene_numbers((int)i);
+        d[7] = wobble ? -4 : -1;
+        data_cache_hit_writeback(d, 16);
+    }
     half = wobble ? 0 : 2;
     smooth_edges = smooth;
     for (i = 0; i < 64; i++) if (ready_modes[i]) ready_modes[i] = covered((int)i, ready_modes[i]);
@@ -2578,8 +2635,23 @@ void draw_scenes(void)
 {
     static const uint8_t used[] = { 0, 8, 2, 6, 10, 14, 26, 30, 34, 38 };
     unsigned i;
+#ifndef R64_FIRST_GAMES
+    {
+        const size_t bytes = (size_t)((uint8_t *)rsp_scene.data_end - (uint8_t *)rsp_scene.data);
+        scene_twin = rsp_scene;
+        scene_twin.data = memalign(16, bytes + 15);
+        if (!scene_twin.data) fatal("no memory for the scenery's program");
+        scene_twin.data_end = (uint8_t *)scene_twin.data + bytes;
+        memcpy(scene_twin.data, rsp_scene.data, bytes);
+        data_cache_hit_writeback(scene_twin.data, bytes);
+    }
+#endif
     draw_size(draw_wide, draw_tall);
     scene_overlay = rspq_overlay_register(&rsp_scene);
+#ifndef R64_FIRST_GAMES
+    scene_overlays[0] = scene_overlay;
+    scene_overlays[1] = rspq_overlay_register(&scene_twin);
+#endif
     scene_hooks.records = malloc_uncached_aligned(64, SCENE_RECORDS * sizeof(SceneRecord));
     if (!scene_hooks.records) fatal("no memory for the scenery's records");
     scene_hooks.records_at = PhysicalAddr(scene_hooks.records);

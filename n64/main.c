@@ -11,7 +11,8 @@
 
 void draw_begin(surface_t *fb);
 #include "page.h"
-extern int draw_wide, draw_tall; /* draw.c */
+extern int draw_wide, draw_tall, draw_most, draw_next; /* draw.c */
+int draw_height(const void *px);
 void draw_size(int wide, int tall);
 void draw_look(int wobble, int smooth);
 #ifndef SCREEN_PICTURES
@@ -241,11 +242,80 @@ static int page_on; /* not over a recording's pictures: they are compared */
 #else
 #define picture_topped() draw_flush()
 #endif
-static void picture_close(void) { picture_topped(); rdpq_detach_show(); draw_closed = 1; }
+#ifdef R64_FIRST_GAMES
+#define picture_show() rdpq_detach_show()
+#define picture_look() rdpq_detach()
+#else
+/* The big sizes give the drawing chip up to twice as much to do, and in the busiest places it cannot paint 30 a second. The chip itself counts
+ * how long it has been painting; after each picture we look, and if they are taking more than the two turns of the screen that each one
+ * has, the next ones are painted with half the lines, until the whole would fit again (docs/15). In ares it paints in no time: always whole. */
+#ifndef HALVES
+#define HALVES 1 /* 0: never; 2: every 20 pictures, to try it in ares */
+#endif
+static int chip_ratio = 28; /* the work of a whole picture, in sixteenths of that of one with half the lines: measured at each change */
+static unsigned long chip_halves;
+static void picture_painted(void *picture) /* in an interrupt */
+{
+    static uint32_t before;
+    static int late, easy, last, held, patience = 16; /* last: what the last whole one took; held: whole ones in a row */
+    volatile uint32_t *const counter_now = (volatile uint32_t *)0xA4100018; /* DPC_PIPE_BUSY: 62.5 million a second, 24 bits */
+    const uint32_t count = *counter_now;
+    const int took = (int)((count - before) & 0xFFFFFF) >> 4, each = (hw_pal ? 62500000 / 25 : 62500000 / 30) >> 4;
+    surface_t *const s = picture;
+    before = count;
+    if (draw_most > 1) {
+        const int tall = draw_height(s->buffer);
+        if (tall != draw_most) chip_halves++;
+#if HALVES == 2
+        if (++easy == 20) easy = 0, draw_next = 3 - draw_next;
+#elif HALVES
+        if (took > each * 4) { } /* more than a picture: something else was painted since the last */
+        else if (tall == draw_most) {
+            if (last == 0) held = 0;
+            held++;
+            late += took - each;
+            if (late < 0) late = 0;
+            last = took; easy = 0;
+            if (late > each / 2 && draw_next == draw_most) {
+                draw_next = 1;
+                patience = held > 150 ? 16 : patience < 256 ? patience * 2 : patience; /* it did not last: wait longer before trying again */
+            }
+        } else {
+            if (last) { chip_ratio = took ? last * 16 / took : 28; last = 0; if (chip_ratio < 20) chip_ratio = 20; if (chip_ratio > 36) chip_ratio = 36; }
+            late = 0;
+            if (took * chip_ratio / 16 < each - each / 16) easy++; else if (easy > 0) easy--;
+            if (easy > patience) draw_next = draw_most;
+        }
+#endif
+    }
+}
+static void picture_over(void *picture) { picture_painted(picture); display_show(picture); }
+#define picture_look() rdpq_detach_cb(picture_painted, fb)
+#define picture_show() rdpq_detach_cb(picture_over, fb)
+/* The screen's chip, told how many lines the picture it is going to show has. The SDK has just said which (its own function is called first:
+ * the last one registered is). A whole one is interlaced: that turn of the screen which has the lower lines begins one line on. One with half the
+ * lines is shown entire in both turns, and in that one half a line on, mixed from the two beside it, or the picture would tremble. */
+static uint32_t whole_lines, whole_control; /* what display_init wrote */
+static void picture_lines(void)
+{
+    volatile uint32_t *const vi = (volatile uint32_t *)0xA4400000;
+    const uint32_t px = vi[1] & 0xFFFFFF, line = vi[2] * 2;
+    int k;
+    if (draw_most < 2) return;
+    for (k = 0; k < 2; k++) if (draw_height(UncachedAddr((void *)(uintptr_t)(0x80000000u | (px - (uint32_t)k * line)))) != draw_most) {
+        vi[1] = px - (uint32_t)k * line;
+        vi[13] = whole_lines / 2 | (uint32_t)k << 25;
+        if ((whole_control >> 8 & 3) == 3) vi[0] = whole_control & ~(1u << 8); /* no longer dot for dot, but mixed */
+        return;
+    }
+    vi[13] = whole_lines; vi[0] = whole_control;
+}
+#endif
+static void picture_close(void) { picture_topped(); picture_show(); draw_closed = 1; }
 static void list_sent(void) { if (++lists == 2 && !draw_closed) picture_close(); }
 
 /* The size the player chose (page.c names them). The big ones have twice the lines, one half in each turn of the screen, and
- * give the drawing chip 1.6 and 1.8 times as much work (docs/15); there is room for two of those. */
+ * give the drawing chip 1.6 and 1.8 times as much work (docs/15): see picture_painted. */
 static const resolution_t sizes[SIZES] = { { 512, SCREEN_LINES, false }, { 512, 2 * SCREEN_LINES, true }, { 640, 2 * SCREEN_LINES, true } };
 /* The game's own option to move the picture sideways on the television (its options screen; every step 10 of the PSX's ticks). All the width is 2,560 of
  * them there and 640 dots here. Not over the colour burst on the left (its end: VI_BURST) nor past the end of the line, whose length is in quarters of a dot. */
@@ -270,7 +340,7 @@ static void picture_moved(void)
 static int pictures, smooth_now; /* how many there are; and whether the screen's chip smooths them */
 static void pictures_made(void)
 {
-    pictures = picture_size ? 2 : SCREEN_PICTURES;
+    pictures = SCREEN_PICTURES;
     display_init(sizes[picture_size], DEPTH_16_BPP, (uint32_t)pictures, GAMMA_NONE, smooth ? FILTERS_RESAMPLE_ANTIALIAS : UNSMOOTHED);
 #ifdef R64_EUR
     if (get_tv_type() == TV_PAL) { /* a line for each line, as on a PSX; the SDK would fit them in the 240 of the others' */
@@ -281,6 +351,9 @@ static void pictures_made(void)
 #ifdef R64_FOUR /* the same: 216 lines where the 240 have their middle, and black around them */
     *(volatile uint32_t *)0xA4400028 = ((get_tv_type() == TV_PAL ? 332 : 274) - SCREEN_LINES) << 16 | ((get_tv_type() == TV_PAL ? 332 : 274) + SCREEN_LINES);
     *(volatile uint32_t *)0xA4400034 = picture_size ? 0x800 : 0x400;
+#endif
+#ifndef R64_FIRST_GAMES
+    whole_lines = *(volatile uint32_t *)0xA4400034; whole_control = *(volatile uint32_t *)0xA4400000;
 #endif
     moved_to = 0x260; /* the screen's chip has just been set up again */
     smooth_now = smooth;
@@ -300,7 +373,8 @@ static void smoothing(void)
     volatile uint32_t *const control = (volatile uint32_t *)0xA4400000, *const line = (volatile uint32_t *)0xA4400010;
     uint32_t bits = smooth ? 1u << 8 | 1u << 4 /* smoothed edges; and the odd dots taken out */ : UNSMOOTHED == FILTERS_DISABLED ? 3u << 8 : 2u << 8;
     while ((*line & 0x3FE) > 2) { }
-    *control = (*control & ~(3u << 8 | 1u << 4 | 1u << 16)) | bits;
+    whole_control = (whole_control & ~(3u << 8 | 1u << 4 | 1u << 16)) | bits;
+    *control = whole_control;
     smooth_now = smooth;
 }
 /* What the player chose, between one picture and the next. For another size the screen goes black for a moment. */
@@ -349,6 +423,7 @@ static __attribute__((noinline, noreturn)) void run_all(void)
     /* three pictures: one on screen, one waiting for the screen's next turn, one to draw in; with two, every picture waited for that turn */
 #ifndef R64_FIRST_GAMES
     draw_wide = picture_size == 2 ? 5 : 4; draw_tall = picture_size ? 2 : 1;
+    register_VI_handler(picture_lines); /* before the SDK's, which is then called first */
 #endif
     pictures_made();
 #ifdef R64_FOUR
@@ -505,7 +580,7 @@ static __attribute__((noinline, noreturn)) void run_all(void)
                 const uint16_t *px = fb->buffer;
                 unsigned lit = 0, i;
                 uint32_t sum = 0; /* and a sum of all of it, to tell two builds' pictures apart */
-                if (!draw_closed) rdpq_detach();
+                if (!draw_closed) picture_look();
                 draw_wait();
                 for (i = fb->height == 240 ? 12u * (unsigned)(fb->stride / 2) : 0; i < (unsigned)(fb->stride / 2 * (fb->height == 240 ? 228 : fb->height)); i++) { /* the game's 216 lines */ lit += (px[i] & 0xFFFE) != 0; sum = (sum ^ (px[i] & 0xFFFE)) * 16777619u; }
                 debugf("picture %lu: %u of %u pixels lit, sum %08lX, frame %lu\n", flips, lit, (unsigned)(fb->width * fb->height), (unsigned long)sum, hw_frames);
@@ -522,7 +597,7 @@ static __attribute__((noinline, noreturn)) void run_all(void)
                 }
 #endif
                 if (!draw_closed) display_show(fb);
-            } else if (!draw_closed) rdpq_detach_show();
+            } else if (!draw_closed) picture_show();
 #ifdef R64_POOL
             { static uint32_t run_then; if (t_run - run_then < 22 * 46875) guest_idle(); run_then = t_run; }
 #endif
@@ -583,6 +658,9 @@ static __attribute__((noinline, noreturn)) void run_all(void)
             { extern unsigned room_used[3]; debugf("  room used: %u small tiles, %u big, %u triangles of the commands\n", room_used[0], room_used[1], room_used[2]); memset(room_used, 0, sizeof room_used); }
             { void objects_count(void); objects_count(); }
             { extern unsigned kinds_used[7]; debugf("  kinds: %u units; %u %u %u %u %u %u\n", kinds_used[6], kinds_used[0], kinds_used[1], kinds_used[2], kinds_used[3], kinds_used[4], kinds_used[5]); memset(kinds_used, 0, 7 * sizeof *kinds_used); }
+#endif
+#ifndef R64_FIRST_GAMES
+            if (draw_most > 1) { debugf("  pictures with half the lines: %lu; a whole one is %d sixteenths of the work\n", chip_halves, chip_ratio); chip_halves = 0; }
 #endif
             { heap_stats_t h; sys_get_heap_stats(&h); debugf("  memory left: %d KB\n", (h.total - h.used) >> 10); }
 #ifdef R64_POOL

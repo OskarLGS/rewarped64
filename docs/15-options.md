@@ -34,9 +34,9 @@ It all comes to some 165 KB (120 on the European disc, whose logo is smaller), a
 
 This was the only hard part. In its pause the game does not draw the scene again: it draws its panels, and leaves the corner with the frozen level as it was. Nor does it ever draw the 12 rows above and below its window. On the original that is fine, because nobody else touches the picture. Our page covers it all, so after closing it the corner showed pieces of the page.
 
-The first idea, to copy that corner from one picture to the next, was wrong: it is not copied, each picture simply still has it. What works is to put a clean picture aside while the game is paused (one copy, 240 KB, let go when the pause ends) and, after closing the page, to lay it *under* the next pictures, before the game draws its panels: one for each picture that still had the page in it. If there is no memory for the copy those pictures begin black.
+The first idea, to copy that corner from one picture to the next, was wrong: it is not copied, each picture simply still has it. What works is to put a clean picture aside while the game is paused (one copy, as big as the picture, let go when the pause ends) and, after closing the page, to lay it *under* the next pictures, before the game draws its panels: one for each picture that still had the page in it. If there is no memory for the copy those pictures begin black.
 
-The copy is always 512 by 240, also with the bigger sizes. The frozen corner looks a little coarser after a visit to the page, until the game goes on.
+If the player chooses another size in the meantime, the copy stays in the old one and is stretched when it is laid down: there may be no room for two. The frozen corner then looks a little coarser or finer than the rest, until the game goes on.
 
 ## The size of the picture
 
@@ -54,9 +54,41 @@ What it costs, in four of the heaviest level files. The time is what the graphic
 | `1D` | 549, 620 | 819, 964 | 903, **1,085** |
 | Memory left, KB | 2,107 | 1,627 | 1,387 |
 
-A thousand is all there is, and these figures leave out the waits for the memory that the chip shares. So: 512 by 480 should hold on a console, just; 640 by 480 is at the limit and over it in the worst scenes. That is why the page says that it may be slower. **ares does not show it**, because it does not count the chip's time: there all three run the same.
+A thousand is all there is, and these figures leave out the waits for the memory that the chip shares. So 512 by 480 should hold on a console, just; 640 by 480 is at the limit, and over it in the worst scenes (`05`, 1,276; `1B`, 1,243). **ares does not show it**, because it does not count the chip's time: there all three run the same. What we do about it comes next.
 
-The memory figures are with two pictures in memory instead of three (chapter 14, "Two pictures at full speed"), and the two big sizes always have two: a third does not fit.
+The big sizes keep three pictures in memory, as the small one (since 30-12-2026; before, two: chapter 14 has freed enough). At 640 by 480 some 1,040 KB are left in the level files measured. A third picture matters here: one that takes 40 ms does no harm if those beside it take 25, because there is somewhere to go on painting.
+
+## Half the lines when there is no time
+
+A picture has two turns of the screen to be painted, 33.3 ms. If the busiest scenes need 40, everything slows down in them, which is the worst that can happen to a game: better a softer picture than a slow one. Present-day games do it all the time, under the name of *dynamic resolution*. This is ours (30-12-2026).
+
+**Who measures.** The graphics chip has counters of its own, and one of them, `DPC_PIPE_BUSY`, says for how many of its clocks it has been painting. We read it at the end of each picture (`picture_painted` in `n64/main.c`) and subtract the last reading.
+
+**What is decided.** While whole pictures fit, nothing happens. What each takes over its 33.3 ms adds up, what it takes under them is discounted, and when the sum passes 17 ms the next picture is painted with 240 lines instead of 480. Then we go on measuring the small ones and work out what a whole one would take (between 1.4 and 1.8 times as much: learnt at each change). When it would fit for some 17 pictures it goes back up. If that does not last, it waits twice as long before trying again, up to eight seconds or so, or the picture would be going from sharp to soft and back all the time.
+
+**How a picture has another height.** Nothing is asked of memory: half the lines go in the same place, and the other half of it is not used. Three things had to be known picture by picture that used to be known once:
+
+- *The program that draws the triangles.* It grows the corners' places with numbers that are in its data, and with several pictures on their way those numbers cannot be changed. So it is registered twice with the SDK, the same program with two sets of data, and each picture calls the one it needs (`scene_turn` in `n64/draw.c`).
+- *The video chip.* At the start of each turn of the screen, just after the SDK has said which picture comes next, we tell the chip how many lines that one has (`picture_lines`). A whole picture shows its even lines in one turn and the odd ones in the next. One with half the lines is shown entire in both; since the television draws the second turn half a line lower, the chip is asked for the picture half a line on, mixed from the two lines beside it. Without that it would tremble up and down.
+- *Whoever reads an earlier picture*: the whirl into a level, and the copies the game makes. They ask that picture how tall it is.
+
+**When.** Only at the moment when the game clears a picture. With the game paused it does not clear it, but draws over what was there (see above), and half of a picture at one height and half at another would be nonsense.
+
+What it gives, at 640 by 480 (mean and worst milliseconds of the chip in a second, 420 video frames from frame 6,060; in brackets, how many of the pictures had half the lines):
+
+| Level file | Always whole | As now |
+|---|---|---|
+| level 1, frame 14,820 | 798, 858 | the same (none) |
+| `03` | 788, 850 | 789, 854 (none) |
+| `05` | 898, **1,276** | 774, 966 (28%) |
+| `10` | 874, **1,143** | 740, 844 (34%) |
+| `1B` | 967, **1,243** | 562, 785 (91%) |
+| `18` | 915, **1,055** | 538, 680 (85%) |
+| `1D` | 903, **1,085** | 808, 938 (13%) |
+
+No second passes a thousand any more. `18` and `1B` spend nearly all of that time in the room between levels, whose light and glass are the most expensive thing to paint there is.
+
+**How it was tried, and what has not been.** ares paints in no time and its counter says 0, so there the picture is always whole. Two ways round it: `tools/cachetrace` now answers that counter with its own estimate, and there the table comes from; and `EXTRA=-DHALVES=2` changes the height every 20 pictures whatever they cost, to look at it in ares (play, the whirl, the pause and our page, a change of size). `HALVES=0` switches it off. **On a console nobody has seen it yet**, and two things there can be different: whether that counter counts what we believe, and how many of the chip's clocks go on waiting for memory (it counts those too, which is what we want).
 
 **Only with the Expansion Pak.** The big sizes need its memory. On a console without it the page still shows them, says "NEEDS THE EXPANSION PAK", and A does nothing. If one had been chosen before and the box is no longer there, the game starts in the original size. (Today the whole ROM stops at its first screen without the box, so that rule is for the day of the 4 MB build. It was tried with a build that says that there is none: `EXTRA=-DNO_PAK`.)
 

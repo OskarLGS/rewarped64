@@ -79,6 +79,7 @@ void trace_step(unsigned pc, unsigned clocks) {
 static struct { double clocks, pixels, mixed, lines, before, slowest; unsigned triangles, loads, syncs; double on_pixels, on_mixing, on_lines, on_loads, on_clears, on_changes, words, loaded, latest, crowded; } drawn;
 static double free_at; // when it would be done with all it has been given, in its clocks
 static struct { double done; } line[1 << 20]; static unsigned line_first, line_last; // the commands (words of 8 bytes) still waiting for it
+static double painted; unsigned trace_painted() { return (unsigned long long)painted & 0xFFFFFF; } // what the chip's own counter would say (DPC_PIPE_BUSY)
 static void draw_word(unsigned long long word);
 void trace_draw(unsigned long long word) {
   double now = rsp_clock / 3.0, was = drawn.clocks;
@@ -86,7 +87,7 @@ void trace_draw(unsigned long long word) {
   draw_word(word);
   drawn.words++;
   if(free_at < now) free_at = now;
-  free_at += drawn.clocks - was;
+  free_at += drawn.clocks - was; painted += drawn.clocks - was;
   while(line_first != line_last && line[line_first % (1 << 20)].done <= now) line_first++;
   if(line_last - line_first < (1 << 20)) line[line_last++ % (1 << 20)].done = free_at;
   if((line_last - line_first) * 8.0 > drawn.crowded) drawn.crowded = (line_last - line_first) * 8.0;

@@ -47,18 +47,30 @@
    cpu.busWriteBurst<DCache>(tag | index, words);
 --- a/ares/n64/n64.hpp
 +++ b/ares/n64/n64.hpp
-@@ -39,6 +39,11 @@
+@@ -39,6 +39,12 @@
  #include <gb/gb.hpp>
  #endif
  
 +extern bool trace_on;
 +void trace_code(unsigned at), trace_data(unsigned at, unsigned pc), trace_back(unsigned pc), trace_step(unsigned pc, unsigned clocks);
 +void trace_draw(unsigned long long command);
++unsigned trace_painted();
 +void trace_rsp(unsigned pc, unsigned clocks, bool halted, bool moving), trace_moved(unsigned who, unsigned bytes, unsigned clocks);
 +
  namespace ares::Nintendo64 {
    auto enumerate() -> std::vector<string>;
    auto load(Node::System& node, string name) -> bool;
+--- a/ares/n64/rdp/io.cpp
++++ b/ares/n64/rdp/io.cpp
+@@ -51,7 +51,7 @@
+ 
+   if(address == 6) {
+     //DPC_PIPE_BUSY
+-    data.bit(0,23) = command.pipeBusy;
++    data.bit(0,23) = trace_painted();
+     if(&thread == &cpu) cpu.forceSynchronize();
+   }
+ 
 --- a/ares/n64/rdp/render.cpp
 +++ b/ares/n64/rdp/render.cpp
 @@ -58,6 +58,7 @@

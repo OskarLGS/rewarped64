@@ -166,7 +166,7 @@ Up and down choose a line; left and right change it; `B` goes back. The choice i
 
 | Line | Choices |
 |---|---|
-| `PICTURE` | `512X240`, as the original; `512X480`, sharper; `640X480`, sharpest, but some scenes may be slow on a console. Press `A` to use it. The last two need the Expansion Pak |
+| `PICTURE` | `512X240`, as the original; `512X480`, sharper; `640X480`, sharpest (in the busiest scenes a console paints half the lines, so as not to slow down). Press `A` to use it. The last two need the Expansion Pak |
 | `EDGES` | `SHARP`, as the original, or `SMOOTH` |
 | `SHAPES` | `STEADY`, or `WOBBLY`: they tremble as they move, as on the PSX |
 
