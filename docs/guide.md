@@ -114,16 +114,22 @@ Expected: `GTE checks passed`, `reverb/extras/quick road/chance checks passed`, 
    # Windows:
    /c/n64/ares/ares-v148/ares.exe --setting Input/Defocus=Block n64/rewarped64.z64
    ```
-   - **Expected result:** a 3-second start-up screen shows the logo, build version, disc, options, `Expansion Pak: found (8 MB)`, and detected controller accessory. Press **A** to skip or **B** to pause reading it; left and right choose the picture's size (USA).
+   - **Expected result:** a 3-second start-up screen shows the logo, build version, disc, options, `Expansion Pak: found (8 MB)`, and detected controller accessory. Press **A** to skip or **B** to pause reading it; left and right choose the picture's size.
    - To check the ROM saves, close `ares`'s window normally (killing it forcefully discards the `.ram` save file).
 
-### One ROM for 4 MB and for 8 (USA disc)
+### One ROM for 4 MB and for 8
 It has two programs and picks one when it starts, by whether there is an Expansion Pak. With it, it is the ROM above; without it, the one made for 4 MB. Tried only in emulators; [chapter 14](14-in-four-megabytes.md) tells how it was done. It wants a pack of its own, a little smaller:
 ```sh
 python3 -I tools/pack.py "<image>.bin" build/usa/both.pack nodemo quick=64000000 sounds textures cut
 make -C n64 both IMAGE=../build/usa/both.pack
+# Europe, with one language:
+python3 -I tools/pack.py "<image>.bin" build/eur/es-both.pack only=es quick=63900000 sounds textures cut
+make -C n64 both REGION=eur BUILD_DIR=../build/n64eur IMAGE=../build/eur/es-both.pack
+# Japan:
+python3 -I tools/pack.py "<image>.bin" build/jpn/both.pack quick=63900000 sounds textures cut
+make -C n64 both REGION=jpn BUILD_DIR=../build/n64jpn IMAGE=../build/jpn/both.pack
 ```
-- The ROM is 66.3 million bytes, under the limit for flashcarts that save.
+- The ROM is between 66.3 and 66.9 million bytes, under the limit for flashcarts that save.
 
 ### The one for 4 MB alone
 The same, without the other program:

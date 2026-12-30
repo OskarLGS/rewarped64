@@ -46,14 +46,15 @@ N64_CFLAGS += $(if $(PIECES),-DR64_PIECES)
 N64_ASFLAGS += $(if $(PIECES),-DR64_PIECES) # (mem.S)
 # FOUR=1: what a console without the Expansion Pak needs (docs/14, "The build for 4 MB"): the memory by pieces and every room smaller.
 ifneq (,$(FOUR))
-POOL ?= 896
+# (the European pictures have 256 lines and no black ones: 80 KB more for the two)
+POOL ?= $(if $(filter eur,$(REGION)),816,880)
 N64_RSPASFLAGS += -DR64_FOUR # rsp_scene.S: where a palette is
-ROOMS ?= -DSCREEN_PICTURES=2 -DRUN_ROOM=192 -DSCENE_ROOM=2048 -DSCENE_MOST=1536 -DOBJECT_ROOM=0x40000
+ROOMS ?= -DSCREEN_PICTURES=2 -DRUN_ROOM=528 -DSCENE_ROOM=2048 -DSCENE_MOST=1536 -DOBJECT_ROOM=0x40000
 N64_CFLAGS += -DR64_FOUR $(ROOMS)
 endif
 # POOL=<KB>: all of it by pieces, the level pages too, in so much memory (pool.c; docs/14). It wants a pack made with cut.
 N64_CFLAGS += $(if $(POOL),-DR64_POOL=$(POOL))
-N64_ASFLAGS += $(if $(POOL),-DR64_POOL)
+N64_ASFLAGS += $(if $(POOL),-DR64_POOL) $(filter -DCOUNT_REFILLS,$(EXTRA))
 # Big lights on a layer of their own (docs/09), when the player wants them (page.c). LIGHT_LAYER= leaves it out; the build for 4 MB has no room for it.
 LIGHT_LAYER ?= $(if $(FOUR),,$(TEXTURE_CART))
 N64_CFLAGS += $(if $(LIGHT_LAYER),-DLIGHT_LAYER)
@@ -224,16 +225,32 @@ N64_LDFLAGS := $(subst -Tn64.ld,-T$(BUILD_DIR)/n64.ld,$(N64_LDFLAGS))
 # from the start. If the program has grown past it, a whole turn of the instruction cache farther (16 KB), where everything
 # has its place again; three turns at most, or it stays where it falls. Those turns are holes: `layout.py refill` closes them.
 # code_usa4.ld: the same places, filled for FOUR=1, which has not the same functions and where 16 KB are a great deal.
+# code_eur4.ld and code_jpn4.ld: for the same reason each of the other two discs has its own there.
 LAYOUT ?= $(if $(filter usa eur jpn usa1 usa2,$(REGION)),traced,hand)
-CODE_LD = $(if $(filter traced,$(LAYOUT)),code_$(patsubst jpn,usa,$(REGION:eur=usa))$(if $(FOUR),4).ld,code.ld) # (the European and Japanese programs are the USA one, but for their numbers)
+ORDER = $(if $(filter traced,$(LAYOUT)),code_$(REGION)$(if $(FOUR),4).ld,code.ld)
+TURNS = sed -e 's/^AT(\(0x[0-9A-F]*\))/. = ALIGN(32); . = . <= \1 ? \1 : . <= \1 + 0x4000 ? \1 + 0x4000 : . <= \1 + 0x8000 ? \1 + 0x8000 : . <= \1 + 0xC000 ? \1 + 0xC000 : .;/'
+IN_SCRIPT = sed -e '/\*(\.boot)/r $(1)' -e '/^ *\.bss : {/r data.ld' -e 's/^ *\.sdata : {/    . = ALIGN(0x2000);\n&/' -e 's/^ *_gp = .*/&\n        *(.sdata.first)/' \
+	  -e '/^ *__bss_end = \.;/d' -e 's/^ *end = \.;/    gap_before_ram = .;\n    .guest_ram (NOLOAD) : { *(.guest_ram) } :main\n    __bss_end = .;\n&/' $(N64_LIBDIR)/n64.ld
+CODE_LD = $(ORDER)
+# With 4 MB there is no memory for such holes, and a function that grows by a line can open three. So there it is linked twice: the
+# first time only to know how long everything is, and the holes are filled with that.
+ifneq (,$(and $(FOUR),$(filter traced,$(LAYOUT))))
+CODE_LD = $(BUILD_DIR)/filled.ld
+$(BUILD_DIR)/code.ld: $(BUILD_DIR)/filled.ld
+$(BUILD_DIR)/filled.ld: $(OBJS) $(if $(CARTRIDGE_LEVELS),,$(LEVEL_HANDS)) $(if $(ALL_OURS),$(RECOMP)_ways.ld) $(ORDER) data.ld ../tools/cachetrace/layout.py Makefile
+	$(TURNS) $(ORDER) > $(BUILD_DIR)/first_code.ld
+	$(call IN_SCRIPT,$(BUILD_DIR)/first_code.ld) > $(BUILD_DIR)/first.ld
+	$(CXX) -o $(BUILD_DIR)/first.elf $(filter %.o,$^) -lc -mabi=o64 $(patsubst %,-Wl$(COMMA)%,$(subst $(BUILD_DIR)/n64.ld,$(BUILD_DIR)/first.ld,$(LDFLAGS))) -Wl,-Map=$(BUILD_DIR)/first.map
+	$(PYTHON) -I ../tools/cachetrace/layout.py refill $(BUILD_DIR)/first.map $(ORDER) > $@.new
+	rm $(BUILD_DIR)/first.elf; mv $@.new $@
+endif
 $(BUILD_DIR)/code.ld: FORCE
 	@mkdir -p $(BUILD_DIR)
-	@sed -e 's/^AT(\(0x[0-9A-F]*\))/. = ALIGN(32); . = . <= \1 ? \1 : . <= \1 + 0x4000 ? \1 + 0x4000 : . <= \1 + 0x8000 ? \1 + 0x8000 : . <= \1 + 0xC000 ? \1 + 0xC000 : .;/' $(CODE_LD) > $@.new
+	@$(TURNS) $(CODE_LD) > $@.new
 	@cmp -s $@.new $@ && rm $@.new || mv $@.new $@
 $(BUILD_DIR)/n64.ld: $(N64_LIBDIR)/n64.ld $(BUILD_DIR)/code.ld data.ld Makefile
 	@mkdir -p $(BUILD_DIR)
-	sed -e '/\*(\.boot)/r $(BUILD_DIR)/code.ld' -e '/^ *\.bss : {/r data.ld' -e 's/^ *\.sdata : {/    . = ALIGN(0x2000);\n&/' -e 's/^ *_gp = .*/&\n        *(.sdata.first)/' \
-	  -e '/^ *__bss_end = \.;/d' -e 's/^ *end = \.;/    gap_before_ram = .;\n    .guest_ram (NOLOAD) : { *(.guest_ram) } :main\n    __bss_end = .;\n&/' $< > $@
+	$(call IN_SCRIPT,$(BUILD_DIR)/code.ld) > $@
 $(BUILD_DIR)/rewarped64.elf: $(OBJS) $(BUILD_DIR)/n64.ld
 $(BUILD_DIR)/rewarped64.elf: N64_LDFLAGS += --wrap sbrk  # memory for the start-up screen on a console with 4 MB (splash.c)
 rewarped64.z64: N64_ROM_TITLE = "Rewarped 64"

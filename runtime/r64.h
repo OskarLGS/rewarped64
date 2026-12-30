@@ -688,7 +688,7 @@ extern int spu_list_room;                      /* how much it can hold: LIST_STR
 #ifdef N64 /* there the lists share a ring (n64/sound.c): after spu_list_end entries this one goes on spu_list_back entries before */
 extern int spu_list_end;
 #ifdef R64_FOUR
-enum { spu_list_back = 1536 }; /* a list may be 1,280 long, but not three in a row */
+enum { spu_list_back = 1024 }; /* the longest list of the 42 level files is 409 entries; what does not fit is counted in spu_list_lost */
 #else
 enum { spu_list_back = 2 * LIST_STRETCHES };
 #endif

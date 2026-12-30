@@ -197,6 +197,11 @@ guest_refill:
     sll k0, k0, 3
     lui k1, %hi(guest_lo)
     addu k1, k1, k0
+#ifdef COUNT_REFILLS            /* how many for each two pieces, after the table (pool.c) */
+    lw k0, %lo(guest_lo + 2048)(k1)
+    addiu k0, k0, 1
+    sw k0, %lo(guest_lo + 2048)(k1)
+#endif
     lw k0, %lo(guest_lo)(k1)
     lw k1, %lo(guest_lo + 4)(k1)
     mtc0 k0, $2

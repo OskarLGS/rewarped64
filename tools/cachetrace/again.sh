@@ -5,13 +5,13 @@
 # the ROM, and the PC's program (make) up to date. It looks at two seconds of level 1 and at the ones in the list below, entered as
 # tools/sweep.py does and played by tools/autoplay.py. Fifteen minutes; 1 GB of memory for place.
 #
-#   sh tools/cachetrace/again.sh <where> <disc pack> <region: usa1 or usa2> <snapshot> <recording> <frame>... [-- <snapshot> <recording> <frame>...]
-# The same for the first two games, from a second of the console's time at each of those frames (multiples of 60).
+#   sh tools/cachetrace/again.sh <where> <disc pack> <region: usa1, usa2, eur or jpn> <snapshot> <recording> <frame>... [-- <snapshot> <recording> <frame>...]
+# The same for the first two games and the other two discs of the third ("" for a snapshot: from power-on), from a second of the console's time at each of those frames (multiples of 60).
 set -e
 tool=$(cd "$1" && pwd); pack=$2; snap=$3; rec=$4
 cd "$(dirname "$0")/../.."
 tmp=$PWD/build/cachetrace; mkdir -p "$tmp"
-if [ "$3" = usa1 ] || [ "$3" = usa2 ]; then
+case $3 in usa1|usa2|eur|jpn)
   region=$3; shift 3; n=0; lists=
   build="REGION=$region BUILD_DIR=../build/n64$region"
   while [ $# -gt 0 ]; do
@@ -29,8 +29,8 @@ if [ "$3" = usa1 ] || [ "$3" = usa2 ]; then
   python3 -I tools/cachetrace/layout.py order $map "$tmp/answer" > "$tmp/code_$region.ld"
   mv "$tmp/code_$region.ld" n64/code_$region.ld
   echo "n64/code_$region.ld written"
-  exit
-fi
+  exit;;
+esac
 rom() { make -C n64 -j3 LAYOUT=hand SNAPSHOT="$1" REC="$2" IMAGE="$pack" > "$tmp/make.txt" 2>&1 || { tail -30 "$tmp/make.txt"; exit 1; }; }
 look() { RUNS="$tmp/$2" timeout 1200 "$tool/cachetrace" n64/rewarped64.z64 "$tmp/report" "$1" $(($1 + 60)) > /dev/null || { echo "again.sh: $2 stopped or never got to its frame"; exit 1; }; }
 rom "$snap" "$rec"

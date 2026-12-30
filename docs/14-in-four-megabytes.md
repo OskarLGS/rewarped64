@@ -319,7 +319,7 @@ A second in which few pieces come costs almost what it did. What is dear is a pi
 
 ## The build for 4 MB
 
-*29-12-2026.* **It starts, and it plays, on an emulated console with 4 MB.** The recorded game goes from power-on to its end, 17,000 frames, on ares without the Expansion Pak, with the same picture and at nearly the same speed. `make -C n64 FOUR=1`, with the pack of the section before. Only the USA disc; not tried on a console.
+*29-12-2026.* **It starts, and it plays, on an emulated console with 4 MB.** The recorded game goes from power-on to its end, 17,000 frames, on ares without the Expansion Pak, with the same picture and at nearly the same speed. `make -C n64 FOUR=1`, with the pack of the section before. For the USA disc first; the other two came a day later ("The other two discs"). Not tried on a console.
 
 With the level pages by pieces 5,296 KB were needed, 1,200 too many. This is where they came from (m):
 
@@ -328,7 +328,7 @@ With the level pages by pieces 5,296 KB were needed, 1,200 too many. This is whe
 | Two pictures instead of three ("Two pictures at full speed") | 240 |
 | Room for the scenery and for the objects, half; scenery for one picture, 1,536 polygons and not 2,304, because with two pictures only two can be waiting | 462 |
 | Tiles: one stretch of 560 small units, not 128 big places and 256 small ones | 161 |
-| Ready triangles of the commands: 192 a picture. What does not fit takes the slower way | 78 |
+| Ready triangles of the commands: 192 a picture. What does not fit takes the slower way (528 since 30-12-2026, below) | 78 |
 | No room for a whole page: the few who read a page by sectors get them made from parts | 64 |
 | The drawing commands' two buffers, 32 KB each | 64 |
 | Pictures of 216 rows, what the game draws | 48 |
@@ -382,9 +382,36 @@ How long a tile must rest is a compromise: with eight pictures (up to frame 4,60
 
 Somebody has to choose. The SDK's boot code loads the first program it finds in the ROM and jumps to it. Now that first one is 2 KB long (`n64/choose.c`): it reads how much memory the boot code counted, finds the right program in the ROM's table of contents, brings it, unpacks it and jumps. It uses nothing of the SDK, because the program that comes expects to find the memory as the boot code leaves it, all zeros, and its notes untouched. That includes the place where the chooser itself was, and a program cannot wipe itself while it runs from there: its last steps are copied to the second processor's memory and run from it, as the boot code does with its own first ones.
 
-The pack has to be the one in pieces of 8 KB that the pool needs. With 8 MB it makes no difference: five moments of the game take the same work, to a millisecond in a second. It is 64.0 MB long and not 64.8, to make room for the second program, and the ROM is 66.3 million bytes.
+The pack has to be the one in pieces of 8 KB that the pool needs. With 8 MB it makes no difference: five moments of the game take the same work, to a millisecond in a second. It is 64.0 MB long and not 64.8, to make room for the second program (63.9 on the other two discs, whose programs and level files are larger), and the ROM is between 66.3 and 66.9 million bytes.
 
-`make -C n64 both` builds it, and `tools/verify.sh` starts it on both consoles. Seen in ares too, with the Expansion Pak and without. Not tried: a real console, and above all a flashcart whose menu loads ROMs its own way. Only the USA disc has it, for the 4 MB program has not been made for the other two.
+`make -C n64 both` builds it, and `tools/verify.sh` starts it on both consoles. The USA one was seen in ares too, with the Expansion Pak and without. Not tried: a real console, and above all a flashcart whose menu loads ROMs its own way.
+
+## The other two discs
+
+*30-12-2026.* The European and the Japanese game are the USA one with other numbers, so the program for 4 MB should have been a matter of building it. It built, and stopped on both for lack of memory.
+
+**Holes in the program.** Where each function sits is chosen so that those that run together do not throw one another out of the instruction cache (chapter 6). If a function grows past the place of the next, what follows moves on by a whole turn of the cache, 16 KB, and the hole stays empty. With 8 MB nobody notices. In the Japanese program there were three such holes, 48 KB, when all there is to spare is 30. And it was not only that disc: adding a counter to look at something opened three as well. Filling them by hand after each change would be forgotten one day, so now `make` does it: with `FOUR=1` the program is linked twice. The first time only says how long everything is; `layout.py refill` puts functions that hardly ever run in the holes, and the second link is the good one. From 62 KB of holes to 12, and it takes a few seconds. Each disc now has its own list of places, made from what it really runs (`code_eur.ld`, `code_jpn.ld`); before, both used the USA one. That is worth 2 to 7% with 8 MB too.
+
+**European pictures are taller.** There the game draws 256 lines, all of them, so its two pictures take 80 KB more. The pool pays for it: 816 KB, not 880.
+
+**An opening at 1,150 ms.** The Japanese title ran slower than full speed on 4 MB, and at 800 with 8. The game draws some things, letters and flat shapes above all, with commands of its own, not as objects. We keep their triangles ready for the drawing chip, 192 in each picture; the rest go one by one through a queue, which is slower. That title wants 496. One place in the USA's levels wants 527 and passages between scenes more than a thousand, but only for a moment. With room for 528 the title does its work in 885 ms, and is at full speed.
+
+Those 32 KB had to come from somewhere. Half came from the ring of sound lists: since the envelopes are written as straight lines (chapter 6), the longest list of the 42 level files is 409 entries, so 1,024 are enough where there were 1,536. The other half is 16 KB less of pool.
+
+**Six level files of each disc**, played at random from power-on, without the Expansion Pak (m; seconds from frame 3,000 to 4,500, or 4,000 in Europe; with the test's counters in, which take some time themselves):
+
+| Level file | Japan, mean | worst | Europe, mean | worst |
+|---|---|---|---|---|
+| `03` | 1,013 | 1,233 | 1,209 | 1,282 |
+| `04` | 1,148 | 4,007 | 1,243 | 1,621 |
+| `10` | 1,037 | 1,303 | 1,234 | 1,442 |
+| `1D` | 1,098 | 1,373 | 1,214 | 1,362 |
+| `2A` | 1,045 | 1,420 | 1,242 | 1,802 |
+| `27` | 1,000 | 1,051 | 1,200 | 1,273 |
+
+Full speed is 1,000 ms in Japan and 1,200 in Europe, where televisions show 50 pictures a second. That fifth more of time makes Europe the best of the three with 4 MB. The seconds of 1.6 to 4 are another level coming in. About 30 KB are left on each disc.
+
+**What it is not.** All of the game's memory now goes through the processor's address table, which has 32 entries, and we feared that fetching them was what makes the levels slower than with 8 MB. Counted (`EXTRA=-DCOUNT_REFILLS`): at most 7,300 a second in the three heaviest, some 10 ms. What is left is what the smaller rooms make us do twice, and the pieces brought from the cartridge, 6 to 18 ms each.
 
 ## What this does not know
 

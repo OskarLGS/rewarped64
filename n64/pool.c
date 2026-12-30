@@ -21,7 +21,11 @@
 __asm__(".globl ram\nram = 0x40000000"); /* 80000000 + GUEST_HOME (guest.c) */
 enum { PIECE = 0x1000, ALL = RAM_SIZE / PIECE, LOW = PIECES_END / PIECE, PLACES = R64_POOL / 4 & ~1, PAGE = 0x10000, MOST_SLOTS = 21,
        OPEN = 2, WRITE = 4, ANY = 0x19, /* of an entry: valid; may be written; kept in the cache, for everybody */ NONE = 0xFFFF, LENT = 0xFFFF /* in holds: guest_lend */ };
+#ifdef COUNT_REFILLS /* and after it, how many times each two pieces were fetched: guest_refills_say */
+uint32_t guest_lo[ALL * 2] __attribute__((aligned(4096)));
+#else
 uint32_t guest_lo[ALL] __attribute__((aligned(8)));
+#endif
 static uint8_t *places;
 static uint16_t place_of[ALL];                /* plus one; 0: it is not there */
 static uint8_t written[ALL];
@@ -416,6 +420,21 @@ int guest_skips(uint32_t a) /* that word of the snapshot is of no page, or of wh
     uint32_t k = (a - slots_at) / PAGE;
     return n_slots && a >= slots_at && k < n_slots && (!slot[k].is || (slot[k].map.only_head && a - slots_at - k * PAGE >= 2048));
 }
+
+#ifdef COUNT_REFILLS
+void guest_refills_say(void) /* since the last time: by kind, and the pairs that came most */
+{
+    uint32_t i, k, best, all = 0, kind[3] = { 0 }, *n = guest_lo + ALL;
+    for (i = 0; i < ALL; i += 2) { all += n[i]; kind[i < LOW ? 0 : of_pages(i) ? 1 : 2] += n[i]; }
+    debugf("  entries fetched: %lu; the program's %lu, the level pages' %lu, the rest %lu; most:", all, kind[0], kind[1], kind[2]);
+    for (k = 0; k < 24; k++) {
+        for (best = i = 0; i < ALL; i += 2) if (n[i] > n[best]) best = i;
+        debugf(" %03lX:%lu", best, n[best]); n[best] = 0;
+    }
+    debugf("\n");
+    memset(n, 0, ALL * 4);
+}
+#endif
 
 uint32_t guest_physical(const void *place) { fatal("%p has no fixed place", place); return 0; }
 #endif

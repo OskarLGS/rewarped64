@@ -2,7 +2,7 @@
 
     python -I tools/cachetrace/layout.py pieces <map> > pieces.txt     what place.cpp asks for
     python -I tools/cachetrace/layout.py order <map> <answer of place> > n64/code_usa.ld
-    python -I tools/cachetrace/layout.py refill <map> > n64/code_usa.ld   the same places, the holes filled again (functions have gone)
+    python -I tools/cachetrace/layout.py refill <map> [another file with places [and more: only what is in one of these too, orders or what misses.py prints]] > n64/code_usa.ld   the same places, the holes filled again (functions have gone)
     python -I tools/cachetrace/layout.py check <map>                   after building: did they end where that file says?
 
 <map> is the linker's: build/n64/rewarped64.map. It must be of the ROM the lists of runs were made with.
@@ -35,7 +35,7 @@ def name(piece):
     return f"*{lib[1]}:{lib[2]}({piece[2]})" if lib else f"*{piece[3].split('/')[-1]}({piece[2]})"
 
 
-def order(path, answer, script="n64/code_usa.ld"):
+def order(path, answer, script="n64/code_usa.ld", *others):
     every = [p for p in pieces(path) if ".boot" not in p[2]]
     if answer:
         with open(answer) as f:
@@ -44,6 +44,13 @@ def order(path, answer, script="n64/code_usa.ld"):
         with open(script, encoding="utf-8") as f:
             asked = {n: (int(a, 16) + START) % CACHE for a, n in re.findall(r"^AT\((\w+)\) (\S.*)$", f.read(), re.M)}
         place = {p[0]: asked[name(p)] for p in every if name(p) in asked}
+    if others:  # where there are not enough functions to fill the holes: those with a place here and none in these do it too
+        known = set()
+        for path in others:  # an order like this one, or what misses.py prints: its functions, the busiest first
+            with open(path, encoding="utf-8") as f:
+                text = f.read()
+            known.update(re.findall(r"^AT\(\w+\) (\S.*)$", text, re.M) or re.findall(r"^(\w+)[.\w]* +[\d.]+ ", text, re.M))
+        place = {p[0]: place[p[0]] for p in every if p[0] in place and (name(p) in known or p[2].split(".")[2:3] and p[2].split(".")[2] in known)}
     ran = [p for p in every if p[0] in place]
     rest = sorted((p for p in every if p[0] not in place and p[2] != ".text"), key=lambda p: -p[1])
     up = lambda n: -(-n // LINE) * LINE  # noqa: E731
@@ -60,6 +67,10 @@ def order(path, answer, script="n64/code_usa.ld"):
                 print(name(rest.pop(i)))
             else:
                 i += 1
+        if gap > 1024 and not answer:  # nothing left to fill it with: the last ones, all for the same line, would cost a turn each
+            print(name(p))
+            at += up(p[1])
+            continue
         at += (place[p[0]] - at) % CACHE
         print(f"AT(0x{at - START:X}) {name(p)}")
         at += up(p[1])
@@ -90,6 +101,6 @@ if __name__ == "__main__":
     elif sys.argv[1] == "order":
         order(sys.argv[2], sys.argv[3])
     elif sys.argv[1] == "refill":
-        order(sys.argv[2], None)
+        order(sys.argv[2], None, *sys.argv[3:])
     else:
         sys.exit("make the order again: docs/06" if check(sys.argv[2], sys.argv[3] if len(sys.argv) > 3 else "n64/code_usa.ld") else 0)
