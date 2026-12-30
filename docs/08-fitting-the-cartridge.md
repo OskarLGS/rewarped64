@@ -204,7 +204,7 @@ The disc's own order gives the answer. Its makers laid each level out in the ord
 - **Two thirds of the places for what comes, one third for what has been.** Up to 32 pages are kept, while 256 KB are left over for everything else. Those behind serve when the hero turns back.
 - **Not all pages.** One with less than 3 KB to unpack comes soon enough by itself.
 - **If the game asks for the one that is half made**, only the other half is waited for.
-- **The memory is only lent.** When the game is paused, or on its title, all of it is given back, for there our page of options may want it, or a larger picture.
+- **The memory is only lent.** When the game is paused, or our page is opened from the title, all of it is given back, for there our page of options may want it, or a larger picture.
 
 The room between levels is still brought during its short scene, by the same road. On the European and Japanese discs that part is off (its sectors are other ones), and the rest is the same.
 

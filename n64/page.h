@@ -23,3 +23,4 @@ extern int draw_wide, draw_tall;
 void draw_keep(void), draw_let_go(void);
 int draw_back(void);
 extern void (*draw_under)(void);
+extern int draw_hidden;

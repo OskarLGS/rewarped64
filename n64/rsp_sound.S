@@ -200,17 +200,14 @@ Have:
 	vaddc v_vol2, v_vol, v_vol      # (vadd would cut it to 15 bits and a sign.) Also the time at the start and from one to the next, doubled
 	lbu t8, 14(entry)
 	andi t7, t6, 7
-	lbu t9, 15(entry)
+	lh t1, 28(entry)                # how far it falls each time; less than 0: it rises. All in 16 bits, where what goes round comes back
 	mtc2 t7, v_line.e0
 	sll t0, t4, 4
 	mtc2 t0, v_line.e1
 	li t0, 0x8000
 	srlv t0, t0, t8
 	mtc2 t0, v_line.e2
-	srl t1, t9, 4
-	andi t9, 15
 	sll t1, 1
-	sllv t1, t1, t9
 	mtc2 t1, v_line.e3
 	vsubc v_l, v_nums, v_line.e0    # each place's number, counted from the first sample
 	lhu t0, 26(entry)

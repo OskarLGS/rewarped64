@@ -633,11 +633,12 @@ typedef struct {
     uint32_t at;               /* where in it the first sample is (20.12) */
     uint16_t stride;           /* and how far apart they are */
     uint8_t to, n;             /* they are added to sums to, to + 1... n of them */
-    uint16_t level;            /* the envelope falls by (down >> 4) << (down & 15) every 1 << slow units of time... */
-    uint8_t slow, down;
+    uint16_t level;            /* the envelope falls by `fall` (rises, if that is negative) every 1 << slow units of time... */
+    uint8_t slow, down;        /* (down: only for the falls of the first two games that get slower and slower, slow & 0x80) */
     int16_t vol[4];            /* left, -1 if that is negative, right, the same */
     uint16_t gone, turn;       /* ...the first sample being at time gone, and the next ones turn apart */
-    uint32_t unused;
+    int16_t fall;
+    uint16_t unused;
 } __attribute__((aligned(8))) Stretch;
 /* With n = 0: the sums so far are complete. Those from `to` (0 or 1) up to, not including, `at` are put out,
  * under the main volumes vol[0] and vol[1], to the place for number 0: `pcm` bytes into the output. */

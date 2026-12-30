@@ -507,7 +507,7 @@ On the console, level 1 from the snapshot at frame 4,800, profiler builds (`-DPR
 
 What is still on the main processor, and why:
 
-- **Envelopes, step by step.** The game reads every level every frame, so the level must be exact at any moment, and decay and sustain fall by a fraction of the level, which has no shortcut. Rising and straight-line envelopes could be handed to the RSP as a formula, as the fade after a note already is; inside level 1 envelope steps are only one cut in seven, so it was not done. In a scene with many notes starting (`build/level3.rec`) they are most of the 1,230 entries of its busiest frame.
+- **Envelopes, step by step.** The game reads every level every frame, so the level must be exact at any moment, and decay and sustain fall by a fraction of the level, which has no shortcut. Rising and straight-line envelopes could be handed to the RSP as a formula, as the fade after a note already is; inside level 1 envelope steps are only one cut in seven, so it was not done. In a scene with many notes starting (`build/level3.rec`) they are most of the 1,230 entries of its busiest frame. (Since 30-12-2026 they are: "Every envelope is made of straight lines", below.)
 - **The registers.** The game's sound library still writes the imitated chip. Replacing the library itself, so that the game asks for a note and the RSP gets it, is the roadmap's "libraries out" (phase 1, step 2).
 
 ### Less work per voice on the main processor
@@ -540,6 +540,19 @@ Memory left stays 384 KB in level 1 (356 KB later in the run), with 0 list entri
 **Unpack without the waits.** A sample of a packed block needs the two before it. The multiplier gives its result four steps later, so each sample waited for the last one, and then for a copy of it. If the two before take turns in two registers there is nothing to copy; and if the sum is put in the right order, with the product that needs the newest sample last, only one step of waiting is left. It also worked out 32 samples of each 28, because 8 goes evenly into 32. The packed block has two bytes of heading, that is, four samples: starting the first group in its middle, at the third byte, gives 4 + 8 + 16 = 28.
 
 **A slow decay is a straight line.** A list has an entry for each stretch in which nothing irregular happens. Counting what cut the stretches in that second gave 17,700 steps of one kind of envelope and some 200 of all the others together. It is the one that falls the slower the lower it is. But in whole numbers it takes 8 off at each step for hundreds of steps, then 7 for hundreds more: it is eight straight lines, and a straight line was already something a list could say. Nobody had looked because on average the stretches were long enough; it takes half a dozen long notes at once to see it.
+
+**Every envelope is made of straight lines** (30-12-2026). The Japanese opening lost sound on the console, and had for days: the ROM printed it, "list entries lost so far 213,261", and nobody was reading that line for that disc. Its instruments start slower than the other discs' do. A slow start is a rise, a rise had an entry for each sample, and four at once asked for 1,602 entries in a frame where 1,280 fit.
+
+But a rise is a straight line as well, or two: the chip goes four times slower above three quarters of the full level. So is a fall that slows down, at any rate, by the argument of the slow decay above: it is a line for as long as the part it takes off is the same whole number. Now one function (`straight` in `runtime/spu.c`) answers for every kind of envelope how many steps like the next one are left, and the entry says how much each takes off, a number that may be negative. The second processor needed no more for it, and three instructions less: it works in 16 bits, where taking off 65,535 and adding 1 are the same.
+
+| Japanese opening | Before | After |
+|---|---|---|
+| Entries in the longest list | 1,602 | 367 |
+| Entries lost in 2,400 frames | 213,261 | 0 |
+
+The other discs lost nothing, but their lists are shorter too: 2,500 frames in each of the 42 level files of the USA disc never ask for more than 409 entries in a frame. The ring stays as it was: there is room to make it smaller the day the 4 MB build needs it.
+
+The chance test caught a mistake at once: the first version took every fall for one at the chip's rate of 8, and while a note is held there are also rates of 7, 6 and 5. After that, 4,000 scores drawn by lot come out the same down the three roads on the PC, and 12 in `test_sound.z64`, in ares.
 
 **A small loop goes round by itself.** Two other moments had 5,000 entries a second that said "go back to the start". They are instruments made with a wave of 28 or 56 samples that repeats while the note lasts. Now the list says once how many blocks the loop has, and the second processor counts them. The main one still knows where every voice is, because the game may ask; it only stops writing it down.
 

@@ -160,6 +160,7 @@ static uint8_t *shadow_px;
 static surface_t shadow_surf FAR_AREA;
 static void shadow_end(void);
 
+int draw_hidden; /* what the game draws in this picture will be covered entirely (page.c): it is not sent. Only changes between one picture and the next */
 void (*draw_under)(void); /* what is to be in a picture before the game draws in it (page.c) */
 void draw_begin(surface_t *fb)
 {
@@ -1989,6 +1990,7 @@ static void prepared(const uint32_t *f, int corners, uint32_t dx, uint32_t dy)
 void draw_prepared(const uint32_t *f, int corners, int off_x, int off_y)
 {
     OPEN();
+    if (draw_hidden) return;
     uint32_t t = C0_COUNT();
     prepared(f, corners, (uint32_t)off_x << 18, (uint32_t)(off_y + top) * 4);
     draw_stat[0] += C0_COUNT() - t;
@@ -1998,6 +2000,7 @@ void draw_prepared(const uint32_t *f, int corners, int off_x, int off_y)
 void draw_command(const uint32_t *f, int n, int off_x, int off_y, int clip_x, int clip_y)
 {
     OPEN();
+    if (draw_hidden && f[0] >> 24 != 0xE1 && f[0] >> 29 != 4) return; /* all but the texture page and the copies, which others count on */
     uint32_t t = C0_COUNT();
     command(f, n, off_x, off_y, clip_x, clip_y);
     draw_stat[0] += C0_COUNT() - t;
@@ -2101,6 +2104,7 @@ static uint8_t *ready;
 static void scene_draw(Scene *s, int end, int slot, int off_x, int off_y)
 {
     OPEN();
+    if (draw_hidden) return;
     /* One for each list on its way. Nobody asks whether the second processor has read the oldest, and nobody needs to: there are
      * three pictures in memory, and the one this list is for was only free once an older one was on the screen, so all of
      * that one's list had been read. True as long as a picture has one list of scenery; the lists in world.c count on it too. */

@@ -259,7 +259,7 @@ uint16_t options_pad(uint16_t pad)
 #endif
     title = title_page();
 #ifdef PACK_AHEAD
-    pack_let_go(paused || open || title); /* the memory is for the page, and for changing the picture's size */
+    pack_let_go(paused || open); /* the memory is for the page, and for changing the picture's size. (On the title, when it is opened: the opening is the title too) */
 #endif
 #ifdef LANGUAGES
     if (SEVERAL && !open && now_in() != language) mem_w32(LANGUAGE_AT, (uint32_t)language << 8); /* before the menu appears; and after loading a game saved in another */
@@ -274,6 +274,9 @@ uint16_t options_pad(uint16_t pad)
     step = fresh & RIGHT ? 1 : fresh & LEFT ? -1 : 0;
     if (!open) {
         if ((paused > SETTLED && (fresh & L)) || (title && (fresh & (CROSS | START)) && third_chosen(title))) {
+#ifdef PACK_AHEAD
+            pack_let_go(1);
+#endif
             art_in();
             if (art) { open = 1; choice = picture_size; row = 0; }
             letting_go = 1; /* and without memory for the page, that line does nothing */
@@ -289,7 +292,7 @@ uint16_t options_pad(uint16_t pad)
 #ifdef LANGUAGES
     else if (rows[row] == LANGUAGE && step && now_in() == language) do language = (language + LANGUAGE_COUNT + step) % LANGUAGE_COUNT; while (!(kept >> language & 1));
 #endif
-    if (!open) { if (paused > SETTLED) art_in(); else art_out(); }
+    if (!open && !draw_hidden) { if (paused > SETTLED) art_in(); else art_out(); }
     if (letting_go && !down) letting_go = 0; /* the button that opened or closed it is not for the game's menu */
 #ifdef LANGUAGES
     /* The game's own menu changes the language, and writes its lines again: it is told that somebody presses left or right on its third line,
@@ -410,25 +413,12 @@ static void put_back(void)
     rdpq_set_mode_fill(RGBA32(0, 0, 0, 255));
     rdpq_fill_rectangle(0, 0, 512 * draw_wide / 4, SCREEN_LINES * draw_tall);
 }
-/* On top of a picture that has everything else in it. */
-void options_draw(void)
+static void page_still(void) /* the logo and all that is written */
 {
-    static unsigned now;
     char line[96];
     const char *const *say;
     int i, in;
     float y;
-    if (!art || (!open && paused <= SETTLED)) return;
-    if (paused) draw_keep();
-    draw_on_top();
-    if (!open) { letters(); text(0, 16, 16, 12, 13, &BLUE, texts[now_in()][T_MORE]); return; }
-    covered = 3; draw_under = put_back;
-    now++;
-    rdpq_set_mode_standard();
-    rdpq_mode_filter(FILTER_BILINEAR);
-    rdpq_mode_dithering(DITHER_SQUARE_SQUARE);
-    picture(art->sky, SKY_W, SKY_H, 0, 0, 512, 240);
-    stars(now);
     rdpq_set_mode_standard();
     rdpq_mode_filter(FILTER_BILINEAR);
     rdpq_mode_blender(RDPQ_BLENDER_MULTIPLY);
@@ -457,5 +447,24 @@ void options_draw(void)
     if (rows[row] == PICTURE && choice != picture_size && size_fits(choice)) snprintf(line, sizeof line, "%s     B: %s", say[T_USE], backs[in]);
     else snprintf(line, sizeof line, rows[row] == PICTURE && choice == picture_size ? "%s     B: %s" : "%.0sB: %s", say[T_IN_USE], backs[in]);
     middle(0, 215, 11, 12, &BROWN, line);
+}
+/* On top of a picture that has everything else in it. */
+void options_draw(void)
+{
+    static unsigned now;
+    const int shown = open || draw_hidden; /* closed in the middle of a picture: this one still, for there is nothing under it */
+    if (!art || (!shown && paused <= SETTLED)) { draw_hidden = 0; return; }
+    if (paused) draw_keep();
+    draw_on_top();
+    if (!shown) { letters(); text(0, 16, 16, 12, 13, &BLUE, texts[now_in()][T_MORE]); return; }
+    covered = 3; draw_under = put_back;
+    now++;
+    rdpq_set_mode_standard();
+    rdpq_mode_filter(FILTER_BILINEAR);
+    rdpq_mode_dithering(DITHER_SQUARE_SQUARE);
+    picture(art->sky, SKY_W, SKY_H, 0, 0, 512, 240);
+    stars(now);
+    page_still();
+    draw_hidden = open; /* the next one: the page covers all of it */
 }
 #endif

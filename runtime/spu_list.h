@@ -74,7 +74,7 @@ static void spu_list_mix(const SoundList *l, int n, int16_t *out)
                     while (steps--) lvl += -lvl >> s->down;
                 } else
 #endif
-                x = (x * (s->level - (((int)(s->gone + i * s->turn) >> s->slow) * (s->down >> 4) << (s->down & 15)))) >> 15;
+                x = (x * (s->level - ((int)(s->gone + i * s->turn) >> s->slow) * s->fall)) >> 15;
                 sum[s->to + i][0] += (x * s->vol[0]) >> 15;
                 sum[s->to + i][1] += (x * s->vol[2]) >> 15;
             }

@@ -162,6 +162,14 @@ Two causes. That each corner is made bigger by a number that is only known while
 
 The third game had the same illness and hid it. Counting only the work, without the waiting for the screen, its heaviest moments took between 536 and 823 ms of each second before all this, between 605 and 896 with it, and between 542 and 826 now. That margin is what a real console will need for what ares does not count. The lesson: *a time that does not change says nothing while there is time to spare; look at the work.*
 
+## The game under the page
+
+From the title, the page was slow: 1,300 to 1,475 ms for each 60 frames, while from the pause it took what it should. The first two suspects were the page's own letters and its background, and preparing both in advance gained nothing. (One of the two ways of preparing, the SDK's recorded blocks, does not even work here: its check that a block fits in the drawing chip's buffer counts on buffers longer than ours, and stops the program.)
+
+The culprit was not in the page. Under it the title went on being drawn, whole, and then covered: a sky, a floor and several figures that nobody saw. In the pause there is nothing like it, for there the picture is a still one. Now, while the page covers everything, the game's drawing commands are read, because some of them change settings that the next picture needs, but nothing is drawn (`draw_hidden`): 1,003 ms. The first picture after closing it is the game's again.
+
+The same visit to the title showed something about the opening. The pages of the disc that are brought ahead (chapter 8) were let go as soon as our page could be opened, that is, during the whole opening, to leave memory for its pictures. Now they are let go when it is opened. Two halts of the opening, of 560 and 613 ms, went with that: its two worst seconds were 1,503 and 1,605 ms and are 1,310 and 1,035.
+
 ## How it was checked, and what was not
 
 By script, in ares, with builds that press the buttons by themselves (`EXTRA=-DPAGE_TEST=1` from a snapshot, into the pause; `=2` from power-on, into the title) and print pictures of what is on the screen:
