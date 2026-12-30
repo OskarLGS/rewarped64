@@ -78,7 +78,7 @@ if [ "$want" != pc ] && [ -n "$N64_INST" ] && ! skip "$rom" N64; then
       d=../build/n64$r; [ $r = usa ] && d=../build/n64
       rm -f n64/rewarped64.z64 $log/start-$r.log
       make -C n64 -j"$jobs" REGION=$r BUILD_DIR=$d IMAGE="$p" SNAPSHOT= REC= EXTRA= > $log/rom-start-$r.log 2>&1 || { line BAD "ROM $r does not build"; continue; }
-      cp n64/rewarped64.z64 $log/start-$r.z64; ( timeout 900 "$CT" $log/start-$r.z64 - 0 900 > $log/start-$r.log 2>&1; rm $log/start-$r.z64 ) &
+      cp n64/rewarped64.z64 $log/start-$r.z64; ( [ $r = eur ] && export PAL=1; timeout 900 "$CT" $log/start-$r.z64 - 0 900 > $log/start-$r.log 2>&1; rm $log/start-$r.z64 ) &
     done
     p=$data/usa/pieces.pack; rm -f $log/start-four.log # the build for 4 MB, on a console with no more: it has 30 KB to spare, and any function that grows may take them
     if [ ! -f "$p" ]; then line ok "four: no pieces.pack, its start is NOT checked"

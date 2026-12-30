@@ -11,7 +11,7 @@
  *   B <address of 32 bytes> <clocks the RSP was busy while the main processor was there>
  * RUNS=<file>: also every run of instructions, in order: where from and how many, two words each. For place.cpp.
  * Killed (as timeout does), it says where the program was.
- * NOPAK=1: a console with 4 MB, without the Expansion Pak.
+ * NOPAK=1: a console with 4 MB, without the Expansion Pak. PAL=1: a European console, 50 pictures a second.
  * With no report ("-") nothing is counted: a quick way to have a ROM's times, the same as ares's to 0.2%.
  *
  * After each of those lines comes one of ours, "drawing: ...": how long the drawing chip would have been busy on a console. ares
@@ -213,16 +213,18 @@ int main(int argc, char** argv) {
   host.path = argv[2]; host.from = atol(argv[3]); host.to = atol(argv[4]);
   host.console = std::make_shared<vfs::directory>();
   host.cartridge = std::make_shared<vfs::directory>();
+  const bool pal = getenv("PAL");
   host.console->append("pif.ntsc.rom", file::read(string{ARES_SOURCE, "/ares/System/Nintendo 64/pif.ntsc.rom"}));
+  host.console->append("pif.pal.rom", file::read(string{ARES_SOURCE, "/ares/System/Nintendo 64/pif.pal.rom"}));
   host.cartridge->setAttribute("title", "traced");
-  host.cartridge->setAttribute("region", "NTSC");
-  host.cartridge->setAttribute("cic", "CIC-NUS-6102");
+  host.cartridge->setAttribute("region", pal ? "PAL" : "NTSC");
+  host.cartridge->setAttribute("cic", pal ? "CIC-NUS-7101" : "CIC-NUS-6102");
   host.cartridge->append("program.rom", file::read(argv[1]));
   host.cartridge->append("save.ram", 131072);
   ares::Node::System root;
   ares::Nintendo64::option("Homebrew Mode", "true");
   ares::Nintendo64::option("Expansion Pak", getenv("NOPAK") ? "false" : "true");
-  if(!ares::Nintendo64::load(root, "[Nintendo] Nintendo 64 (NTSC)")) return 1;
+  if(!ares::Nintendo64::load(root, pal ? "[Nintendo] Nintendo 64 (PAL)" : "[Nintendo] Nintendo 64 (NTSC)")) return 1;
   auto slot = root->find<ares::Node::Port>("Cartridge Slot"); slot->allocate(); slot->connect();
   auto port = root->find<ares::Node::Port>("Controller Port 1");
   auto pad = port->allocate("Gamepad"); port->connect();
