@@ -336,7 +336,9 @@ int pack_uploaded(uint32_t guest, uint32_t n, const PackSound **list);
 #endif
 #if defined N64 && defined SOUND_CART && !defined R64_POOL /* the third game's USA disc: its pages are known by number */
 #define PACK_AHEAD
-void pack_ahead(int idle);
+void pack_ahead(uint32_t ticks);
+void pack_let_go(int all);
+extern uint32_t pack_found, pack_missed;
 #endif
 #ifdef R64_POOL /* a part of a page, without making all of it (n64/pool.c) */
 typedef struct { uint32_t recipe; uint16_t table, n, only_head; struct { uint16_t k, at; } first[16]; } PackMap; /* first: for each 4 KB of the page, the entry it starts in, and where that one starts */

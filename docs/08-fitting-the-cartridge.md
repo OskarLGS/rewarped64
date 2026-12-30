@@ -192,6 +192,37 @@ The difference between the two is the scene's length: in 27 frames there is time
 
 So nothing more was done here. What could be done, and was not: pages kept in the cartridge with their bytes already turned round could go straight into the game's memory, some 80 ms less, for another kind of entry in the pack; two pages ahead in each picture of the scene would save at most the 78 between the two columns, and only when the scene is short; but their 27 ms and the picture's own 7 do not fit in the 33 that a picture has, and the scene, unlike the halt, is seen.
 
+### The next pages, ahead of time
+
+All that was about the way out of a level, under black. But a level does not come in whole: the game asks for its pages as the hero walks, and that is with everything in sight. (30-12-2026.)
+
+A page with textures or recordings costs little, for they are read from the cartridge. One packed tightly takes 100 to 160 ms to unpack: three to five pictures. In level 1, as a person played it, that happened some forty times, now and then with three or four pages one after another: half a second standing still, on a console that in the pictures before and after had a third of its time free.
+
+The disc's own order gives the answer. Its makers laid each level out in the order in which it is walked through, so that the drive's head had little way to go; so after page 40 comes 41. And with 8 MB there are 2 free. So `pack_ahead` (`runtime/pack.c`) uses what is left over in each picture, 12 ms at most, to unpack the next page that is worth it:
+
+- **A little at a time.** 160 ms do not fit in 12. The two unpackers can now stop, write down where they were and go on in the next picture: they look at the clock every 256 bytes.
+- **Two thirds of the places for what comes, one third for what has been.** Up to 32 pages are kept, while 256 KB are left over for everything else. Those behind serve when the hero turns back.
+- **Not all pages.** One with less than 3 KB to unpack comes soon enough by itself.
+- **If the game asks for the one that is half made**, only the other half is waited for.
+- **The memory is only lent.** When the game is paused, or on its title, all of it is given back, for there our page of options may want it, or a larger picture.
+
+The room between levels is still brought during its short scene, by the same road. On the European and Japanese discs that part is off (its sectors are other ones), and the rest is the same.
+
+| 16,800 frames of level 1, played by a person | Before | Now |
+|---|---|---|
+| Pictures that took over 100 ms | 52 | 19 |
+| Time lost in those over 50 ms | 26.1 s | 17.7 s |
+| Frame 450 | 653 ms | 78 ms |
+| Frame 1,310 | 719 ms | 83 ms |
+| Frame 3,620 | 436 ms | 63 ms |
+| Frames 5,480 to 5,500 | 638 ms in three halts | 42, 62 and 28 ms |
+
+(Of the time lost in that table, most is not lost at all, but waited: "Two turns each", [chapter 6](06-n64-first-steps.md#two-turns-each).)
+
+Of the 19 left, some are the start of a level or its end, under black. Some are the hero sent back to where he last was safe, or a jump far ahead in the file: there is no guessing those. The others are not pages, but a scene that begins with everything new in it.
+
+To check it, for a whole recording each page that was given out was compared with the same one unpacked in one go: 928 times, no difference.
+
 ## No drive
 
 Everything above still pretended to be a CD drive. The game's code includes the CD library its makers linked in, and that library talks to the drive through four hardware registers: it sends a command ("go to this place", "read"), the drive answers with an interrupt, each sector arrives a while after the last one and is copied into memory by DMA, and the game asks now and then how many sectors are still to come. `cdrom.c` played the drive's part, register by register, with made-up delays. On the N64 that is work for nothing: the data is in the cartridge, and the cartridge does not need to be waited for.

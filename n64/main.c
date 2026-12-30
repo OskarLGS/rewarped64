@@ -217,6 +217,7 @@ static void shorter_buffers(void) /* and once they are started, before anything 
  * waited for the screen's next turn, and until that turn there was nowhere to draw the next one, unless there was a third. Handed to the screen
  * as soon as its second list is sent, it has been on it for a while when the game asks, and the one before is free. */
 static surface_t *fb;
+static int pictures; /* how many there are */
 static int lists, reopened; /* sent since the last picture was asked for; pictures the game drew on after they were closed */
 extern int draw_closed;
 static void picture_next(void)
@@ -245,6 +246,7 @@ static int page_on; /* not over a recording's pictures: they are compared */
 #ifdef R64_FIRST_GAMES
 #define picture_show() rdpq_detach_show()
 #define picture_look() rdpq_detach()
+#define picture_ready(picture) display_show(picture)
 #else
 /* The big sizes give the drawing chip up to twice as much to do, and in the busiest places it cannot paint 30 a second. The chip itself counts
  * how long it has been painting; after each picture we look, and if they are taking more than the two turns of the screen that each one
@@ -289,18 +291,60 @@ static void picture_painted(void *picture) /* in an interrupt */
 #endif
     }
 }
-static void picture_over(void *picture) { picture_painted(picture); display_show(picture); }
+/* Each picture stays two turns of the screen. They are not finished at even times: one is more work than another, and a halt is made up for with a few
+ * quick ones. The screen shows the last one it has been given, so some stayed one turn and others three or four: 30 a second, but not smooth.
+ * So a finished one waits here until the one before has had its two (docs/06, "Two turns each"). After a halt the game
+ * has to make up for it, and cannot if the screen holds it back: then they go as they come. */
+static surface_t *waiting[4];
+static uint32_t waits_since[4];
+static unsigned held_ms, held_n; /* how long they waited, all together: for the speed report */
+static volatile int waiters, turns = 2; /* turns of the screen since one was let through */
+static void picture_through(void) /* with interrupts off */
+{
+    int i;
+    if (!waiters || (turns < 2 && waiters < 2 && !sound_behind())) return;
+    { /* If for two seconds none has waited less than 10 ms, all of them could be made later, and what the player does would be seen sooner. When a
+       * picture is begun depends on how much sound is kept: a piece less of it, and everything is 8 ms later. */
+        static uint32_t least = ~0u, seen;
+        const uint32_t waited = C0_COUNT() - waits_since[0];
+        held_ms += waited / 46875; held_n++;
+        if (waited < least) least = waited;
+        if (++seen == 60) { if (least > 10 * 46875) sound_less(); least = ~0u; seen = 0; }
+    }
+    display_show(waiting[0]);
+    for (i = 1; i < waiters; i++) { waiting[i - 1] = waiting[i]; waits_since[i - 1] = waits_since[i]; }
+    waiters--;
+    turns = 0;
+}
+static void picture_ready(surface_t *picture)
+{
+    if (pictures < 3) { display_show(picture); return; } /* no room for one to wait */
+    disable_interrupts();
+    waits_since[waiters] = C0_COUNT();
+    waiting[waiters++] = picture;
+    picture_through();
+    enable_interrupts();
+}
+static void picture_over(void *picture) { picture_painted(picture); picture_ready(picture); }
 #define picture_look() rdpq_detach_cb(picture_painted, fb)
 #define picture_show() rdpq_detach_cb(picture_over, fb)
 /* The screen's chip, told how many lines the picture it is going to show has. The SDK has just said which (its own function is called first:
  * the last one registered is). A whole one is interlaced: that turn of the screen which has the lower lines begins one line on. One with half the
  * lines is shown entire in both turns, and in that one half a line on, mixed from the two beside it, or the picture would tremble. */
+#ifdef SCREEN_TURNS
+static unsigned screen_turns[8];
+#endif
 static uint32_t whole_lines, whole_control; /* what display_init wrote */
 static void picture_lines(void)
 {
     volatile uint32_t *const vi = (volatile uint32_t *)0xA4400000;
     const uint32_t px = vi[1] & 0xFFFFFF, line = vi[2] * 2;
     int k;
+    turns++;
+    picture_through();
+#ifdef SCREEN_TURNS /* -DSCREEN_TURNS: how many turns of the screen each picture stays; two is what the game means */
+    { static uint32_t was, stays; uint32_t now = px & ~0x7FFu; if (now == was || now - was < 0x800) stays++; else { screen_turns[stays < 7 ? stays : 7]++; stays = 1; was = now; } }
+#endif
     if (draw_most < 2) return;
     for (k = 0; k < 2; k++) if (draw_height(UncachedAddr((void *)(uintptr_t)(0x80000000u | (px - (uint32_t)k * line)))) != draw_most) {
         vi[1] = px - (uint32_t)k * line;
@@ -337,7 +381,7 @@ static void picture_moved(void)
 #else
 #define UNSMOOTHED FILTERS_DISABLED
 #endif
-static int pictures, smooth_now; /* how many there are; and whether the screen's chip smooths them */
+static int smooth_now; /* whether the screen's chip smooths them */
 static void pictures_made(void)
 {
     pictures = SCREEN_PICTURES;
@@ -353,6 +397,7 @@ static void pictures_made(void)
     *(volatile uint32_t *)0xA4400034 = picture_size ? 0x800 : 0x400;
 #endif
 #ifndef R64_FIRST_GAMES
+    sound_rate();
     whole_lines = *(volatile uint32_t *)0xA4400034; whole_control = *(volatile uint32_t *)0xA4400000;
 #endif
     moved_to = 0x260; /* the screen's chip has just been set up again */
@@ -449,7 +494,7 @@ static __attribute__((noinline, noreturn)) void run_all(void)
     gpu_prepare = draw_prepare;
     gpu_prepared = draw_prepared;
 #endif
-    audio_init(22050, 4);
+    sound_out();
     spu_half = 1; /* every second sample: half the mixing, and the console's output is no finer than that anyway */
     cd_open("rom:/disc.bin");
     rec = fopen("rom:/pad.rec", "rb"); /* empty unless the ROM was built with REC= */
@@ -596,13 +641,18 @@ static __attribute__((noinline, noreturn)) void run_all(void)
                     }
                 }
 #endif
-                if (!draw_closed) display_show(fb);
+                if (!draw_closed) picture_ready(fb);
             } else if (!draw_closed) picture_show();
 #ifdef R64_POOL
             { static uint32_t run_then; if (t_run - run_then < 22 * 46875) guest_idle(); run_then = t_run; }
 #endif
 #ifdef PACK_AHEAD
-            { static uint32_t run_then; pack_ahead(t_run - run_then < 14 * 46875); run_then = t_run; }
+            { /* what is left of this picture's two frames, with something kept back for showing it and for the next one's start */
+                static uint32_t then;
+                const uint32_t work = t_run + t_sound, much = work - then, all = 28 * 46875;
+                pack_ahead(much >= all ? 0 : all - much > 12 * 46875 ? 12 * 46875 : all - much);
+                then = work;
+            }
 #endif
 #ifdef OUR_PAGE
             if (picture_wanted >= 0) pictures_change();
@@ -644,11 +694,19 @@ static __attribute__((noinline, noreturn)) void run_all(void)
                 for (k = 0; k < 6; k++) for (i = 0; i < 1024; i++) if (prof_rsp[k][i]) debugf("rsp %08lX %03X %u\n", (unsigned long)prof_first[k], i * 4, prof_rsp[k][i]); }
 #endif
             /* sound, for a script that cannot hear: samples made, how many the output took, the loudest (of 32767), stretches there was no room for */
-            debugf("  sound: %u samples made, %u taken, loudest %d; list entries lost so far %lu, voices let go unheard %lu\n", sound_made, sound_taken, sound_peak, spu_list_lost, spu_unborn);
+            debugf("  sound: %u samples made, %u taken, loudest %d; list entries lost so far %lu, voices let go unheard %lu; silences so far %u\n", sound_made, sound_taken, sound_peak, spu_list_lost, spu_unborn, sound_dry);
 #ifdef SOUND_CART /* all but the first should be 0 or nearly, and the last two always */
             { static uint32_t before; debugf("  recordings: %lu lines from the cartridge, %u lists a frame late, %u waited for; bytes not known so far %lu, lines with no room %lu\n", (unsigned long)(sound_fetched() - before), sound_late, sound_stood, spu_unheard, spu_crowded); before = sound_fetched(); sound_late = sound_stood = 0; }
 #endif
             { extern uint32_t pack_built, pack_ticks; debugf("  pages unpacked: %lu in %lu ms\n", (unsigned long)pack_built, (unsigned long)(pack_ticks / 46875)); pack_built = pack_ticks = 0; }
+#ifdef SCREEN_TURNS
+            debugf("  turns of the screen a picture stays: 1: %u, 2: %u, 3: %u, 4: %u, 5: %u, 6: %u, more: %u\n", screen_turns[1], screen_turns[2], screen_turns[3], screen_turns[4], screen_turns[5], screen_turns[6], screen_turns[7]);
+            debugf("  each waited %u ms to be shown; sound kept: %d pieces of %d\n", held_n ? held_ms / held_n : 0, sound_has(), sound_keeps); held_ms = held_n = 0;
+            memset(screen_turns, 0, sizeof screen_turns);
+#endif
+#ifdef PACK_AHEAD
+            debugf("  pages asked for so far: %lu were here already, %lu not\n", (unsigned long)pack_found, (unsigned long)pack_missed);
+#endif
 #ifdef TEXTURE_CART
             debugf("  textures: %u blocks and %u pieces of palettes from the cartridge in %lu ms; pages not known so far %u, blocks in memory %u\n", tex_blocks, tex_pieces, (unsigned long)(tex_ticks / 46875), tex_unknown, tex_own); tex_blocks = tex_pieces = tex_ticks = 0;
 #endif

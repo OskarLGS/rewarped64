@@ -81,6 +81,82 @@ void spu_fetch(uint32_t place, uint32_t at)
 uint32_t sound_fetched(void) { return done; }
 #endif
 
+/* The way out to the loudspeakers. The SDK has one, but in buffers of 40 ms: and as it is there that the game waits when it is ahead, some pictures
+ * came 15 ms after the one before and others 79 (docs/06, "Two turns each"). Here the pieces are of half a frame of the game. */
+enum { PAIRS = 184, PIECES = 19 /* 158 ms: as much as the SDK kept */, DRY = 5 /* once it has run out, how many to have before it starts again */ };
+static int16_t (*pieces)[PAIRS * 2];
+static volatile unsigned filled, given, heard; /* pieces, counted from the start: written whole, handed to the sound's chip, played */
+int sound_keeps = PIECES;
+unsigned sound_dry;                            /* times it ran out: silence, which is heard */
+static int sound_out_of = 1, sound_most;
+static int in_piece;                           /* values in the one being written */
+static volatile uint32_t *const AI = (volatile uint32_t *)0xA4500000;
+
+static void feed(void) /* in the chip's interrupt, or with interrupts off */
+{
+    const uint32_t state = AI[3];
+    if (exception_reset_time() > RESET_TIME_LENGTH - TICKS_FROM_MS(20)) return; /* the reset button: nothing may be on its way when the console goes */
+    if (given - heard > 1 && !(state >> 31)) heard++;
+    if (given - heard > 0 && !(state >> 30 & 1)) heard++;
+    if (given == heard) { sound_keeps = PIECES; if (!sound_out_of) sound_dry++; sound_out_of = 1; if (filled - given < DRY) return; } /* it ran out: as much as there can be */
+    while (given != filled && given - heard < 2) {
+        AI[0] = PhysicalAddr(pieces[given % PIECES]);
+        MEMORY_BARRIER();
+        AI[1] = sizeof pieces[0];
+        MEMORY_BARRIER();
+        AI[2] = 1;
+        given++; sound_out_of = 0;
+    }
+}
+static __attribute__((noinline)) void sound_wait(void) { while ((int)(filled - heard) >= sound_keeps) {} } /* a function for the profile's sake: here is what is left of each frame */
+static void play(const int16_t *from, int n)
+{
+    while (n) {
+        int some = PAIRS * 2 - in_piece;
+        if (!in_piece) sound_wait();
+        if (some > n) some = n;
+        memcpy(pieces[filled % PIECES] + in_piece, from, (size_t)some * 2);
+        from += some; n -= some; in_piece += some;
+        if (in_piece < PAIRS * 2) break;
+        in_piece = 0;
+        disable_interrupts();
+        filled++;
+        if ((int)(filled - heard) > sound_most) sound_most = (int)(filled - heard);
+        feed();
+        enable_interrupts();
+    }
+}
+/* How fast it plays: 22,050 pairs a second, or rather as many as the game makes in one turn of the screen, which is 0.3% slower (59.83 turns a second,
+ * 59.94 in the big sizes). With exactly 22,050 the game would go a little faster than the screen, and every eleven seconds a picture would get one turn. */
+void sound_rate(void)
+{
+    const volatile uint32_t *const vi = (volatile uint32_t *)0xA4400000;
+    const int tv = get_tv_type(), clock = tv == TV_PAL ? 49656530 : tv == TV_MPAL ? 48628316 : 48681818;
+    const int plain = (clock + 11025) / 22050, turns = (int)((vi[7] & 0xFFF) + 1) * (int)((vi[6] & 0x3FF) + 1) / (hw_pal ? 882 : 735);
+    AI[4] = (uint32_t)(abs(turns - plain) * 50 < plain ? turns : plain) - 1;
+    AI[5] = 15;
+}
+int sound_has(void) { return (int)(filled - heard); }
+int sound_behind(void) { return sound_has() < sound_keeps - 6; } /* just before the frame's sound is written it has two less, and the picture's other frame two more */
+void sound_less(void) /* if it is the screen that holds the game back, there is never as much as may be kept: a piece less than there has been, then */
+{
+    if (sound_keeps > sound_most) sound_keeps = sound_most;
+    if (sound_keeps > PIECES - 5) sound_keeps--;
+    else sound_keeps = PIECES - 5;
+    sound_most = 0;
+}
+void sound_out(void)
+{
+    int16_t *room = malloc_uncached_aligned(16, PIECES * sizeof *pieces + 64);
+    int i;
+    if (!room) fatal("no memory for the sound's way out");
+    for (i = 1; i <= PIECES; i++) if (!((uint32_t)(uintptr_t)(room + i * PAIRS * 2) & 0x1FFF)) { room += 8; i = 0; } /* a piece that ends just there confuses the chip */
+    pieces = (void *)room;
+    sound_rate();
+    register_AI_handler(feed);
+    set_AI_interrupt(1);
+}
+
 static void begin(void)
 {
     int before = (now + TURNS - 1) % TURNS, at = turn[before].at + ((turn[before].n + EIGHT - 1) & -EIGHT), room = RING, i;
@@ -160,7 +236,8 @@ static void take(int k) /* waits for turn k to be mixed, and plays it */
 #endif
     /* While the game runs slower than the real thing there is not enough sound, and it comes out in
      * bursts with silence between: nothing to do about that but run faster. */
-    sound_taken += (unsigned)audio_push(out, turn[k].made / 2, true);
+    play(out, turn[k].made);
+    sound_taken += (unsigned)turn[k].made / 2;
     sound_made += (unsigned)turn[k].made / 2;
     for (j = 0; j < turn[k].made; j += 16) if (abs(out[j]) > sound_peak) sound_peak = abs(out[j]); /* a look here and there */
     turn[k].made = 0;

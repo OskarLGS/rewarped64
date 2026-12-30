@@ -28,8 +28,12 @@ static uint8_t page_room[PAGE] __attribute__((aligned(16))), *page = page_room;
 static uint32_t page_no = ~0u;
 #endif
 
-static uint8_t in_buf[2048 + 16] __attribute__((aligned(16)));
 enum { PIECE = 2048 };
+#ifdef PACK_AHEAD
+static uint8_t in_rooms[2][PIECE + 16] __attribute__((aligned(16))), *in_buf = in_rooms[0]; /* the second: of what is unpacked a little at a time (Half) */
+#else
+static uint8_t in_buf[PIECE + 16] __attribute__((aligned(16)));
+#endif
 
 /* ---- Bytes of the pack: at() says from where, get() brings the next ones. On the N64 straight from the cartridge:
  * its library of files, and C's on top of that, copied everything twice more. ---- */
@@ -170,15 +174,33 @@ static const uint8_t *fill(const uint8_t **end)
     if (!c_) TREE(l_ + L_LOW + (ps) * 8, 3, v); \
     else { BIT(l_ + L_CHOICE2, c_); if (!c_) { TREE(l_ + L_MID + (ps) * 8, 3, v); (v) += 8; } else { TREE(l_ + L_HIGH, 8, v); (v) += 16; } } } while (0)
 
+/* An entry unpacked a little at a time (pack_ahead): what the decoder knew where it stopped. */
+typedef struct { uint32_t until; /* when to stop, by the processor's clock */
+                 int going; uint32_t o, state, rep0, rep1, rep2, rep3, range, code, off, held, bits, nlit; const uint8_t *ip, *iend; } Half;
+#ifdef PACK_AHEAD
+enum { STRETCH = 256 }; /* bytes between two looks at the clock */
+#define LATE(h) ((int32_t)(C0_COUNT() - (h)->until) >= 0)
+#else
+enum { STRETCH = 1 << 30 };
+#define LATE(h) 0
+#endif
+
 /* ---- aPLib (tools/pack.py fast): bits say literal or "copy from d back", no probabilities to
  * keep, so it unpacks many times faster than LZMA for a fifth more room. As libdragon reads it. ---- */
-static void unaplib(uint8_t *out, uint32_t size)
+static int unaplib(uint8_t *out, uint32_t size, Half *h) /* 0: it goes on another time */
 {
     const uint8_t *ip = in_buf, *iend = in_buf;
-    uint32_t o = 1, off = 0, n, held = 0, bits = 0, nlit = 3;
+    uint32_t o = 1, off = 0, n, held = 0, bits = 0, nlit = 3, limit = size;
 #define ABIT() (bits ? (--bits, held >> bits & 1) : (held = IN(), bits = 7, held >> 7 & 1))
-    out[0] = (uint8_t)IN();
-    while (o < size) {
+    if (h && h->going) { o = h->o; off = h->off; held = h->held; bits = h->bits; nlit = h->nlit; ip = h->ip; iend = h->iend; }
+    else out[0] = (uint8_t)IN();
+    if (h) limit = o;
+    for (;;) {
+        if (o >= limit) {
+            if (o >= size) break;
+            if (LATE(h)) { h->going = 1; h->o = o; h->off = off; h->held = held; h->bits = bits; h->nlit = nlit; h->ip = ip; h->iend = iend; return 0; }
+            limit = o + STRETCH < size ? o + STRETCH : size;
+        }
         if (!ABIT()) { out[o++] = (uint8_t)IN(); nlit = 3; continue; }
         if (!ABIT()) {
             uint32_t g = 1;
@@ -205,6 +227,7 @@ static void unaplib(uint8_t *out, uint32_t size)
     }
 #undef ABIT
     if (o != size) fatal("packed disc: bad data");
+    return 1;
 }
 
 #ifndef NO_PAGE_ROOM
@@ -219,20 +242,29 @@ static void unblock(uint8_t *out)
 }
 #endif
 
-static void unpack(uint8_t *out, uint32_t size, uint32_t packed, uint32_t settings)
+static int unpack_some(uint8_t *out, uint32_t size, uint32_t packed, uint32_t settings, Half *h) /* 0: it goes on another time, with the same */
 {
     /* what a byte is guessed from: lc bits of the one before, and its place in groups of 2^lp and 2^pb bytes */
     uint32_t lc = settings ? settings % 9 : 3, lp = settings / 9 % 5, pb = settings ? settings / 45 : 2, n_probs = LIT + (0x300u << (lc + lp));
-    uint32_t o = 0, state = 0, rep0 = 0, rep1 = 0, rep2 = 0, rep3 = 0, len, i, b, range, code;
+    uint32_t o = 0, state = 0, rep0 = 0, rep1 = 0, rep2 = 0, rep3 = 0, len, i, b, range, code, limit = size;
     const uint8_t *ip = in_buf, *iend = in_buf;
-    in_left = packed;
-    if (settings == 255) { unaplib(out, size); return; }
+    if (!h || !h->going) in_left = packed;
+    if (settings == 255) return unaplib(out, size, h);
     if (lc + lp > 4 || pb > 4) fatal("packed disc: bad data");
     if (!probs && !(probs = malloc(sizeof *probs * N_PROBS))) fatal("packed disc: no memory");
-    for (i = 0; i < n_probs; i++) probs[i] = 1024;
-    range = 0xFFFFFFFF; code = 0;
-    for (i = 0; i < 5; i++) code = code << 8 | IN();
-    while (o < size) {
+    if (h && h->going) { o = h->o; state = h->state; rep0 = h->rep0; rep1 = h->rep1; rep2 = h->rep2; rep3 = h->rep3; range = h->range; code = h->code; ip = h->ip; iend = h->iend; }
+    else {
+        for (i = 0; i < n_probs; i++) probs[i] = 1024;
+        range = 0xFFFFFFFF; code = 0;
+        for (i = 0; i < 5; i++) code = code << 8 | IN();
+    }
+    if (h) limit = o;
+    for (;;) {
+        if (o >= limit) {
+            if (o >= size) break;
+            if (LATE(h)) { h->going = 1; h->o = o; h->state = state; h->rep0 = rep0; h->rep1 = rep1; h->rep2 = rep2; h->rep3 = rep3; h->range = range; h->code = code; h->ip = ip; h->iend = iend; return 0; }
+            limit = o + STRETCH < size ? o + STRETCH : size;
+        }
         uint32_t ps = o & ((1u << pb) - 1);
         BIT(probs + IS_MATCH + (state << 4) + ps, b);
         if (!b) {
@@ -307,7 +339,9 @@ static void unpack(uint8_t *out, uint32_t size, uint32_t packed, uint32_t settin
         for (len += 2; len && o < size; len--, o++) out[o] = out[o - rep0 - 1];
     }
     if (o != size) fatal("packed disc: bad data");
+    return 1;
 }
+static void unpack(uint8_t *out, uint32_t size, uint32_t packed, uint32_t settings) { (void)unpack_some(out, size, packed, settings, 0); }
 
 #ifdef TEXTURE_CART
 uint32_t pack_textures;
@@ -735,41 +769,181 @@ void pack_sector(uint32_t lba, uint8_t *out)
 }
 
 #ifdef PACK_AHEAD
-/* Every way out of a level goes through the same short scene and from there to the room between levels, for which the game
- * wants a megabyte at once: half a second in which nothing moved. The scene asks for its own pages in its first pictures
- * and then the console has little to do; so meanwhile, one in each picture, the pages that the room always wants are brought
- * to memory that is free just then (docs/08). A wrong guess costs nothing but idle time. */
-enum { SCENE = 6927, SCENE_END = 7311, HELD = 14, LEAVE_FREE = 128 << 10 };
-static const uint16_t room_pages[HELD] = { 1515, 1579, 1611, 1643, 1675, 1899, 1931, 1963, 1995, 2027, 2059, 2187, 1707, 2475 }; /* first sector of each: the first twelve always, whatever the corner of the room */
-static struct { uint32_t is; uint8_t *at; } held[HELD];
-static int n_held, quiet = -1; /* pictures since the last page was asked for; -1: not in the scene */
-static const uint8_t *asked_for(uint32_t lba, uint32_t p) /* the game wants page p, which has that sector: is it here? */
+/* Pages brought before the game asks for them (docs/08, "The next pages, ahead of time"). Unpacking one takes up to 160 ms, five
+ * pictures, and the game wants it at once. But a level is laid out on the disc in the order in which it is walked through, so
+ * after page n come the next ones; and there is memory to keep them. So in what is left over of each picture a little more of the next one is
+ * unpacked, and those the game had already stay here while there is room, for when the hero has to go back. A wrong guess costs nothing but idle time.
+ *
+ * One moment is known by heart: every way out of a level goes through the same short scene and from there to the room between levels, which wants a
+ * megabyte at once. During the scene its pages are brought. */
+#if defined R64_EUR || defined R64_JPN
+enum { SCENE = 0, SCENE_END = 0 }; /* those sectors are the USA disc's */
+#else
+enum { SCENE = 6927, SCENE_END = 7311 };
+#endif
+enum { ROOM_PAGES = 14, HELD = 32,
+       WORTH = 3 << 10 /* packed bytes: with fewer, a page comes quickly enough when it is asked for */, LEAVE_FREE = 256 << 10 };
+static const uint16_t room_pages[ROOM_PAGES] = { 1515, 1579, 1611, 1643, 1675, 1899, 1931, 1963, 1995, 2027, 2059, 2187, 1707, 2475 }; /* first sector of each: the first twelve always, whatever the corner of the room */
+static struct { uint32_t is /* the page, plus one */, used; uint8_t *at; } held[HELD];
+static int n_held, closed;             /* places with memory; nobody may keep any now (pack_let_go) */
+static uint32_t clock_held, last, last_end; /* the last page asked for that was worth it, and the end of its file; 0: none */
+static int in_scene;
+#define NEXT (n_held > 18 ? (uint32_t)n_held * 2 / 3 : 12) /* pages looked at after the last one: the rest of the room is for those behind */
+static struct { uint32_t is; uint8_t *to; Recipe recipe; Entry entry; uint32_t o, pos, in_left; int open; Half half; uint16_t *probs; } coming; /* the one being unpacked; is: plus one */
+uint32_t pack_found, pack_missed;      /* pages worth it that were here when asked for, and that were not: for the speed report */
+
+static uint32_t page_at(uint32_t lba, uint32_t *end) /* the page with that sector */
 {
-    int i;
-    if (lba >= SCENE && lba < SCENE_END) quiet = 0;
-    else if (quiet >= 0) quiet = -1;
-    for (i = 0; i < n_held; i++) if (held[i].is == p) return held[i].at;
-    return 0;
+    uint32_t i;
+    for (i = 0; i < n_extents; i++) if (lba - extents[i * 4] < extents[i * 4 + 1]) break;
+    if (i == n_extents || extents[i * 4 + 2] != 1) return ~0u;
+    *end = extents[i * 4 + 3] + extents[i * 4 + 1] / 32;
+    return extents[i * 4 + 3] + (lba - extents[i * 4]) / 32;
 }
-void pack_ahead(int idle) /* called at every picture; idle: there is time left in this one */
+static uint32_t worth(uint32_t p) /* how many bytes of it have to be unpacked; those of textures and of sound never are */
+{
+    static struct { uint32_t is, much; } known[64];
+    Recipe r;
+    Entry e;
+    uint32_t much = 0;
+    if (known[p % 64].is == p + 1) return known[p % 64].much;
+    recipe_open(&r, p);
+    while (r.left) {
+        recipe_next(&r, &e);
+#ifdef SOUND_CART
+        if (e.where >= pack_sounds) { much = 0; break; }
+#endif
+        if (e.size >> 24 == 254) { much = 0; break; }
+        if (e.next - e.where != (e.size & 0xFFFFFF)) much += e.next - e.where;
+    }
+    known[p % 64].is = p + 1; known[p % 64].much = much;
+    return much;
+}
+static uint32_t room_page(int k) /* the pages of that room, by number */
+{
+    static uint32_t is[ROOM_PAGES], end;
+    if (!is[k]) is[k] = page_at(room_pages[k], &end) + 1;
+    return is[k] - 1;
+}
+static int soon(uint32_t p)
+{
+    int k;
+    if (in_scene) { for (k = 0; k < ROOM_PAGES; k++) if (room_page(k) == p) return 1; return 0; }
+    return last && p > last && p <= last + NEXT && p < last_end;
+}
+static uint8_t *place_for(uint32_t p) /* the least useful one; 0: all of them are better kept */
 {
     heap_stats_t h;
-    uint32_t i, lba;
-    if (quiet < 0) { /* the room has what it wanted, or it was not the room */
-        if (n_held && quiet-- == -60) while (n_held) free(held[--n_held].at);
-        return;
+    int i, best = -1;
+    if (closed) return 0;
+    for (i = 0; i < n_held; i++) if (!held[i].is) { best = i; break; }
+    if (best < 0 && n_held < HELD) {
+        sys_get_heap_stats(&h);
+        if (h.total - h.used >= PAGE + LEAVE_FREE && (held[n_held].at = memalign(16, PAGE))) best = n_held++;
     }
-    if (++quiet < 4 || !idle || n_held == HELD) return;
-    sys_get_heap_stats(&h);
-    if (h.total - h.used < PAGE + LEAVE_FREE || !(page = memalign(16, PAGE))) { page = page_room; quiet = 4; return; }
-    lba = room_pages[n_held];
-    for (i = 0; i < n_extents; i++) if (lba - extents[i * 4] < extents[i * 4 + 1]) break;
-    held[n_held].at = page;
+    if (best < 0) for (i = 0; i < n_held; i++) if (!soon(held[i].is - 1) && (best < 0 || held[i].used < held[best].used)) best = i;
+    if (best < 0) return 0;
+    held[best].is = p + 1; held[best].used = ++clock_held;
+    return held[best].at;
+}
+static int go_on(uint32_t until, int all) /* with the one that is coming; 1: it is whole */
+{
+    uint8_t *const page_was = page, *const in_was = in_buf;
+    uint16_t *const probs_was = probs;
+    uint32_t left_was;
+    int done = 0;
+    arrived(PAGE); /* whatever was on its way to the other one */
+    page = coming.to; in_buf = in_rooms[1]; probs = coming.probs; left_was = in_left; in_left = coming.in_left;
+    coming.half.until = until;
+    while (!done) {
+        const uint32_t size = coming.entry.size & 0xFFFFFF, settings = coming.entry.size >> 24, packed = coming.entry.next - coming.entry.where;
+        if (coming.open) {
+            at(coming.pos);
+            if (!unpack_some(page + coming.o, size, packed, settings, all ? (coming.half.until = C0_COUNT() + (1u << 30), &coming.half) : &coming.half)) break;
+            coming.open = 0; coming.o += size;
+        } else if (!coming.recipe.left) { memset(page + coming.o, 0, PAGE - coming.o); done = 1; }
+        else if (!all && LATE(&coming.half)) break;
+        else {
+            recipe_next(&coming.recipe, &coming.entry);
+            if (coming.o + (coming.entry.size & 0xFFFFFF) > PAGE) fatal("packed disc: bad data");
+            if (coming.entry.next - coming.entry.where == (coming.entry.size & 0xFFFFFF)) { at(coming.entry.where); stored(coming.o, coming.entry.size & 0xFFFFFF); coming.o += coming.entry.size & 0xFFFFFF; }
+            else { coming.open = 1; coming.half.going = 0; coming.pos = coming.entry.where; }
+        }
+    }
+    coming.pos = pos; coming.in_left = in_left; coming.probs = probs;
+    page = page_was; in_buf = in_was; probs = probs_was; in_left = left_was;
+    if (done) coming.is = 0, pack_built++;
+    return done;
+}
+static int begin_page(uint32_t p)
+{
+    uint32_t table;
+    if (!(coming.to = place_for(p))) return 0;
+    coming.is = p + 1; coming.open = 0;
+    table = recipe_open(&coming.recipe, p);
+    if (table) get(coming.to, table);
+    coming.o = table;
+    return 1;
+}
+static const uint8_t *asked_for(uint32_t lba, uint32_t p, uint32_t end) /* the game wants page p, which has that sector: is it here? If it is worth it, it is made here */
+{
+    int i;
+#ifdef N64
+    uint32_t t0 = C0_COUNT();
+#endif
+    if (lba >= SCENE && lba < SCENE_END) in_scene = 1; else in_scene = 0;
+    for (i = 0; i < n_held && held[i].is != p + 1; i++) { }
+    if (i == n_held) {
+        if (page_no == p || worth(p) < WORTH) return 0;
+        if (coming.is) { /* half of another: first that one, or its place would hold half a page */
+            for (i = 0; i < n_held; i++) if (held[i].is == coming.is) held[i].is = 0;
+            coming.is = 0;
+        }
+        last = p; last_end = end;
+        if (!begin_page(p)) return 0;
+        for (i = 0; held[i].is != p + 1; i++) { }
+        pack_missed++;
+    } else if (last != p || held[i].used != clock_held) { if (last != p) pack_found++; last = p; last_end = end; }
+    if (coming.is == p + 1) { (void)go_on(0, 1); pack_ticks += C0_COUNT() - t0; }
+    held[i].used = ++clock_held;
+    return held[i].at;
+}
+static uint32_t next_one(void) /* the page to bring now, or ~0 */
+{
+    uint32_t k, i, p;
+    if (in_scene) {
+        for (k = 0; k < ROOM_PAGES; k++) {
+            p = room_page((int)k);
+            for (i = 0; i < (uint32_t)n_held && held[i].is != p + 1; i++) { }
+            if (i == (uint32_t)n_held) return p;
+        }
+        return ~0u;
+    }
+    if (last) for (p = last + 1; p <= last + NEXT && p < last_end; p++) {
+        if (worth(p) < WORTH) continue;
+        for (i = 0; i < (uint32_t)n_held && held[i].is != p + 1; i++) { }
+        if (i == (uint32_t)n_held) return p;
+    }
+    return ~0u;
+}
+void pack_ahead(uint32_t ticks) /* called at every picture, with the time that is left in it */
+{
+    const uint32_t until = C0_COUNT() + ticks;
+    uint32_t p;
+    if (closed || !ticks) return;
+    while ((int32_t)(C0_COUNT() - until) < 0) {
+        if (!coming.is && ((p = next_one()) == ~0u || !begin_page(p))) return;
+        if (!go_on(until, 0)) return;
+    }
+}
+void pack_let_go(int all) /* 1: somebody else needs the memory, and nothing is kept until it is called with 0 */
+{
+    if (closed == all) return;
+    closed = all;
+    if (!all) return;
     arrived(PAGE);
-    build(held[n_held].is = extents[i * 4 + 3] + (lba - extents[i * 4]) / 32, 1);
-    arrived(PAGE);
-    n_held++;
-    page = page_room; page_no = ~0u;
+    coming.is = 0;
+    while (n_held) { free(held[--n_held].at); held[n_held].is = 0; }
 }
 #endif
 
@@ -800,7 +974,7 @@ const uint8_t *disc_data(uint32_t lba, uint8_t *raw)
         if (k >= x[1]) continue;
         if (x[2] != 1) break;
 #ifdef PACK_AHEAD
-        { const uint8_t *here_already = asked_for(lba, x[3] + k / 32); if (here_already) return here_already + (k % 32) * 2048; }
+        { const uint8_t *here_already = asked_for(lba, x[3] + k / 32, x[3] + x[1] / 32); if (here_already) return here_already + (k % 32) * 2048; }
 #endif
 #ifdef NO_PAGE_ROOM
         return sector_of(x[3] + k / 32, k % 32, raw);

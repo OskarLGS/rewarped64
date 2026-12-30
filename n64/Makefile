@@ -222,9 +222,10 @@ N64_LDFLAGS := $(subst -Tn64.ld,-T$(BUILD_DIR)/n64.ld,$(N64_LDFLAGS))
 # The American discs go by the order in code_usa*.ld instead, unless LAYOUT=hand: worked out from what really runs (docs/06,
 # "Placed from what really happens"); sh tools/cachetrace/again.sh makes it again after a change. AT(n) there: go on at n bytes
 # from the start. If the program has grown past it, a whole turn of the instruction cache farther (16 KB), where everything
-# has its place again; three turns at most, or it stays where it falls.
+# has its place again; three turns at most, or it stays where it falls. Those turns are holes: `layout.py refill` closes them.
+# code_usa4.ld: the same places, filled for FOUR=1, which has not the same functions and where 16 KB are a great deal.
 LAYOUT ?= $(if $(filter usa eur jpn usa1 usa2,$(REGION)),traced,hand)
-CODE_LD = $(if $(filter traced,$(LAYOUT)),code_$(patsubst jpn,usa,$(REGION:eur=usa)).ld,code.ld) # (the European and Japanese programs are the USA one, but for their numbers)
+CODE_LD = $(if $(filter traced,$(LAYOUT)),code_$(patsubst jpn,usa,$(REGION:eur=usa))$(if $(FOUR),4).ld,code.ld) # (the European and Japanese programs are the USA one, but for their numbers)
 $(BUILD_DIR)/code.ld: FORCE
 	@mkdir -p $(BUILD_DIR)
 	@sed -e 's/^AT(\(0x[0-9A-F]*\))/. = ALIGN(32); . = . <= \1 ? \1 : . <= \1 + 0x4000 ? \1 + 0x4000 : . <= \1 + 0x8000 ? \1 + 0x8000 : . <= \1 + 0xC000 ? \1 + 0xC000 : .;/' $(CODE_LD) > $@.new

@@ -18,7 +18,7 @@ import sys
 TASKS = [
     ("waiting for the screen", r"display_try_get|display_get|draw_wait|rspq_flush.*|flush_internal|get_ticks.*|idle|hw_idle", r""),
     ("the picture's sum (recordings only)", r"run_all", r""),  # to compare builds, two a second; and the main loop
-    ("waiting for the sound's output", r"audio_callback|audio_write_begin|enable_interrupts|disable_interrupts", r""),  # what is over of a frame is spent there, asking (the last two, by hundreds of thousands): some 15 of them are work
+    ("waiting for the sound's output", r"sound_wait|feed|audio_callback|audio_write_begin|enable_interrupts|disable_interrupts", r""),  # what is over of a frame is spent there, asking (the last two, by hundreds of thousands): some 15 of them are work
     ("waiting for room in the RSP's queue", r"rspq_next_buffer|__rsp_check_assert|rspq_wait|rspq_syncpoint.*", r""),
     ("choosing scenery", r"gte_sides", r""),
     ("texture conversion", r"convert.*|tile_for|make_tile|light_of|paint|pixel|palette.*|WHITER|next_free|draw_prepare|place|forget.*|draw_written|tex_.*|gpu_part.*|solid.*|data_of", r"draw\.o|gpu_cart"),

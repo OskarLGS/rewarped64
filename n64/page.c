@@ -258,6 +258,9 @@ uint16_t options_pad(uint16_t pad)
     if (!paused) draw_let_go();
 #endif
     title = title_page();
+#ifdef PACK_AHEAD
+    pack_let_go(paused || open || title); /* the memory is for the page, and for changing the picture's size */
+#endif
 #ifdef LANGUAGES
     if (SEVERAL && !open && now_in() != language) mem_w32(LANGUAGE_AT, (uint32_t)language << 8); /* before the menu appears; and after loading a game saved in another */
 #elif !defined R64_JPN /* where it is always shown */

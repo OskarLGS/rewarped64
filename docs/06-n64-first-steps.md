@@ -1252,6 +1252,33 @@ What this does not count: the chip, the main processor, the sound and the screen
 
 `tools/bench.sh` prints the figure for each moment beside its times.
 
+## Two turns each
+
+For weeks this book has said "30 pictures a second", and it was true: 60 frames of the game took 1,000 ms. But a second can hold thirty pictures in more than one way. The screen is painted 60 times a second, so each picture should stay for two turns. On 30-12-2026 somebody finally counted (`EXTRA=-DSCREEN_TURNS`):
+
+| Turns that a picture stayed, in 8,400 pictures of level 1 | 1 | 2 | 3 | 4 | more |
+|---|---|---|---|---|---|
+| Before | 2,719 | **3,754** | 1,352 | 495 | 84 |
+| Now | 148 | **8,184** | 63 | 6 | 5 |
+
+Less than half of them were right. What moves at an even speed in the game moved in jerks on the screen, and no figure of ours said so, because all of them were averages. (The clue was in a list of how long each frame took: 14 ms, 24, 79, 14, 24, 38... which is 33 on average.)
+
+**Where the unevenness came from.** The game does not wait for the screen, but for the sound: when there is enough of it made beforehand, it stops until there is room for more. That is a good clock, for nobody hears a repeated picture and everybody hears a hole in the music. But the SDK keeps the sound in four buffers of 40 ms, so the room came 40 ms at a time: either no wait at all or a very long one. Its size cannot be changed. So `n64/sound.c` has now its own way out to the loudspeakers, some fifty lines, in 19 pieces of 8 ms: as much sound as before, in smaller spoonfuls.
+
+**The rest is a queue of one.** Even so one picture is more work than the next, and the screen shows whatever is finished at the start of each turn. So a finished picture waits until the one before has had its two turns (`picture_through`, `n64/main.c`). There are three pictures: one on the screen, one waiting, one being drawn.
+
+Three things had to be added:
+
+- **After a halt the pictures are let go at once.** If the screen holds back the game, the game can never make up for lost time, and the sound runs lower and lower. The first version did just that at 640 by 480: 1,031 ms for each 60 frames. Now, if the sound kept is some 40 ms short, pictures go as they come until it is not.
+- **The sound keeps the screen's time.** An N64's screen has not 60 turns a second but 59.83 (59.94 in the big sizes), like the PSX's. With exactly 22,050 samples a second, the game went a little faster than the screen, and every eleven seconds a picture would have had to go early. The sound's clock is now set from the screen's figures: 0.3% slower, a twentieth of a semitone. This is why the ROM prints 1,002 or 1,003 ms where it printed 1,000.
+- **No more waiting than needed.** A picture that waits is one seen later, and so is the press of a button. If for 60 pictures none has waited less than 10 ms, a little less sound is kept, and that moves the game nearer to what is seen. The wait was 16 ms on average over that recording.
+
+**And the holes it uncovered.** All this made a few functions bigger, and the build for 4 MB no longer started: 27 KB left, and not in one piece. The program's list of places (`code_usa.ld`, "Placed from what really happens") moves on by a whole turn of the cache, 16 KB, each time that something has grown past its place, and three turns were lying there empty: 90 KB in all with the small ones. `layout.py refill` keeps every place and fills the holes again with what seldom runs. The 4 MB build now has a list of its own, `code_usa4.ld`, because the holes are others there.
+
+**What it does not mend.** A halt longer than the sound kept is still a halt, and a silence: 15 in those 16,800 frames, all where a level begins or ends or in the halts of 120 ms and more that chapter 8 tells of ("The next pages, ahead of time").
+
+The European game gives 25 pictures a second: on a European television, two turns of 50 each. On another's 60 it cannot be even, and is not. The first two games and the 4 MB build without the Expansion Pak, which has only two pictures, take the new sound but not the queue. And all of this is ares: there the drawing chip takes no time, and a console will have its pictures later, which the last of those three things should notice by itself.
+
 ## How busy each processor is
 
 The N64 has three workers. The main processor (the CPU) runs the game and everything that stands in for the PSX's hardware. The second processor (the RSP) mixes the sound and turns, projects and cuts the scenery's, the objects', the land's and the sea's triangles, from lists the CPU hands it. The drawing chip (the RDP) fills the triangles with texture and colour. They work at the same time, so a picture takes as long as the busiest of them. Is each task with the one that does it best?
