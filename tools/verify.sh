@@ -79,8 +79,14 @@ if [ "$want" != pc ] && [ -n "$N64_INST" ] && ! skip "$rom" N64; then
       rm -f n64/rewarped64.z64 $log/start-$r.log
       make -C n64 -j"$jobs" REGION=$r BUILD_DIR=$d IMAGE="$p" SNAPSHOT= REC= EXTRA= > $log/rom-start-$r.log 2>&1 || { line BAD "ROM $r does not build"; continue; }
       cp n64/rewarped64.z64 $log/start-$r.z64; ( timeout 900 "$CT" $log/start-$r.z64 - 0 900 > $log/start-$r.log 2>&1; rm $log/start-$r.z64 ) &
-    done; wait
-    for r in usa eur jpn; do [ -f $log/start-$r.log ] || continue
+    done
+    p=$data/usa/pieces.pack; rm -f $log/start-four.log # the build for 4 MB, on a console with no more: it has 30 KB to spare, and any function that grows may take them
+    if [ ! -f "$p" ]; then line ok "four: no pieces.pack, its start is NOT checked"
+    elif rm -f n64/rewarped64.z64; make -C n64 -j"$jobs" FOUR=1 BUILD_DIR=../build/n64four IMAGE="$p" SNAPSHOT= REC= EXTRA= > $log/rom-start-four.log 2>&1; then
+      cp n64/rewarped64.z64 $log/start-four.z64; ( NOPAK=1 timeout 900 "$CT" $log/start-four.z64 - 0 900 > $log/start-four.log 2>&1; rm $log/start-four.z64 ) &
+    else line BAD "ROM four does not build"; fi
+    wait
+    for r in usa eur jpn four; do [ -f $log/start-$r.log ] || continue
       if grep -aq 'FATAL\|unmapped' $log/start-$r.log || ! grep -aq '^frame 840:' $log/start-$r.log; then line BAD "$r: its start"; else line ok "$r: starts, 900 frames"; fi; done
   fi
   [ $bad = 0 ] && date '+%d-%m-%Y %H:%M' > "$done/$rom"; [ $was = 0 ] || bad=1

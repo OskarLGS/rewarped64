@@ -78,7 +78,7 @@ Building:
 - **Never `N64_CFLAGS+=...` on make's command line**: it replaces the SDK's options and the ROM is silently 10-15% slower. Use `EXTRA=`; objects are rebuilt when it changes.
 - Never build the PC and the N64 at the same time after changing `tools/recomp*.py`. On Windows, nor a PC program while a trace of it runs.
 - `n64/Makefile` remembers `IMAGE`, `REC` and `SNAPSHOT` by name, not by content, and does not remember `STICKS`: after changing those, delete `build/n64/rewarped64.dfs`.
-- When functions grow, the placement jumps by 16 KB and leaves holes: `python3 -I tools/cachetrace/layout.py refill build/n64/rewarped64.map > <file>`, then over `n64/code_usa.ld` (and the same with the map of a `FOUR=1` build for `n64/code_usa4.ld`, which has 30 KB to spare and stops at the start without them: `verify.sh` does not try it).
+- When functions grow, the placement jumps by 16 KB and leaves holes: `python3 -I tools/cachetrace/layout.py refill build/n64/rewarped64.map > <file>`, then over `n64/code_usa.ld` (and the same with the map of a `FOUR=1` build for `n64/code_usa4.ld`, which has 30 KB to spare and stops at the start without them).
 - After joining branches that add functions, `tools/cachetrace/again.sh`: an old placement has cost 15 to 20% and 128 KB.
 - `tools/dis.py` hides Python's own `dis`: scripts that import from `tools/` use `sys.path.append`, never `insert(0`. Run them with `python -I`, and from outside `extracted/`.
 - A ROM that saves must stay under 66,977,792 bytes (flashcart). ares stops printing what the ROM says when it is over some 60 to 64 MB.
