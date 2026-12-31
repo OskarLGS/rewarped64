@@ -845,6 +845,11 @@ extern const uint32_t level_packed[];       /* the entry points in a word each: 
 #define level_hash(w) ((w) * 0x9E3779B1u >> 20)
 void level_bring(int n);                    /* reads piece n into its place */
 #endif
+#if defined N64 && defined R64_CARTRIDGE_LEVELS
+void *lasting(uint32_t n); /* memory that is never given back: the hole before level_room (levels.c) */
+#else
+#define lasting(n) malloc(n)
+#endif
 /* Written by hand (runtime/level_natives.txt, l_*.c): the piece's number and the place in it, in order. stretch: of a
  * script; part: of the extra code file, as those of parts.h. Only on the PC; on the N64 they are inside the pieces. */
 struct level_hand { uint32_t where; void (*stretch)(uint32_t at, uint32_t base); uint32_t (*part)(uint32_t pc); int start; };

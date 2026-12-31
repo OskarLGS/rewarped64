@@ -469,7 +469,23 @@ The table was made before the fourth repair. After it, on the Japanese disc: `10
 | Japan, `04` | 2,042 → 1,521 | 1,918 → 1,655 |
 | USA, `1B` | 1,626 → 1,516 | 1,618 → 1,591 |
 
-The 4 KB of code that read them pushed the USA program over a step of 16: it leaves 13 KB in `1B` where it left 24. A pack made this way has no entry with the settings of LZMA that ask for most memory, and that gave 5 back; the rest wants the placement made again (chapter 11).
+The 4 KB of code that read them pushed the USA program over a step of 16: it leaves 13 KB in `1B` where it left 24. A pack made this way has no entry with the settings of LZMA that ask for most memory, and that gave 5 back; the rest came from the next part.
+
+### Holes between the variables
+
+*31-12-2026.* Making the placement of the code again did not bring those 11 KB back: they were not in the code. Listing every variable with its address and its length, and printing where one does not begin where the last one ended, showed 25 KB of nothing in the USA program, and one culprit. `level_room`, where the level files' code is brought, starts at a multiple of 16 KB (a whole turn of the instruction cache, so that each piece falls where it was meant to). It was one variable more among the others, and the linker starts a *section* where its most demanding variable asks: so all of them began at a multiple of 16 KB, with 12 KB empty before, and there were 8 more just before `level_room` itself.
+
+Now it is in a section of its own, after the rest (`n64/Makefile`). The hole that is left before it is another with every build, 0 to 16 KB, and it is used too: `lasting` (`n64/levels.c`) gives it to lists that are made once and never given back, two of the scenery's, if they fit.
+
+In `1B` the USA disc leaves 32 KB now, where it left 13 (m).
+
+| Where the program ends, 4 MB | Before | Now | And lists in the hole |
+|---|---|---|---|
+| USA | 80162C30 | 8015E000 (19 KB) | none fits, it is under 1 KB |
+| Europe | 8015EC30 | 8015E000 (3 KB) | two, 11 KB |
+| Japan | 80166C30 | 80166000 (3 KB) | two, 11 KB |
+
+It also puts something right that nobody had noticed. The variables everybody uses are meant to follow the small ones without sharing a line of the data cache with them (chapter 6, "Where the data sits matters"); the jump of 12 KB had taken them to the same lines as the first of the small ones.
 
 Of what is left, about half is not the pool: with 8 MB a level takes more than a second to come in too. Twelve level files of each disc were timed. The slowest while playing are still `1D` and `04`: means of 1,022 and 1,038 ms on the USA disc.
 
