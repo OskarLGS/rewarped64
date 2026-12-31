@@ -244,6 +244,63 @@ To check it, for a whole recording each page that was given out was compared wit
 | Japan, the same in `23` | 2,685 | 1,839 |
 | Europe, `1B` begun again (full speed: 1,200) | 1,323 | 1,307 |
 
+## The lists that say everything twice
+
+*31-12-2026.* The Japanese disc had the longest loads of the three, and the belief was that its speech was to blame: it takes so much of the cartridge that less is left for what unpacks quickly. That had never been checked. It is true, and it was not the way out.
+
+**Where the cartridge goes.** The packs of the USA and the Japanese disc are as long as each other, 64.5 million bytes. The difference is in what is left over once everything that has to be there is there, all of it as small as it gets. That rest is what `quick` spends:
+
+| Million bytes | USA | Japan |
+|---|---|---|
+| Speech, as it is | 8.15 | 9.89 |
+| Effects and instruments, as they are | 6.13 | 6.26 |
+| Textures, as they are | 8.00 | 8.00 |
+| What is no level file (the program, small files) | 0.64 | 0.90 |
+| Everything else, with LZMA | 36.97 | 37.27 |
+| Left for unpacking quickly | 4.25 | 1.79 |
+
+Of the 2.46 that Japan has less, 1.74 are speech. And with so little left each million counts for much. This is what the pieces that a console with 4 MB asks for while it enters a level would cost to unpack, by our sums and on average over the 40 level files, if the Japanese cartridge were that much larger (`tools/pack.py`'s choice made again each time):
+
+| Millions more | 0 | 1 | 2 | 4 | 6 | 8 |
+|---|---|---|---|---|---|---|
+| Entering, 4 MB: worst second, mean | 845 ms | 525 | 409 | 331 | 326 | 313 |
+| the slowest level | 2,435 | 1,067 | 803 | 549 | 535 | 523 |
+| Pages asked for at once, 8 MB: mean | 722 | 480 | 407 | 357 | 353 | 343 |
+
+So two million would do most of it, and after four there is nothing more to gain. Where to find them?
+
+**Not in the speech.** It is a seventh of the pack, but it is played straight from the cartridge by the sound program, so it has to lie there as the chip wants it. The gain was in what weighed most among the rest. Counted by type of entry, *with* LZMA, the first was not scenery nor animation but the draw order lists: 11.8 millions, 15.9 before compressing. A compressor that only takes off a quarter is a compressor that does not understand what it is given.
+
+**What a list says.** For each point of a camera's path there is a list of the polygons that are seen from there, in order. The first is whole; then come the changes from each to the next; and at the end the last list, whole again. A change says which places are taken out, *with the polygon that was there*, which polygons go in and where, and which change places. Why say what goes away, if whoever has the list can look? Because the hero can walk back: read backwards, what went away is what comes. And the last list is there to start from the other end. On a disc, where nothing could be worked out while loading, that was right.
+
+But a whole entry is unpacked at once, and whoever unpacks it can follow the path as the game does. Then the polygons that go away are known before being read, and so is the last list: it is where one ends up. Neither has to be in the cartridge. So it is on the whole disc, but for 39 numbers in 15 blocks of 2,921, and a correction says those. What is left are small numbers (how far the next change is, how many) and the polygons that come in.
+
+**And for those, no LZMA.** Each kind of number has a table of codes, short for what is frequent (Huffman's, of 1952), and the tables are the same for the whole pack. The high byte of a polygon's name says little new: it is written as its place in a row in which the last used go first. Together that takes *less* room than the same numbers with LZMA, which has to learn each block's habits from nothing, and it is far quicker: one look in a table for each number instead of eight guesses for each byte.
+
+| Draw order lists, Japan | Million bytes | A block of 8 KB on the console |
+|---|---|---|
+| As they are | 15.9 | 2 ms |
+| LZMA | 11.8 | 26 |
+| aPLib | 14.1 | 4 |
+| What they say, with codes | 7.0 | 4 |
+
+`tools/lists.py` writes them and explains each bit; `unlist` in `runtime/pack.c` reads them. With `cut`, a page is made by pieces of 8 KB at most, so a long entry is parted where one of its items ends, and each part but the first starts with the list as it is by then: some 700 bytes each, and with them it still is 7.0. An entry that is not laid out as the others goes the usual way: 14 of 2,006.
+
+**What it gives.** 4.6 million bytes, for nothing, and about as much on the other two discs, whose lists are nearly the same. `quick` turns them into speed: in the Japanese pack what is left with LZMA goes from 25.8 millions to 3.7 (in the USA one, to 0.1). By the same sums as above, in milliseconds:
+
+| | USA | Japan | Europe, Spanish |
+|---|---|---|---|
+| Entering, 4 MB: worst second, mean | 357 → 271 | 843 → 342 | 447 → 333 |
+| the slowest level | 794 → 707 | 2,435 → 706 | 829 → 632 |
+| Pages asked for at once, 8 MB: mean | 394 → 339 | 721 → 360 | 413 → 340 |
+| the slowest level | 538 → 455 | 1,380 → 476 | 543 → 452 |
+
+And on the console, the Japanese disc, the slowest 60 frames of the way in: `1B` with 8 MB, 1,831 → 1,581 ms, the same program with one pack and the other. With 4 MB, [chapter 14](14-in-four-megabytes.md#shorter-loads). It no longer is the slow one of the three. Of those 1,581 ms, some 400 are still unpacking, half of it the lists: `unlist` could still be made quicker. It was first 10 KB of code, which 4 MB have no room for; now it is 4, and no slower to speak of.
+
+Checked: every sector that the C reader gives from the new packs against the old packs', on the three discs, and against the image on the Japanese one, 85,228 with data. Doing that showed that `make packcheck` had not been checking much for some time: a variable used for two things had ended the loop at the first sector left out on purpose, the 287th with data. (With `nodemo` or `only=` it stops at the first page that those options change, as it should.)
+
+**And lower quality for the speech?** Only on paper: that is for somebody's ears to decide. It is stored at 22,050 Hz. At 16,000 it would take 7.2 millions instead of 9.9, at 11,025 it would take 4.9; that is 2.7 and 4.9 more for `quick`. Before the lists that would have been worth 400 ms and more in each load. Now, by the table above, what is left to win is some 10 to 30 ms: not worth a voice that sounds worse. (Coded again at 16,000 Hz, three lines differ from the original by 13 to 22 dB under the voice; at 11,025, by 8 to 19.)
+
 ## No drive
 
 Everything above still pretended to be a CD drive. The game's code includes the CD library its makers linked in, and that library talks to the drive through four hardware registers: it sends a command ("go to this place", "read"), the drive answers with an interrupt, each sector arrives a while after the last one and is copied into memory by DMA, and the game asks now and then how many sectors are still to come. `cdrom.c` played the drive's part, register by register, with made-up delays. On the N64 that is work for nothing: the data is in the cartridge, and the cartridge does not need to be waited for.
@@ -352,5 +409,5 @@ Not needed any more for the USA disc, but the European one has 32 MB more speech
 
   Reading the speeds from the game's own scores, instrument tables and scripts instead of listening, 35 recordings of 885 always play faster. Storing them lower would save 0.10 MB after compression, and they would have to be encoded again. Every line of speech is already stored at 22,050 Hz or just under. (For a few sound effects the speed foretold from the scripts was exceeded in test runs; none of them is among the 35.)
 - A compressor made for this sound format, instead of a general one. A model written to measure it gave 18.0 MB where LZMA gave 19.3, counting whole entries. Not built.
-- Not the draw order lists (15.9 MB before compression). They also say which polygons can be seen from each point of the camera's path ([chapter 9](09-drawing-natively.md)), and nothing on the console replaces that.
+- ~~The draw order lists~~ (15.9 MB before compression): done, above. They cannot go altogether, though: they also say which polygons can be seen from each point of the camera's path ([chapter 9](09-drawing-natively.md)), and nothing on the console replaces that.
 - Shipping one language is already implemented above (`only=`); making all five European languages fit at once would need a lossy voice compressor.

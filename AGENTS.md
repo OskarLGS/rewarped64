@@ -101,6 +101,7 @@ Functions by hand (all in chapter 11, "The traps"):
 
 Written twice, change both:
 - How an upload of sound is cut: `pieces()` in `tools/pack.py` and `rec_upload` in `runtime/spu_cart.c`.
+- How draw order lists are packed: `tools/lists.py` (which explains each bit) and `unlist` in `runtime/pack.c`.
 - The size of a chunk of sound: `PLACES` in `n64/rsp_sound.S` and `sum[]` in `runtime/spu_list.h`; `OBJECT_CUT_CORNERS` in `runtime/r64.h` and the same figure in `n64/rsp_object.S`.
 - Addresses in our C are the USA disc's, written whole (`0x80019AAC`, never base and offset): `tools/handfor.py` changes them for the other discs.
 - Any change to a page in `tools/pack.py` needs `seal()`: the European game checks the page's sum and asks again for ever.

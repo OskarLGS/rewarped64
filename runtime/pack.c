@@ -146,6 +146,8 @@ static uint32_t recipe_next(Recipe *r, Entry *e) /* its number */
  * The coder's state lives in locals and the steps are macros: kept in globals and passed to
  * functions, every bit cost a load and a store, and on the N64 a 64 KB page took a quarter of a second. ---- */
 static uint32_t in_left;
+static uint32_t list_tables; /* where in the pack those of the draw order lists are (unlist); 0: it has none */
+static uint16_t *lists_in;   /* the probs that have them built behind LZMA's own */
 enum { N_PROBS = 1846 + (0x300 << 4) }; /* settings with lc + lp up to 4 */
 static uint16_t *probs; /* 28 KB, asked for when the first LZMA entry is unpacked: a pack made with fast never needs them,
                          * and on the N64 memory that is always taken pushed the game's memory up a 64 KB step (docs/06) */
@@ -255,6 +257,201 @@ static int unaplib(uint8_t *out, uint32_t size, Half *h) /* 0: it goes on anothe
     return 1;
 }
 
+/* ---- Draw order lists (tools/lists.py, where the bits of a block are explained): what goes away at each place is known by following the
+ * list, so only the changes are read, each number with the codes of its kind. In the room of the probabilities: the list before and the
+ * one after where LZMA has its own, which it makes again for each entry, and the tables behind, where they stay. ---- */
+enum { T_N, T_HI, T_OUT, T_IN, T_MANY, T_HI2, T_KIND, T_FAR, TABLES, LONGEST_CODE = 12, LARGE = 254, MOST = 2047, LISTS_FROM = LIT + (0x300 << 3) };
+typedef struct { uint16_t quick[256]; /* by the next eight bits: value << 4 | length; 0: it is longer */
+                 uint16_t first[LONGEST_CODE + 2], past[LONGEST_CODE + 2]; /* of each length, the first code and the one after the last */
+                 uint8_t before[LONGEST_CODE + 2], order[256]; /* how many values have shorter codes; the values, in order of code */ } Codes;
+typedef char lists_fit[LISTS_FROM + sizeof(Codes) * TABLES / 2 <= N_PROBS && 2 * (MOST + 1) <= LISTS_FROM ? 1 : -1];
+static void probs_open(void) /* a pack with draw order lists has no entry with the settings that ask for most (pack.py): 5 KB less */
+{
+    if (!probs && !(probs = malloc(list_tables ? 2 * LISTS_FROM + sizeof(Codes) * TABLES : 2 * N_PROBS))) fatal("packed disc: no memory");
+}
+
+static void lists_open(void) /* the tables, from the lengths of their codes */
+{
+    Codes *c = (Codes *)(void *)(probs + LISTS_FROM);
+    uint32_t t, v, n, k, code, was = 0;
+#ifdef N64
+    was = pos;
+#else
+    was = (uint32_t)ftell(f);
+#endif
+    if (!list_tables) fatal("packed disc: bad data");
+    for (t = 0; t < TABLES; t++, c++) {
+        uint8_t size[128];
+        at(list_tables + 128 * t); get(size, 128);
+        memset(c, 0, sizeof *c);
+        for (n = 1, k = 0, code = 0; n <= LONGEST_CODE; n++, code <<= 1) {
+            c->first[n] = (uint16_t)code; c->before[n] = (uint8_t)k;
+            for (v = 0; v < 256; v++) if ((size[v / 2] >> (v & 1 ? 0 : 4) & 15) == n) {
+                if (n <= 8) { uint32_t i = code << (8 - n), end = (code + 1) << (8 - n); for (; i < end && i < 256; i++) c->quick[i] = (uint16_t)(v << 4 | n); }
+                c->order[k++ & 255] = (uint8_t)v; code++;
+            }
+            c->past[n] = (uint16_t)code;
+        }
+    }
+    at(was);
+    lists_in = probs;
+}
+
+typedef struct { uint32_t held, bits; const uint8_t *ip, *iend; } Bits;
+static uint32_t taken_bits(Bits *b, uint32_t n) /* the next n, 16 at most */
+{
+    const uint8_t *ip = b->ip, *iend = b->iend;
+    while (b->bits < n) { b->held = b->held << 8 | IN(); b->bits += 8; }
+    b->ip = ip; b->iend = iend;
+    b->bits -= n;
+    return b->held >> b->bits & ((1u << n) - 1);
+}
+static __attribute__((noinline)) uint32_t taken_code(Bits *b, const Codes *c) /* the value whose code comes next */
+{
+    uint32_t held = b->held, bits = b->bits, q, n;
+    if (bits < LONGEST_CODE) {
+        const uint8_t *ip = b->ip, *iend = b->iend;
+        do { held = held << 8 | IN(); bits += 8; } while (bits <= 24);
+        b->ip = ip; b->iend = iend; b->held = held;
+    }
+    q = c->quick[held >> (bits - 8) & 255];
+    if (q) { b->bits = bits - (q & 15); return q >> 4; }
+    for (n = 9; ; n++) {
+        if (n > LONGEST_CODE) fatal("packed disc: bad data");
+        q = held >> (bits - n) & ((1u << n) - 1);
+        if (q < c->past[n]) break;
+    }
+    b->bits = bits - n;
+    return c->order[(c->before[n] + q - c->first[n]) & 255];
+}
+static __attribute__((noinline)) uint32_t taken_name(Bits *b, const Codes *c, uint8_t *row) /* a polygon's: the high byte by its place in the row, which goes first */
+{
+    uint32_t r = taken_code(b, c);
+    if (r) { uint8_t h = row[r]; do row[r] = row[r - 1]; while (--r); row[0] = h; }
+    return (uint32_t)row[0] << 8 | taken_bits(b, 8);
+}
+
+__attribute__((optimize("Os"))) static void unlist(uint8_t *out, uint32_t size) /* small: 4 MB have no room to spare */
+{
+    Bits in = { 0, 0, in_buf, in_buf };
+    uint32_t o = 0, first, last, items, i, k, n, p, v, count, table = 0, start = 0;
+    uint16_t *now, *then;
+    const Codes *c;
+    uint8_t row[256];
+    if (lists_in != probs) lists_open();
+    c = (const Codes *)(const void *)(probs + LISTS_FROM);
+    now = probs; then = probs + MOST + 1;
+    for (i = 0; i < 256; i++) row[i] = (uint8_t)i;
+#define TAKE(b, to) ((to) = taken_bits(&in, b))
+#define CODE(t, to) ((to) = taken_code(&in, c + (t)))
+#define NAME(t, to) ((to) = (uint16_t)taken_name(&in, c + (t), row))
+#define PUT(v_) do { uint32_t w_ = (v_); if (o + 2 > size) fatal("packed disc: bad data"); out[o] = (uint8_t)w_; out[o + 1] = (uint8_t)(w_ >> 8); o += 2; } while (0)
+#define SET(at_, v_) do { uint32_t a_ = (at_), w_ = (v_); if (a_ + 2 > size) fatal("packed disc: bad data"); out[a_] = (uint8_t)w_; out[a_ + 1] = (uint8_t)(w_ >> 8); } while (0)
+#define GOT(at_) (out[at_] | (uint32_t)out[(at_) + 1] << 8)
+#define ENTRY() do { if (first) { if (table + 4 > size) fatal("packed disc: bad data"); v = o; SET(table, v); SET(table + 2, 0); table += 4; } } while (0)
+#define FULL() do { PUT(count); PUT(0); for (i = 0; i < count; i++) PUT(now[i]); if (count & 1) PUT(0); } while (0)
+    TAKE(1, first); TAKE(1, last); TAKE(14, items);
+    if (first) {
+        if (size < 20) fatal("packed disc: bad data");
+        for (; o < 12; o++) { TAKE(8, v); out[o] = (uint8_t)v; }
+        TAKE(16, n); PUT(n); PUT(0);
+        table = o; o += 4 * (n + 1); start = n + 1; /* so many ends of items to write */
+    }
+    TAKE(12, count);
+    if (count > MOST) fatal("packed disc: bad data");
+    for (i = 0; i < count; i++) NAME(T_HI, now[i]);
+    if (first) { ENTRY(); FULL(); start--; items--; }
+    for (items -= last; items; items--) {
+        uint32_t head = o, out_at, out_end, in_at, in_end, sw_at, many[3], here, taken, made, left_out, left_in, g;
+        ENTRY(); start -= first;
+        for (k = 0; k < 3; k++) { CODE(T_N, many[k]); if (many[k] == LARGE) TAKE(12, many[k]); }
+        o += 8;
+        out_at = o;
+        for (p = 0, k = many[0]; k; k--) { /* room for the names, which are found below */
+            n = 0;
+            CODE(T_OUT, v);
+            if (v == LARGE) { TAKE(12, v); TAKE(4, n); }
+            p += v; PUT(n << 12 | p); o += 2 * (n + 1);
+        }
+        out_end = o; if ((o - head) & 2) PUT(0xFFFF);
+        SET(head + 4, (o - head) / 2 - 2);
+        in_at = o;
+        for (p = 0, k = many[1]; k; k--) {
+            CODE(T_IN, v); if (v == LARGE) TAKE(12, v);
+            CODE(T_MANY, n);
+            p += v; PUT(n << 12 | p);
+            for (n++; n; n--) { NAME(T_HI2, v); PUT(v); }
+        }
+        in_end = o; if ((o - head) & 2) PUT(0xFFFF);
+        SET(head + 6, (o - head) / 2 - 2);
+        /* the list that follows */
+        here = taken = made = left_out = left_in = 0;
+        {
+            uint32_t next_out = 1u << 20, next_in = 1u << 20, to;
+#define NEXT_OUT() do { if (!left_out && out_at < out_end) { g = GOT(out_at); out_at += 2; left_out = (g >> 12) + 1; next_out = (g & 0xFFF) - 1; } else if (left_out) next_out++; else next_out = 1u << 20; } while (0)
+#define NEXT_IN() do { if (!left_in) { if (in_at < in_end) { g = GOT(in_at); in_at += 2; left_in = (g >> 12) + 1; next_in = (g & 0xFFF) + taken; } else next_in = 1u << 20; } } while (0)
+            NEXT_OUT(); NEXT_IN();
+            for (;;) {
+                to = next_out < next_in ? next_out : next_in;
+                if (to >= 1u << 20) to = count;
+                if (to > count || made + to - here > MOST) fatal("packed disc: bad data");
+                while (here < to) then[made++] = now[here++];
+                if (next_out == here) {
+                    if (here >= count) fatal("packed disc: bad data");
+                    SET(out_at, now[here]); out_at += 2; here++; taken++; left_out--;
+                    if (next_in < 1u << 20) next_in++;
+                    NEXT_OUT();
+                } else if (next_in == here) {
+                    if (made >= MOST) fatal("packed disc: bad data");
+                    then[made++] = (uint16_t)GOT(in_at); in_at += 2; left_in--;
+                    NEXT_IN();
+                } else break;
+            }
+        }
+        count = made;
+        { uint16_t *t = now; now = then; then = t; }
+        /* who changes places with whom */
+        sw_at = o;
+        for (p = 0, k = many[2]; k; k--) {
+            uint32_t kind;
+            CODE(T_KIND, kind); CODE(T_FAR, v); if (v == LARGE) TAKE(11, v);
+            if (kind & 64) { p += v; PUT(0x4000 | v << 5 | (kind & 31)); } else { p = (p + v) & 0x7FF; PUT(kind << 11 | p); }
+        }
+        for (g = 0, i = sw_at; i < o; i += 2) {
+            uint32_t w = GOT(i), apart;
+            if (w == 0xFFFF) break;
+            if (w & 0x8000) { g = w & 0x7FF; apart = w >> 11 & 15; }
+            else if (w & 0x4000) { g += w >> 5 & 0x1FF; apart = (w & 31) + 16; }
+            else if (w & 0x2000) { g = w & 0x7FF; if (g >= count) fatal("packed disc: bad data"); now[g] ^= w & 0x1800; continue; }
+            else { i += 2; g = w & 0xFFF; apart = i < o ? GOT(i) & 0xFFF : 0; }
+            if (g + apart + 1 >= count) fatal("packed disc: bad data");
+            v = now[g]; now[g] = now[g + apart + 1]; now[g + apart + 1] = (uint16_t)v;
+        }
+        if ((o - head) & 2) PUT(0xFFFF);
+        SET(head, (o - head) / 2 - 2); SET(head + 2, 1);
+    }
+    if (last) { ENTRY(); start -= first; FULL(); }
+    if (first) for (p = o; ; ) {
+        if (table + 4 > size) fatal("packed disc: bad data");
+        SET(table, p); SET(table + 2, p >> 16); table += 4;
+        if (!--start) break;
+        TAKE(14, v); p += 4 * v;
+    }
+    TAKE(8, n);
+    for (; n; n--) { TAKE(12, i); TAKE(16, v); SET(2 * i, v); }
+    if (o != size) fatal("packed disc: bad data");
+#undef TAKE
+#undef CODE
+#undef NAME
+#undef PUT
+#undef SET
+#undef GOT
+#undef ENTRY
+#undef FULL
+#undef NEXT_OUT
+#undef NEXT_IN
+}
+
 #ifndef NO_PAGE_ROOM
 /* A page of textures, in blocks of 16 bytes by 32 rows (pack.py, in_blocks). */
 static void unblock(uint8_t *out)
@@ -275,8 +472,9 @@ static int unpack_some(uint8_t *out, uint32_t size, uint32_t packed, uint32_t se
     const uint8_t *ip = in_buf, *iend = in_buf;
     if (!h || !h->going) in_left = packed;
     if (settings == 255) return unaplib(out, size, h);
-    if (lc + lp > 4 || pb > 4) fatal("packed disc: bad data");
-    if (!probs && !(probs = malloc(sizeof *probs * N_PROBS))) fatal("packed disc: no memory");
+    if (settings == 253) { probs_open(); unlist(out, size); return 1; }
+    if (lc + lp > (list_tables ? 3 : 4) || pb > 4) fatal("packed disc: bad data");
+    probs_open();
     if (h && h->going) { o = h->o; state = h->state; rep0 = h->rep0; rep1 = h->rep1; rep2 = h->rep2; rep3 = h->rep3; range = h->range; code = h->code; ip = h->ip; iend = h->iend; }
     else {
         for (i = 0; i < n_probs; i++) probs[i] = 1024;
@@ -465,6 +663,7 @@ int pack_open(FILE *file)
     extents = malloc(16 * (size_t)n_extents);
     if (!extents) fatal("packed disc: no memory");
     for (i = 0; i < n_extents * 4; i++) extents[i] = word();
+    for (i = 0; i < n_extents; i++) if (extents[i * 4 + 2] == 3) list_tables = extents[i * 4 + 3];
 #ifdef TEXTURE_CART
     textures_open();
 #endif

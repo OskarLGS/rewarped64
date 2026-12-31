@@ -460,6 +460,17 @@ There was also some room nobody was using: the ROMs were 600 KB under the limit,
 
 The table was made before the fourth repair. After it, on the Japanese disc: `10` 2,348 and 1,268, `1D` 2,433 and 1,240, `1B` 1,997 and 1,812, `04` 2,042 and 1,918. The worst second of `2A` in play is 1,336 ms; it was 1,278 before all this and 1,464 before the repair. What it does with 8 MB is in [chapter 8](08-fitting-the-cartridge.md#the-next-pages-ahead-of-time).
 
+**The draw order lists take half the room** (31-12-2026, later that day). What they repeat is no longer in the cartridge, and nearly all the rest now unpacks the quick way: [chapter 8](08-fitting-the-cartridge.md#the-lists-that-say-everything-twice) tells how. The worst 60 frames with 4 MB, from power-on, against the last figures above:
+
+| | Entering | After |
+|---|---|---|
+| Japan, `1B` | 1,997 → 1,638 | 1,812 → 1,583 |
+| Japan, `1D` | 2,433 → 1,982 | 1,240 → 1,251 |
+| Japan, `04` | 2,042 → 1,521 | 1,918 → 1,655 |
+| USA, `1B` | 1,626 → 1,516 | 1,618 → 1,591 |
+
+The 4 KB of code that read them pushed the USA program over a step of 16: it leaves 13 KB in `1B` where it left 24. A pack made this way has no entry with the settings of LZMA that ask for most memory, and that gave 5 back; the rest wants the placement made again (chapter 11).
+
 Of what is left, about half is not the pool: with 8 MB a level takes more than a second to come in too. Twelve level files of each disc were timed. The slowest while playing are still `1D` and `04`: means of 1,022 and 1,038 ms on the USA disc.
 
 ## What was left over

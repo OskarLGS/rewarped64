@@ -32,6 +32,7 @@ def count(name, logs, times):
         data = f.read()
     _, _, extents, pages, _ = struct.unpack_from("<4s4I", data)
     asked, read = collections.Counter(), collections.Counter()  # page, where in it; page
+    codes = pack.codes_in(data)
     runs = [w for w in (struct.unpack_from("<4I", data, 20 + 16 * i) for i in range(extents)) if w[2] == 1]
     for log in logs:
         came, burst = set(), set()  # of the PC's logs: frame, piece; frame, page
@@ -58,7 +59,7 @@ def count(name, logs, times):
             size = word & 0xFFFFFF
             if (start is None or o < start + 4096 and o + size > start) and word >> 24 != pack.BLOCKS:
                 if i not in sums:
-                    sums[i] = zlib.crc32(pack.unpack(data[here:end], word))
+                    sums[i] = zlib.crc32(pack.unpack(data[here:end], word, codes))
                 times[sums[i]] += n
             o += size
 

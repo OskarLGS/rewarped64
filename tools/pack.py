@@ -15,7 +15,8 @@ sounds leaves the recordings as they are, one behind another at the end of the p
 N64 plays them from there while the game runs (runtime/spu_cart.c) and keeps none in memory. USA disc only.
 textures does the same with the pages of textures, for runtime/gpu_cart.c.
 cut stores the entries longer than 8 KB in blocks of that length, each compressed alone, so that a piece of a page can be made
-without the rest (n64/guest.c, docs/14). A recipe is a list of what comes next in a page, so nothing else changes.
+without the rest (n64/guest.c, docs/14). A recipe is a list of what comes next in a page, so nothing else changes. The draw order
+lists are then cut where one of their items ends, and written in a way of their own, which takes little more than half (tools/lists.py).
 seen=tools/seen.txt says which entries the console asked for while playing, and how many times (tools/seen.py makes it, docs/14): with
 quick, what is wanted more often is made quick first.
 
@@ -33,10 +34,12 @@ Layout (little-endian words): "R64P", sectors on the disc, extents, pages, entri
   extents: first sector, sectors, kind (0 plain, 1 pages, 2 pages of any length), where (byte offset / first page)
   kind 2 (the first game, whose pages may be compressed on the disc): at that offset, how many pages, then for
            each its place in the file, how much of it is compressed (0: none) and its number; and where the last ends
+  kind 3 (no sectors: only with cut): at that offset, the tables for the draw order lists: how long the code of each of the 256
+           values of each table is, two in a byte, the even one in its high half
   pages:   byte offset of the recipe: table length, entry count, the table, entry numbers
   entries: byte offset, unpacked length (packed length = distance to the next offset;
            equal lengths mean it is stored as it is) with the compressor's settings in the
-           top byte: lc + 9 * (lp + 5 * pb), 0 for the usual 3, 0, 2; 255 for aPLib
+           top byte: lc + 9 * (lp + 5 * pb), 0 for the usual 3, 0, 2; 255 for aPLib; 253 for draw order lists (tools/lists.py)
 With sounds, the last entries are the recordings, starting at a multiple of 16 bytes, and after them the index, a
   line for each in order of sum: the sum (two words, high half first), its place among them and its length (both in
   blocks of 16 bytes); and at the very end "R64O", where the recordings start, where the index does, how many
@@ -61,6 +64,7 @@ import zlib
 
 sys.path.append(os.path.dirname(os.path.abspath(__file__)))  # the tools run with python -I. Last: our dis.py is not Python's
 import isols  # noqa: E402
+import lists  # noqa: E402
 
 PAGE = 0x10000
 GAME = re.compile(r"^(S[0-9A-F]/|SYSTEM\.CNF$|S[CL][UEP][SM]_\d+\.\d+$|PAPX_\d+\.\d+$)")  # the game's own files: level folders, boot file, executable
@@ -207,7 +211,7 @@ QUICK_SIZE = 61_400_000  # the ROM is some 3 MB more and must not pass 66,977,79
 
 def cost(kind, size, packed):
     """Milliseconds an entry takes the console, measured in ares."""
-    return {"lzma": 4.4 * packed, "aplib": 0.2 * packed + 0.35 * size, "bare": 0.2 * size}[kind] / 1024
+    return {"lzma": 4.4 * packed, "aplib": 0.2 * packed + 0.35 * size, "lists": 0.2 * packed + 0.45 * size, "bare": 0.2 * size}[kind] / 1024
 
 
 HEAT = 2.5e6  # with seen: what each time an entry was wanted weighs, over the room there is, beside the 1 that all have. Little (a third) with 7 MB: whoever
@@ -217,10 +221,12 @@ HEAT = 2.5e6  # with seen: what each time an entry was wanted weighs, over the r
 def choose(entries, blobs, sizes, often, room, wanted):
     """The entries again, compressed in the way that suits quick, with at most `room` bytes more. Those left as they are come
     first, in the order of the pages: the console reads neighbours in one go. Every length even: it cannot read odd places."""
-    quick, heat = squeeze_fast(entries), min(4, HEAT / max(room, 1))
+    rest = [e for e, s in zip(entries, sizes) if s >> 24 != LISTS]
+    quick, heat = dict(zip(rest, squeeze_fast(rest))), min(4, HEAT / max(room, 1))
     now, steps = [], []
-    for i, (e, z, s, (a, t)) in enumerate(zip(entries, blobs, sizes, quick)):
+    for i, (e, z, s) in enumerate(zip(entries, blobs, sizes)):
         bare = e, len(e)
+        a, t = quick.get(e, bare)  # a draw order list is quick already
         now.append((z, s))
         if len(z) == len(e):
             continue
@@ -228,7 +234,7 @@ def choose(entries, blobs, sizes, often, room, wanted):
             now[i] = bare
             room -= len(e) - len(z)
             continue
-        first = cost("lzma", len(e), len(z))
+        first = cost("lists" if s >> 24 == LISTS else "lzma", len(e), len(z))
         ways = [(first - cost("bare", len(e), len(e)), len(e) - len(z), bare)]
         if len(a) < len(e):
             ways.append((first - cost("aplib", len(e), len(a)), len(a) - len(z), (a, t)))
@@ -243,12 +249,12 @@ def choose(entries, blobs, sizes, often, room, wanted):
         if more <= room:
             room -= more
             now[i] = way
-    how = {"bare": [0, 0], "aplib": [0, 0], "lzma": [0, 0]}
+    how = {"bare": [0, 0], "aplib": [0, 0], "lists": [0, 0], "lzma": [0, 0]}
     order = sorted(range(len(entries)), key=lambda i: len(now[i][0]) != len(entries[i]) or len(entries[i]) % 2)
     out = []
     for i in order:
         (z, s), n = now[i], len(entries[i])
-        h = how["bare" if len(z) == n else "aplib" if s >> 24 == APLIB else "lzma"]
+        h = how["bare" if len(z) == n else {APLIB: "aplib", LISTS: "lists"}.get(s >> 24, "lzma")]
         h[0] += n
         h[1] += len(z)
         if len(z) % 2 and len(z) + 1 < n:
@@ -259,7 +265,7 @@ def choose(entries, blobs, sizes, often, room, wanted):
 
 
 CUT = 8192  # the longest entry with cut
-BLOCKS = 254  # top byte of the length word
+BLOCKS, LISTS = 254, 253  # top byte of the length word
 
 
 def in_blocks(page, back=False):
@@ -274,7 +280,16 @@ def in_blocks(page, back=False):
     return bytes(out)
 
 
-def unpack(blob, word):
+def codes_in(data):
+    """The tables of a pack for its draw order lists; none in the older ones."""
+    for i in range(struct.unpack_from("<I", data, 8)[0]):
+        _, _, kind, at = struct.unpack_from("<4I", data, 20 + 16 * i)
+        if kind == 3:
+            return [[data[at + 128 * t + v // 2] >> (0 if v % 2 else 4) & 15 for v in range(256)] for t in range(lists.TABLES)]
+    return None
+
+
+def unpack(blob, word, codes=None):
     size, p = word & 0xFFFFFF, word >> 24
     if p == BLOCKS:
         return in_blocks(blob, back=True)
@@ -282,11 +297,25 @@ def unpack(blob, word):
         return blob
     if p == APLIB:
         return unaplib(blob, size)
+    if p == LISTS:
+        return lists.read(blob, size, codes)
     return lzma.LZMADecompressor(lzma.FORMAT_RAW, filters=filters(*((p % 9, p // 9 % 5, p // 45) if p else SETTINGS[0]))).decompress(blob, size)
 
 
 TEXTURES = 1  # a kind of page
 SOUND = (3, 4, 5)  # kinds of page: effects, instruments, speech
+
+
+def in_pieces(e, cut, listed):
+    """An entry in pieces of `cut` bytes at most. One of draw order lists, where its items end, and what to write for each goes to `listed`."""
+    if cut < PAGE and len(e) > 16 and struct.unpack_from("<I", e, 8)[0] == lists.TYPE:
+        try:
+            new = lists.blocks(e, cut)
+            listed.update(new)
+            return [b for b, _ in new]
+        except lists.Odd:
+            pass
+    return [e[i:i + cut] for i in range(0, len(e), cut)]
 
 
 def recordings(e):
@@ -462,6 +491,8 @@ def main():
     f = open(sys.argv[1], "rb")
     fast, open_sounds, open_textures = ("fast" in sys.argv[3:]), ("sounds" in sys.argv[3:]), ("textures" in sys.argv[3:])
     cut = CUT if "cut" in sys.argv[3:] else PAGE
+    if cut < PAGE:
+        SETTINGS.remove((0, 4, 4))  # it asks for more memory than any other, and with this option the tables of the lists are there (pack.c)
     quick = next((int(a[6:] or QUICK_SIZE) for a in sys.argv[3:] if a == "quick" or a.startswith("quick=")), 0)
     args = sys.argv[:3] + [a for a in sys.argv[3:] if a not in ("fast", "sounds", "textures", "cut") and a[:5] not in ("quick", "seen=")]
     seen = {}  # sum of an entry: times
@@ -523,6 +554,7 @@ def main():
             change(lba, one_language(read_pages(lba, n), lang))
     through, often = {lba for name, lba, _ in game if name[-12:] in OFTEN}, set()  # the level files in OFTEN, and their entries
     extents, plain, recipes, known, bare, sheets = [], bytearray(), [], {}, {}, {}  # bare: the recordings to be left as they are; sheets: the pages of textures
+    listed, cuts = {}, {}  # the blocks of draw order lists, and what to write for each; each entry, and its pieces
     at = 0
     for lba, n in levels + [(end, 0)]:
         run = []  # plain sectors before this level file, runs of zeros left out
@@ -554,7 +586,7 @@ def main():
                 elif page[2] in SOUND:
                     es = [r for e in es for r in recordings(e)]
                 else:
-                    es = [e[i:i + cut] for e in es for i in range(0, len(e), cut)]
+                    es = [x for e in es for x in (cuts.get(e) or cuts.setdefault(e, in_pieces(e, cut, listed)))]
                 ids = [known.setdefault(e, len(known)) for e in es]
                 if lba in through:
                     often.update(es)
@@ -562,10 +594,18 @@ def main():
         at = lba + n
 
     entries = [e for e in known if e not in bare and e not in sheets]
-    blobs, sizes = (), ()
+    blobs, sizes, codes = (), (), None
     with concurrent.futures.ThreadPoolExecutor(max(1, (os.cpu_count() or 2) // 2)) as pool:
         if entries:
-            blobs, sizes = zip(*(squeeze_fast(entries) if fast else pool.map(squeeze, entries)))
+            rest = [e for e in entries if e not in listed]
+            done = dict(zip(rest, squeeze_fast(rest) if fast else pool.map(squeeze, rest)))
+            if listed:  # their tables, for all the pack
+                codes = lists.tables(listed.values())
+                spelt = [lists.codes(c) for c in codes]
+                done.update((e, (lists.write(what, codes, spelt), len(e) | LISTS << 24)) for e, what in listed.items())
+                extents.append((0xFFFFFFFF, 0, 3, len(plain)))
+                plain += bytes(c[v] << 4 | c[v + 1] for c in codes for v in range(0, 256, 2))
+            blobs, sizes = zip(*(done[e] for e in entries))
     if quick:
         wanted = {e: seen[zlib.crc32(e)] for e in entries if zlib.crc32(e) in seen}
         whole = 20 + 16 * len(extents) + 12 * len(recipes) + len(plain) + sum(len(t) + 4 * len(i) for t, i in recipes) + 8 * len(known) \
@@ -622,7 +662,7 @@ def main():
     # Proof: every entry unpacked once (all cores) against the entry it came from; then every sector
     # below the game's end, rebuilt from the recipes and those entries, against the image.
     with concurrent.futures.ProcessPoolExecutor(os.cpu_count() or 2) as procs:
-        same = list(procs.map(unpack, blobs, sizes, chunksize=64))
+        same = list(procs.map(unpack, blobs, sizes, [codes] * len(blobs), chunksize=64))
     assert all(u == e for u, e in zip(same, entries)), "an entry does not unpack to itself"
     cache = {}
     def rebuilt(p):

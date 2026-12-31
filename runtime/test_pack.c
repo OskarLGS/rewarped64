@@ -20,15 +20,15 @@ int main(int argc, char **argv)
 {
     FILE *p = argc == 3 ? fopen(argv[1], "rb") : NULL, *im = argc == 3 ? fopen(argv[2], "rb") : NULL;
     static uint8_t a[2048], b[2352];
-    uint32_t lba, held = 0, sectors;
+    uint32_t lba, held = 0, sectors, i;
     if (!p || !im || !(sectors = (uint32_t)pack_open(p))) fatal("usage: test_pack <pack> <image>");
     for (lba = 0; lba < sectors; lba++) {
         pack_sector(lba, a);
         fseek(im, (long)lba * 2352, SEEK_SET);
         if (fread(b, 1, sizeof b, im) != sizeof b) fatal("image shorter than the pack says");
         if (!memcmp(a, b + 24, 2048)) { held += a[0] || memcmp(a, a + 1, 2047); continue; }
-        for (sectors = 0; sectors < 2048 && !a[sectors]; sectors++) {}
-        if (sectors < 2048) fatal("sector %u differs", (unsigned)lba); /* left out on purpose: reads as zeros */
+        for (i = 0; i < 2048 && !a[i]; i++) {}
+        if (i < 2048) fatal("sector %u differs", (unsigned)lba); /* left out on purpose: reads as zeros */
     }
     printf("packed disc checks passed (%u sectors with data, all equal to the image)\n", (unsigned)held);
     return 0;

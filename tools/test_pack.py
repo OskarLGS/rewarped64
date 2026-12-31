@@ -78,3 +78,35 @@ sheet = bytes(i * 7 + (i >> 8) & 255 for i in range(pack.PAGE))
 assert pack.in_blocks(pack.in_blocks(sheet), back=True) == sheet != pack.in_blocks(sheet)
 assert pack.in_blocks(sheet)[16:32] == sheet[512:528]  # the row below comes next
 print("pack.py: a page of textures in blocks and back")
+
+# Draw order lists: a made-up path, whose changes are written without what follows from the list itself; and entries that are something else.
+import random  # noqa: E402
+import lists  # noqa: E402
+dice = random.Random(8)
+now = dice.sample(range(0x7000), 90)
+full = lambda names: struct.pack(f"<2H{len(names)}H", len(names), 0, *names) + bytes(2 * (len(names) % 2))
+items = [full(now)]
+for _ in range(120):
+    gone = [(p, (0,)) for p in sorted(dice.sample(range(1, len(now) + 1), 9))]
+    come = [(p, tuple(dice.sample(range(0x7000, 0x7800), n))) for p, n in zip(sorted(dice.sample(range(0, len(now) - 9), 6)), (1, 2, 1, 3, 1, 1))]
+    marks = [0x8000 | 2 << 11 | 5, 0x4000 | 3 << 5 | 1, 0x2000 | 0x800 | 7, 40, 30]  # the four ways of an exchange
+    now, took = lists.step(now, [p for p, _ in gone], [(p, v) for p, names in come for v in names], marks)
+    items.append(lists.item_of(gone, come, marks, iter(took)))
+items.append(full(now))
+at = [20 + 4 * len(items)]
+for i in items:
+    at.append(at[-1] + len(i))
+path = words(0x100FFFF, 0x1234567, lists.TYPE, len(items), *at) + b"".join(items)
+odd = bytearray(path)
+odd[at[1] + 10] ^= 1  # one name that is not the one in the list
+for e in (path, bytes(odd)):
+    listed = {}
+    some = pack.in_pieces(e, pack.CUT, listed)
+    assert b"".join(some) == e and max(map(len, some)) <= pack.CUT and list(listed) == some and len(some) > 1
+    codes = lists.tables(listed.values())
+    short = [lists.write(what, codes, [lists.codes(c) for c in codes]) for what in listed.values()]
+    assert [pack.unpack(z, len(b) | pack.LISTS << 24, codes) for z, b in zip(short, some)] == some and sum(map(len, short)) < len(e) * .7
+for e in (path[:-4], path[:8] + words(3) + path[12:], words(1, 2, lists.TYPE, 1, 24, 28, 0)):
+    listed = {}
+    assert b"".join(pack.in_pieces(e, pack.CUT, listed)) == e and not listed
+print("pack.py: draw order lists without what they repeat, and back")
