@@ -568,7 +568,11 @@ static __attribute__((noinline, noreturn)) void run_all(void)
             if (page_on) for (i = 0; i < sizeof hands / sizeof *hands; i++) if (hw_frames - began - hands[i].at < 5) pad_buttons &= (uint16_t)~(1u << hands[i].button);
         }
 #else
+#ifdef SHOW_PAGE /* over a recording too, to look at it: one that pauses and presses L */
+        page_on = 1;
+#else
         page_on = !replaying;
+#endif
 #endif
         if (page_on) pad_buttons = options_pad(pad_buttons);
 #endif

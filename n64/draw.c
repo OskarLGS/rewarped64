@@ -238,7 +238,7 @@ void draw_begin(surface_t *fb)
     }
     rdpq_set_tile(LOAD_TEXELS, FMT_RGBA16, 0, 0, NULL); /* whatever they are, texels travel in 16-bit pieces */
     rdpq_set_tile(LOAD_PALETTE, FMT_I4, 0x800, 256, NULL);
-    rdpq_set_env_color(RGBA32(255, 255, 255, 255)); /* used to double TEX0*SHADE in 2-cycle overbright mode */
+    rdpq_set_env_color(RGBA32(255, 255, 255, 128)); /* used to double TEX0*SHADE in 2-cycle overbright mode; its alpha, by the filter (combiner) */
     now++;
     mode = -1;
     loaded = 0;
@@ -453,7 +453,7 @@ static void convert(Tile *t, int tx, int ty, int cu, int cv, int s, int cx, int 
     const uint16_t *colours = depth < 2 ? gpu_part(1, cy, cx, n) : 0;
     int orig_dark = dark, solid_only = dark < 0;
     uint8_t orig_twice = t->twice, orig_pale = t->pale;
-    uint32_t br = 0, bg = 0, bb = 0;
+    uint32_t br = 0, bg = 0, bb = 0, sr = 0, sg = 0, sb = 0, clear = 0; /* clear: what a see-through texel is under its nothing */
     uint64_t *out = (uint64_t *)t->texels, v = 0;
 
     if (solid_only) dark = 0;
@@ -464,6 +464,7 @@ static void convert(Tile *t, int tx, int ty, int cu, int cv, int s, int cx, int 
             if ((c & 31) > br) br = c & 31;
             if ((c >> 5 & 31) > bg) bg = c >> 5 & 31;
             if ((c >> 10 & 31) > bb) bb = c >> 10 & 31;
+            sr += c & 31; sg += c >> 5 & 31; sb += c >> 10 & 31;
         }
         t->solid = solid_only ? 1 : plain > marked;
 #ifdef LIGHT_LAYER
@@ -475,6 +476,12 @@ static void convert(Tile *t, int tx, int ty, int cu, int cv, int s, int cx, int 
             t->pale = orig_pale;
         }
         if (t->solid == 1 && dark) { dark = 1; t->twice = t->pale = 0; } /* it will be drawn in its own colours */
+#ifndef R64_FIRST_GAMES
+        if (marked + plain && (t->solid == 1 || dark < 2)) { /* the average of the others: with the filter, the rim of a cut-out shape takes from it, and black would be a dark line */
+            const uint32_t k = (uint32_t)(marked + plain);
+            clear = (sr / k) << 11 | (sg / k) << 6 | (sb / k) << 1;
+        }
+#endif
         for (i = 0; i < n; i++) {
             uint32_t c = colours[(cx + i) & (VW - 1)];
             uint16_t px;
@@ -484,7 +491,7 @@ static void convert(Tile *t, int tx, int ty, int cu, int cv, int s, int cx, int 
             else if (dark == RAMP) px = ramp_pixel(c, t);
 #endif
             else px = pixel(c, t->solid == 2 ? orig_dark : dark, t->pale);
-            v = v << 16 | px;
+            v = v << 16 | (px ? px : clear);
             if ((i & 3) == 3) t->palette[i >> 2] = v;
         }
     } else t->solid = 0;
@@ -936,6 +943,7 @@ static const Tile *tile_for(uint32_t page, uint32_t clut, int u0, int v0, int u1
  * whiteness and alpha: the colour is the corners', taken that far towards white. The black of a primitive that takes stays black */
 #define WHITENED(colour) RDPQ_COMBINER1((1, colour, TEX0, colour), (TEX0, 0, colour, 0))
 /* Bit 32: 2 * TEX0 * SHADE in 2-cycle mode (raw PSX vertex colour 0..255 = 0..2.0x), clamped cleanly to 1.0. */
+extern int filter; /* page.c: the four texels around each dot, mixed */
 static int overbright, allow_overbright; /* allow: 1: if the colours need it; 2: whatever they are (the second game's objects, whose colours come later) */
 #define DOUBLED(m) ((m) & 32)
 #define DOUBLED_TEX_SHADE RDPQ_COMBINER2((TEX0, 0, SHADE, 0), (TEX0, 0, SHADE, 0), (COMBINED, 0, ENV, COMBINED), (0, 0, 0, COMBINED))
@@ -945,6 +953,12 @@ static rdpq_combiner_t combiner(int m)
 #ifndef R64_FIRST_GAMES
     if (m == FROM_PICTURE) return RDPQ_COMBINER1((TEX0, 0, SHADE, 0), (0, 0, 0, SHADE));
 #endif
+#ifndef R64_FIRST_GAMES
+    if (filter && !(m & 24) && (m & 3)) { /* a solid texel is there or is not: with the filter there are halves, and only from a third on they count (the amount once and a half, less a half: further down than that it goes round) */
+        if (m & 32) return RDPQ_COMBINER2((TEX0, 0, SHADE, 0), (0, 0, 0, TEX0), (COMBINED, 0, ENV, COMBINED), (COMBINED, 1, ENV, COMBINED));
+        return (m & 3) == 2 ? RDPQ_COMBINER1((TEX0, 0, SHADE, 0), (TEX0, 1, ENV, TEX0)) : RDPQ_COMBINER1((TEX0, 0, PRIM, 0), (TEX0, 1, ENV, TEX0));
+    }
+#endif
     if (m & 32) return DOUBLED_TEX_SHADE;
     if (m & 16) return (m & 3) == 2 ? WHITENED(SHADE) : WHITENED(PRIM);
     return (m & 3) == 0 ? RDPQ_COMBINER_SHADE : (m & 3) == 2 ? RDPQ_COMBINER_TEX_SHADE : RDPQ_COMBINER_TEX_FLAT;
@@ -953,6 +967,9 @@ static uint64_t ready_modes[64]; /* what rdpq made of each mode, the first time 
 static int smooth_edges;
 static uint64_t covered(int m, uint64_t other) /* what a mode does with the number that says how much of a pixel is covered: draw_look */
 {
+#ifndef R64_FIRST_GAMES
+    if (m & 3) other = (other & ~SOM_SAMPLE_MASK) | (filter ? SOM_SAMPLE_BILINEAR : SOM_SAMPLE_POINT);
+#endif
     return (other & ~SOM_COVERAGE_DEST_MASK) | (!smooth_edges ? SOM_COVERAGE_DEST_ZAP : m & 8 ? SOM_COVERAGE_DEST_SAVE : SOM_COVERAGE_DEST_CLAMP);
 }
 static void set_mode(int m)
@@ -2641,7 +2658,12 @@ void draw_look(int wobble, int smooth)
     if (lights != (object_hooks.light != 0)) { object_hooks.light = lights ? light_list : 0; objects_forget(); } /* the models' triangles were painted for the other way */
 #endif
     for (i = 0; i < 64; i++) if (ready_modes[i]) ready_modes[i] = covered((int)i, ready_modes[i]);
-    for (i = 0; i < sizeof used; i++) modes[mode_code(used[i])][5] = (uint32_t)ready_modes[used[i]];
+    for (i = 0; i < sizeof used; i++) {
+        const uint64_t colour = combiner(used[i]), other = ready_modes[used[i]];
+        uint32_t *c = modes[mode_code(used[i])];
+        c[2] = 0xFC000000 | ((uint32_t)(colour >> 32) & 0xFFFFFF); c[3] = (uint32_t)colour;
+        c[4] = 0xEF000000 | ((uint32_t)(other >> 32) & 0xFFFFFF); c[5] = (uint32_t)other;
+    }
     memcpy(run_seen->modes, modes, sizeof modes);
 #if !defined R64_FIRST_GAMES && !defined LIGHT_LAYER /* there the lists have modes of their own, and nothing in them goes straight to the screen */
     for (i = 0; i < 2; i++) memcpy(shadow_view[i].modes, modes, sizeof modes);

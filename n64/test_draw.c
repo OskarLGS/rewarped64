@@ -49,6 +49,10 @@ typedef struct { uint8_t *data, *data_end; } rsp_ucode_t;
 #define SOM_COVERAGE_DEST_ZAP (2ull << 8)
 #define SOM_COVERAGE_DEST_SAVE (3ull << 8)
 #define SOM_COVERAGE_DEST_MASK (3ull << 8)
+#define SOM_SAMPLE_POINT 0ull
+#define SOM_SAMPLE_BILINEAR (2ull << 44)
+#define SOM_SAMPLE_MASK (3ull << 44)
+#define SOM_TEXTURE_PERSP (1ull << 51)
 #define rdpq_sync_load() ((void)0)
 #define rdpq_set_mode_copy(t) ((void)0)
 #define rdpq_tex_blit(s, x, y, ...) ((void)(s))
@@ -93,6 +97,7 @@ static rspq_syncpoint_t rspq_syncpoint_new(void);
 uint16_t gpu_kept[512 * 1024];
 const uint16_t gpu_black[1024];
 #define vram gpu_kept
+int filter, straight; /* page.c */
 struct SceneHooks scene_hooks;
 void log_once(uint32_t key, const char *f, ...) { (void)key; (void)f; }
 struct ObjectHooks object_hooks; /* the way to the second processor is not tested here */
@@ -257,7 +262,8 @@ static void check_tile(const Tile *t, uint32_t page, uint32_t clut, int mixed)
 {
     int d = kinds[t->kind].depth, w = kinds[t->kind].w, h = kinds[t->kind].h, cu = t->patch & 255, cv = t->patch >> 8 & 255, s = t->patch >> 16 & 15;
     int quick = s == 0 && d < 2 && cu + w <= 256 && (int)(page & 15) * 64 + ((cu + w) >> (2 - d)) <= 1024, i, j, marked = 0, others = 0, how = page >> 5 & 3, dark;
-    uint16_t *pal = (uint16_t *)t->palette;
+    uint16_t *pal = (uint16_t *)t->palette, clear = 0;
+    int sum[3] = { 0, 0, 0 };
     for (i = 0; d < 2 && i < (d ? 256 : 16); i++) { uint16_t c = vram[(clut >> 6 & 511) * 1024 + (((clut & 63) * 16 + i) & 1023)]; if (c & 0x8000) marked++; else others += c != 0; }
     if (t->kind == 2) /* direct colours: counted over its own texels */
         for (j = 0; j < h; j++) for (i = 0; i < w; i++) {
@@ -266,8 +272,15 @@ static void check_tile(const Tile *t, uint32_t page, uint32_t clut, int mixed)
         }
     if (t->solid != (others > marked)) fail("solid");
     dark = !mixed || !how ? 0 : t->solid ? 1 : how & 1 ? 3 + t->twice : d < 2 ? 2 : 1;
-    for (i = 0; d < 2 && i < (d ? 256 : 16); i++)
-        if (pal[i ^ 3] != plain_pixel(vram[(clut >> 6 & 511) * 1024 + (((clut & 63) * 16 + i) & 1023)], dark, t->hue)) fail("palette");
+    for (i = 0; d < 2 && i < (d ? 256 : 16); i++) { /* what is see-through has the others' average under it, for the filter (docs/15) */
+        uint16_t c = vram[(clut >> 6 & 511) * 1024 + (((clut & 63) * 16 + i) & 1023)];
+        sum[0] += c & 31; sum[1] += c >> 5 & 31; sum[2] += c >> 10 & 31;
+    }
+    if (dark < 2 && marked + others) clear = (uint16_t)((sum[0] / (marked + others)) << 11 | (sum[1] / (marked + others)) << 6 | (sum[2] / (marked + others)) << 1);
+    for (i = 0; d < 2 && i < (d ? 256 : 16); i++) {
+        uint16_t want = plain_pixel(vram[(clut >> 6 & 511) * 1024 + (((clut & 63) * 16 + i) & 1023)], dark, t->hue);
+        if (pal[i ^ 3] != (want ? want : clear)) fail("palette");
+    }
     for (j = 0; j < h; j++) for (i = 0; i < w; i++) {
         int u = (cu + (i << s)) & 255, v = (cv + (j << s)) & 255, per = d == 0 ? 4 : d == 1 ? 2 : 1, want, got, at = (j * w + i) * (4 << d) / 8;
         uint16_t word;

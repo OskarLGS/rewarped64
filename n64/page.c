@@ -25,6 +25,10 @@ int picture_size = PICTURE_SIZE, picture_wanted = -1; /* wanted: main.c makes it
 #ifndef LIGHTS
 #define LIGHTS 0
 #endif
+#ifndef FILTER
+#define FILTER 0
+#endif
+int filter = FILTER; /* textures: 1: each dot mixed from the four texels around it (draw_look) */
 int lights = LIGHTS; /* the big ones really added, nearer the original's (docs/09); it is more work for the drawing chip */
 int wobble = WOBBLE, smooth = SMOOTH; /* corners on whole pixels, as the original; and the edges mixed with what is beside them (draw_look in draw.c) */
 const char *const size_names[SIZES] = { "512X240", "512X480", "640X480" };
@@ -49,8 +53,8 @@ void options_load(void)
     const uint8_t *s = load_sector(SECTOR);
     if (!memcmp(s, mark, 4) && s[4] < SIZES && s[5] == (uint8_t)~s[4]) picture_size = s[4];
     if (!memcmp(s, mark, 4) && s[7] == (uint8_t)~s[6]) language = (int8_t)s[6];
-#if !WOBBLE && !SMOOTH && !LIGHTS
-    if (!memcmp(s, mark, 4) && s[9] == (uint8_t)~s[8]) { wobble = s[8] & 1; smooth = s[8] >> 1 & 1; lights = s[8] >> 3 & 1; }
+#if !WOBBLE && !SMOOTH && !LIGHTS && !FILTER
+    if (!memcmp(s, mark, 4) && s[9] == (uint8_t)~s[8]) { wobble = s[8] & 1; smooth = s[8] >> 1 & 1; lights = s[8] >> 3 & 1; filter = s[8] >> 4 & 1; }
 #endif
 #ifndef SHOW_COUNTER
     if (!memcmp(s, mark, 4) && s[9] == (uint8_t)~s[8]) counter = s[8] >> 2 & 1;
@@ -61,14 +65,14 @@ void options_load(void)
 void options_save(void)
 {
     uint8_t s[128] = { 0 };
-    memcpy(s, mark, 4); s[4] = (uint8_t)picture_size; s[5] = (uint8_t)~s[4]; s[6] = (uint8_t)language; s[7] = (uint8_t)~s[6]; s[8] = (uint8_t)(wobble | smooth << 1 | counter << 2 | lights << 3); s[9] = (uint8_t)~s[8];
+    memcpy(s, mark, 4); s[4] = (uint8_t)picture_size; s[5] = (uint8_t)~s[4]; s[6] = (uint8_t)language; s[7] = (uint8_t)~s[6]; s[8] = (uint8_t)(wobble | smooth << 1 | counter << 2 | lights << 3 | filter << 4); s[9] = (uint8_t)~s[8];
     if (memcmp(load_sector(SECTOR), s, sizeof s)) save_sector(SECTOR, s);
 }
 
 #ifdef OUR_PAGE /* the discs whose addresses are known: USA; Europe, with LANGUAGES; and Japan */
 enum { START = 1 << 3, UP = 1 << 4, RIGHT = 1 << 5, DOWN = 1 << 6, LEFT = 1 << 7, L = 1 << 10, CROSS = 1 << 14, SQUARE = 1 << 15 }; /* of the original's pad */
-enum { PICTURE, EDGES, CORNERS, GLOW, COUNTER, LANGUAGE, BACK };
-static uint8_t rows[7];
+enum { PICTURE, TEXTURES, EDGES, CORNERS, GLOW, COUNTER, LANGUAGE, BACK };
+static uint8_t rows[8];
 static int ROWS; /* which there are: rows_chosen */
 static int paused, open, choice, row, letting_go, covered; /* paused: for how many frames; covered: pictures that still have the page in them */
 enum { SETTLED = 30 }; /* frames after which the game has its own pause on the screen */
@@ -154,29 +158,29 @@ static const uint8_t order[1] = { 0 };
 static int now_in(void) { return 0; }
 #endif
 /* What the rows about the picture say; in the disc's languages, as it numbers them. The letters have no accents. */
-enum { T_PICTURE, T_ORIGINAL, T_SHARPER, T_SHARPEST, T_NEEDS, T_EDGES, T_SHARP, T_SMOOTH, T_SOFTENED, T_SHAPES, T_STEADY, T_WOBBLY, T_STILL, T_COUNTER, T_OFF, T_ON, T_PER_SECOND, T_USE, T_IN_USE, T_MORE, T_LIGHTS, T_SIMPLE, T_RICH, T_NEARER, TEXT_COUNT };
+enum { T_PICTURE, T_ORIGINAL, T_SHARPER, T_SHARPEST, T_NEEDS, T_EDGES, T_SHARP, T_SMOOTH, T_SOFTENED, T_SHAPES, T_STEADY, T_WOBBLY, T_STILL, T_COUNTER, T_OFF, T_ON, T_PER_SECOND, T_USE, T_IN_USE, T_MORE, T_LIGHTS, T_SIMPLE, T_RICH, T_NEARER, T_TEXTURES, T_BLENDED, TEXT_COUNT };
 static const char *const texts[][TEXT_COUNT] = {
 #ifdef R64_JPN /* the same, in the letters that the game has: no kanji */
     { "がめん", "オリジナルと おなじ", "くっきり  メモリーかくちょうパック", "いちばん くっきり おそいことも  メモリーかくちょうパック", "メモリーかくちょうパックが ひつよう", "りんかく", "くっきり", "なめらか", "がめんに だすとき なめらかにする",
       "かたち", "あんてい", "ゆらゆら", "うごいても ふるえない", "FPS カウンター", "オフ", "オン", "1びょうに うつる えのかず", "A: つかう", "しようちゅう", "L: オプション",
-      "ひかり", "かんたん", "ゆたか", "オリジナルに もっと ちかい" },
+      "ひかり", "かんたん", "ゆたか", "オリジナルに もっと ちかい", "テクスチャ", "ドットが めだたない" },
 #else
     { "PICTURE", "AS THE ORIGINAL", "SHARPER. EXPANSION PAK", "SHARPEST. EXPANSION PAK", "NEEDS THE EXPANSION PAK", "EDGES", "SHARP", "SMOOTH", "SOFTENED ON THEIR WAY TO THE SCREEN",
       "SHAPES", "STEADY", "WOBBLY", "THEY DO NOT TREMBLE AS THEY MOVE", "FPS COUNTER", "OFF", "ON", "PICTURES SHOWN EACH SECOND", "A: USE IT", "IN USE", "L: MORE OPTIONS",
-      "LIGHTS", "SIMPLE", "RICH", "BIG LIGHTS NEARER TO THE ORIGINAL" },
+      "LIGHTS", "SIMPLE", "RICH", "BIG LIGHTS NEARER TO THE ORIGINAL", "TEXTURES", "THEIR DOTS BLENDED TOGETHER" },
 #ifdef LANGUAGES
     { "IMAGEN", "COMO EL ORIGINAL", "MAS NITIDA. EXPANSION PAK", "LA MAS NITIDA. EXPANSION PAK", "NECESITA EL EXPANSION PAK", "BORDES", "NITIDOS", "SUAVES", "SUAVIZADOS AL SALIR A PANTALLA",
       "FORMAS", "FIRMES", "INQUIETAS", "NO TIEMBLAN AL MOVERSE", "CONTADOR FPS", "NO", "SI", "IMAGENES POR SEGUNDO", "A: USARLA", "EN USO", "L: MAS OPCIONES",
-      "LUCES", "SENCILLAS", "RICAS", "MAS PARECIDAS A LAS DEL ORIGINAL" },
+      "LUCES", "SENCILLAS", "RICAS", "MAS PARECIDAS A LAS DEL ORIGINAL", "TEXTURAS", "SUS PUNTOS SE FUNDEN ENTRE SI" },
     { "IMAGE", "COMME L'ORIGINAL", "PLUS NETTE. EXPANSION PAK", "LA PLUS NETTE. EXPANSION PAK", "EXPANSION PAK REQUIS", "BORDS", "NETS", "LISSES", "ADOUCIS EN ALLANT A L'ECRAN",
       "FORMES", "STABLES", "TREMBLANTES", "ELLES NE TREMBLENT PAS", "COMPTEUR FPS", "NON", "OUI", "IMAGES PAR SECONDE", "A: UTILISER", "ACTIF", "L: PLUS D'OPTIONS",
-      "LUMIERES", "SIMPLES", "RICHES", "PLUS PROCHES DE L'ORIGINAL" },
+      "LUMIERES", "SIMPLES", "RICHES", "PLUS PROCHES DE L'ORIGINAL", "TEXTURES", "LEURS POINTS SE FONDENT" },
     { "BILD", "WIE DAS ORIGINAL", "SCHARFER. EXPANSION PAK", "AM SCHARFSTEN. EXPANSION PAK", "BRAUCHT DAS EXPANSION PAK", "KANTEN", "SCHARF", "GLATT", "AUF DEM WEG ZUM BILDSCHIRM GEGLATTET",
       "FORMEN", "RUHIG", "WACKELIG", "SIE ZITTERN NICHT", "FPS-ANZEIGE", "AUS", "AN", "BILDER PRO SEKUNDE", "A: BENUTZEN", "AKTIV", "L: MEHR OPTIONEN",
-      "LICHTER", "EINFACH", "REICH", "NAHER AM ORIGINAL" },
+      "LICHTER", "EINFACH", "REICH", "NAHER AM ORIGINAL", "TEXTUREN", "IHRE PUNKTE GEHEN INEINANDER UBER" },
     { "IMMAGINE", "COME L'ORIGINALE", "PIU NITIDA. EXPANSION PAK", "LA PIU NITIDA. EXPANSION PAK", "SERVE L'EXPANSION PAK", "BORDI", "NITIDI", "MORBIDI", "AMMORBIDITI VERSO LO SCHERMO",
       "FORME", "FERME", "TREMOLANTI", "NON TREMANO MUOVENDOSI", "CONTATORE FPS", "NO", "SI", "IMMAGINI AL SECONDO", "A: USALA", "IN USO", "L: ALTRE OPZIONI",
-      "LUCI", "SEMPLICI", "RICCHE", "PIU VICINE ALL'ORIGINALE" },
+      "LUCI", "SEMPLICI", "RICCHE", "PIU VICINE ALL'ORIGINALE", "TEXTURE", "I PUNTI SI FONDONO TRA LORO" },
 #endif
 #endif
 };
@@ -184,7 +188,7 @@ static void rows_chosen(void)
 {
     ROWS = 0;
 #ifdef TEXTURE_CART
-    rows[ROWS++] = PICTURE; rows[ROWS++] = EDGES; rows[ROWS++] = CORNERS;
+    rows[ROWS++] = PICTURE; rows[ROWS++] = TEXTURES; rows[ROWS++] = EDGES; rows[ROWS++] = CORNERS;
 #ifdef LIGHT_LAYER
     rows[ROWS++] = GLOW;
 #endif
@@ -285,6 +289,7 @@ uint16_t options_pad(uint16_t pad)
     else if (fresh & (UP | DOWN)) row = (row + (fresh & DOWN ? 1 : ROWS - 1)) % ROWS;
     else if (rows[row] == PICTURE && step) choice = (choice + SIZES + step) % SIZES;
     else if (rows[row] == PICTURE && (fresh & CROSS) && choice != picture_size && size_fits(choice)) picture_wanted = choice;
+    else if (rows[row] == TEXTURES && (step || (fresh & CROSS))) { filter = !filter; picture_wanted = picture_size; }
     else if (rows[row] == EDGES && (step || (fresh & CROSS))) { smooth = !smooth; picture_wanted = picture_size; }
     else if (rows[row] == CORNERS && (step || (fresh & CROSS))) { wobble = !wobble; picture_wanted = picture_size; }
     else if (rows[row] == GLOW && (step || (fresh & CROSS))) { lights = !lights; picture_wanted = picture_size; }
@@ -418,19 +423,23 @@ static void page_still(void) /* the logo and all that is written */
     char line[96];
     const char *const *say;
     int i, in;
+    const int many = ROWS > 5; /* a smaller logo and smaller letters, or they touch */
+    const float size = many ? 13 : 16;
     float y;
     rdpq_set_mode_standard();
     rdpq_mode_filter(FILTER_BILINEAR);
     rdpq_mode_blender(RDPQ_BLENDER_MULTIPLY);
-    picture(art->logo, LOGO_W, LOGO_H, 256 - 102, 14, 204, 90);
+    if (many) picture(art->logo, LOGO_W, LOGO_H, 256 - 77, 14, 154, 68);
+    else picture(art->logo, LOGO_W, LOGO_H, 256 - 102, 14, 204, 90);
     letters();
     in = now_in();
     say = texts[in];
-    middle(1, ROWS > 5 ? 96 : ROWS > 4 ? 101 : 110, 26, 26, &BLUE, headings[in]);
-    for (i = 0, y = ROWS > 5 ? 120 : ROWS > 4 ? 126 : ROWS > 2 ? 138 : 148; i < ROWS; i++) {
+    middle(1, many ? 80 : ROWS > 4 ? 101 : 110, many ? 22 : 26, many ? 22 : 26, &BLUE, headings[in]);
+    for (i = 0, y = many ? 104 : ROWS > 4 ? 126 : ROWS > 2 ? 138 : 148; i < ROWS; i++) {
         const Ink *ink = i == row ? &ORANGE : &BROWN;
         const char *label = say[T_PICTURE], *value = size_names[choice], *more = say[size_fits(choice) ? T_ORIGINAL + choice : T_NEEDS];
-        if (rows[i] == BACK) { middle(0, ROWS > 2 ? y : 174, 16, 16, ink, backs[in]); continue; }
+        if (rows[i] == BACK) { middle(0, ROWS > 2 ? y : 174, size, size, ink, backs[in]); continue; }
+        if (rows[i] == TEXTURES) { label = say[T_TEXTURES]; value = say[filter ? T_SMOOTH : T_SHARP]; more = say[filter ? T_BLENDED : T_ORIGINAL]; }
         if (rows[i] == EDGES) { label = say[T_EDGES]; value = say[smooth ? T_SMOOTH : T_SHARP]; more = say[smooth ? T_SOFTENED : T_ORIGINAL]; }
         if (rows[i] == CORNERS) { label = say[T_SHAPES]; value = say[wobble ? T_WOBBLY : T_STEADY]; more = say[wobble ? T_ORIGINAL : T_STILL]; }
         if (rows[i] == GLOW) { label = say[T_LIGHTS]; value = say[lights ? T_RICH : T_SIMPLE]; more = lights ? say[T_NEARER] : ""; }
@@ -438,11 +447,11 @@ static void page_still(void) /* the logo and all that is written */
 #ifdef LANGUAGES
         if (rows[i] == LANGUAGE) { label = languages[in]; value = names[in]; more = ""; }
 #endif
-        text(0, 88, y, 16, 16, ink, label);
+        text(0, 88, y, size, size, ink, label);
         snprintf(line, sizeof line, "< %s >", value);
-        text(0, 424 - length(0, 16, line), y, 16, 16, ink, line);
+        text(0, 424 - length(0, size, line), y, size, size, ink, line);
         if (i == row) middle(0, 200, 11, 12, &BLUE, more);
-        y += ROWS > 6 ? 11 : ROWS > 5 ? 13 : ROWS > 4 ? 14 : 15;
+        y += ROWS > 7 ? 11.5f : ROWS > 6 ? 13 : ROWS > 5 ? 14 : ROWS > 4 ? 14 : 15;
     }
     if (rows[row] == PICTURE && choice != picture_size && size_fits(choice)) snprintf(line, sizeof line, "%s     B: %s", say[T_USE], backs[in]);
     else snprintf(line, sizeof line, rows[row] == PICTURE && choice == picture_size ? "%s     B: %s" : "%.0sB: %s", say[T_IN_USE], backs[in]);

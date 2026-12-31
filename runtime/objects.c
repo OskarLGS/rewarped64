@@ -921,6 +921,9 @@ static RARE SMALL int sil_list(Model *m, uint32_t edge, uint32_t flags, uint32_t
     o.textures = 0; o.average = 0; o.base[0] = o.base[1] = 0;
     o.origin[0] = (int16_t)model.origin_xy; o.origin[1] = (int16_t)(model.origin_xy >> 16) & ~1; o.origin[2] = (int16_t)model.origin_z;
     o.side = flags & 0x80000000; o.fog = 0; o.fade = 0; o.screen = edge; o.cut = 0; o.level = 0;
+#ifdef LIGHT_LAYER
+    o.light = 0; /* left out, what the stack had there made the shadow half as wide, or did not, from one ROM to another */
+#endif
     o.up[0] = o.up[1] = o.up[2] = 0;
 #ifdef R64_FIRST_GAMES
     o.small = 0;

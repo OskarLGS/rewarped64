@@ -181,6 +181,7 @@ Up and down choose a line; left and right change it; `B` goes back. The choice i
 | Line | Choices |
 |---|---|
 | `PICTURE` | `512X240`, as the original; `512X480`, sharper; `640X480`, sharpest (in the busiest scenes a console paints half the lines, so as not to slow down). Press `A` to use it. The last two need the Expansion Pak |
+| `TEXTURES` | `SHARP`, as the original, or `SMOOTH`: their dots blended together, as N64 games do |
 | `EDGES` | `SHARP`, as the original, or `SMOOTH` |
 | `SHAPES` | `STEADY`, or `WOBBLY`: they tremble as they move, as on the PSX |
 | `LIGHTS` | `SIMPLE`, or `RICH`: big explosions and glows, brighter and nearer to the original's. Not in the build for 4 MB |

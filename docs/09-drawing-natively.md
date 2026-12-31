@@ -1023,6 +1023,8 @@ The second processor already turns that same model, in that same pose, to draw t
 - **A table of its own, of one place.** A white silhouette has no order, so all its triangles hang from one chain. Each shadow of a picture has a number, and that is its place in a short table (`shadow_heads` in `n64/draw.c`), apart from the one of the scenery.
 - **A mark in the game's table** where its commands would have been (`GPU_SHADOW_LIST`): on arriving there, with the drawing place already set to the shadow's small picture, the chain is drawn.
 
+**A field left unsaid.** When light that adds came, `ObjectCall` got one field more, "this object is a light", and the function that draws the objects sets it. The shadow's did not. It then had whatever was in that place of the stack, and lights are drawn half as wide: so in some ROMs the shadow was half as wide and to one side, always, and in others it was right, with no change in its own code. It was found by chance on 31-12-2026, looking at something else, and no test could see it, because the PC does not draw shadows this way. Lesson: whoever adds a field to a structure that is filled in by hand looks for every place that fills one.
+
 The first shadow after a change of drawing box still goes the old way, because only its commands tell where that small picture is. (`NO_SHADOW_LIST`, the option it was measured against, is no more.)
 
 Of six pictures out of the console, before and after, three are the same to the last pixel and three differ in 39 to 76, all on the shadow's edge: the second processor keeps a quarter of a pixel where the old way had whole ones.

@@ -1,10 +1,11 @@
 # 15. A page of options
 
-Until now every choice was made when the ROM was built. This chapter is about letting the player choose: a page of our own, inside a game that knows nothing about it, with the size of the picture, three ways to change its look and, on the European disc, the language. It dates from 27-12-2026 (the lights, from 30-12-2026), for the N64 only, and has been run in ares and nowhere else.
+Until now every choice was made when the ROM was built. This chapter is about letting the player choose: a page of our own, inside a game that knows nothing about it, with the size of the picture, ways to change its look and, on the European disc, the language. It dates from 27-12-2026 (the lights, from 30-12-2026), for the N64 only, and has been run in ares and nowhere else.
 
 | Row | Choices | From when |
 |---|---|---|
 | Picture | 512×240 (the original's), 512×480, 640×480 | on pressing A, after a moment of black |
+| Textures | sharp (the original's), smooth | at once |
 | Edges | sharp (the original's), smooth | at once |
 | Shapes | steady, wobbly (the original's) | at once |
 | Lights | simple, rich (nearer the original's) | at once |
@@ -95,6 +96,22 @@ No second passes a thousand any more. `18` and `1B` spend nearly all of that tim
 
 The size can also be chosen on the first screen, with left and right.
 
+## Smooth textures
+
+A texture is a small picture, 32 or 64 dots wide, and near the camera each of its dots covers many of the screen's. The PSX takes for each dot of the screen the one texel that falls there, so they show as little squares. The N64's drawing chip can take the texels around it and mix them by how near each one is. It is the best known mark of this console's look, and it is made to do it at the same pace: one dot of the screen for each tick, filter or no filter. `cachetrace` counts the same milliseconds for both, but only because its prices do not tell one from the other; that it is really free has to be seen on a console.
+
+Switching it on is one field in the command that sets the drawing mode. Making it look right took three more things.
+
+**Where the middle of a texel is.** Many games of the PSX show thin lines between polygons when somebody adds a filter, because at the edge of its piece of texture each polygon mixes in the neighbour's, and in the video memory of that console everything lies side by side. Here it hardly happens, by luck: the game says "from 0 to 31" for a piece 32 wide, and for the N64's filter a whole number is the *middle* of a texel, not its corner. So at the edges the weight of the neighbour is nil. In the pictures looked at there is no seam.
+
+**What is under a hole.** The leaves, the grass and the fruit are rectangles with see-through texels around the shape. Those texels had colour 0, black, which nobody could see. The filter mixes them with the others, and a dark line would appear around each shape. So a hole now has the average colour of its palette, and is as see-through as before (`convert` in `n64/draw.c`).
+
+**When half a hole is a hole.** With the filter a dot can be two fifths see-through. What is solid needs a yes or a no, and the chip's own test asks "more than nothing?": the shapes would grow by up to a texel all round. That test has one threshold for all the modes, and those that mix with the picture want it low, so the amount itself is changed before the test, where the chip puts colours together: *one and a half times the amount, less a half*. Up to a third it is nothing, and from there on something.
+
+The first try was *twice the amount, less one*, which cuts at a half, and every fruit came out inside a coloured square. The chip works that sum out with nine bits, and what goes below minus a half goes round and comes back as a large number. A hole gave minus one: solid. With the gentler sum it gives exactly minus a half, the last one that counts as nothing.
+
+It is off at first, as all that changes the original's look. It looks best with the bigger pictures, and the smooth surfaces are what gains most: water, skies, lava. What a small texture has of drawing, it loses a little.
+
 ## Smooth edges
 
 Drawing an edge smoothly usually costs dear: the chip has to read what is already in the picture to mix it with the new colour, and reading takes as long as writing. This console was designed with a cheaper way, half of which is not in the graphics chip at all.
@@ -180,6 +197,7 @@ By script, in ares, with builds that press the buttons by themselves (`EXTRA=-DP
 - without the Expansion Pak (made believe): the big sizes cannot be used, and one chosen before goes back;
 - the European ROM with English and Spanish: the page and the menu change language, and the second start is in Spanish. Every sector of its pack was compared with the disc's;
 - the European ROM in Spanish alone: the menu's third line, the page without the language's row, and a level on a PAL and on an NTSC console, with the counters whole;
+- the textures' row (31-12-2026): four levels at 640 by 480 without and with the filter, side by side, and the page with its seven rows, over a recording that pauses and presses L (`EXTRA=-DSHOW_PAGE`; without it the page stays shut over a recording);
 - the Japanese ROM: every row of the page, the title's third line, and a game saved with a name, which is there after switching off.
 
 Not checked: any of it on a real console; flicker with 480 lines; how the smoothing looks on a television; the size's choice on the first screen, which nobody has looked at since it was written; and the speech in the second language, by ear. The whirl into a level at 640 dots was seen with a faint seam, and has not been looked at again.

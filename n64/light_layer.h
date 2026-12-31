@@ -99,7 +99,7 @@ static __attribute__((noinline, optimize("Os"))) void layer_end(void)
     rdpq_set_tile(TILE3, kinds[3].format, 0, kinds[3].pitch, NULL);
     rdpq_set_tile_size(TILE3, 0, 0, kinds[3].w, kinds[3].h);
     rdpq_sync_pipe();
-    rdpq_set_env_color(RGBA32(255, 255, 255, 255)); /* as draw_begin leaves it */
+    rdpq_set_env_color(RGBA32(255, 255, 255, 128)); /* as draw_begin leaves it */
     mode = -1;
     loaded = 0;
     busy = 1;
