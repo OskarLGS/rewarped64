@@ -13,6 +13,7 @@
 #include <stdint.h>
 #include <string.h>
 #include <math.h>
+#include <stdbool.h>
 
 /* ---- the stand-ins ---- */
 typedef struct { void *buffer; int width, height, stride; } surface_t;
@@ -46,6 +47,9 @@ typedef struct { uint8_t *data, *data_end; } rsp_ucode_t;
 #define DEFINE_RSP_UCODE(name) static rsp_ucode_t name /* never sent anywhere; draw_scenes is not called here */
 #define free_uncached free
 #define SOM_COVERAGE_DEST_CLAMP 0ull
+#define SOM_SAMPLE_MASK 0ull /* the filter is not tried here */
+#define SOM_SAMPLE_BILINEAR 0ull
+#define SOM_SAMPLE_POINT 0ull
 #define SOM_COVERAGE_DEST_ZAP (2ull << 8)
 #define SOM_COVERAGE_DEST_SAVE (3ull << 8)
 #define SOM_COVERAGE_DEST_MASK (3ull << 8)
@@ -108,6 +112,7 @@ void fatal(const char *f, ...) { fail(f); exit(1); }
 #undef R64_FIRST_GAMES /* the third game's drawing: what the first two do otherwise has no reference here */
 uint8_t ram[RAM_SIZE]; /* the land and the sea ask for it: not tested here either */
 #define ONE_PASS /* the textures drawn in two, solid and mixed, are not tested here */
+int filter;
 #include "draw.c"
 void scene_forget(void) {} /* the 4 MB build borrows the scenery's room for the page of options */
 void picture_open(void) {}
@@ -363,7 +368,7 @@ static void polygon_test(void)
     mixed = op & 2;
     if (tex) { if (loaded == 0) fail("no tile"); check_tile(loaded, page, clut, mixed);
         if (loaded->solid) { /* few marked texels: drawn solid, unless all it uses is one of them (the whirl's darkening) */
-            int one = loaded->solid == 1 && loaded->kind == 2 && vram[((page >> 4 & 1) * 256 + (uint32_t)v[0]) * 1024 + (page & 15) * 64 + (uint32_t)u[0]] >> 15;
+            int one = loaded->solid == 1 && loaded->kind == 2 && vram[((page >> 4 & 1) * 256 + (uint32_t)v[0]) * 1024 + (((page & 15) * 64 + (uint32_t)u[0]) & 1023)] >> 15;
             for (k = 1; k < corners; k++) if (u[k] != u[0] || v[k] != v[0]) one = 0;
             if (!one) mixed = 0;
         } }

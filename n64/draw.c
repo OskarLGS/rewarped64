@@ -1333,7 +1333,7 @@ static inline __attribute__((always_inline)) const Tile *make_up(const uint32_t 
         t = tile_for(texpage, q[1] >> 16, u0, v0, u1, v1);
         cu = (int)(t->patch & 255); cv = (int)(t->patch >> 8 & 255); s = (int)(t->patch >> 16 & 15);
 #ifndef R64_FIRST_GAMES
-        if (t->solid == 1 && t->kind == 2 && u0 == u1 && v0 == v1 && gpu_part(0, (int)(texpage >> 4 & 1) * 256 + v0, (int)(texpage & 15) * 64 + u0, 1)[(int)(texpage & 15) * 64 + u0] >> 15) ; /* all of it one marked texel (what darkens the middle of the whirl): its neighbours do not matter */
+        if (t->solid == 1 && t->kind == 2 && u0 == u1 && v0 == v1 && gpu_part(0, (int)(texpage >> 4 & 1) * 256 + v0, (int)(texpage & 15) * 64 + u0, 1)[((int)(texpage & 15) * 64 + u0) & (VW - 1)] >> 15) ; /* all of it one marked texel (what darkens the middle of the whirl): its neighbours do not matter */
         else
 #endif
         if (t->solid == 1) bl = 0; /* the original mixes only the marked texels: with few of them (a character's skin) better not at all */
