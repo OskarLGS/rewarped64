@@ -437,7 +437,11 @@ typedef struct {
     int16_t wave[64][4];       /* for (x + z + phase) / 4, going round: how much x moves, and z, and how far towards that colour (32,768 would be all the way; below 0, away from it) */
 } SceneEffect;
 enum { SCENE_LIT_TWICE = 0x1000, SCENE_LIT_ALPHA = 0x80 }; /* in a record's how, from raw: its colours are to be doubled after the effect; the effect is for the fourth value only */
+#ifdef R64_FOUR
+enum { SCENE_MAX = 1408 };     /* as below; one that is longer goes as commands. With a backdrop only half are taken, and those have been seen with 610 */
+#else
 enum { SCENE_MAX = 2048 };     /* items in a list: the game's has 11 bits for the number, and has been seen with 949 */
+#endif
 typedef struct {
     uint32_t table;            /* the ordering table it belongs to, as a place in main memory */
     int first, end;            /* what is left to draw of the arrays below */

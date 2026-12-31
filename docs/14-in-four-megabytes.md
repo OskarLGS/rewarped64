@@ -440,6 +440,31 @@ Full speed is 1,000 ms in Japan and 1,200 in Europe, where televisions show 50 p
 
 Of what is left, about half is not the pool: with 8 MB a level takes more than a second to come in too. Twelve level files of each disc were timed. The slowest while playing are still `1D` and `04`: means of 1,022 and 1,038 ms on the USA disc.
 
+## What was left over
+
+*31-12-2026.* With the holes filled, the USA program for 4 MB leaves 78 KB, and the other two discs some 30. That is memory paid for and not used, while two level files, `04` and `1D`, still had seconds over the 1,000 ms. The first idea was to give it to the pool, which is what everything waits for. It hardly helps: with 40 KB more of pool the worst second of `04` goes from 1,277 to 1,250. What a level wants in a moment is either well under the pool or well over it.
+
+A profile of those seconds showed two other things that the program for 8 MB does once and this one does again and again:
+
+- **Textures looked for in vain.** The drawing chip wants textures in an order of its own, and we keep the ones already turned round, each in one to several places of memory. When none is free, one that nobody has wanted for some pictures goes; if there is none, one that this picture does not want. Each of those searches goes through the whole list, and in the worst seconds most of them ended in "none": in one that made 178 textures, looking for a place took 54 ms. Now "none" is remembered until the next picture, and there are more places: 608 in the USA program and 592 in the others, where there were 560.
+- **Scenery worked out again.** The scenery's pieces are kept as they were worked out, if they are looked at from nearly the same place. In the USA program 2,432 of them fit now, and not 2,048.
+
+| Second, 4 MB, USA | Before | After |
+|---|---|---|
+| `04`, frame 3,360 | 1,277 | 1,166 |
+| `04`, frame 3,000 | 1,103 | 1,070 |
+| `1D`, frame 3,000 | 1,053 | 1,020 |
+| `1D`, frame 3,420 | 1,020 | 1,003 |
+
+One of the two alone gives less than half of that: the searches remembered, 1,259 in the first line; 640 places, 1,170 there but nothing in `1D`; scenery alone, nothing in `04`. In the other ten level files that were timed before and after, nothing changes by more than the noise: they were waiting for the cartridge, not for this.
+
+Two traps. **"Memory left" is printed too early:** 44 KB more are taken after it, when the first level comes in. Two sizes that fitted on paper stopped with "no memory for the scenery's lists". And a list is not only its entries: `SCENE_MAX`, how many pieces of scenery one picture may have, had room for 2,048; the most seen is 949, so here it is 1,408. That paid for part of the rest. 20 to 24 KB are left on the USA disc, in every level file.
+
+**All of them.** The 41 level files that can be entered on the USA disc were played at random for 9,000 frames each, from power-on, without the Expansion Pak. None stopped. From frame 3,000 on:
+
+- 24 have a mean under 1,010 ms, and only 6 are over 1,022: `10`, `1A`, `1D`, `07`, `23` and `24`, the worst 1,035. That includes the changes of level, of 1.7 to 1.9 seconds, which most of the slower ones have.
+- Of 101 stretches of 60 frames in each, the heaviest, `1D`, has 23 over 1,030 ms and 5 over 1,100. `10` has 21, `04` 17, `11` 16, and no other more than 14.
+
 ## What this does not know
 
 - The robot does not play like a person and does not finish levels. "Never touched" means never in these runs.

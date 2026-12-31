@@ -624,6 +624,7 @@ static void let_go(int i) /* what is in that place is not a tile any more */
 static int16_t holder[UNITS];     /* whose each unit is: its number, plus one; 0: nobody's */
 static uint16_t unit_at[TILES];      /* where a tile's begin */
 static uint8_t unit_n[TILES];        /* and how many; 0: that number is free */
+static int units_free = UNITS;       /* how many are nobody's */
 static int whose(int u) { return holder[u] - 1; }
 static void empty(int i)             /* a tile gives up its units and its number */
 {
@@ -632,24 +633,32 @@ static void empty(int i)             /* a tile gives up its units and its number
     let_go(i);
     tiles[i].next = -1; tiles[i].used = 0;
     for (k = 0; k < unit_n[i]; k++) holder[unit_at[i] + k] = 0;
+    units_free += unit_n[i];
     unit_n[i] = 0;
 }
 /* n units in a row for a tile, none wanted since `before`; -1: there are not. First those that are nobody's, for a small tile from one
  * end and for the others from the other, or the small ones would end up scattered and leave no four in a row. Then those of tiles that
  * nobody has asked for in a while, RESTED pictures; by chance among them (see above). Without this many went that were asked for
  * every second or third picture: 180 made again a second in one level, now 60. Then a tile as big or bigger that is only not in use
- * now; then whatever lies together. */
+ * now; then whatever lies together. What was looked for in vain is not looked for again in the same picture: a tile only becomes more
+ * recent, so there will be none later either (in a second that made 178 tiles, looking for places took 54 ms). */
 enum { RESTED = 8 };
 static __attribute__((noinline)) int find(int n, uint32_t before)
 {
     static uint32_t chance = 1;
+    static uint32_t no_rested[8], no_idle[8]; /* by n: the `before` for which there was none */
     int u, i, k, run;
-    if (n == 1) { for (u = 0; u < UNITS; u++) if (whose(u) < 0) return u; }
+    if (units_free < n) {}
+    else if (n == 1) { for (u = 0; u < UNITS; u++) if (whose(u) < 0) return u; }
     else for (u = UNITS - 1, run = 0; u >= 0; u--) if (whose(u) >= 0) run = 0; else if (++run == n) return u;
     chance = chance * 1664525 + 1013904223;
+    if (no_rested[n] == before) goto idle;
     i = (int)((chance >> 16) * (uint32_t)TILES >> 16);
     for (k = TILES; k; k--) { if (unit_n[i] == n && tiles[i].used + RESTED < before) return unit_at[i]; if (++i == TILES) i = 0; }
     for (u = UNITS - 1, run = 0; u >= 0; u--) if ((i = whose(u)) >= 0 && tiles[i].used + RESTED >= before) run = 0; else if (++run == n) return u;
+    no_rested[n] = before;
+idle:
+    if (no_idle[n] == before) goto any;
     i = (int)((chance >> 16) * (uint32_t)TILES >> 16);
     for (run = 0, k = TILES; k; k--) {
         if (unit_n[i] >= n && tiles[i].used < before) {
@@ -659,6 +668,8 @@ static __attribute__((noinline)) int find(int n, uint32_t before)
         if (++i == TILES) i = 0;
     }
     if (run) return unit_at[run - 1];
+    no_idle[n] = before;
+any:
     for (u = UNITS - 1, run = 0; u >= 0; u--) if ((i = whose(u)) >= 0 && tiles[i].used >= before) run = 0; else if (++run == n) return u;
     return -1;
 }
@@ -680,6 +691,7 @@ static Tile *place(int kind)
     }
     unit_at[i] = (uint16_t)u; unit_n[i] = (uint8_t)n;
     for (k = 0; k < n; k++) holder[u + k] = (int16_t)(i + 1);
+    units_free -= n;
     t = &tiles[i];
     t->texels = pool + u * SMALL_BYTES;
     t->palette = (uint64_t *)(t->texels + kinds[kind].bytes);

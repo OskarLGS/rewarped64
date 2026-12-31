@@ -581,7 +581,7 @@ static __attribute__((noinline, noreturn)) void run_all(void)
                 debugf("pad %04X from frame %lu, kind %u, sticks %u %u %u %u\n", pad_before = pad_buttons, frame, now[2], now[3], now[4], now[5], now[6]);
             }
         }
-#if defined LEVEL && !defined R64_POOL /* (with it, the heap by hand says what the pieces are for: n_level_entered.c looks) */
+#if defined LEVEL && defined R64_FIRST_GAMES /* (in the third game n_level_entered.c looks) */
         interp_compiled = !interp_poke[0]; /* the place is waited for in the interpreter */
 #endif
         interp_stop = 0;

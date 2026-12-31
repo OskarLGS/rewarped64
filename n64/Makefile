@@ -49,7 +49,8 @@ ifneq (,$(FOUR))
 # (the European pictures have 256 lines and no black ones: 80 KB more for the two)
 POOL ?= $(if $(filter eur,$(REGION)),816,880)
 N64_RSPASFLAGS += -DR64_FOUR # rsp_scene.S: where a palette is
-ROOMS ?= -DSCREEN_PICTURES=2 -DRUN_ROOM=528 -DSCENE_ROOM=2048 -DSCENE_MOST=1536 -DOBJECT_ROOM=0x40000
+# (what each disc's program leaves goes to scenery kept and to places for textures: docs/14, "What was left over")
+ROOMS ?= -DSCREEN_PICTURES=2 -DRUN_ROOM=528 -DSCENE_MOST=1536 -DOBJECT_ROOM=0x40000 $(if $(filter eur jpn,$(REGION)),-DSCENE_ROOM=2048 -DTILE_UNITS=592,-DSCENE_ROOM=2432 -DTILE_UNITS=608)
 N64_CFLAGS += -DR64_FOUR $(ROOMS)
 endif
 # POOL=<KB>: all of it by pieces, the level pages too, in so much memory (pool.c; docs/14). It wants a pack made with cut.
