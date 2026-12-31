@@ -437,9 +437,11 @@ typedef struct {        /* two lines of the N64's data cache: finding a polygon 
     uint16_t x, y, z;   /* the sums of its corners' places, divided by 4 (STEP): each is a multiple of 4, from 0 to 0x3FFC */
     uint16_t reach;     /* how far from their middle the farthest of them is, x, y and z added up, times the number of corners. 0xFFFF: too much to say */
     uint32_t what;      /* of the record to draw: what make answered */
-    uint8_t waves;      /* some corner moves with them (THIRD) */
+    uint8_t waves : 1,  /* some corner moves with them (THIRD) */
+        own : 3,        /* SIZES: the size of the texture that its own record is dressed for, from 1; 0: for none, it only keeps the corners */
+        marks : 4;      /* ANY_A... */
+    uint8_t left;       /* SIZES, own 0: the picture in which its own record was no longer drawn, the low 8 bits: those before may still be reading it */
 #ifdef R64_FIRST_GAMES
-    uint8_t marks;      /* ANY_A... */
     uint16_t top;       /* the second game's: the highest of its corners' numbers, of 12 bits, sign aside (its x, y and z may be below 0) */
 #endif
 } __attribute__((aligned(16))) Known;
@@ -658,6 +660,12 @@ static RARE Known *new_place(Known *e, uint32_t key)
     }
     memset(old, 0, sizeof *old);
     return old;
+}
+/* The same, but only if it is there already. */
+static Known *there(uint32_t key)
+{
+    Known *e = &known[((key * 2654435761u >> 16) * (SCENE_KEPT / 2) >> 16) * 2], *o = &known[(e - known) ^ 2];
+    return e->key == key ? e : e[1].key == key ? e + 1 : o->key == key ? o : o[1].key == key ? o + 1 : 0;
 }
 static inline Known *look_up(uint32_t key)
 {
@@ -882,12 +890,12 @@ static RARE int hand_over(const Section *sec, uint32_t list, int32_t n, uint32_t
             }
 #endif
             e->key = e == &once ? 0 : key;
-            e->size = 0; e->sub = (uint16_t)(e - known);
+            e->size = 0; e->sub = (uint16_t)(e - known); e->own = 0; e->left = (uint8_t)(pic - 128);
             if (e != &once && e->kind != MOVING && e->kind != WAVED) measure(e, s, v, corners_n);
             if (e->kind == FIXED) {
                 if (e == &once) e->kind = MOVING; /* no place to keep it */
                 else e->what = e->info = record(&scene_hooks.records[e - known], s, item >> 11 & 3, v, t, 0);
-            } else if ((e->kind == SIZES && e != &once) || e->kind == SERIES) { /* its own record is never drawn (each size, or each texture, has one): it keeps the corners, for the depth */
+            } else if ((e->kind == SIZES && e != &once) || e->kind == SERIES) { /* it keeps the corners, for the depth; dressed for the first size that is wanted (below). A SERIES' is never drawn: each picture has one */
                 SceneRecord *r = &scene_hooks.records[e - known];
                 for (k = 0; k < 4; k++) {
                     uint32_t c = v[k < corners_n ? k : corners_n - 1], a = mem_r32(s->verts - 4 - 4 * c);
@@ -896,7 +904,7 @@ static RARE int hand_over(const Section *sec, uint32_t list, int32_t n, uint32_t
             }
         }
         was = e->used;
-        if (e->size && was + 2 < pic) { e->size = 0; e->sub = (uint16_t)(e - known); } /* so long ago that its size's record may have been given away */
+        if (e->size && was + 2 < pic && !e->own) { e->size = 0; e->sub = (uint16_t)(e - known); } /* so long ago that its size's record may have been given away */
         if (was < pic) e->used = pic + AHEAD;
 
         /* Its place in the table, as the game works it out: from the depths of its corners, so that
@@ -976,12 +984,19 @@ static RARE int hand_over(const Section *sec, uint32_t list, int32_t n, uint32_t
         if (e->kind == SIZES || e->kind == SERIES) {
             uint32_t info = e->info, size = 1 + (e->kind == SIZES ? info >> sizes[(depth >> (detail & 31)) & (SECOND ? 127 : 31)] & 3 : ((time >> (info >> 26 & 31)) + (info >> 19)) & (info >> 12 & 0x1F));
             if (e->size != size) { /* not the one of the picture before */
-                Known *r;
+                Known *r = 0;
                 uint32_t sized;
                 if (e->size && known[e->sub].sub == e - known && known[e->sub].used < was) known[e->sub].used = was; /* that one is on its own from here on */
                 e->size = 0; e->sub = (uint16_t)(e - known);
                 sized = e->kind == SIZES ? key | size << 13 : key | 7 << 13 | (size - 1) << 27; /* (names are below 2048 where there are SERIES) */
-                r = look_up(sized);
+                if (e->own) { e->own = 0; e->left = (uint8_t)pic; }
+                else if (e->kind == SIZES && e->key && (uint8_t)(pic - e->left) > 3 && !(r = there(sized))) { /* nobody is reading its own record: that one, and the polygon has one place and not two */
+                    take_apart(s, item >> 11 & 3, item & 0x7FF, v);
+                    e->own = size & 7; e->size = (uint8_t)size;
+                    e->what = record(&scene_hooks.records[e - known], s, item >> 11 & 3, v, s->coords + 12 * ((info & 0x7FF) + size - 1) - 12, 0);
+                    goto dressed;
+                }
+                if (!r) r = look_up(sized);
                 if (!r) {
 #ifdef R64_FIRST_GAMES
                     if (calm) for (k = 0; k < 4; k++) shade[k].z = shading == FOG ? 0 : 0xFFFF; /* any that the effect leaves as it is */
@@ -997,6 +1012,7 @@ static RARE int hand_over(const Section *sec, uint32_t list, int32_t n, uint32_t
                 r->used = pic;
                 r->sub = (uint16_t)((e->key ? e : r) - known);
                 e->size = (uint8_t)size; e->sub = (uint16_t)(r - known); e->what = r->info;
+            dressed:;
             }
         }
         if (e->kind == MOVING) {
@@ -1014,7 +1030,8 @@ static RARE int hand_over(const Section *sec, uint32_t list, int32_t n, uint32_t
             if (e->what != held && !still(e->what)) { /* its texture has lost its place: again */
                 uint32_t size = e->size, tex = take_apart(s, item >> 11 & 3, item & 0x7FF, v), t = tex ? s->coords + 12 * tex - 12 : 0;
                 if (size) t = s->coords + 12 * ((mem_r32(s->info + 4 * (tex & 0x7FF)) & 0x7FF) + size - 1) - 12;
-                e->what = known[where].info = record(&scene_hooks.records[where], s, item >> 11 & 3, v, t, 0);
+                e->what = record(&scene_hooks.records[where], s, item >> 11 & 3, v, t, 0);
+                if (!e->own) known[where].info = e->what; /* (in its own is the texture's entry) */
             }
             held = e->what;
         }
