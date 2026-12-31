@@ -31,7 +31,7 @@ enum { RDPQ_CMD_TRI = 8, RDPQ_CMD_TRIANGLE = 0x1E, RDPQ_CMD_TRIANGLE_DATA = 0x1F
 #define RDPQ_COMBINER2(rgb0, alpha0, rgb1, alpha1) 5
 #define RDPQ_BLENDER_MULTIPLY 1
 static void fail(const char *what);
-static uint32_t words[64];
+static uint32_t words[128];
 static int n_words, n_waits, piped; /* piped: the pipeline has drained since the last triangle */
 #define rspq_write(ovl, cmd, ...) do { uint32_t a_[] = { __VA_ARGS__ }; if (sizeof a_ > 48) fail("too many words at once"); if ((ovl) != RDPQ_OVL_ID) { piped = 0; break; } /* a run of triangles: see read_run */ a_[0] |= (ovl) + ((uint32_t)(cmd) << 24); \
     memcpy(words + n_words, a_, sizeof a_); n_words += (int)(sizeof a_ / 4); } while (0)
@@ -91,7 +91,8 @@ static void rdpq_set_mode_standard(void) { mode_changes(); }
 static void rdpq_set_other_modes_raw(uint64_t m) { (void)m; mode_changes(); }
 static void rdpq_set_mode_fill(color_t c) { (void)c; mode_changes(); }
 static uint64_t rdpq_get_other_modes_raw(void) { return 1; }
-static void rdpq_fill_rectangle(int x0, int y0, int x1, int y1) { if (x0 >= x1 || y0 >= y1) fail("empty fill"); }
+static int filled_to; /* the last row of those filled */
+static void rdpq_fill_rectangle(int x0, int y0, int x1, int y1) { if (x0 >= x1 || y0 >= y1) fail("empty fill"); if (y1 > filled_to) filled_to = y1; }
 typedef int rspq_syncpoint_t;
 static void rdpq_fence(void) {}
 static void rspq_flush(void) {}
@@ -113,6 +114,12 @@ void fatal(const char *f, ...) { fail(f); exit(1); }
 uint8_t ram[RAM_SIZE]; /* the land and the sea ask for it: not tested here either */
 #define ONE_PASS /* the textures drawn in two, solid and mixed, are not tested here */
 int filter;
+#ifdef LIGHT_LAYER
+#define rdpq_mode_filter(f) ((void)0)
+#define rdpq_texture_rectangle(t, x0, y0, x1, y1, s, u) (n_words = 0) /* nobody looks at these */
+int lights;
+void objects_forget(void) {}
+#endif
 #include "draw.c"
 void scene_forget(void) {} /* the 4 MB build borrows the scenery's room for the page of options */
 void picture_open(void) {}
@@ -462,7 +469,7 @@ static void light_test(uint16_t texel, uint32_t tint, int white)
         if (b == 0 && !white && tint != 0xFFFFFF && off > 9) fail("coloured light over black"); /* a quarter of white goes in it */
     }
 }
-static void lights(void)
+static void light_tests(void)
 {
     static const uint32_t tints[] = { 0x808080, 0x404040, 0xFFFFFF, 0x202020, 0x804000, 0x0040C0 };
     int i, k;
@@ -497,6 +504,30 @@ static void full_test(surface_t *fb)
 }
 
 static Ready run_memory[2 * RUN];
+#ifdef LIGHT_LAYER
+/* A light at the foot of the tallest picture there is: is the layer as tall? */
+static void layer_test(void)
+{
+    static uint16_t picture[2 * 256 * 512];
+    int tall;
+    layer = surface_make(picture, FMT_RGBA16, LAYER_W, LAYER_H, LAYER_W * 2);
+    for (tall = 1; tall <= 2; tall++) {
+        static surface_t of[3]; /* they are looked at in the pictures after */
+        surface_t *fb = &of[tall];
+        uint32_t fill[3] = { 0x02000000, 0, (uint32_t)SCREEN_LINES << 16 | 0x200 };
+        draw_wide = 4; draw_tall = draw_next = draw_most = tall;
+        *fb = surface_make(picture, FMT_RGBA16, 512, SCREEN_LINES * tall, 1024);
+        piped = 1; draw_begin(fb); draw_command(fill, 3, 0, 0, 0, 0); piped = 1;
+        if (window_h != SCREEN_LINES) fail("the tallest window");
+        layer_begin(); filled_to = 0;
+        layer_cover(100, SCREEN_LINES - 40, 400, SCREEN_LINES + 40);
+        if (filled_to != LAYER_H) fail("the light's layer is not as tall as the picture");
+        n_words = 0; piped = 1; layer_end();
+    }
+    printf("the light's layer: %d rows\n", LAYER_H);
+}
+#endif
+
 int main(void)
 {
     surface_t fb = { 0, 512, 240 };
@@ -522,11 +553,14 @@ int main(void)
     }
     done(~0u);
     piped = 1; draw_begin(&fb);
-    lights();
+    light_tests();
     full_test(&fb);
     printf("%lu primitives, %lu triangles, same words as rdpq's; %u tiles made, %d waits: ok\n",
            n_commands, n_triangles, draw_stat[2], n_waits);
     printf("%lu triangles by way of main memory, %lu shadows, %lu primitives brighter than their texture\n", n_runs, n_shadows, n_doubled);
     printf("%lu by the short cut, %lu of them again in the next picture (%u lost their tile)\n", n_prepared, n_drawn_late, draw_stat[5]);
+#ifdef LIGHT_LAYER
+    layer_test();
+#endif
     return 0;
 }

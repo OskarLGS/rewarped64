@@ -1006,6 +1006,8 @@ The lists were made again from the profile, by who works at the same time as who
 
 The SDK compiles everything with an option that fills each variable the C leaves without a value with a pattern (`-ftrivial-auto-var-init=pattern`), so that using one by mistake shows at once. Useful in a small program; here it was work in the busiest places. Each polygon of the scenery had the room for its corners filled before they were written, and each triangle of the hero's shadow, 6,500 every 60 frames, called `memset` for 60 bytes that the next lines wrote over. `n64/Makefile` now turns it off. Nothing depended on it: the PC never had it, and its compiler warns of variables used before they are set.
 
+That last sentence was true for a week. A structure filled in by hand and handed over by its address is something no compiler warns about: when it gets one field more, the places that do not set it keep what the stack had (chapter 9, "A field left unsaid"), and on the PC that road is not even taken. So the option is still of use, not to publish but to look. Build the same ROM twice, with `EXTRA=-ftrivial-auto-var-init=pattern` and with `=zero`: every variable without a value is then rubbish in one and nothing in the other, and whatever comes out different is a mistake. Compare the `picture` lines that a ROM with a recording prints in ares, and with `-DSHOW_STATE` the `state` lines in cachetrace. (With it a second takes five times longer: the sum reads all the textures from the cartridge.)
+
 `level1s.rec`, milliseconds per 60 frames with the translated code pushed by four amounts:
 
 | Pushed by | 0 | 0xC00 | 0x1800 | 0x2800 | mean |

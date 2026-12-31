@@ -55,8 +55,11 @@ fi
 
 if [ "$want" != pc ] && [ -n "$N64_INST" ] && ! skip "$rom" N64; then
   was=$bad; bad=0; mkdir -p build/test; : > build/test/libdragon.h
-  gcc -O1 -o build/test/draw.exe -Ibuild/test -Iruntime n64/test_draw.c runtime/gte.c -lm > $log/draw.log 2>&1 && build/test/draw.exe >> $log/draw.log 2>&1 && line ok "drawing commands (test_draw)" || line BAD "drawing commands (test_draw)"
-  gcc -O1 -DR64_FOUR -o build/test/draw4.exe -Ibuild/test -Iruntime n64/test_draw.c runtime/gte.c -lm > $log/draw4.log 2>&1 && build/test/draw4.exe >> $log/draw4.log 2>&1 && line ok "drawing commands, 4 MB build" || line BAD "drawing commands, 4 MB build (test_draw4)"
+  for v in "" "-DR64_FOUR" "-DR64_EUR -DLIGHT_LAYER"; do # with the compiler's checks of memory: no other test looks at draw.c (LD_PRELOAD: they have to be the first library)
+    l=draw$(echo "$v" | tr -dc A-Z)
+    gcc -O1 -fsanitize=address,undefined -fno-sanitize=shift -ftrivial-auto-var-init=pattern $v -o build/test/$l.exe -Ibuild/test -Iruntime n64/test_draw.c runtime/gte.c -lm > $log/$l.log 2>&1 && env -u LD_PRELOAD build/test/$l.exe >> $log/$l.log 2>&1 &&
+      line ok "drawing commands (test_draw $v)" || line BAD "drawing commands (test_draw $v)"
+  done
   time_of() { # <name> <region> <pack> <snapshot> <recording> <from> <to> <most ms>
     d=../build/n64$2; [ $2 = usa ] && d=../build/n64
     rm -f $log/time-$1.log # or a ROM that does not build would be given the times of the last that did
