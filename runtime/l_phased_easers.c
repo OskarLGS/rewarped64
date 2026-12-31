@@ -4,6 +4,7 @@
  * near and free. A few stretches move them by their pace, clamp them to a floor, or fling out puffs, or measure how far
  * the followed one has gone. Written by hand from piece 0E92C4BD05C1422B, in two level files (docs/11, "The code of the
  * level files"). */
+#include "disc.h"
 #include "stretch.h"
 #include "stretch_divide.h"
 
@@ -49,11 +50,11 @@ void easer_first(uint32_t at, uint32_t base)
     case 0x018:
     from_the_cycle:
         v = place_in_cycle(o);
-        push_one(!is_less(v, 0x1C));
+        push_one(!is_less(v, PAL(0x1C, 0x17)));
         put(F_COUNT, v);
         GO(0x050);
     case 0x058:
-        if (get(F_NEAR) == 0) { put(F_COUNT, 0x1B00); GO(0x1C0); }
+        if (get(F_NEAR) == 0) { put(F_COUNT, PAL(0x1B00, 0x1600)); GO(0x1C0); }
         v = get(F_COUNT) << 8;
         put(F_COUNT, v);
         if (v == 0) {
@@ -66,14 +67,14 @@ void easer_first(uint32_t at, uint32_t base)
         /* fall through */
     case 0x0D4:
         v = get(F_COUNT);
-        if (v == 0 || within(v, 0x1900, 0x1B01)) {
+        if (v == 0 || within(v, PAL(0x1900, 0x1500), PAL(0x1B01, 0x1601))) {
             ease(o, 0x1000);
-        } else if (within(v, 0x100, 0x601)) {
-            a = divide(v << 12, 0x700);
+        } else if (within(v, 0x100, PAL(0x601, 0x501))) {
+            a = divide(v << 12, PAL(0x700, 0x600));
             ease(o, 0x1000 - a);
             put(F_SHARE, a);
-        } else if (within(v, 0x1400, 0x1801)) {
-            ease(o, divide((v - 0x1300) << 12, 0x600));
+        } else if (within(v, PAL(0x1400, 0x1000), PAL(0x1801, 0x1401))) {
+            ease(o, divide((v - PAL(0x1300, 0x1000)) << 12, PAL(0x600, 0x500)));
         } else {
             ease(o, 0);
         }
@@ -90,9 +91,9 @@ void easer_second(uint32_t at, uint32_t base)
     uint32_t v;
     switch (at) {
     case 0x208: put(O_DOES, 0); GO(0x218);
-    case 0x220: put(F_COUNT, 0x1B00); /* fall through */
+    case 0x220: put(F_COUNT, PAL(0x1B00, 0x1600)); /* fall through */
     counting:
-        v = place_in_cycle(o) - 0x1C;
+        v = place_in_cycle(o) - PAL(0x1C, 0x17);
         push_one(is_less(v, 0));
         put(F_SHARE, v);
         GO(0x260);
@@ -114,23 +115,23 @@ void easer_third(uint32_t at, uint32_t base)
     case 0x398: put(O_DOES, 0x10); GO(0x3A8);
     case 0x3B0:
     counting:
-        v = place_in_cycle(o) - (get(F_SPAN) + 0x1C);
+        v = place_in_cycle(o) - (get(F_SPAN) + PAL(0x1C, 0x17));
         push_one(is_less(v, 0));
         put(F_COUNT, v);
         GO(0x3F4);
     case 0x3FC:
-        push_one(!is_less(get(F_COUNT), 0x48));
+        push_one(!is_less(get(F_COUNT), PAL(0x48, 0x3C)));
         GO(0x420);
     case 0x428:
         v = get(F_COUNT) << 8;
         put(F_COUNT, v);
-        if (!is_less(v, 0) && is_less(v, 0x701)) {
-            const uint32_t a = sar(v << 12, 11);
+        if (!is_less(v, 0) && is_less(v, PAL(0x701, 0x601))) {
+            const uint32_t a = PAL(sar(v << 12, 11), divide(v << 12, 0x700));
             ease(o, 0x1000 - a);
             put(F_SHARE, a);
-        } else if (within(v, 0x3F00, 0x4201)) {
-            ease(o, divide((v - 0x3E00) << 12, 0x500));
-        } else if (within(v, 0x4300, 0x4701)) {
+        } else if (within(v, PAL(0x3F00, 0x3400), PAL(0x4201, 0x3701))) {
+            ease(o, PAL(divide((v - 0x3E00) << 12, 0x500), sar((v - 0x3400) << 12, 10)));
+        } else if (within(v, PAL(0x4300, 0x3800), PAL(0x4701, 0x3B01))) {
             ease(o, 0x1000);
         } else {
             ease(o, 0);
@@ -149,9 +150,9 @@ void easer_fourth(uint32_t at, uint32_t base)
     uint32_t v;
     switch (at) {
     case 0x620: put(O_DOES, 0); GO(0x630);
-    case 0x638: put(F_COUNT, 0x4700); /* fall through */
+    case 0x638: put(F_COUNT, PAL(0x4700, 0x3B00)); /* fall through */
     counting:
-        v = place_in_cycle(o) - (get(F_SPAN) + 0x64);
+        v = place_in_cycle(o) - (get(F_SPAN) + PAL(0x64, 0x53));
         push_one(is_less(v, 0));
         put(F_SHARE, v);
         GO(0x684);
@@ -227,7 +228,7 @@ void easer_measures(uint32_t at, uint32_t base)
     uint32_t who, gap, dx, dz, answer;
     switch (at) {
     case 0xB94:
-        if (!is_less(get(F_LAST) - get(F_FIRST), 0x36)) DONE;
+        if (!is_less(get(F_LAST) - get(F_FIRST), PAL(0x36, 0x39))) DONE;
         who = get(F_FOLLOWED);
         gap = r32(who + 0x64) - get(0x64);
         put(F_GAP, gap);

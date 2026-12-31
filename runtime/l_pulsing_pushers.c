@@ -1,6 +1,7 @@
 /* Things that go through a cycle, swell in three steps as it goes, and shove aside the one that follows them when it is near
  * (docs/11, "The code of the level files"). The cycle is the count of pictures (kept in the game's frame) taken by a period;
  * what part of it a thing is in decides what it does. Written by hand from piece A35F61ECB2B721B5, in one level file. */
+#include "disc.h"
 #include "stretch.h"
 
 enum {
@@ -34,7 +35,7 @@ static inline void asks_about_rate(uint32_t o, uint32_t what) { push2(get(O_RATE
 static inline void turns_by_what_it_was_told(uint32_t o)
 {
     const uint32_t v = r32(TOP);
-    put(O_TURNED_BY, v); put(O_ROUND, get(O_ROUND) + over(v, 0x1E));
+    put(O_TURNED_BY, v); put(O_ROUND, get(O_ROUND) + over(v, PAL(0x1E, 0x19)));
     stack_moves(-1);
 }
 
@@ -47,25 +48,25 @@ void pulse_cycle(uint32_t at, uint32_t base)
     case 0x000: takes_rate(o, 0x800, 0); phase = in_the_cycle(o); push((int32_t)phase >= (int32_t)get(O_OPEN_FROM)); put(O_GOT, phase); GO(0x064);
     case 0x100:
         takes_rate(o, 0x4000, 0); phase = in_the_cycle(o) - get(O_OPEN_FROM);
-        push((int32_t)phase >= 6); put(O_GOT, phase);
+        push((int32_t)phase >= PAL(6, 5)); put(O_GOT, phase);
         GO(0x168);
     case 0x1E8:
-        takes_rate(o, 0x4000, 1); phase = in_the_cycle(o) - (get(O_OPEN_FROM) + 6);
+        takes_rate(o, 0x4000, 1); phase = in_the_cycle(o) - (get(O_OPEN_FROM) + PAL(6, 5));
         push((int32_t)phase >= (int32_t)get(O_OPEN_LEN)); put(O_GOT, phase);
         GO(0x25C);
     case 0x2DC:
-        takes_rate(o, 0x800, 0); phase = in_the_cycle(o) - (get(O_OPEN_FROM) + (6 + get(O_OPEN_LEN)));
+        takes_rate(o, 0x800, 0); phase = in_the_cycle(o) - (get(O_OPEN_FROM) + (PAL(6, 5) + get(O_OPEN_LEN)));
         push((int32_t)phase < 0); put(O_GOT, phase);
         GO(0x350);
     case 0x3C4:
         if (get(O_IS) & 0x20) { put(O_RATE, 0x4000); put(O_STARTED, 0); GO(0x3F0); }
-        asks_about_rate(o, 0x3BB);
+        asks_about_rate(o, PAL(0x3BB, 0x47A));
         GO(0x418);
-    case 0x06C: asks_about_rate(o, 0x1DD); GO(0x08C);
-    case 0x170: asks_about_rate(o, 0x3BB); GO(0x190);
-    case 0x264: asks_about_rate(o, 0x1DD); GO(0x284);
-    case 0x358: asks_about_rate(o, 0x1DD); GO(0x378);
-    case 0x3F8: asks_about_rate(o, 0x3BB); GO(0x418);
+    case 0x06C: asks_about_rate(o, PAL(0x1DD, 0x23D)); GO(0x08C);
+    case 0x170: asks_about_rate(o, PAL(0x3BB, 0x47A)); GO(0x190);
+    case 0x264: asks_about_rate(o, PAL(0x1DD, 0x23D)); GO(0x284);
+    case 0x358: asks_about_rate(o, PAL(0x1DD, 0x23D)); GO(0x378);
+    case 0x3F8: asks_about_rate(o, PAL(0x3BB, 0x47A)); GO(0x418);
     case 0x094: case 0x198: case 0x28C: case 0x380: case 0x420: turns_by_what_it_was_told(o); DONE;
     }
     DONE;
@@ -122,11 +123,11 @@ void pulse_shoves(uint32_t at, uint32_t base)
     switch (at) {
     case 0x594: case 0x10DC:
         if (!get(O_WITH_LIFT)) DONE;
-        push2(0x100, 0x2A);
+        push2(0x100, PAL(0x2A, 0x33));
         GO(at == 0x594 ? 0x5C4 : 0x110C);
     case 0xA28: case 0xD08:
         d08: if (!get(O_WITH_LIFT)) DONE;
-        push2(0, 0x2A);
+        push2(0, PAL(0x2A, 0x33));
         GO(at == 0xA28 ? 0xA58 : 0xD38);
     case 0x5CC: case 0x1114:
         looks_at_the_one_it_follows(o, r32(TOP));
@@ -168,17 +169,17 @@ void pulse_sizes(uint32_t at, uint32_t base)
             put(0x16C, at == 0x8E8 ? 0 : v); put(O_STEP_NOW, at == 0x8E8 ? 0 : a); put(0x174, at == 0x8E8 ? 0 : b);
             if (at == 0xF88) { put(0x80, sar(v, 1)); put(0x78, sar(v, 1)); put(0x7C, sar(a, 1)); }
         }
-        push2(get(0x16C), over(get(0x160), 9));
+        push2(get(0x16C), over(get(0x160), PAL(9, 8)));
         GO(at == 0xF88 ? 0xFF8 : at == 0x8E8 ? 0x944 : 0x1480);
     case 0x94C: case 0x1000: case 0x1488:
         v = r32(TOP);
-        w32(R[S6], over(get(O_SIZE_SET), at == 0x94C ? 0x13 : 9)); w32(R[S6] - 4, get(O_STEP_NOW));
+        w32(R[S6], over(get(O_SIZE_SET), at == 0x94C ? PAL(0x13, 0x10) : PAL(9, 8))); w32(R[S6] - 4, get(O_STEP_NOW));
         put(0x80, v); put(0x78, v);
         stack_moves(1);
         GO(at == 0x94C ? 0x988 : at == 0x1000 ? 0x103C : 0x14C4);
     case 0x990: case 0x1044: case 0x14CC:
         v = r32(TOP);
-        w32(R[S6], over(get(0x164), at == 0x990 ? 7 : 0xC)); w32(R[S6] - 4, get(0x174));
+        w32(R[S6], over(get(0x164), at == 0x990 ? PAL(7, 6) : PAL(0xC, 0xA))); w32(R[S6] - 4, get(0x174));
         put(0x7C, v);
         stack_moves(1);
         GO(at == 0x990 ? 0x9C8 : at == 0x1044 ? 0x107C : 0x1504);

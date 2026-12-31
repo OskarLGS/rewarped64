@@ -63,10 +63,11 @@ static uint32_t likely(uint32_t *seed, const uint32_t *w, uint32_t n)
  * begins here and goes on in the frames that follow; call_over puts the registers back when it returns. */
 static Cpu call_was;
 static int calling;
+static uint32_t call_back; /* and where the main loop was */
 
 static uint64_t call_between(uint32_t at, const uint32_t *a)
 {
-    enum { NEXT = 0x80012CBCu };
+    const uint32_t NEXT = getenv("R64_BETWEEN") ? (uint32_t)strtoul(getenv("R64_BETWEEN"), 0, 16) : 0x80012CBCu; /* where that is on another disc */
     const int natives = native_on, compiled = interp_compiled;
     uint64_t n = 0;
     if (calling) { printf("frame %lu: another call is not over\n", hw_frames); return 0; }
@@ -80,6 +81,7 @@ static uint64_t call_between(uint32_t at, const uint32_t *a)
     memcpy(&cpu.r[A0], a, 4 * sizeof *a);
     for (int k = 4; k < 8; k++) mem_w32(cpu.r[SP] + 4 * (uint32_t)k, a[k]); /* there the main loop puts its own at each call */
     cpu.r[RA] = RETURN_TO_HOST;
+    call_back = NEXT;
     interp_pc = at;
     return n;
 }
@@ -88,7 +90,7 @@ static void call_over(void)
 {
     if (!calling || interp_pc != RETURN_TO_HOST) return;
     memcpy(cpu.r, call_was.r, sizeof cpu.r); cpu.hi = call_was.hi; cpu.lo = call_was.lo;
-    interp_pc = 0x80012CBCu;
+    interp_pc = call_back;
     calling = 0;
 }
 

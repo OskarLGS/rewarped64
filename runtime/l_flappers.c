@@ -1,6 +1,7 @@
 /* Things that go through two cycles of pictures by the game's clock, each with a phase of its own, and tilt towards the one
  * they watch as it moves (docs/11, "The code of the level files"). The piece is in two level files. Written by hand from
  * piece B4C2F7575D508863. */
+#include "disc.h"
 #include "stretch.h"
 #include "stretch_divide.h"
 
@@ -36,13 +37,13 @@ void flap_begins(uint32_t at, uint32_t base)
     depth = r32(get(F_WATCHED) + F_DEPTH);
     place = place_in(get(F_PHASE_2), get(F_LENGTH_2));
     put(F_DEPTH, depth); w32(OWN(0), place);
-    if ((int32_t)place < (int32_t)get(F_CLOSED)) { shows(o, remainder_of(place, 0x14)); GO(0x100); }
+    if ((int32_t)place < (int32_t)get(F_CLOSED)) { shows(o, remainder_of(place, PAL(0x14, 0x11))); GO(0x100); }
     place -= get(F_CLOSED); w32(OWN(0), place);
-    if ((int32_t)place < 9) { shows(o, place); GO(0x134); }
-    place -= 9; w32(OWN(0), place);
-    if ((int32_t)place < (int32_t)get(F_PART)) { shows(o, remainder_of(place, 0x14)); GO(0x1A0); }
+    if ((int32_t)place < PAL(9, 8)) { shows(o, place); GO(0x134); }
+    place -= PAL(9, 8); w32(OWN(0), place);
+    if ((int32_t)place < (int32_t)get(F_PART)) { shows(o, remainder_of(place, PAL(0x14, 0x11))); GO(0x1A0); }
     place -= get(F_PART); w32(OWN(0), place);
-    shows(o, 8 - place);
+    shows(o, PAL(8, 7) - place);
     GO(0x1D0);
 }
 
@@ -72,7 +73,7 @@ void flap_swings(uint32_t at, uint32_t base)
 {
     IN_A_SCRIPT;
     (void)at;
-    put(F_BESIDE, divide(remainder_of(r32(S_PICTURE), 0x78) << 12, 0x78));
+    put(F_BESIDE, divide(remainder_of(r32(S_PICTURE), PAL(0x78, 0x64)) << 12, PAL(0x78, 0x64)));
     GO(0x35C);
 }
 
@@ -98,7 +99,7 @@ void flap_turns(uint32_t at, uint32_t base)
         else put(F_TILT_TO, (int32_t)get(F_HEIGHT) >= (int32_t)get(F_HEIGHT_KEPT) ? 0u - 0xCC : 0xCC);
         break;
     }
-    case 0x400: push(0x3C00); GO(0x420);
+    case 0x400: push(PAL(0x3C00, 0x3200)); GO(0x420);
     case 0x428: put(F_TILT_TO, pop()); break;
     case 0x530: put(0x6C, pop()); DONE;
     }
@@ -106,8 +107,8 @@ void flap_turns(uint32_t at, uint32_t base)
         /* the tilt is turned towards where it is to be, by a twentieth of the way and at most 0x22 either way */
         const uint32_t from = get(F_TILT);
         uint32_t step = sar(sar((get(F_TURN_TO) << 20) - (from << 20), 20), 4);
-        if (!((int32_t)step < 0x22)) step = 0x22;
-        if ((int32_t)step < -0x21) step = 0u - 0x22;
+        if (!((int32_t)step < PAL(0x22, 0x28))) step = PAL(0x22, 0x28);
+        if ((int32_t)step < 1 - PAL(0x22, 0x28)) step = 0u - PAL(0x22, 0x28);
         put(F_BESIDE, step);
         put(F_TILT, from + step);
         push2(get(F_TILT_TO), 0x155);

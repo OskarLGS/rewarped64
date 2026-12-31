@@ -2,6 +2,7 @@
  * (and what to ask for from the pause), the middle ones put their speed and place in step with what holds them, and the falling
  * stretch speeds them up by a pull a picture, bounces them with half the speed back when they reach the ground, and keeps
  * their look. Written by hand from piece BF9FCD355FB0BC49, in eight level files (docs/11, "The code of the level files"). */
+#include "disc.h"
 #include "stretch.h"
 #include "stretch_divide.h"
 
@@ -200,7 +201,7 @@ void bouncer_small(uint32_t at, uint32_t base)
     case 0x894: put(0x98, get(F_REST)); put(F_KEPT, 0); DONE;
     case 0x8B0:
         if (is_less(get(F_PLACE), 0xFFF83000u)) DONE;
-        w32(R[S6] + 8, 0x111); w32(R[S6] + 4, 0);
+        w32(R[S6] + 8, PAL(0x111, 0x147)); w32(R[S6] + 4, 0);
         w32(R[S6], (uint32_t)(int32_t)(int16_t)mem_r16(o + 0x20));
         stack_moves(3);
         GO(0x8F8);

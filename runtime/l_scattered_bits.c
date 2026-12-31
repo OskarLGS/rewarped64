@@ -2,6 +2,7 @@
  * directions, in three copies of the script: they are counted in the game's tally while they live, start from the
  * follower's own pace and look, and are put in place a step at a time by the clock's step (docs/11, "The code of the level
  * files"). Written by hand from piece 7DBCE0A36C919860, in one level file. */
+#include "disc.h"
 #include "stretch.h"
 #include "stretch_divide.h"
 
@@ -102,7 +103,7 @@ void scatter_flies(uint32_t at, uint32_t base)
         push_one(get(F_AGE));
         goto moves_a_step;
     case 0x478:
-        if (is_less(get(F_AGE) - r32(OWN(0)), 6)) goto moves_a_step;
+        if (is_less(get(F_AGE) - r32(OWN(0)), PAL(6, 5))) goto moves_a_step;
         tally = game(G_TALLIES);
         put(0x5C, tally);
         w32(tally + T_ALIVE, r32(tally + T_ALIVE) - 0x100);
@@ -148,7 +149,7 @@ void scatter_flies_again(uint32_t at, uint32_t base)
         put(0x88, v); put(0x64, a);
         put(F_SHARE, remainder_of(get(F_SHARE) + 1, left));
         stack_moves(-4);
-        if (!remainder_of(r32(S_PICTURE), 10)) {
+        if (!remainder_of(r32(S_PICTURE), PAL(10, 8))) {
             put(F_SHARE_OF, left - 1);
             if (is_less(left - 1, 1)) put(F_SHARE_OF, 1);
         }

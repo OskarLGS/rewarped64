@@ -3,6 +3,7 @@
  * should face (angles are twelve bits, so differences are taken with the top bits cut off), a drift by a pace and a catch-up
  * with the one it follows. Written by hand from piece CC5592414C0AD34F, in three level files (docs/11, "The code of the
  * level files"). */
+#include "disc.h"
 #include "stretch.h"
 #include "stretch_divide.h"
 
@@ -42,12 +43,12 @@ void seeker_cues(uint32_t at, uint32_t base)
         GO(0xA4);
     case 0x04C:
         if (get(F_ANSWER) == 0) goto level_with_it;
-        w32(R[S6], 0xFFFFD800u); put(O_DOES, 0); stack_moves(1);
+        w32(R[S6], PAL(0xFFFFD800u, 0xFFFFD000u)); put(O_DOES, 0); stack_moves(1);
         GO(0x7C);
     case 0x084: goto level_with_it;
     case 0x0AC:
         if (get(F_ANSWER) == 0) goto level_with_it;
-        w32(R[S6], 0xFFFFD800u); put(O_DOES, 0); stack_moves(1);
+        w32(R[S6], PAL(0xFFFFD800u, 0xFFFFD000u)); put(O_DOES, 0); stack_moves(1);
         GO(0xDC);
     case 0x0E4:
     level_with_it:
@@ -98,11 +99,11 @@ void seeker_settles(uint32_t at, uint32_t base)
         goto climbing;
     case 0x320:
     case 0x38C:
-        put(F_RISE, 0xFFFFD800u); put(O_DOES, 0); put(F_KEEPS, 0);
+        put(F_RISE, PAL(0xFFFFD800u, 0xFFFFD000u)); put(O_DOES, 0); put(F_KEEPS, 0);
     climbing:
         a = get(0x64);
         if (get(F_TARGET_HEIGHT) == a) { keep_gap_from_special(o); GO(0x4BC); }
-        climb = get(F_RISE) + 0x355;
+        climb = get(F_RISE) + PAL(0x355, 0x400);
         high = a + climb;
         push_one(is_less(get(F_TARGET_HEIGHT), high));
         put(0x64, high); put(F_RISE, climb);
@@ -141,7 +142,7 @@ void seeker_turns(uint32_t at, uint32_t base)
         a = sar((v << 20) - (spin << 20), 20);
         share = keep_between(a, 0xFFFFFF56u, 0xAA);
         bearing = get(F_BEARING);
-        share = keep_between(sar(sar(((share + spin) << 20) - (bearing << 20), 20), 2), 0xFFFFFF78u, 0x88);
+        share = keep_between(sar(sar(((share + spin) << 20) - (bearing << 20), 20), 2), PAL(0xFFFFFF78u, 0xFFFFFF5Du), PAL(0x88, 0xA3));
         put(F_SHARE, share);
         put(F_BEARING_GOAL, (bearing + share) & 0xFFF);
         put(F_BEARING, (bearing + share) & 0xFFF);
@@ -159,7 +160,7 @@ void seeker_drifts(uint32_t at, uint32_t base)
     case 0xA38:
         a = get(F_BEARING_GOAL) + get(0x98);
         b = get(0x78) + get(0x9C);
-        held = !is_less(get(F_AGE) - get(F_SINCE), 0x3C);
+        held = !is_less(get(F_AGE) - get(F_SINCE), PAL(0x3C, 0x32));
         put(F_BEARING_GOAL, a); put(0x7C, b); put(0x78, b);
         if (!held) DONE;
         w32(R[S6] + 8, 0x199); w32(R[S6] + 4, 0x1000); w32(R[S6], (uint32_t)(int32_t)(int16_t)mem_r16(o + 0x20));
@@ -181,7 +182,7 @@ void seeker_carries(uint32_t at, uint32_t base)
     again:
         who = get(F_FOLLOWED);
         y = get(0x64);
-        carry = get(F_ANSWER) != get(0xF8) - 0x100 && is_less(get(F_AGE) - r32(who + Q_AGE_AT), 6)
+        carry = get(F_ANSWER) != get(0xF8) - 0x100 && is_less(get(F_AGE) - r32(who + Q_AGE_AT), PAL(6, 5))
                 && (get(O_IS) & 0x200) == 0 && is_less(get(0xFC) + 0xFFFE7000u, y) && is_less(y, get(0xFC) + 0x19000);
         if (carry) GO(0xBCC);
         goto takes_its_place;

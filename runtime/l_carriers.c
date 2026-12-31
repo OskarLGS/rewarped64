@@ -1,13 +1,15 @@
 /* Things that carry another object, or ride with it, and keep it in check: a picture counter that runs backwards round a
  * cycle, a wait for what they carry to be gone, and a limit on how fast the carried one may go, by what it wears or does
  * (docs/11, "The code of the level files"). The piece is in two level files. Written by hand from piece FE626E0A13E0971E. */
+#include "disc.h"
 #include "stretch.h"
+#include "stretch_divide.h"
 
-enum { C_COUNTER = O_STEP_OF, C_ROUND = 0x4000, C_BACK_ONE = 0x3F00, C_WANTED = 0xE8,
+enum { C_COUNTER = O_STEP_OF, C_ROUND = PAL(0x4000, 0x3500), C_BACK_ONE = PAL(0x3F00, 0x3400), C_WANTED = 0xE8,
        CARRIED_FLAGS = 0x100, CARRIED_MODE = 0x108 };
 
 /* The picture counter goes back by 0x100, round a cycle of 0x4000 */
-static inline void counter_goes_back(uint32_t o) { put(C_COUNTER, (get(C_COUNTER) + C_BACK_ONE) & (C_ROUND - 1)); }
+static inline void counter_goes_back(uint32_t o) { put(C_COUNTER, PAL((get(C_COUNTER) + C_BACK_ONE) & (C_ROUND - 1), remainder_of(get(C_COUNTER) + C_BACK_ONE, C_ROUND))); }
 
 /* The counter steps back once: when the script's answer is the one wanted, or from "nothing" at 0x44, or at once at 0x78;
  * any other answer leaves it as it is */

@@ -2,6 +2,7 @@
  * game to do something for each one that is set, splits into eight groups of five and tells apart, and a flag's name that
  * picks the place and the light of a thing beside the one that made it. Written by hand from piece D62551D016E0424E, in one
  * level file (docs/11, "The code of the level files"). */
+#include "disc.h"
 #include "stretch.h"
 #include "stretch_divide.h"
 
@@ -142,7 +143,7 @@ void flags_name(uint32_t at, uint32_t base)
         GO(0x528);
     case 0x518:
     case 0x530:
-        put(F_COUNT, 0x900);
+        put(F_COUNT, PAL(0x900, 0x700));
         n = get(F_NAME);
         a1 = 0;
         if (is_less(n, 0x20)) { a1 = bit_of(n); put(F_SET_LOW, a1); put(F_SET_HIGH, 0); }
@@ -177,7 +178,7 @@ void flags_fade(uint32_t at, uint32_t base)
         count = get(F_COUNT) - 0x100;
         put(F_COUNT, count);
         if (is_less(count, 0)) count = 0;
-        left = r32(OWN(0)) - 0x199;
+        left = r32(OWN(0)) - PAL(0x199, 0x200);
         put(F_COUNT, count);
         w32(OWN(0), left);
         if (!is_less(left, 0)) { mem_w16(o + 0x20, left); GO(0x674); }

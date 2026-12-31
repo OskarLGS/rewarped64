@@ -4,6 +4,7 @@
  * the piece that lie on its diagonal it aims at the one farther from the one it follows. It goes there at a pace it is
  * given, in a straight line, and sets down on the last bit. The piece is in two level files. Written by hand from piece
  * E86C722D39377422. */
+#include "disc.h"
 #include "stretch.h"
 
 enum {
@@ -94,13 +95,13 @@ void dodger_begins(uint32_t at, uint32_t base)
     (void)at;
     for (i = 0; i < 7; i++) w32(OWN(i), 0);
     stack_moves(7);
-    put(O_PAUSE, 0xF);
+    put(O_PAUSE, PAL(0xF, 0xC));
     far = get(O_FAR);
     if ((int32_t)far > FAR_LIMIT) far = FAR_LIMIT;
     w32(OWN(3), far);
     who = get(O_FOLLOWED);
     ex = get(O_X) - r32(who + O_X); ez = get(O_Z) - r32(who + O_Z);
-    put(O_STRIDE, divide(sar(FAR_LIMIT - far, 8) * 0x5D55, 0x578) + 0x42AA);
+    put(O_STRIDE, divide(sar(FAR_LIMIT - far, 8) * PAL(0x5D55, 0x7000), 0x578) + PAL(0x42AA, 0x5000));
     push2(ex, ez);
     GO(0xE0);
 }
@@ -167,7 +168,7 @@ flip_back:
         GO(0x9BC);
     case 0x9C4:
         v = r32(TOP);
-        put(O_SIDE, v); put(O_PAUSE, 0x1E);
+        put(O_SIDE, v); put(O_PAUSE, PAL(0x1E, 0x19));
         put(O_AIM_X, sar(get(O_AIM_X) + get(O_X), 1));
         put(O_AIM_Z, sar(get(O_AIM_Z) + get(O_Z), 1));
         stack_moves(-8);

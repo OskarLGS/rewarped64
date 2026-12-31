@@ -1,5 +1,6 @@
 /* Things that count along a cycle of steps and, at each, change what they show or where they are, in two level files
  * (docs/11, "The code of the level files"). Written by hand from piece D34D77A53FF43DBB. */
+#include "disc.h"
 #include "stretch.h"
 #include "stretch_divide.h"
 
@@ -18,13 +19,13 @@ void stepper_starts(uint32_t at, uint32_t base)
     (void)at;
     put(K_NOW, now); put(K_FLAGS, flags);
     if ((int32_t)now < (int32_t)first) {
-        const uint32_t low = now & 0x7F, round = sar(now, 7);
+        const uint32_t low = PAL(now & 0x7F, remainder_of(now, 0x6B)), round = PAL(sar(now, 7), divide(now, 0x6B));
         put(K_WHERE, low); put(K_FLAGS, flags | 1); put(K_ROUND, round); put(K_RUN, 0);
-        if ((int32_t)low >= 0x20) {
+        if ((int32_t)low >= PAL(0x20, 0x1B)) {
             put(K_BIG, (round << 8) + 0x100);
             GO(0x8C);
         }
-        put(K_BIG, (round << 8) + sar(low << 8, 5));
+        put(K_BIG, (round << 8) + PAL(sar(low << 8, 5), divide(low << 8, 0x1B)));
         GO(0xCC);
     }
     {
@@ -40,10 +41,10 @@ void stepper_shows(uint32_t at, uint32_t base)
 {
     IN_A_SCRIPT;
     switch (at) {
-    case 0x94: put(K_SHOWN, (get(K_WHERE) - 0x20) << 8); GO(0xF4);
+    case 0x94: put(K_SHOWN, (get(K_WHERE) - PAL(0x20, 0x1B)) << 8); GO(0xF4);
     case 0xD4: {
         const uint32_t w = get(K_WHERE);
-        put(K_SHOWN, w << 8); put(K_WHERE, w - 0x10);
+        put(K_SHOWN, w << 8); put(K_WHERE, w - PAL(0x10, 0xD));
         GO(0xF4);
     }
     case 0xFC: put(K_Y, get(K_Y) + get(K_RUN)); GO(0x118);
@@ -65,8 +66,8 @@ void stepper_pushes(uint32_t at, uint32_t base)
     IN_A_SCRIPT;
     switch (at) {
     case 0x15C: push(get(K_LIMIT) - 0x100); GO(0x17C);
-    case 0x22C: push(0x3000 + ((get(K_WHERE) & 0xF) << 8)); GO(0x258);
-    case 0x278: push(0x4000 + ((get(K_WHERE) - get(K_LENGTH)) << 8)); GO(0x2A8);
+    case 0x22C: push(PAL(0x3000, 0x2800) + (PAL(get(K_WHERE) & 0xF, remainder_of(get(K_WHERE), 0xD)) << 8)); GO(0x258);
+    case 0x278: push(PAL(0x4000, 0x3500) + ((get(K_WHERE) - get(K_LENGTH)) << 8)); GO(0x2A8);
     case 0x44C: push(0x6400); GO(0x464);
     }
     DONE;
@@ -96,7 +97,7 @@ void stepper_asks(uint32_t at, uint32_t base)
     case 0x2C4: w32(TOP, get(K_WANTED) == r32(TOP)); GO(0x2E4);
     case 0x2EC: {
         const uint32_t same = get(K_WANTED) == r32(TOP), shown = get(K_SHOWN);
-        const uint32_t in_band = ((int32_t)shown < 0x2001) | !((int32_t)shown < 0x4000);
+        const uint32_t in_band = ((int32_t)shown < PAL(0x2001, 0x1B01)) | !((int32_t)shown < PAL(0x4000, 0x3500));
         const uint32_t both = same && in_band, low = r32(TOP - 4) | both;
         stack_moves(-2);
         if (!low) { put(K_HEADING, 0); GO(0x37C); }
@@ -119,12 +120,12 @@ void stepper_matches(uint32_t at, uint32_t base)
     IN_A_SCRIPT;
     if (at == 0x384) {
         const uint32_t same = get(K_WANTED) == r32(TOP), shown = get(K_SHOWN);
-        const uint32_t in_band = !((int32_t)shown < 0x1200) && ((int32_t)shown < 0x5301);
+        const uint32_t in_band = !((int32_t)shown < PAL(0x1200, 0xF00)) && ((int32_t)shown < PAL(0x5301, 0x4501));
         stack_moves(-1);
         if (!(same && in_band)) { push(0x6400); GO(0x48C); }
-        if (shown == 0x1200) GO(0x3EC);
+        if (shown == PAL(0x1200, 0xF00)) GO(0x3EC);
     }
-    if (get(K_SHOWN) == 0x4900) GO(0x438);
+    if (get(K_SHOWN) == PAL(0x4900, 0x3D00)) GO(0x438);
     push(0x6400);
     GO(0x464);
 }

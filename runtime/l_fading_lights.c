@@ -2,6 +2,7 @@
  * keeps three limits in its record (0x16C, 0x170 and 0x174), where it passes from one stage to the next; in each stage it
  * tells the script, through its colour word, which of a few ways to go on, and now and then it flickers with the picture
  * count. The piece is in four level files. Written by hand from piece 1BC66C2CA2E6086D. */
+#include "disc.h"
 #include "stretch.h"
 
 enum { O_TYPE_OF = 0xB4, O_LIMIT_1 = 0x16C, O_LIMIT_2 = 0x170, O_LIMIT_3 = 0x174, O_GONE_BY = 0x168, O_WAY = 0xE8, O_COLOURS = 0x120,
@@ -71,7 +72,7 @@ void light_starts(uint32_t at, uint32_t base)
         if ((int32_t)0xFA0000 < (int32_t)v) { takes_way(o, 2, without_way(o) | 0x600); GO(0x348); }
         if ((int32_t)get(O_LIMIT_2) < (int32_t)v) { takes_way(o, 1, without_way(o) | 0x600); GO(0x39C); }
         if ((int32_t)get(O_LIMIT_1) < (int32_t)v) { takes_way(o, 0, without_way(o) | 0x1A00); GO(0x3F0); }
-        count_round(0x78);
+        count_round(PAL(0x78, 0x64));
         GO(0x428);
     case 0x350: case 0x3A4: case 0x3F8: case 0x500:
         gives_later(o);
@@ -133,7 +134,7 @@ void light_stages(uint32_t at, uint32_t base)
         }
         if ((int32_t)get(O_LIMIT_3) < (int32_t)v) { takes_way(o, 1, without_way(o)); GO(0x844); }
         if ((int32_t)get(O_LIMIT_2) < (int32_t)v) { takes_way(o, 0, without_way(o)); GO(0x894); }
-        count_round(0x5A);
+        count_round(PAL(0x5A, 0x4B));
         GO(0x8CC);
     }
     case 0x8D4: case 0xCD0:
@@ -187,7 +188,7 @@ void light_stages_two(uint32_t at, uint32_t base)
         }
         if ((int32_t)get(O_LIMIT_1) < (int32_t)v) { takes_way(o, 1, without_way(o)); GO(0xC40); }
         if ((int32_t)0x177000 < (int32_t)v) { takes_way(o, 0, without_way(o)); GO(0xC90); }
-        count_round(0x5A);
+        count_round(PAL(0x5A, 0x4B));
         GO(0xCC8);
     }
 }
@@ -212,7 +213,7 @@ void light_pulses(uint32_t at, uint32_t base)
         if ((int32_t)last < (int32_t)v) { put(O_COLOURS, without_way(o)); GO(at == 0xE24 ? 0xE68 : 0x10E4); }
         if (0xBB8000 < (int32_t)v) { put(O_COLOURS, without_way(o)); GO(at == 0xE24 ? 0xEB4 : 0x1130); }
         if (0x6D6000 < (int32_t)v) { put(O_COLOURS, without_way(o)); GO(at == 0xE24 ? 0xF00 : 0x117C); }
-        if ((int32_t)r32(S_PICTURE) % 0x5A) GO(get(O_PHASE) ? (at == 0xE24 ? 0xFB0 : 0x122C) : (at == 0xE24 ? 0xF98 : 0x1214));
+        if ((int32_t)r32(S_PICTURE) % PAL(0x5A, 0x4B)) GO(get(O_PHASE) ? (at == 0xE24 ? 0xFB0 : 0x122C) : (at == 0xE24 ? 0xF98 : 0x1214));
         GO(at == 0xE24 ? 0xF3C : 0x11B8);
     }
     case 0xE70: case 0xEBC: case 0xF0C: case 0xFE4:
@@ -257,7 +258,7 @@ void light_shapes(uint32_t at, uint32_t base)
         GO(0x197C);
     case 0x1984:
         v = get(0xEC) + 0x200;
-        if ((int32_t)v < 0xF01) { push(get(0xEC) + 0x200); GO(0x197C); }
+        if ((int32_t)v < PAL(0xF01, 0xC01)) { push(get(0xEC) + 0x200); GO(0x197C); }
         DONE;
     case 0x19B4:
         put(0xEC, 0xFFFFFF00u);
@@ -265,7 +266,7 @@ void light_shapes(uint32_t at, uint32_t base)
         GO(0x19DC);
     case 0x19E4:
         v = get(0xEC) + 0x100;
-        if ((int32_t)v < 0xF01) { push(get(0xEC) + 0x100); GO(0x19DC); }
+        if ((int32_t)v < PAL(0xF01, 0xC01)) { push(get(0xEC) + 0x100); GO(0x19DC); }
         DONE;
     case 0x1BCC:
         if (r32(ARG(5)) != 0xFFFFFF00u) GO(0x1BF0);
@@ -286,12 +287,12 @@ void light_shapes(uint32_t at, uint32_t base)
         stack_moves(-1);
         GO(0x1CA8);
     case 0x1CB4:
-        push3((uint32_t)i16(o + 0x20), 0x1000, 0x111);
+        push3((uint32_t)i16(o + 0x20), 0x1000, PAL(0x111, 0x147));
         GO(0x1CDC);
     case 0x1CE4:
         v = r32(TOP);
         mem_w16(o + 0x20, v);
-        w = get(0x78) - 0x10;
+        w = get(0x78) - PAL(0x10, 0x13);
         put(0x88, sar(0xFFF83000u * r32(S_STEP), 10) + get(0x88));
         put(0x7C, w); put(0x78, w);
         stack_moves(-1);

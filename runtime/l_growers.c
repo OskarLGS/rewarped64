@@ -1,6 +1,7 @@
 /* Things that grow up to a size they hold (0x140), beginning from nothing at their owner's place, a little above it, and
  * turned as the game keeps its turn (docs/11, "The code of the level files"). The script brings the size towards the goal
  * by steps and the colour with it. The piece is in one level file. Written by hand from piece D91C568554F53F51. */
+#include "disc.h"
 #include "stretch.h"
 
 enum { G_OWNER = 0x50, G_WATCHED = 0x54, G_WHEN = 0x118, G_GOAL = 0x140, G_LAST = 0x144, G_ABOVE = 0x19000, G_GROW_TIME = 0x12C,
@@ -37,7 +38,7 @@ void grower_sized(uint32_t at, uint32_t base)
     IN_A_SCRIPT;
     const uint32_t v = r32(TOP), further = at > 0x400 ? 0x474 : 0;
     if (at - further == 0xB8) {
-        w32(TOP, 0x1000); push(0x155);
+        w32(TOP, 0x1000); push(PAL(0x155, 0x199));
         put(O_SIZE + 8, v); put(O_SIZE + 4, v); put(O_SIZE, v);
         GO(0xE8 + further);
     }

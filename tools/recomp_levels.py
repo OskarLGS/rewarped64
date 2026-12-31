@@ -89,8 +89,10 @@ def asks(words):
 
 def by_hand(sums):
     """runtime/level_natives.txt: for each piece of this disc with functions written by hand, place -> (name in C, 0 for a
-    stretch of a script, 1 where a function of the extra code file begins, 2 where a call it made comes back)."""
-    hands, elsewhere = {}, 0
+    stretch of a script, 1 where a function of the extra code file begins, 2 where a call it made comes back).
+    And for each piece and name whose places are not the ones its C says, because it is for another disc (tools/handfor.py): from
+    which place of the USA disc on, how far they have moved."""
+    hands, elsewhere, moved = {}, 0, {}
     with open(os.path.join(os.environ.get("HAND") or os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "runtime"), "level_natives.txt"), encoding="utf-8") as f:
         for line in f:
             part = line.split("#")[0].split()
@@ -100,13 +102,29 @@ def by_hand(sums):
                 elsewhere += 1
                 continue
             here, kind, places = hands.setdefault(sums.index(int(part[0], 16)), {}), 0, part[2:]
+            if "moved" in places:
+                k = places.index("moved")
+                moved[sums.index(int(part[0], 16)), part[1]] = [tuple(int(v, 16) for v in x.split(":")) for x in places[k + 1:]]
+                places = places[:k]
             for k, place in enumerate(x for x in places if x != "parts"):
                 kind = 0 if "parts" not in places else 1 if k == 0 else 2
                 assert int(place, 16) // 4 not in here, f"runtime/level_natives.txt: {place} is there twice"
                 here[int(place, 16) // 4] = part[1], kind
     if elsewhere:
         print(f"runtime/level_natives.txt: {elsewhere} lines are of pieces this disc does not have")
-    return hands
+    return hands, moved
+
+
+def for_places_moved(name, new, steps, static=""):
+    """A function by hand that is called with the places of this disc and knows those of the USA one: they are changed on the way in, and
+    where the script goes on (s5) on the way out."""
+    def pick(at, back):
+        said = f"{steps[0][1] & 0xFFFFFFFF:#x}u"
+        for start, shift in steps[1:]:
+            said = f"PICK({at} >= {start + (shift if back else 0):#x}u, {shift & 0xFFFFFFFF:#x}u, {said})"
+        return said
+    return [f"void {name}(uint32_t, uint32_t);", f"{static}void {new}(uint32_t at, uint32_t base)", "{", f"    {name}(at - {pick('at', True)}, base);",
+            "    at = R[21] - base;", f"    if (R[21] && at < 0x10000) R[21] += {pick('at', False)};", "}"]
 
 
 def translatable(w, i):
@@ -158,7 +176,7 @@ class Unit:
             if w >> 16 != 0x1000:        # anything but "always taken"
                 todo.append(i + 2)
                 heads.add(i + 2)
-        self.hands, self.starts, self.doors = {}, {}, set()  # doors: what is called or in the table of the extra code file
+        self.hands, self.moved, self.starts, self.doors = {}, {}, {}, set()  # doors: what is called or in the table of the extra code file
         if self.code:
             self.seeds = {i - min(self.code) for i in seeds if i in self.code}
             self.lo, self.hi = min(self.code), max(self.code | self.slots) + 1
@@ -279,6 +297,10 @@ class Unit:
                 out.append(f"    {{ int c = {cond};{link} {slot} if (c) {target} }}")
             out.append("    " + jump(i + 2))  # step over the delay slot, which may be an entry of its own
 
+        if self.small:
+            for hand, steps in sorted(self.moved.items()):
+                out.extend(for_places_moved(hand, f"{hand}_{name}", steps, "static "))
+        self.name = name
         out.append(f"static uint32_t {name}(uint32_t pc, uint32_t base)\n{{")
         if self.small and set(heads) <= set(self.hands):
             # Nothing translated is left: all there is to say is which of ours does each place. Nearly always the same one does
@@ -334,7 +356,7 @@ class Unit:
 
     def emit_hands(self, out):
         for name, kind in sorted({(name, bool(kind)) for name, kind in self.hands.values()} if self.small else ()):
-            out.append(f"H_{name}: {f'STRETCH_IN_PARTS({name}, {self.starts[name]})' if kind else f'STRETCH({name})'};")
+            out.append(f"H_{name}: {f'STRETCH_IN_PARTS({name}, {self.starts[name]})' if kind else f'STRETCH_MOVED({name}_{self.name})' if name in self.moved else f'STRETCH({name})'};")
         out.append("}\n")
 
 
@@ -366,6 +388,8 @@ EXTRA = """
  * may still be on its way when the interpreter comes here: it runs this once itself. */
 #define NOT_YET if (countdown <= 0 && interp_load_reg) { interp_force = 1; return base + n * 4; }
 #define STRETCH(name) NOT_YET { void name(uint32_t, uint32_t); name(n * 4, base); } return R[31]
+#define STRETCH_MOVED(name) NOT_YET { name(n * 4, base); } return R[31]
+#define PICK(is, one, other) ((is) ? (one) : (other))
 #define STRETCH_IN_PARTS(name, start) NOT_YET { uint32_t name(uint32_t); return name(n == (start) ? 0 : base + n * 4); }
 """
 
@@ -457,10 +481,11 @@ def main():
     assert len(units) < 65536 and all(len(u.words) < 65536 for u in units)
 
     sums = [checksum(u.words) for u in units]
-    hands = by_hand(sums)
+    hands, moved = by_hand(sums)
     small = cartridge or only is not None  # for the N64
     for n, u in enumerate(units):
         u.small, u.hands = small, hands.get(n, {})
+        u.moved = {name: steps for (m, name), steps in moved.items() if m == n}
         u.starts = {name: i for i, (name, kind) in u.hands.items() if kind == 1}
         for i in u.hands:
             assert i in u.seeds or u.hands[i][1] == 2 and i in u.heads, f"runtime/level_natives.txt: nothing begins at {i * 4:05X} of {sums[n]:016X}"
@@ -494,6 +519,10 @@ def main():
         out = [HEADER.replace("tools/recomp.py from the game's executable", "tools/recomp_levels.py from runtime/level_natives.txt")]
         out += [f"void {name}(uint32_t, uint32_t);" for name in sorted({r[2] for r in rows if not r[3]})]
         out += [f"uint32_t {name}(uint32_t);" for name in sorted({r[2] for r in rows if r[3]})]
+        out.append("#define PICK(is, one, other) ((is) ? (one) : (other))")
+        for (n, name), steps in sorted(moved.items()):
+            out += for_places_moved(name, f"{name}_{n}", steps, "static ")
+        rows = [(n, i, f"{name}_{n}" if (n, name) in moved else name, kind) for n, i, name, kind in rows]
         out.append("const struct level_hand level_hands[] = {" + ",".join(f"{{0x{n << 16 | i * 4:X},{name if not kind else 0},{name if kind else 0},{int(kind == 1)}}}" for n, i, name, kind in rows) + "};")
         out.append(f"const uint32_t level_nhands = {len(rows)};")
         out.append("/* homes: " + ",".join(f"{u.home:X}" for u in units) + " */")  # for tools/fuzz_natives.py

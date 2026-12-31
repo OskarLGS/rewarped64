@@ -1,6 +1,7 @@
 /* Things that tally flags of the game (two words of 32, counted bit by bit) against a number they hold and, by that and the
  * clock, say where the script goes on, look at the one they watch, turn it by half a turn and set the game's timing marks
  * (docs/11, "The code of the level files"). The piece is in one level file. Written by hand from piece 72121C92EEDC731B. */
+#include "disc.h"
 #include "stretch.h"
 
 enum { Q_WATCHED = 0x54, Q_CARRIED = 0x58, Q_TARGET = 0x144, Q_PHASE = 0x140, Q_LOOKS = 0x148, Q_STARTED = 0xE0, Q_NOW = 0xDC,
@@ -117,7 +118,7 @@ void tally_waits(uint32_t at, uint32_t base)
     IN_A_SCRIPT;
     const uint32_t gone = get(Q_NOW) - get(Q_STARTED), g = r32(S_GAME);
     if (at == 0x310) {
-        if ((int32_t)gone < 3) {
+        if ((int32_t)gone < PAL(3, 2)) {
             w32(g + G_BITS, r32(g + G_BITS) | SEEN);
             GO(0x350);
         }
@@ -125,6 +126,6 @@ void tally_waits(uint32_t at, uint32_t base)
     } else {
         w32(g + G_TIMING, pop() + 0x40);
     }
-    push(!((int32_t)(get(Q_NOW) - get(Q_STARTED)) < 0x15));
+    push(!((int32_t)(get(Q_NOW) - get(Q_STARTED)) < PAL(0x15, 0x11)));
     GO(0x3B8);
 }

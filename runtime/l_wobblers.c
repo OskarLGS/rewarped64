@@ -3,6 +3,7 @@
  * given as arguments); out of it, it keeps to the last of those; and, in between, its pace along a path is kept to a limit and
  * bounced by a sign. Written by hand from piece 60225673F70A861C, in three level files (docs/11, "The code of the level
  * files"). */
+#include "disc.h"
 #include "stretch.h"
 #include "stretch_divide.h"
 
@@ -26,9 +27,9 @@ static inline void make_it_vary(void) { w32(R[S6] - 4, sar((0xE66 + r32(R[S6] - 
 /* Where it is in a cycle of 0xF6 pictures with a start of its own, in two halves */
 static inline void place_in_cycle(uint32_t o)
 {
-    const uint32_t v = remainder_of(r32(S_PICTURE) + get(F_STEP_IN), 0xF6);
+    const uint32_t v = remainder_of(r32(S_PICTURE) + get(F_STEP_IN), PAL(0xF6, 0xCC));
     put(F_CYCLE, v); put(F_SECOND_HALF, 0);
-    if (!is_less(v, 0x7B)) { put(F_CYCLE, v - 0x7B); put(F_SECOND_HALF, 1); }
+    if (!is_less(v, PAL(0x7B, 0x66))) { put(F_CYCLE, v - PAL(0x7B, 0x66)); put(F_SECOND_HALF, 1); }
 }
 /* The look it is given at the end of the bands, with a full scale */
 static inline void ends_the_bands(uint32_t o, uint32_t base)
@@ -49,30 +50,30 @@ static void from_the_cycle(uint32_t o, uint32_t base)
 {
     uint32_t t, share, x, y, z, flags;
     place_in_cycle(o);
-    t = remainder_of(get(F_CYCLE), 0x29) << 8;
+    t = remainder_of(get(F_CYCLE), PAL(0x29, 0x22)) << 8;
     put(F_BAND, t);
-    if (!is_less(t, 0xB00) && is_less(t, 0xF01)) {
+    if (!is_less(t, PAL(0xB00, 0x900)) && is_less(t, PAL(0xF01, 0xC01))) {
         if (get(F_OUT) != 0) { put(F_OUT, 0); GO(0x2C0); }
         ends_the_bands(o, base);
         return;
     }
-    if (!(!is_less(t, 0x1000) && is_less(t, 0x1901))) {
+    if (!(!is_less(t, PAL(0x1000, 0xD00)) && is_less(t, PAL(0x1901, 0x1501)))) {
         put(F_OUT, 1);
         ends_the_bands(o, base);
         return;
     }
-    share = divide((sar(t, 8) - 0x10) << 8, 9);
+    share = divide((sar(t, 8) - PAL(0x10, 0xD)) << 8, PAL(9, 8));
     x = get(F_FROM_X) + sar((get(F_TO_X) - get(F_FROM_X)) * share, 8);
     y = get(F_FROM_Y) + sar((get(F_TO_Y) - get(F_FROM_Y)) * share, 8);
     z = get(F_FROM_Z) + sar((get(F_TO_Z) - get(F_FROM_Z)) * share, 8);
     put(0x68, z); put(F_BLEND, share); put(0x60, x); put(0x64, y);
     flags = r32(ARG(8));
-    if (t == 0x1000) {
+    if (t == PAL(0x1000, 0xD00)) {
         if (bit_of(get(F_FLAG_OF_ONE)) & flags) { asks_for(y, base, 0x3E4); return; }
         ends_the_bands(o, base);
         return;
     }
-    if (t == 0x1900) {
+    if (t == PAL(0x1900, 0x1500)) {
         if (bit_of(get(F_FLAG_OF_TWO)) & flags) { asks_for(y, base, 0x494); return; }
         GO(0x4E0);
     }
@@ -97,9 +98,9 @@ void wobbler_begins(uint32_t at, uint32_t base)
     uint32_t v;
     switch (at) {
     case 0x000:
-        v = sar(r32(ARG(10)) * 0xF6, 8);
+        v = sar(r32(ARG(10)) * PAL(0xF6, 0xCC), 8);
         put(F_LIMIT, r32(ARG(9))); put(F_MAKES, r32(ARG(6))); put(F_STEP_IN, v);
-        if (!is_less(v, 0xF6)) put(F_STEP_IN, 0xF5);
+        if (!is_less(v, PAL(0xF6, 0xCC))) put(F_STEP_IN, PAL(0xF5, 0xCB));
         put(O_DOES, 0x10);
         GO(0x054);
     case 0x05C:
@@ -120,7 +121,7 @@ void wobbler_begins(uint32_t at, uint32_t base)
         if (!is_less(v, 1)) { from_the_cycle(o, base); return; }
         GO(0x1C0);
     case 0x1C8:
-        put(F_KEPT, r32(R[S6] - 4) + 6);
+        put(F_KEPT, r32(R[S6] - 4) + PAL(6, 5));
         stack_moves(-1);
         GO(0x1E8);
     case 0x1F0: make_it_vary(); GO(0x210);

@@ -1,6 +1,7 @@
 /* Things that may be drawn the wrong way round: the script gives a size that may be negative, and the thing takes it on one
  * axis as it comes and on the next without its sign, the colour word's low byte becoming 3 (docs/11, "The code of the level
  * files"). The piece is in one level file. Written by hand from piece F06D2BAD1D62CA98. */
+#include "disc.h"
 #include "stretch.h"
 
 enum { M_TIME = 0x118, M_COLOURS = 0x120, M_TURN_NOW = 0x400, M_SHOWN_TIME = 0x18, M_FULL = 0x1000 };
@@ -29,7 +30,7 @@ void mirrored_stretch(uint32_t at, uint32_t base)
     case 0x000: begins(o); GO(0x28);
     case 0x030: takes_its_shape(o); GO(0x8C);
     case 0x098: case 0x0A8: GO(0xA0);
-    case 0x0BC: push3((uint32_t)i16(o + O_COLOUR), M_FULL, 0x88); GO(0xE4);
+    case 0x0BC: push3((uint32_t)i16(o + O_COLOUR), M_FULL, PAL(0x88, 0xA3)); GO(0xE4);
     case 0x0EC:
         mem_w16(o + O_COLOUR, r32(TOP));
         w32(TOP, i16(o + O_COLOUR) == M_FULL);

@@ -3,6 +3,7 @@
  * for the object that stands out (docs/11, "The code of the level files"). The piece is in one level file, and its code
  * comes twice, for two phases of the script, so most of what is here is a helper with two ways in. Written by hand from
  * piece C0E55154A17C0019. */
+#include "disc.h"
 #include "stretch.h"
 #include "stretch_divide.h"
 
@@ -64,7 +65,7 @@ static inline int near_in_height(uint32_t o, uint32_t v)
     return (int32_t)(mine - HEIGHT_RANGE) < (int32_t)theirs;
 }
 /* 30 pictures at least have passed since it last waited */
-static inline int waited_long_enough(uint32_t o) { return (int32_t)(get(O_SINCE) - get(O_WAITED)) >= 0x1E; }
+static inline int waited_long_enough(uint32_t o) { return (int32_t)(get(O_SINCE) - get(O_WAITED)) >= PAL(0x1E, 0x19); }
 /* The owner holds, in a word of its own, more than the range */
 static inline int owner_holds_more(uint32_t o) { return HEIGHT_RANGE < (int32_t)r32(get(O_OWNER) + 0x104); }
 
@@ -77,7 +78,7 @@ static inline void spring(uint32_t o)
     w32(OWN(0), lean);
     stack_moves(1);
     if ((int32_t)lean >= 0) {
-        speed -= 4; lean += speed;
+        speed -= PAL(4, 6); lean += speed;
         put(O_LEAN, lean); put(O_LEAN_SPEED, speed);
         if ((int32_t)lean < 1) {
             speed -= sar(speed, 2);
@@ -85,7 +86,7 @@ static inline void spring(uint32_t o)
             put(O_LEAN_SPEED, speed); put(O_LEAN, lean);
         }
     } else {
-        speed += 4; lean += speed;
+        speed += PAL(4, 6); lean += speed;
         put(O_LEAN, lean); put(O_LEAN_SPEED, speed);
         if ((int32_t)lean >= 0) {
             speed -= sar(speed, 2);
@@ -322,7 +323,7 @@ void attend_count_given(uint32_t at, uint32_t base)
 {
     IN_A_SCRIPT;
     (void)at;
-    w32(OWN(0), pop() + 0xF);
+    w32(OWN(0), pop() + PAL(0xF, 0x12));
     GO(0x6DC);
 }
 
@@ -479,7 +480,7 @@ void attend_rises(uint32_t at, uint32_t base)
     IN_A_SCRIPT;
     (void)at;
     if (get(O_MARKER) == NO_MARKER) {
-        const uint32_t speed = get(0x88) + 0x14D55;
+        const uint32_t speed = get(0x88) + PAL(0x14D55, 0x19000);
         uint32_t height = get(0x170) + in_a_picture(speed);
         put(0x88, speed);
         put(0x170, height);
@@ -540,7 +541,7 @@ void attend_count_given_second(uint32_t at, uint32_t base)
 {
     IN_A_SCRIPT;
     (void)at;
-    w32(OWN(3), pop() + 0xF);
+    w32(OWN(3), pop() + PAL(0xF, 0x12));
     GO(0x1348);
 }
 

@@ -1168,7 +1168,7 @@ What came out, with Spanish alone in the pack and all 256 lines drawn (chapter 1
 
 `02` and `0A` were leaving the level in those seconds, and loading (1,296 and 1,300; work 538 and 566). The author had guessed it: with 50 pictures to make where the others have 60, there is more room in each, and here a third of the time is free. 1,801 KB of memory are left.
 
-**Not the same yet as the USA one:** of the level files' code, 217 stretches by hand serve as they are and 157 do not: some are only moved inside their piece, others changed. Those go translated by the compiler, from the cartridge. That is right and quick enough, but not by hand. Not checked: a person playing it, a PAL console, and the other four languages on the N64.
+The code of the level files was not all by hand yet: 217 stretches served as they were and 157 did not ("The level files' code on the other two discs", below). Not checked: a person playing it, a PAL console, and the other four languages on the N64.
 
 To time the other discs: `REGION=eur PACK=$PWD/build/eur/es.pack sh tools/bench.sh 03 10`.
 
@@ -1199,4 +1199,28 @@ Milliseconds for 60 frames; full speed is 1,000. The last column is what the dra
 | `1F` | 998 | 718 | 399 |
 | `19` | 1,005 | 578 | 360 |
 
-1,817 KB of memory are left. **Not the same yet as the USA one:** 75 stretches of the level files' code go translated, among them the text of saving and loading, which is written otherwise there. Not checked: a person playing it, and the sound by ear.
+1,817 KB of memory are left. Not checked: a person playing it, and the sound by ear.
+
+### The level files' code on the other two discs (31-12-2026)
+
+A level file brings code of its own, and ours for the USA disc is 370 functions made of 1,854 stretches. On the other discs 157 (Europe) and 37 (Japan) of those functions did not match the original, so the compiler's translation went in their place. Now none is left in Europe. In Japan two are, only because that disc has nothing like them.
+
+**Moved, but the same.** The first surprise was how many had not changed at all. The code of one creature is a piece, and a stretch is known by its distance from the piece's start. Put two instructions in the first function, and all that follow are 8 bytes farther on. That matters because ours ends by saying where the creature's script goes on, as one of those distances. So `tools/handfor.py` now writes, after a function's places in that disc's `level_natives.txt`, where the piece moves and by how much (`moved 214:8 5A0:-4`), and `tools/recomp_levels.py` makes a small wrapper around ours: the place is turned into the USA one on the way in, and the way out is turned back. Our C goes on speaking only of the USA disc.
+
+**What a slower television changes.** Europe shows 25 pictures a second where the USA has 30, and whoever adapted the game went through every creature by hand:
+
+- A speed is multiplied by 6/5, a wait by 5/6. 30 pictures of waiting become 25. In our C, `PAL(30, 25)`.
+- What gets nearer to something by a part of the way in each picture gets a larger part.
+- **The animations are shorter.** One of 16 pictures has 13 on the European disc. Counters that went round with a mask, `& 0xFFF`, cannot any more, because 13 is not a power of two. So the original divides, `% 0xD00`, and there the code is truly another.
+
+`tools/handfor.py` says from which instruction a function differs. Someone reads that, writes the number in our C, and adds a line to `runtime/natives_discs.txt`: the disc, the piece, the sum of what was read there, `level`, and the name. If the original is not the one that was read, the sum does not match and ours is not used. When the same instructions are twice in a piece, the tool can line up the wrong copies; `8C=A0` at the end of the line says that what is at `8C` here is at `A0` there.
+
+**Saving and loading** is the part both later discs changed. They keep a longer list of the pages in memory, so each saved game is 4 bytes longer, its mark is a 7 and not a 6, and all that comes after moves. The European file has one icon where the others have three. On the Japanese disc the two functions that turn plain letters into the card's wide ones and back are not needed, and do not exist: titles stay as they are in the files, and the game's own is written ready made. There the way out to another program takes a number, because it has two to choose from.
+
+**How it is checked.** `tools/fuzz_natives.py` with `levels=` makes up a creature, its surroundings and its registers at random, runs the original and ours from the same start, and compares all the memory. It goes through every place of every piece, also those that play never reaches, in half a minute for each round. Out of the 1,854 stretches in Europe and the 1,824 in Japan none differs but one, and that one only when a creature is of a kind that does not exist.
+
+Nonsense is no good for the memory card: its functions wait, call one another and trust what they put in a register before. So `tools/visit_card.py` makes eleven cards (a new one, one of ours, ours spoiled in five ways, one with other games' files, a full one, one that is not formatted) and has the game look for its games, write them, format the card and write again, comparing at each call. 0 different on both discs. The first time, two registers of the Japanese card reader were not as the original leaves them.
+
+**An address in two parts, again.** Running those cards showed something else, in the part that was done days ago: on the Japanese disc our memory allocator wrote in a place where the original writes nothing. It kept two of its words at "the record, and 0x128 more". On that disc those two are 8 bytes farther from the rest, so ours used what lies before. It worked, since it always used the same wrong place, and nobody had looked at the first twenty pictures with the comparison on. Now both are written whole. A search for all the other sums of that kind, with the table of what is where on each disc, found no more.
+
+**And in play:** the 42 level files of each disc, 7,000 frames of the automatic player in each, with the level code compared (`R64_NATIVE=levels`). Europe: 954 places, 4.6 million calls. Japan: 1,050 and 5.0 million. All get to the end, 0 different.

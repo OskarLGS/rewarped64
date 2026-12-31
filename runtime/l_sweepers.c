@@ -5,6 +5,7 @@
  * at the end of the first and the third part, and has a smaller step at the end), so the stretches are the same and the
  * place each goes on at is that of the first copy, moved on by how far the second has got. Written by hand from pieces
  * C3BC25E2CFC7141A and FCF1A6851F5F62FA. */
+#include "disc.h"
 #include "stretch.h"
 #include "stretch_divide.h"
 
@@ -114,7 +115,7 @@ void sweeper_goes_on(uint32_t at, uint32_t base)
  * has been (more than 0x2800), the script is asked, else it goes where its own speed is */
 static void goes_on_by_its_speed(uint32_t o, uint32_t base, int second)
 {
-    push2(get(W_FLOOR), in_a_picture(second ? 0x19000 : 0x32000));
+    push2(get(W_FLOOR), in_a_picture(second ? PAL(0x19000, 0x1E000) : 0x32000));
     GO(further(second, 0x544));
 }
 void sweeper_tries(uint32_t at, uint32_t base)

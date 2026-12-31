@@ -1,6 +1,7 @@
 /* Small things that go along with another object, sparkling round it or flying off it: each is given a few chance numbers by
  * the script (what the interpreter answers sits on top of the stack) and is held at its owner's place (docs/11, "The code of
  * the level files"). The piece is in 37 level files. Written by hand from piece 86DD77F0D5C131F6. */
+#include "disc.h"
 #include "stretch.h"
 
 enum { O_OWNER = 0x50, O_COUNT = 0xE4, O_PICTURES = 0xEC, O_WHICH = 0x120, O_KIND_OF = 0x118, O_AIM = 0x94, O_AIM_UP = 0x98 };
@@ -24,22 +25,22 @@ void thrown_about(uint32_t at, uint32_t base)
     switch (at) {
     case 0x000:
         w32(OWN(0), 0); stack_moves(1);
-        v = share_of_clock(&part, 0x78);
+        v = share_of_clock(&part, PAL(0x78, 0x64));
         w32(R[S6], v); w32(OWN(0), (uint32_t)part); stack_moves(1);
         GO(0x05C);
     case 0x064:
         v = scaled(r32(TOP), 0u - 0x38) + game(0xA4);
-        w32(TOP, (uint32_t)(0x1000 * i32(OWN(0)) / 0x78));
+        w32(TOP, (uint32_t)(0x1000 * i32(OWN(0)) / PAL(0x78, 0x64)));
         put(O_TURN + 8, v); put(O_TURN + 4, v);
         GO(0x0C4);
     case 0x0CC:
         v = get(0x188) + scaled(r32(TOP), 0x2800);
-        w32(TOP, share_of_clock(&part, 0x45));
+        w32(TOP, share_of_clock(&part, PAL(0x45, 0x39)));
         put(O_AT, v); w32(OWN(0), (uint32_t)part);
         GO(0x134);
     case 0x13C:
         v = scaled(r32(TOP), 0u - 0x38);
-        w32(TOP, (uint32_t)(0x1000 * i32(OWN(0)) / 0x45));
+        w32(TOP, (uint32_t)(0x1000 * i32(OWN(0)) / PAL(0x45, 0x39)));
         put(O_TURN, v);
         GO(0x184);
     case 0x18C:
@@ -61,17 +62,17 @@ void sparkle_made(uint32_t at, uint32_t base)
         const uint32_t x = r32(who + O_AT), y = r32(who + O_AT + 4), z = r32(who + O_AT + 8);
         if (at == 0x8A0) {
             const uint32_t turn = game(0xA0), up = game(0xA4);
-            push2(count, (uint32_t)((int32_t)count / 0xC));
+            push2(count, (uint32_t)((int32_t)count / PAL(0xC, 0xA)));
             put(O_AT, x); put(O_AT + 4, y); put(O_AT + 8, z); put(O_TURN, turn); put(O_TURN + 8, up); put(O_TURN + 4, up);
             GO(0x908);
         }
-        push2(0, (uint32_t)((int32_t)count / 0xC));
+        push2(0, (uint32_t)((int32_t)count / PAL(0xC, 0xA)));
         put(O_AT, x); put(O_AT + 4, y); put(O_AT + 8, z);
         GO(0xA04);
     }
     case 0x910:
         v = r32(TOP);
-        w32(TOP, share_of_clock(&part, 0x5A));
+        w32(TOP, share_of_clock(&part, PAL(0x5A, 0x4B)));
         all_sizes(o, v); put(0xD8, (uint32_t)part);
         GO(0x960);
     case 0x968: case 0xA88:
@@ -83,7 +84,7 @@ void sparkle_made(uint32_t at, uint32_t base)
         stack_moves(-1);
         GO(0xA30);
     case 0xA38:
-        w32(R[S6], share_of_clock(&part, 0x5A)); put(0xD8, (uint32_t)part);
+        w32(R[S6], share_of_clock(&part, PAL(0x5A, 0x4B))); put(0xD8, (uint32_t)part);
         stack_moves(1);
         GO(0xA80);
     case 0xAC8:
@@ -99,7 +100,7 @@ void sparkle_made(uint32_t at, uint32_t base)
         GO(0xB64);
     case 0xB6C:
         v = r32(TOP);
-        w32(R[S6], 0x155); w32(TOP, 0x1000);
+        w32(R[S6], PAL(0x155, 0x199)); w32(TOP, 0x1000);
         all_sizes(o, v);
         stack_moves(1);
         GO(0xB9C);
@@ -129,7 +130,7 @@ void pictures_round(uint32_t at, uint32_t base)
     case 0xD80: break;
     case 0xDA8:
         v = get(O_PICTURES) + 0x100;
-        put(O_PICTURES, (int32_t)v > 0x1D00 ? 0 : v);
+        put(O_PICTURES, (int32_t)v > PAL(0x1D00, 0x1800) ? 0 : v);
         break;
     }
     if (r32(OWN(0))) { w32(OWN(0), r32(OWN(0)) - 1); GO(0xDA0 + shift); }
@@ -174,8 +175,8 @@ void follows_its_owner(uint32_t at, uint32_t base)
         if (v) GO(0xF8C + shift);
         put(O_AIM, 0); put(O_AIM_UP, 0);
         GO(0xFF4 + shift);
-    case 0xF94: put(O_AIM, 0x22 - r32(TOP)); stack_moves(-1); GO(0xFB4 + shift);
-    case 0xFBC: put(O_AIM_UP, 0x22 - r32(TOP)); stack_moves(-1); GO(0xFF4 + shift);
+    case 0xF94: put(O_AIM, PAL(0x22, 0x28) - r32(TOP)); stack_moves(-1); GO(0xFB4 + shift);
+    case 0xFBC: put(O_AIM_UP, PAL(0x22, 0x28) - r32(TOP)); stack_moves(-1); GO(0xFF4 + shift);
     case 0xFFC: if (pop()) GO(0x1018 + shift); GO(0x1048 + shift);
     case 0x1020: mem_w16(o + O_COLOUR, 0x400 + r32(TOP)); stack_moves(-1); goto sized;
     case 0x1050: mem_w16(o + O_COLOUR, 0x800 + r32(TOP)); stack_moves(-1);

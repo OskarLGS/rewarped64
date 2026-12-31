@@ -3,10 +3,12 @@
 #include "saves.h"
 
 enum {
+    ICONS_KEPT = PAL(3, 1),   /* the European disc keeps one of the three */
     JOINED = 0x8006EAA4, NEW_NAME = 0x8006EAD0, TITLE = 0x8006EAF0, NO_TITLE = 0x8006EAC0, ANOTHER_NAME = 0x8006EAAC, /* texts */
     WIDE = 0x8005C028,        /* pairs: a sign and the second byte of its wide letter; 0xFF, the end */
     WRITING = 0x80072218, FILLING = 0x8007221C, /* a file of ours has just been made, or is half written */
     TURN = 0x80072220,
+    WHOLE_TITLE = 0x40,
 };
 
 /* The file whose handle is where a0 says is closed, if it was open. 80071408 */
@@ -107,6 +109,7 @@ uint32_t text_in_capitals(uint32_t pc)
     return R[RA];
 }
 
+#ifndef R64_JPN /* that disc keeps the titles as they are in the files, and writes its own ready made */
 /* A file's title, in the wide letters of the card's own screen (two bytes each), into plain ones, where it is: 4 bytes after
  * a0; 32 at most. 8007060C */
 static void in_plain_letters(uint32_t file)
@@ -163,19 +166,25 @@ uint32_t text_wide(uint32_t pc)
     default: return leave_it(pc);
     }
 }
+#endif
 
 /* Reads the next file of the list. Another game's: its title and how many slots it takes. This game's own, which is the last one
  * in the list: the games kept as well. 8006FFF0 */
 uint32_t card_file_read(uint32_t pc)
 {
-    enum { NAME = 0x10, ICONS = 0x50, HEAD = 0x1D0, HANDLE = 0x268, FAILS = 0x250 }; /* in the stack; FAILS is what card_not_read gets */
+    enum { NAME = 0x10, ICONS = 0x50, HEAD = 0x1D0, FAILS = 0x250, TEXT = 0x268, /* in the stack; FAILS is what card_not_read gets */
+#ifdef R64_JPN
+           HANDLE = 0x288, FRAME = 0x2B8, UNKNOWN = S7, MANY = S5, PIECE = S6 };
+#else
+           HANDLE = 0x268, FRAME = 0x298, UNKNOWN = S6, MANY = S7, PIECE = S5 };
+#endif
     uint32_t c, k, i, n;
     SPARE(COMPILED | NO_V0);
     switch (pc) {
-    case 0: /* s3: the slot; s2: which file; s6: its title is not known; s7: how many slots */
+    case 0: /* s3: the slot; s2: which file; UNKNOWN: its title is not; MANY: how many slots */
         c = saves();
-        frame_in(0x298, 0x270, 8);
-        R[S1] = 0x80060000; R[S6] = 0; R[S3] = r32(c + C_SLOTS);
+        frame_in(FRAME, FRAME - 0x28, 8);
+        R[S1] = 0x80060000; R[UNKNOWN] = 0; R[S3] = r32(c + C_SLOTS);
         w32(R[SP] + FAILS, R[SP] + HANDLE); w32(R[SP] + FAILS + 4, R[S3]);
         w32(R[SP] + HANDLE, 0xFFFFFFFFu);
         if (i32(c + C_FILE) >= i32(c + C_FILES)) { /* that was all */
@@ -205,7 +214,7 @@ uint32_t card_file_read(uint32_t pc)
         n = mem_r8(R[SP] + HEAD + 2); /* 0x11 to 0x13: that it has from 1 to 3 icons */
         w32(slot(R[S3]) + S_ICONS, n - 0x10);
         if (n - 0x11 >= 3) {
-            R[S6] = 1;
+            R[UNKNOWN] = 1;
             if (n == 3) { /* a file of the same authors' */
                 R[A0] = ANOTHER_NAME; R[A1] = saves() + C_LIST + R[S2] * FILE_; CALL(80048090, 2, 80070200);
                 if (!R[V0]) w32(0x80069074, 42);
@@ -213,11 +222,18 @@ uint32_t card_file_read(uint32_t pc)
             w32(slot(R[S3]) + S_ICONS, 1);
             if (r32(slot(R[S3]) + S_OURS) && still_waiting()) goto fails;
         }
-        R[S7] = R[S6] ? 1 : mem_r8(R[SP] + HEAD + 3);
-        R[S1] = 0x80060000; R[S0] = R[S3] * SLOT;
+        R[MANY] = R[UNKNOWN] ? 1 : mem_r8(R[SP] + HEAD + 3);
         k = slot(R[S3]);
         w32(k + S_FILE, R[S2]);
-        if (!R[S6]) {
+#ifdef R64_JPN
+        if (R[UNKNOWN]) {
+            for (i = 0; i < 25; i++) mem_w8(R[SP] + TEXT + i, mem_r8(THERE(0x8006EF10) + i));
+            R[A0] = k + S_TITLE; R[A1] = R[SP] + TEXT; CALL(800480B0, 2, THERE(80070790));
+        } else for (R[S1] = 0; (int32_t)R[S1] < (int32_t)R[MANY]; R[S1]++) /* as it is, and in all the slots it takes */
+            for (R[S0] = 0; R[S0] < WHOLE_TITLE; R[S0]++) mem_w8(slot(R[S3] + R[S1]) + S_TITLE + R[S0], mem_r8(R[SP] + HEAD + 4 + R[S0]));
+#else
+        R[S1] = 0x80060000; R[S0] = R[S3] * SLOT;
+        if (!R[UNKNOWN]) {
             mem_w8(k + S_TITLE, 0);
             if (mem_r8(R[SP] + HEAD + 4) & 0x80) in_plain_letters(R[SP] + HEAD);
             mem_w8(R[SP] + HEAD + 0x23, 0);
@@ -225,10 +241,11 @@ uint32_t card_file_read(uint32_t pc)
         } else for (i = 0; i < 13; i++) mem_w8(k + S_TITLE + i, mem_r8(NO_TITLE + i));
         R[S0] = R[S3] * SLOT; R[S1] = 0x80060000;
         in_capitals(slot(R[S3]) + S_TITLE);
-        if (r32(slot(R[S3]) + S_OURS) && R[S6]) R[S2] = saves() + C_GAMES; /* nobody uses it: only to leave what the original leaves */
-        if (r32(slot(R[S3]) + S_OURS) && !R[S6]) {
+#endif
+        if (r32(slot(R[S3]) + S_OURS) && R[UNKNOWN]) R[S2] = saves() + C_GAMES; /* nobody uses it: only to leave what the original leaves */
+        if (r32(slot(R[S3]) + S_OURS) && !R[UNKNOWN]) {
             if (i32(slot(R[S3]) + S_ICONS) > 0) {
-                R[S4] = R[SP] + ICONS; R[S5] = BLOCK_; /* they are read only to go past them */
+                R[S4] = R[SP] + ICONS; R[PIECE] = BLOCK_; /* they are read only to go past them */
                 for (R[S1] = 0; (int32_t)R[S1] < i32(slot(R[S3]) + S_ICONS); R[S1]++) {
                     R[S0] = 0; R[S2] = R[S1] * BLOCK_;
                     do {
@@ -250,28 +267,40 @@ uint32_t card_file_read(uint32_t pc)
             }
             CALL_AT(0x80071BD0, 0, 80070478);
             if (R[V0]) {
-                R[S6] = 1;
+                R[UNKNOWN] = 1;
                 if (still_waiting()) goto fails;
             } else { CALL_AT(0x800719D8, 0, 800704B8); }
         }
         R[A0] = R[SP] + HANDLE; CALL_AT(0x80071408, 1, 800704C0);
-        if (R[S6]) {
+        if (R[UNKNOWN]) {
             if (r32(slot(R[S3]) + S_OURS)) {
                 flags_on(F_LOADED);
                 CALL_AT(0x80071A64, 0, 80070504);
                 CALL_AT(0x800719D8, 0, 8007050C);
             }
-        } else for (n = 1; (int32_t)n < (int32_t)R[S7]; n++) /* the others it takes, the same */
+        } else for (n = 1; (int32_t)n < (int32_t)R[MANY]; n++) /* the others it takes, the same */
             for (i = 0; i < SLOT; i += 4) w32(slot(R[S3] + n) + i, r32(slot(R[S3]) + i));
         c = saves();
-        w32(c + C_FILE, r32(c + C_FILE) + 1); w32(c + C_SLOTS, r32(c + C_SLOTS) + R[S7]);
+        w32(c + C_FILE, r32(c + C_FILE) + 1); w32(c + C_SLOTS, r32(c + C_SLOTS) + R[MANY]);
         goto out;
 fails:
         R[A0] = R[SP] + FAILS; CALL_AT(0x8006FE5C, 1, 800704A8);
-out:    return frame_out(0x298, 0x270, 8);
+out:    return frame_out(FRAME, FRAME - 0x28, 8);
     default: return leave_it(pc);
     }
 }
+
+#ifdef R64_JPN
+/* Its title in wide letters, whose two bytes are the other way round in a file; after its end, spaces. */
+static void title_put(uint32_t to)
+{
+    enum { TITLE_THERE = THERE(0x8005C3DC), SPACE_ = 0x8140 };
+    uint32_t n = 0, v;
+    do { v = mem_r16(TITLE_THERE + 2 * n); mem_w16(to + 2 * n, v); n++; } while (v);
+    for (; n < 32; n++) mem_w16(to + 2 * n, SPACE_);
+    for (n = 0; n < 32; n++) { v = mem_r16(to + 2 * n); mem_w16(to + 2 * n, (v >> 8 | v << 8) & 0xFFFF); }
+}
+#endif
 
 /* Writes the games (a0: the errand). First the file of ours there was is deleted, then a new one is made, then it is filled: a head
  * with a title and the icon, and the games. 800708C0 */
@@ -344,9 +373,13 @@ uint32_t card_file_written(uint32_t pc)
         if (R[V0]) goto out;
         for (i = 0; i < BLOCK_; i += 4) w32(R[SP] + HEAD + i, 0);
         R[S1] = 0xFFFFFFFFu; R[S0] = R[SP] + HEAD + 4;
-        mem_w8(R[SP] + HEAD, 'S'); mem_w8(R[SP] + HEAD + 1, 'C'); mem_w8(R[SP] + HEAD + 2, 0x13); mem_w8(R[SP] + HEAD + 3, 1); /* three icons, one slot */
+        mem_w8(R[SP] + HEAD, 'S'); mem_w8(R[SP] + HEAD + 1, 'C'); mem_w8(R[SP] + HEAD + 2, 0x10 + ICONS_KEPT); mem_w8(R[SP] + HEAD + 3, 1); /* so many icons, one slot */
+#ifdef R64_JPN
+        title_put(R[SP] + HEAD + 4);
+#else
         R[A0] = R[S0]; R[A1] = TITLE; CALL(80048120, 2, 80070C7C);
         R[A0] = R[S0]; R[A1] = 32; CALL_AT(0x80070760, 2, 80070C88);
+#endif
         R[S1] = 0; R[S2] = BLOCK_; R[S0] = GAME;
         R[A0] = 2; R[A1] = r32(G_ICON); R[A2] = 0; R[A3] = R[SP] + COLOURS_; w32(R[SP] + 0x10, R[SP] + ICON); w32(R[SP] + 0x14, 0);
         CALL(80018820, 4, 80070CB8);
@@ -360,7 +393,7 @@ uint32_t card_file_written(uint32_t pc)
         THREE_TRIED(R[S1], NOT_WRITTEN, R[SP] + FAILS, 80070D34);
         if (R[V0]) goto out;
         R[S2] = R[SP] + ICON; R[S4] = BLOCK_;
-        for (R[S3] = 0; R[S3] < 3; R[S3]++) {
+        for (R[S3] = 0; R[S3] < ICONS_KEPT; R[S3]++) {
             R[S1] = 0; R[S0] = R[S3] * BLOCK_;
             do {
                 R[A0] = r32(R[SP] + HANDLE); R[A1] = R[S2] + R[S0]; R[A2] = BLOCK_; CALL(80048C78, 3, 80070D5C);

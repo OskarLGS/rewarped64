@@ -3,6 +3,7 @@
 #ifndef SAVES_H
 #define SAVES_H
 #include "parts.h"
+#include "disc.h"
 #include "n_object.h"
 
 enum {
@@ -19,12 +20,12 @@ enum {
         S_OURS = 0x00,        /* this game's own file */
         S_ICONS = 0x04, S_FILE = 0x08, S_TITLE = 0x0C,
     C_LIST = 0x49C, FILE_ = 0x28,  /* the card's list of files, as the kernel gives it: first the name */
-    C_GAMES = 0x6F4, GAME_KEPT = 0x58C, /* the four games kept, and all of a file of ours */
-        K_MARK = 0x00,        /* 6 */
+    C_GAMES = 0x6F4, GAME_KEPT = LATER_DISC ? 0x590 : 0x58C, /* the four games kept, and all of a file of ours */
+        K_MARK = 0x00, MARK_OF_OURS = LATER_DISC ? 7 : 6,
         K_EMPTY = 0x04, K_NAME = 0x0C, K_WHICH = 0x28,
         K_SUM = 0x24, K_SALT = 0x278, /* of the first: the sum of them all, and a number at random that goes into it */
         K_VALUES = 0x78, VALUES = 0x80, /* words: the script's variables that are kept */
-        K_TIMES = 0x2BC,      /* the best times; those of the last levels, 0x2BC farther */
+        TIMES_OF_HALF = LATER_DISC ? 0x2C0 : 0x2BC, K_TIMES = TIMES_OF_HALF,      /* the best times; those of the last levels, as much farther */
     C_ALL = 0x1D74,
     BLOCK_ = 0x80, BLOCKS = 45, /* a file is written and read by blocks */
 };

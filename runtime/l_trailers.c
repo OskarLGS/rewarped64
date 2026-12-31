@@ -1,6 +1,7 @@
 /* Things that trail behind the object that made them: they take its pace, drift to the side while it is near, and ease their
  * own speed, drift and turn back to nothing (docs/11, "The code of the level files"). Written by hand from piece
  * FB9537B3A81DA415. */
+#include "disc.h"
 #include "stretch.h"
 #include "stretch_divide.h"
 
@@ -15,7 +16,7 @@ enum {
 static void ease_and_end(uint32_t o)
 {
     if (get(T_SPEED) | get(T_SIDE)) {
-        const uint32_t speed = get(T_SPEED), side = get(T_SIDE) - divide(speed, 0xF), second = speed + side;
+        const uint32_t speed = get(T_SPEED), side = get(T_SIDE) - divide(speed, PAL(0xF, 0xC)), second = speed + side;
         uint32_t spin, way, half;
         w32(OWN(0), speed);
         stack_moves(1);
@@ -129,7 +130,7 @@ void trailer_drifts(uint32_t at, uint32_t base)
         goto drifts;
     }
     case 0x2F0: drifts: {
-        const uint32_t pace = get(T_PACE), side = get(T_SIDE) + divide(pace * 0x1A, 0x12C000), drift = divide(pace * 0x44, 0x12C000);
+        const uint32_t pace = get(T_PACE), side = get(T_SIDE) + divide(pace * PAL(0x1A, 0x1F), 0x12C000), drift = divide(pace * PAL(0x44, 0x51), 0x12C000);
         const uint32_t facing = sar((get(T_FACING) << 20) - (get(T_WAY_FROM) << 20), 20);
         const uint32_t bent = ((int32_t)facing < 0 ? (int32_t)facing >= -0x400 : 0) | (0x400 < (int32_t)facing);
         put(T_KIND, 0); put(T_SIDE, side); put(T_DRIFT, drift); put(T_FACING, facing);

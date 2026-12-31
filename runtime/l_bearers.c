@@ -2,6 +2,7 @@
  * when it is made and carried along whenever it moves (docs/11, "The code of the level files"). Which companions it gets
  * is decided by flags of the game's record that the script's argument names, and by a few flags it keeps itself. Written by
  * hand from piece 90A67B2C32623DDF. */
+#include "disc.h"
 #include "stretch.h"
 
 enum {
@@ -11,7 +12,7 @@ enum {
     B_NEEDS_BEHIND = 0x18C, B_KIND_LEFT = 0x190, B_KIND_RIGHT = 0x194, B_NEEDS_AHEAD = 0x198,
     B_COUNT = 0x19C, B_ANSWER = 0xD4, B_HOW_MANY = 0xD8, B_WORKING_ON = 0x5C,
     G_FLAGS_A = 0x234, G_FLAGS_B = 0xB8, G_FLAGS_C = 0x2BC, G_FLAGS_D = 0x2C4, /* each a pair of words: 64 flags */
-    ASKS_FOR_HEIGHT = 0xFFFFFCEFu                                    /* the question the script is asked about the ground */
+    ASKS_FOR_HEIGHT = PAL(0xFFFFFCEFu, 0xFFFFFBA4u)                                    /* the question the script is asked about the ground */
 };
 
 static inline void push4(uint32_t a, uint32_t b, uint32_t c, uint32_t d)
@@ -118,7 +119,7 @@ void bearer_pair(uint32_t at, uint32_t base)
         {
             const uint32_t first = r32(R[S7] + 0x20), second = r32(R[S7] + 0x1C);
             w32(OWN(1), 0); w32(OWN(2), 0);
-            if (second ? first : 0) { w32(OWN(2), 0xFFFFF600u); w32(OWN(1), 0x800); }
+            if (second ? first : 0) { w32(OWN(2), PAL(0xFFFFF600u, 0xFFFFF426u)); w32(OWN(1), PAL(0x800, 0x97B)); }
             mem_w16(o + 0x2E, 0x0E56); mem_w16(o + 0x30, 0x03E3); mem_w16(o + 0x32, 0x05EF);
             if (second) {
                 push4(0x12C00 + r32(ARG(2)), get(O_AT) + 0x1600, get(O_AT + 4) + r32(OWN(1)), 0x20);
@@ -215,7 +216,7 @@ void bearer_follows(uint32_t at, uint32_t base)
         if (who) {
             put(B_WORKING_ON, who);
             if (get(B_NEEDS_BEHIND)) {
-                w32(R[S6] + 4, ASKS_FOR_HEIGHT); w32(R[S6], z - 0x2E00);
+                w32(R[S6] + 4, ASKS_FOR_HEIGHT); w32(R[S6], z - PAL(0x2E00, 0x3684));
                 w32(who + 0x60, x - 0x1200);
                 stack_moves(2);
                 GO(0xC98);
@@ -230,7 +231,7 @@ void bearer_follows(uint32_t at, uint32_t base)
         if (who) {
             put(B_WORKING_ON, who);
             if (get(B_NEEDS_AHEAD)) {
-                w32(R[S6] + 4, ASKS_FOR_HEIGHT); w32(R[S6], get(O_AT + 4) - 0x2E00);
+                w32(R[S6] + 4, ASKS_FOR_HEIGHT); w32(R[S6], get(O_AT + 4) - PAL(0x2E00, 0x3684));
                 w32(who + 0x60, get(O_AT) + 0x4200);
                 stack_moves(2);
                 GO(0xD28);
@@ -247,16 +248,16 @@ void bearer_follows(uint32_t at, uint32_t base)
         if (get(B_PLAIN)) {
             a = 0; b = 0;
             if (get(B_KIND_LEFT)) {
-                if (get(B_KIND_RIGHT)) { a = 0xFFFFDA00u; b = 0xFFFFC800u; }
-                else if (get(B_COUNT)) { a = 0xFFFFDA00u; b = 0xFFFFF600u; }
-                else { a = 0xFFFFD200u; b = 0; }
+                if (get(B_KIND_RIGHT)) { a = PAL(0xFFFFDA00u, 0xFFFFD2F7u); b = PAL(0xFFFFC800u, 0xFFFFBDA2u); }
+                else if (get(B_COUNT)) { a = PAL(0xFFFFDA00u, 0xFFFFD2F7u); b = PAL(0xFFFFF600u, 0xFFFFF426u); }
+                else { a = PAL(0xFFFFD200u, 0xFFFFC97Cu); b = 0; }
             } else if (get(B_KIND_RIGHT)) {
-                if (get(B_COUNT)) { a = 0x800; b = 0xFFFFC800u; }
-                else { a = 0; b = 0xFFFFD200u; }
-            } else if (get(B_PAIR_A) && get(B_PAIR_B)) { a = 0x800; b = 0xFFFFF600u; }
+                if (get(B_COUNT)) { a = PAL(0x800, 0x97B); b = PAL(0xFFFFC800u, 0xFFFFBDA2u); }
+                else { a = 0; b = PAL(0xFFFFD200u, 0xFFFFC97Cu); }
+            } else if (get(B_PAIR_A) && get(B_PAIR_B)) { a = PAL(0x800, 0x97B); b = PAL(0xFFFFF600u, 0xFFFFF426u); }
             w32(OWN(0), a); w32(OWN(1), b);
         } else if ((int32_t)get(B_COUNT) < 2) { w32(OWN(0), 0); w32(OWN(1), 0); }
-        else { w32(OWN(0), 0x800); w32(OWN(1), 0xFFFFF600u); }
+        else { w32(OWN(0), PAL(0x800, 0x97B)); w32(OWN(1), PAL(0xFFFFF600u, 0xFFFFF426u)); }
         who = get(B_PAIR_A);
         if (who) {
             x = get(O_AT) + 0x1600; z = get(O_AT + 4) + r32(OWN(0));

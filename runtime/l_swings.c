@@ -1,6 +1,7 @@
 /* Things that hang about a point and swing round it: each follows the object that made it, turned by the angle it is given,
  * or flies off in a line from it (docs/11, "The code of the level files"). The piece is in four level files. Written by
  * hand from piece 02A77C8F13B54691. */
+#include "disc.h"
 #include "stretch.h"
 
 enum { O_WHERE_FIXED = 0x9C, O_DISTANCE = 0xD8, O_WAYS = 0x134, O_BY = 0x13C, O_SHOWN = 0x120,
@@ -116,7 +117,7 @@ void swing_goes_off(uint32_t at, uint32_t base)
         const uint32_t x = get(O_AT) + get(O_SPEED), y = get(O_AT + 4) + get(O_SPEED + 4), z = get(O_AT + 8) + get(O_SPEED + 8);
         v = get(O_SINCE) - r32(OWN(0));
         put(O_AT, x); put(O_AT + 4, y); put(O_AT + 8, z);
-        if ((int32_t)v < 0xF) { push2(get(O_CARRIED), 0); GO(0x4E8); }
+        if ((int32_t)v < PAL(0xF, 0xC)) { push2(get(O_CARRIED), 0); GO(0x4E8); }
         stack_moves(-1);
         DONE;
     }

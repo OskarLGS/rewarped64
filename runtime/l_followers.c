@@ -3,6 +3,7 @@
  * copies that share some of their stretches, so most of what is here is a body that is reached from more than one place;
  * the place it goes on at is counted from where the body began in the copy it is in. Written by hand from piece
  * 353A0D1527F76590. */
+#include "disc.h"
 #include "stretch.h"
 #include "stretch_divide.h"
 
@@ -333,16 +334,16 @@ void follow_heading(uint32_t at, uint32_t base)
         uint32_t side = sar(sar((get(O_HEADING) << 20) - (turn << 20), 20), 3), aside, sum, now, t0, step;
         put(F_LEAN, v); put(0xA0, side);
         stack_moves(-2);
-        if (0x22 < (int32_t)size_of(side)) put(0xA0, (int32_t)side >= 0 ? 0x22 : 0xFFFFFFDEu);
+        if (PAL(0x22, 0x28) < (int32_t)size_of(side)) put(0xA0, (int32_t)side >= 0 ? PAL(0x22, 0x28) : PAL(0xFFFFFFDEu, 0xFFFFFFD8u));
         aside = get(0xA0);
         sum = turn + aside;
         t0 = get(F_WAY_NOW);
-        step = t0 + sar(aside * 0x1E - t0, 5);
+        step = t0 + sar(aside * PAL(0x1E, 0x19) - t0, 5);
         now = get(O_TURN);
         t0 = sar((v << 20) - (now << 20), 20);
         t0 = sar(t0, 4);
         put(F_WAY, sum); put(F_WAY_NOW, step); put(F_LEAN, t0);
-        if (0x16 < (int32_t)size_of(t0)) put(F_LEAN, (int32_t)t0 >= 0 ? 0x16 : 0xFFFFFFEAu);
+        if (PAL(0x16, 0x1B) < (int32_t)size_of(t0)) put(F_LEAN, (int32_t)t0 >= 0 ? PAL(0x16, 0x1B) : PAL(0xFFFFFFEAu, 0xFFFFFFE5u));
         put(O_TURN, now + get(F_LEAN));
         DONE;
     }
@@ -414,7 +415,7 @@ void follow_third(uint32_t at, uint32_t base)
  * is made at once */
 static uint32_t held_in_a_band(uint32_t o, uint32_t band) /* the table the band stands for is picked from the object's own */
 {
-    put(0x15C, R[S3] + (band == 1 ? 0xE8 : band == 2 ? 0xC8 : band == 3 ? 0x8C : 0x60));
+    put(0x15C, R[S3] + (band == 1 ? PAL(0xE8, 0xEC) : band == 2 ? PAL(0xC8, 0xCC) : band == 3 ? 0x8C : 0x60));
     stack_moves(-1);
     return 0x1C64;
 }
@@ -429,16 +430,16 @@ static uint32_t heading_wait(uint32_t o) /* 0x1E5C: turn to the owner's way, cou
     const uint32_t turn = get(F_WAY), yaw = get(O_HEADING), here = get(O_TURN);
     uint32_t side = sar(sar((yaw << 20) - (turn << 20), 20), 3), aside, ease, t, count;
     put(0xA0, side);
-    if (0x22 < (int32_t)size_of(side)) put(0xA0, (int32_t)side >= 0 ? 0x22 : 0xFFFFFFDEu);
+    if (PAL(0x22, 0x28) < (int32_t)size_of(side)) put(0xA0, (int32_t)side >= 0 ? PAL(0x22, 0x28) : 0u - PAL(0x22, 0x28));
     aside = get(0xA0);
     t = sar((0x18Eu << 20) - (here << 20), 20);
     t = sar(t, 4);
     put(F_WAY, turn + aside); put(F_LEAN, t);
-    if (0x16 < (int32_t)size_of(t)) put(F_LEAN, (int32_t)t >= 0 ? 0x16 : 0xFFFFFFEAu);
+    if (PAL(0x16, 0x1B) < (int32_t)size_of(t)) put(F_LEAN, (int32_t)t >= 0 ? PAL(0x16, 0x1B) : 0u - PAL(0x16, 0x1B));
     ease = here + get(F_LEAN);
     count = get(0x10C) + 1;
     put(O_TURN, ease); put(0x10C, count);
-    if (0x16 < (int32_t)count) put(0x10C, 0x16);
+    if (PAL(0x16, 0x1B) < (int32_t)count) put(0x10C, PAL(0x16, 0x1B));
     t = (get(F_WAY_NOW) + get(0x10C)) & 0xFFF;
     w32(R[S6] + 4, 0x2800); w32(R[S6], 0x12C000);
     put(F_WAY_NOW, t);
@@ -458,14 +459,14 @@ void follow_fourth(uint32_t at, uint32_t base)
         stack_moves(3);
         w32(OWN(3), 0);
         stack_moves(1);
-        sum = get(O_ALONG) + divide(get(F_LAP), 0x1E);
+        sum = get(O_ALONG) + divide(get(F_LAP), PAL(0x1E, 0x19));
         w32(OWN(3), sum);
         if (!((int32_t)sum < (int32_t)get(F_RANGE))) w32(OWN(3), sum - get(F_RANGE));
         GO(0x1800);
     }
     case 0x1810: {
         const uint32_t third = r32(R[S6] - 0xC), second = r32(R[S6] - 0x10), first = r32(R[S6] - 0x14);
-        put(O_DOES, 0x40010); put(F_LAP, r32(TOP) * 0x1E);
+        put(O_DOES, 0x40010); put(F_LAP, r32(TOP) * PAL(0x1E, 0x19));
         put(0x68, third); put(0x64, second); put(0x60, first);
         put(F_DISTANCE, 0); w32(OWN(0), 0);
         stack_moves(-4);
@@ -578,7 +579,7 @@ void follow_moves(uint32_t at, uint32_t base)
     case 0x2118: {
         uint32_t list, step, here, next;
         if (!get(0x15C)) DONE;
-        if (!((int32_t)(get(O_SINCE) - get(O_WAITED)) >= 0xF)) DONE;
+        if (!((int32_t)(get(O_SINCE) - get(O_WAITED)) >= PAL(0xF, 0xC))) DONE;
         w32(OWN(0), 0); put(O_WAITED, get(O_SINCE)); w32(OWN(1), 0);
         stack_moves(2);
         step = get(0x160); list = get(0x15C);
@@ -628,7 +629,7 @@ void follow_moves(uint32_t at, uint32_t base)
     case 0x23B0: if (get(O_IS) & IS_ASKED) GO(0x23CC);
         goto late_wait;
     case 0x2430: late_wait: {
-        const uint32_t late = (int32_t)(get(O_SINCE) - get(O_WAITED)) >= 0x24, none = get(0x4C) == 0;
+        const uint32_t late = (int32_t)(get(O_SINCE) - get(O_WAITED)) >= PAL(0x24, 0x1E), none = get(0x4C) == 0;
         if (late && none) GO(0x2470);
         DONE;
     }
