@@ -47,9 +47,12 @@ static void bring(uint8_t *to, uint32_t n)
     dma_read(to, rom + pos, n);
     pos += n;
 }
+static uint32_t ahead_n, ahead_pos; /* what is on its way to the half of in_buf not being read (fill) */
+static uint8_t *ahead_to;
 static const uint8_t *piece(uint32_t n) /* up to PIECE bytes, in in_buf */
 {
     uint32_t odd = pos & 1;
+    ahead_n = 0;
     pos -= odd;
     bring(in_buf, n + odd);
     return in_buf + odd;
@@ -151,6 +154,27 @@ enum { IS_MATCH = 0, IS_REP = 192, IS_REP_G0 = 204, IS_REP_G1 = 216, IS_REP_G2 =
        L_CHOICE = 0, L_CHOICE2 = 1, L_LOW = 2, L_MID = 130, L_HIGH = 258 };
 
 /* The next piece of the stream; zeros past its end (a stream may read a few bytes beyond it). */
+#ifdef N64
+/* In two halves: while one is unpacked the other one comes, so that the processor does not stand waiting for the cartridge. */
+static const uint8_t *fill(const uint8_t **end)
+{
+    enum { HALF = PIECE / 2 };
+    uint32_t odd = pos & 1, n = in_left < HALF - odd ? in_left : HALF - odd;
+    uint8_t *to = in_buf;
+    if (!n) { memset(in_buf, 0, 8); *end = in_buf + 8; return in_buf; }
+    if (ahead_n == n && ahead_pos == pos && (ahead_to == in_buf || ahead_to == in_buf + HALF)) { to = ahead_to; dma_wait(); pos += n; }
+    else { pos -= odd; bring(to, n + odd); }
+    in_left -= n;
+    ahead_n = in_left < HALF ? in_left : HALF;
+    if (ahead_n && !(pos & 1)) {
+        ahead_to = to == in_buf ? in_buf + HALF : in_buf; ahead_pos = pos;
+        data_cache_hit_writeback_invalidate(ahead_to, ahead_n);
+        dma_read_async(ahead_to, rom + pos, ahead_n);
+    } else ahead_n = 0;
+    *end = to + odd + n;
+    return to + odd;
+}
+#else
 static const uint8_t *fill(const uint8_t **end)
 {
     uint32_t n = in_left < PIECE ? in_left : (uint32_t)PIECE;
@@ -161,6 +185,7 @@ static const uint8_t *fill(const uint8_t **end)
     *end = p + n;
     return p;
 }
+#endif
 #define IN() (ip == iend ? (ip = fill(&iend), *ip++) : *ip++)
 #define NORM() do { if (range < (1u << 24)) { range <<= 8; code = code << 8 | IN(); } } while (0)
 #define BIT(p, b) do { uint16_t *p_ = (p); uint32_t bound_ = (range >> 11) * *p_; \
@@ -776,14 +801,21 @@ void pack_sector(uint32_t lba, uint8_t *out)
  *
  * One moment is known by heart: every way out of a level goes through the same short scene and from there to the room between levels, which wants a
  * megabyte at once. During the scene its pages are brought. */
-#if defined R64_EUR || defined R64_JPN
-enum { SCENE = 0, SCENE_END = 0 }; /* those sectors are the USA disc's */
+/* Where the scene's file is on each disc, and where the room's begins: first sectors. */
+#ifdef R64_EUR
+enum { SCENE = 97968, SCENE_END = SCENE + 26 * 32, ROOM = 1611 };
+#elif defined R64_JPN
+enum { SCENE = 97648, SCENE_END = SCENE + 12 * 32, ROOM = 5268 };
 #else
-enum { SCENE = 6927, SCENE_END = 7311 };
+enum { SCENE = 6927, SCENE_END = SCENE + 12 * 32, ROOM = 1515 };
 #endif
 enum { ROOM_PAGES = 14, HELD = 32,
        WORTH = 3 << 10 /* packed bytes: with fewer, a page comes quickly enough when it is asked for */, LEAVE_FREE = 256 << 10 };
-static const uint16_t room_pages[ROOM_PAGES] = { 1515, 1579, 1611, 1643, 1675, 1899, 1931, 1963, 1995, 2027, 2059, 2187, 1707, 2475 }; /* first sector of each: the first twelve always, whatever the corner of the room */
+#ifdef R64_EUR /* which pages of its file: the first ones always, whatever the corner of the room */
+static const uint8_t room_pages[ROOM_PAGES] = { 0, 2, 3, 4, 5, 11, 12, 13, 14, 15, 20, 6, 29, 26 };
+#else
+static const uint8_t room_pages[ROOM_PAGES] = { 0, 2, 3, 4, 5, 12, 13, 14, 15, 16, 17, 21, 6, 30 };
+#endif
 static struct { uint32_t is /* the page, plus one */, used; uint8_t *at; } held[HELD];
 static int n_held, closed;             /* places with memory; nobody may keep any now (pack_let_go) */
 static uint32_t clock_held, last, last_end; /* the last page asked for that was worth it, and the end of its file; 0: none */
@@ -822,7 +854,7 @@ static uint32_t worth(uint32_t p) /* how many bytes of it have to be unpacked; t
 static uint32_t room_page(int k) /* the pages of that room, by number */
 {
     static uint32_t is[ROOM_PAGES], end;
-    if (!is[k]) is[k] = page_at(room_pages[k], &end) + 1;
+    if (!is[k]) is[k] = page_at(ROOM + room_pages[k] * 32u, &end) + 1;
     return is[k] - 1;
 }
 static int soon(uint32_t p)

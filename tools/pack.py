@@ -201,6 +201,7 @@ def unaplib(z, size):
 # The two level files read again and again: the room between levels, and the scene shown on the way there and when a life is
 # lost. With LZMA the console stood still 2 to 3 seconds for the first and 0.6 for the second (docs/08).
 OFTEN = ("S0000002.NSF", "S000003B.NSF")
+PASSED = 4  # with seen: how many times more often a player goes through them than the runs that were counted
 QUICK_SIZE = 61_400_000  # the ROM is some 3 MB more and must not pass 66,977,792; with a snapshot in it (tools/bench.sh) another 2.2
 
 
@@ -520,7 +521,7 @@ def main():
             change(lba, kept)
         for lba, n in levels:
             change(lba, one_language(read_pages(lba, n), lang))
-    through, often = {lba for name, lba, _ in game if name[-12:] in OFTEN and cut == PAGE}, set()  # the level files in OFTEN, and their entries
+    through, often = {lba for name, lba, _ in game if name[-12:] in OFTEN}, set()  # the level files in OFTEN, and their entries
     extents, plain, recipes, known, bare, sheets = [], bytearray(), [], {}, {}, {}  # bare: the recordings to be left as they are; sheets: the pages of textures
     at = 0
     for lba, n in levels + [(end, 0)]:
@@ -569,6 +570,9 @@ def main():
         wanted = {e: seen[zlib.crc32(e)] for e in entries if zlib.crc32(e) in seen}
         whole = 20 + 16 * len(extents) + 12 * len(recipes) + len(plain) + sum(len(t) + 4 * len(i) for t, i in recipes) + 8 * len(known) \
             + sum(map(len, blobs)) + PAGE * len(sheets) + sum(map(len, bare)) + 16 * len(bare) + 8 * len(sheets) + 64 + len(entries)
+        if cut < PAGE:  # by pieces it is known which of them are wanted: those only, and they weigh more
+            wanted.update({e: wanted[e] * PASSED for e in often if e in wanted})
+            often = set()
         entries, blobs, sizes = choose(entries, blobs, sizes, often, quick - whole, wanted)
         blobs, sizes = tuple(blobs), tuple(sizes)
     entries += list(sheets) + list(bare)  # last, as they are

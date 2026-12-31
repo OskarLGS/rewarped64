@@ -3,6 +3,8 @@
  *
  *   R64_POOL=<KB>[,<ahead>[,<spoil>]]   with R64_CD=direct and a raw disc image, on Linux
  *   R64_POOL_LOG=<file>                 a line for each frame (tools/pool.py adds it up)
+ *   R64_POOL_TOUCHES=<file>             a line for each piece brought: the frame, the sector and the byte in it that was asked for (tools/seen.py)
+ *   R64_POOL_SLOTS=800611B8             where the game keeps its list of places: this, on the European disc; 80061458, on the Japanese
  *
  * A piece that is not in the pool has no permissions and is full of rubbish. The game's first touch ends in a signal; then
  * the piece longest without use is taken away, and the wanted one is made again: what the disc says, and over it the words
@@ -30,7 +32,8 @@
 #include "r64.h"
 #include "trace_pool.h"
 
-enum { PIECE = 4096, WORDS = PIECE / 4, ALL = RAM_SIZE / PIECE, SLOTS = 0x80061058u, RUBBISH = 0xDB };
+enum { PIECE = 4096, WORDS = PIECE / 4, ALL = RAM_SIZE / PIECE, RUBBISH = 0xDB };
+static uint32_t SLOTS = 0x80061058u;
 static const uint8_t *disc;
 static size_t disc_long;
 static uint32_t word_of[RAM_SIZE / 4]; /* what the disc put in each word of memory last: which word of its data plus one, 0 nothing. (The pages do not start at a multiple of 4 KB, unless R64_EVEN) */
@@ -44,7 +47,7 @@ static struct Piece {
 } piece[ALL];
 static uint64_t now;
 static uint32_t in_pool, last_missing;
-static FILE *out;
+static FILE *out, *touches;
 static struct { uint32_t brought, blocks, changed, apart, touched, sectors, early; } f; /* this frame */
 static uint64_t brought, taken, taken_changed, words_back;
 static uint32_t most_kept, most_live;
@@ -134,6 +137,8 @@ static void touch(int sig, siginfo_t *info, void *context)
     if (!q->in) {
         if (in_cartridge(p)) { fill(p); q->apart = 1; f.apart++; }
         else {
+            uint32_t w = word_of[(uint32_t)((uint8_t *)info->si_addr - ram) / 4];
+            if (touches && w) fprintf(touches, "touch %lu %u %u\n", hw_frames, (unsigned)((w - 1) / 512), (unsigned)((w - 1) % 512 * 4));
             bring(p, now); f.blocks += blocks(p); last_missing = p;
             if (ahead) also((p * PIECE - base) % 0x2000 < PIECE ? p + 1 : p - 1, now - 1);
         }
@@ -230,6 +235,8 @@ void pool_open(const char *asked, const char *image)
     a.sa_sigaction = touch; a.sa_flags = SA_SIGINFO | SA_NODEFER;
     sigaction(SIGSEGV, &a, 0);
     cd_landing = landed;
+    if (getenv("R64_POOL_SLOTS")) SLOTS = (uint32_t)strtoul(getenv("R64_POOL_SLOTS"), 0, 16);
+    if (getenv("R64_POOL_TOUCHES") && !(touches = fopen(getenv("R64_POOL_TOUCHES"), "w"))) fatal("cannot write the pool's touches");
     if (getenv("R64_POOL_LOG") && !(out = fopen(getenv("R64_POOL_LOG"), "w"))) fatal("cannot write the pool's log");
 }
 
@@ -238,6 +245,7 @@ void pool_report(void)
     printf("pool: %llu pieces brought, %llu taken away (%llu of them written since they came), %llu words of the game's put back; kept apart at most %u bytes, %u in pages in use\n",
            (unsigned long long)brought, (unsigned long long)taken, (unsigned long long)taken_changed, (unsigned long long)words_back, (unsigned)most_kept, (unsigned)most_live);
     if (out) fclose(out);
+    if (touches) fclose(touches);
     pool_whole(); first = end = 0; cd_landing = 0;
 }
 #else
