@@ -543,8 +543,8 @@ static __attribute__((noinline, noreturn)) void run_all(void)
             if (hi != EOF && sticks) { int kind = fgetc(sticks); if (kind != EOF && fread(pad_sticks, 1, 4, sticks) == 4) pad_kind = kind; }
         }
 #ifdef OUR_PAGE
-#ifdef PAGE_TEST /* a person's hands, for a script. 1: from a snapshot, with a recording: pause, L, right twice, A, down, right, down, right, B, pause.
-                  * 2: from the start: to the title's menu, its third line, right, A, B, up, X */
+#ifdef PAGE_TEST /* a person's hands, for a script. 1: from a snapshot, with a recording: pause, L, down, right twice, A, down, right, down, right, B, pause.
+                  * 2: from the start: to the title's menu, its third line, down, right, A, B, up, X */
         {
             static const struct { uint16_t at, button; } hands[] = {
 #if defined LANGUAGES /* and there: the third line, right (the other language), B */
@@ -552,9 +552,9 @@ static __attribute__((noinline, noreturn)) void run_all(void)
 #elif defined R64_JPN /* and there, where the opening is not passed over: down through the rows, B */
                 { 2200, 6 }, { 2230, 6 }, { 2330, 14 }, { 2500, 6 }, { 2620, 6 }, { 2740, 6 }, { 2860, 15 },
 #elif PAGE_TEST == 2
-                { 700, 3 }, { 1000, 3 }, { 2400, 6 }, { 2430, 6 }, { 2520, 14 }, { 2600, 5 }, { 2640, 14 }, { 2760, 15 }, { 2820, 4 }, { 2880, 14 },
+                { 700, 3 }, { 1000, 3 }, { 2400, 6 }, { 2430, 6 }, { 2520, 14 }, { 2570, 6 }, { 2600, 5 }, { 2640, 14 }, { 2760, 15 }, { 2820, 4 }, { 2880, 14 },
 #else
-                { 60, 3 }, { 150, 10 }, { 180, 5 }, { 200, 5 }, { 220, 14 }, { 320, 6 }, { 340, 5 }, { 400, 6 }, { 420, 5 }, { 480, 15 }, { 560, 3 },
+                { 60, 3 }, { 150, 10 }, { 165, 6 }, { 180, 5 }, { 200, 5 }, { 220, 14 }, { 320, 6 }, { 340, 5 }, { 400, 6 }, { 420, 5 }, { 480, 15 }, { 560, 3 },
 #endif
             };
             static unsigned long began;

@@ -1,7 +1,7 @@
 /* What the player can choose (page.c), and what that needs from the others. */
 #include <stdint.h>
 enum { SIZES = 3 }; /* of the picture: main.c says which */
-extern int picture_size, picture_wanted, wobble, smooth, filter, lights, counter;
+extern int picture_size, picture_wanted, wobble, smooth, filter, straight, lights, counter;
 extern const char *const size_names[SIZES];
 void options_load(void), options_save(void), options_draw(void);
 int size_fits(int size);

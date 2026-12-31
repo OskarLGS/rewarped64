@@ -180,8 +180,10 @@ Up and down choose a line; left and right change it; `B` goes back. The choice i
 
 | Line | Choices |
 |---|---|
+| `LOOK` | All the lines about the picture at once: `AS ON THE PSX`, or `BEST OF N64` (with the Expansion Pak, at 640 by 480). `YOUR OWN` is what it says when they are a mixture, as at the start |
 | `PICTURE` | `512X240`, as the original; `512X480`, sharper; `640X480`, sharpest (in the busiest scenes a console paints half the lines, so as not to slow down). Press `A` to use it. The last two need the Expansion Pak |
 | `TEXTURES` | `SHARP`, as the original, or `SMOOTH`: their dots blended together, as N64 games do |
+| `WARPING` | `ON`, as the original: textures bend on big surfaces near the camera; or `OFF` |
 | `EDGES` | `SHARP`, as the original, or `SMOOTH` |
 | `SHAPES` | `STEADY`, or `WOBBLY`: they tremble as they move, as on the PSX |
 | `LIGHTS` | `SIMPLE`, or `RICH`: big explosions and glows, brighter and nearer to the original's. Not in the build for 4 MB |

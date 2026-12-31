@@ -4,13 +4,36 @@ Until now every choice was made when the ROM was built. This chapter is about le
 
 | Row | Choices | From when |
 |---|---|---|
+| Look | as on the PSX, best of N64, your own | at once; with a moment of black if the picture's size changes |
 | Picture | 512×240 (the original's), 512×480, 640×480 | on pressing A, after a moment of black |
 | Textures | sharp (the original's), smooth | at once |
+| Warping | on (the original's), off | at once; the drawing side is written apart |
 | Edges | sharp (the original's), smooth | at once |
 | Shapes | steady, wobbly (the original's) | at once |
 | Lights | simple, rich (nearer the original's) | at once |
 | FPS counter | off (the original's), on | at once |
 | Language (European disc, with two in the pack) | those the cartridge has | at once |
+
+## Two looks, and your own
+
+Seven rows about the picture are many for somebody who only wants the game to look as it did, or as well as it can. So the first row (31-12-2026) sets them all at once:
+
+| | As on the PSX | Best of N64 |
+|---|---|---|
+| Picture | 512×240 | 640×480; 512×240 where that does not fit |
+| Textures | sharp | smooth |
+| Warping | on | off |
+| Edges | sharp | smooth |
+| Shapes | wobbly | steady |
+| Lights | simple | rich, in the builds that have them |
+
+**The look is not kept anywhere.** It is worked out each time from the other rows (`look_now` in `n64/page.c`): if they are those of one of the two columns, it says so; if not, "your own". So there cannot be a look that says one thing and rows that say another, whatever the order in which they are touched. Left and right only go to one of the two: "your own" is a result, not a choice. The counter and the language have no say in it.
+
+A ROM started for the first time says "your own", because what it does is a mixture: all as the original but the shapes, which are steady. That was so before this row and has not been touched.
+
+A change of size takes the picture away for a moment. The row writes all the values first and asks for the size once, so there is one moment of black and not one for each thing; between two looks of the same size there is none.
+
+With nine rows (ten with two languages) the logo no longer fits above the heading: it stands beside it.
 
 ## Where the page goes
 
@@ -198,6 +221,7 @@ By script, in ares, with builds that press the buttons by themselves (`EXTRA=-DP
 - the European ROM with English and Spanish: the page and the menu change language, and the second start is in Spanish. Every sector of its pack was compared with the disc's;
 - the European ROM in Spanish alone: the menu's third line, the page without the language's row, and a level on a PAL and on an NTSC console, with the counters whole;
 - the textures' row (31-12-2026): four levels at 640 by 480 without and with the filter, side by side, and the page with its seven rows, over a recording that pauses and presses L (`EXTRA=-DSHOW_PAGE`; without it the page stays shut over a recording);
+- the look (31-12-2026, USA disc): the page as it starts, "best of N64", and back to "your own" after touching the warping; the size changes once; and level 1 played on with each of the two looks. The widths of the texts in the six languages were worked out from the letters, but the European and the Japanese page have only been compiled since the row was added, not looked at;
 - the Japanese ROM: every row of the page, the title's third line, and a game saved with a name, which is there after switching off.
 
 Not checked: any of it on a real console; flicker with 480 lines; how the smoothing looks on a television; the size's choice on the first screen, which nobody has looked at since it was written; and the speech in the second language, by ear. The whirl into a level at 640 dots was seen with a faint seam, and has not been looked at again.
