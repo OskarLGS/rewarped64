@@ -36,7 +36,7 @@ LIMITS:  .half -4096, 4092        # where the original cuts a place on the scree
 DELTA:   .half 0, 0               # from there to the picture being drawn
 	.half 0, 1, 1                   # how much bigger that one is: across, a fraction and 1; down. draw_size writes these and GROW
 	.half -1                        # what is kept of a place: all of it, or (-4) only whole pixels, as the original. draw_look writes it
-GROW:    .half 0, 0, 0, 0, 0, 0, 0, 0 # the same for places in pairs, x and y: the fractions, and the whole
+GROW:    .half 0, 0, 0, 0, 0, 0, 0, 0 # the same for places in pairs, x and y: the fractions, and the whole. The last fraction, which nobody uses: textures with their depth (draw_look)
 	.half 1, 1, 1, 1, 1, 1, 1, 1
 
 	# place (2), depth and flags (nothing to clip), colour, texture coordinate, distance and its inverse: both 1
@@ -282,16 +282,16 @@ Placed:
 	# times the distance to the screen, then onto it
 	vmudl v__, v_rf, v_n.e3
 	vmadm v__, v_ri, v_n.e3
-	vmadn v_rf, v_rf, v_n.e2
-	vmadh v_ri, v_ri, v_n.e2
-	vmudl v__, v_xf, v_rf
-	vmadm v__, v_xi, v_rf
-	vmadn v__, v_xf, v_ri
-	vmadh v_x, v_xi, v_ri
-	vmudl v__, v_yf, v_rf
-	vmadm v__, v_yi, v_rf
-	vmadn v__, v_yf, v_ri
-	vmadh v_y, v_yi, v_ri
+	vmadn v_tf, v_rf, v_n.e2
+	vmadh v_ti, v_ri, v_n.e2
+	vmudl v__, v_xf, v_tf
+	vmadm v__, v_xi, v_tf
+	vmadn v__, v_xf, v_ti
+	vmadh v_x, v_xi, v_ti
+	vmudl v__, v_yf, v_tf
+	vmadm v__, v_yi, v_tf
+	vmadn v__, v_yf, v_ti
+	vmadh v_y, v_yi, v_ti
 	vadd v_x, v_x, v_n.e4
 	vadd v_y, v_y, v_n.e5
 	vge v_x, v_x, v_limits.e0
@@ -332,8 +332,34 @@ Placed:
 	ssv v_y.e1, 26,t0
 	ssv v_x.e2, 48,t0
 	ssv v_y.e2, 50,t0
+#ifndef R64_FIRST_GAMES
+	lh t1, %lo(GROW) + 14
+	ssv v_x.e3, 72,t0
+	beqz t1, 1f
+	ssv v_y.e3, 74,t0
+	# how far each corner is and the inverse, for textures that do not bend. Their product is a half, where the triangles'
+	# routine expects one: a bit less to work with, and no way of going round
+	ssv v_di.e0, 16,t0
+	ssv v_df.e0, 18,t0
+	ssv v_ri.e0, 20,t0
+	ssv v_rf.e0, 22,t0
+	ssv v_di.e1, 40,t0
+	ssv v_df.e1, 42,t0
+	ssv v_ri.e1, 44,t0
+	ssv v_rf.e1, 46,t0
+	ssv v_di.e2, 64,t0
+	ssv v_df.e2, 66,t0
+	ssv v_ri.e2, 68,t0
+	ssv v_rf.e2, 70,t0
+	ssv v_di.e3, 88,t0
+	ssv v_df.e3, 90,t0
+	ssv v_ri.e3, 92,t0
+	ssv v_rf.e3, 94,t0
+1:
+#else
 	ssv v_x.e3, 72,t0
 	ssv v_y.e3, 74,t0
+#endif
 #ifndef R64_FIRST_GAMES
 	andi t1, t7, 6                  # (nothing in between touches t7)
 	bnez t1, Shine
@@ -458,6 +484,15 @@ Object:
 	vmudm v__, v_x, v_y
 	vmadh v_x, v_x, v_z
 1:
+#ifndef R64_FIRST_GAMES
+	lui t1, 1                       # all as far: nobody says how far they are
+	sw t1, VERTEX * 0 + 16(t0)
+	sw t1, VERTEX * 0 + 20(t0)
+	sw t1, VERTEX * 1 + 16(t0)
+	sw t1, VERTEX * 1 + 20(t0)
+	sw t1, VERTEX * 2 + 16(t0)
+	sw t1, VERTEX * 2 + 20(t0)
+#endif
 	slv v_x.e0, VERTEX * 0,t0
 	slv v_x.e2, VERTEX * 1,t0
 	j Colours

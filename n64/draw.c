@@ -943,6 +943,7 @@ static const Tile *tile_for(uint32_t page, uint32_t clut, int u0, int v0, int u1
  * whiteness and alpha: the colour is the corners', taken that far towards white. The black of a primitive that takes stays black */
 #define WHITENED(colour) RDPQ_COMBINER1((1, colour, TEX0, colour), (TEX0, 0, colour, 0))
 /* Bit 32: 2 * TEX0 * SHADE in 2-cycle mode (raw PSX vertex colour 0..255 = 0..2.0x), clamped cleanly to 1.0. */
+extern int straight; /* page.c: textures by their depth */
 extern int filter; /* page.c: the four texels around each dot, mixed */
 static int overbright, allow_overbright; /* allow: 1: if the colours need it; 2: whatever they are (the second game's objects, whose colours come later) */
 #define DOUBLED(m) ((m) & 32)
@@ -969,6 +970,7 @@ static uint64_t covered(int m, uint64_t other) /* what a mode does with the numb
 {
 #ifndef R64_FIRST_GAMES
     if (m & 3) other = (other & ~SOM_SAMPLE_MASK) | (filter ? SOM_SAMPLE_BILINEAR : SOM_SAMPLE_POINT);
+    if ((m & 3) == 2) other = (other & ~SOM_TEXTURE_PERSP) | (straight ? SOM_TEXTURE_PERSP : 0); /* (never for rectangles: they have no depth) */
 #endif
     return (other & ~SOM_COVERAGE_DEST_MASK) | (!smooth_edges ? SOM_COVERAGE_DEST_ZAP : m & 8 ? SOM_COVERAGE_DEST_SAVE : SOM_COVERAGE_DEST_CLAMP);
 }
@@ -2650,7 +2652,10 @@ void draw_look(int wobble, int smooth)
     for (i = 0; i < PROGRAMS; i++) {
         int16_t *d = scene_numbers((int)i);
         d[7] = wobble ? -4 : -1;
-        data_cache_hit_writeback(d, 16);
+#ifndef R64_FIRST_GAMES
+        d[15] = (int16_t)straight;
+#endif
+        data_cache_hit_writeback(d, 32);
     }
     half = wobble ? 0 : 2;
     smooth_edges = smooth;
