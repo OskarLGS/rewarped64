@@ -1,6 +1,7 @@
 /* The fruit that lies about to be picked up (docs/11, "The code of the level files"). The same code is in three pieces, the
  * rest of which is not the same; in two of them the last part is a few words farther on. Written by hand from
  * CA97828C857AB33D, AEC6912C2DF3C6E6 and C5B00D5A5A5A7E84. */
+#include "disc.h"
 #include "stretch.h"
 
 /* It turns at each picture, all of them alike, until something asks for more */
@@ -28,7 +29,7 @@ void fruit_bounces(uint32_t at, uint32_t base)
     case 0x6D0:
         v = pop(); w = pop();
         if ((int32_t)v >= (int32_t)w) GO(0x784);
-        if (i32(S_PICTURE) % 4) break;
+        if (i32(S_PICTURE) % PAL(4, 3)) break;
         if (get(0xB4) == 0x4000D) GO(0x730);
         GO(0x74C);
     case 0x744: GO(0x74C);

@@ -2,6 +2,7 @@
  * next one's, keep their place on the way by what share of the leg they have covered, ease their side to what they are asked
  * and turn to a heading in twelve-bit angles. Written by hand from piece D772A70915B52164, in two level files (docs/11,
  * "The code of the level files"). */
+#include "disc.h"
 #include "stretch.h"
 #include "stretch_divide.h"
 
@@ -126,7 +127,7 @@ void walker_chases(uint32_t at, uint32_t base)
     IN_A_SCRIPT;
     uint32_t v, who, a, b, d, x, z;
     switch (at) {
-    case 0x440: push_one(0x69); GO(0x458);
+    case 0x440: push_one(PAL(0x69, 0x57)); GO(0x458);
     case 0x460:
         w32(OWN(0), 0); w32(OWN(1), 0); w32(OWN(2), 0); w32(OWN(3), 0); w32(OWN(4), 0);
         stack_moves(5);

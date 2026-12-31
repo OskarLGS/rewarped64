@@ -2,6 +2,7 @@
  * middle they set their pace and look from how far up they are, at the bottom they keep their look), then wait out a count
  * by asking the game for a pause, and finally turn by the clock's step and ask for the next call from a light that follows the
  * game's own angle. Written by hand from piece 21526B62366A81E7, in one level file (docs/11, "The code of the level files"). */
+#include "disc.h"
 #include "stretch.h"
 #include "stretch_divide.h"
 
@@ -63,7 +64,7 @@ void riser_waits(uint32_t at, uint32_t base)
         if (is_less(0x55F000, get(F_HEIGHT))) { put(F_STAGE, 0); GO(0x200); }
         GO(0x22C);
     case 0x198:
-        put(F_COUNT, 0x1700);
+        put(F_COUNT, PAL(0x1700, 0x1300));
     counting_down:
         push_one(get(F_COUNT) - 0x100);
         GO(0x1C0);
@@ -80,7 +81,7 @@ void riser_waits(uint32_t at, uint32_t base)
         GO(0x290);
     case 0x298:
         v = get(F_COUNT) + 0x100;
-        if (is_less(v, 0x1601)) goto counting_up;
+        if (is_less(v, PAL(0x1601, 0x1201))) goto counting_up;
         if (is_less(0x55F000, get(F_HEIGHT))) GO(0x190);
         GO(0x2C0);
     }
@@ -110,7 +111,7 @@ void riser_steps(uint32_t at, uint32_t base)
         stack_moves(-1);
         goto clamp;
     case 0x398:
-        v = r32(R[S6] - 4) == 0 && remainder_of(r32(S_PICTURE), 0xF) == 0;
+        v = r32(R[S6] - 4) == 0 && remainder_of(r32(S_PICTURE), PAL(0xF, 0xC)) == 0;
         stack_moves(-1);
         if (v) GO(0x3DC);
         goto asks;
@@ -135,11 +136,11 @@ void riser_steps(uint32_t at, uint32_t base)
     case 0x490: GO(0x498);
     case 0x4A4:
         v = r32(R[S6] - 4);
-        look = 0x800 + divide(sar(0xAF000 - v, 8) << 11, 0xAF0);
+        look = 0x800 + divide(sar(0xAF000 - v, 8) * PAL(0x800, 0x8E3), 0xAF0);
         put(F_HEIGHT, v);
         put(F_LOOK, look);
         stack_moves(-1);
-        if (is_less(0x1000, look)) put(F_LOOK, 0x1000);
+        if (is_less(PAL(0x1000, 0x10E3), look)) put(F_LOOK, PAL(0x1000, 0x10E3));
         else if (is_less(look, 0x800)) put(F_LOOK, 0x800);
         put(F_TURNED, get(F_TURNED) + sar(get(F_LOOK) * r32(S_STEP), 10));
         GO(0x540);
@@ -163,7 +164,7 @@ void riser_ends(uint32_t at, uint32_t base)
         /* fall through */
     case 0x5F0:
     every_so_often:
-        if (remainder_of(r32(S_PICTURE), 0x36) == 0) GO(0x614);
+        if (remainder_of(r32(S_PICTURE), PAL(0x36, 0x2D)) == 0) GO(0x614);
         goto lifts;
     case 0x5B8: make_it_vary(0x34); GO(0x5E0);
     case 0x61C: make_it_vary(0x4B); GO(0x644);

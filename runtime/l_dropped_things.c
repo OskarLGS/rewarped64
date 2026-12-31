@@ -2,6 +2,7 @@
  * from what they aim at (docs/11, "The code of the level files"), take their colour and size from that, fall with the
  * clock's steps and, in the end, hand over to what made them. The piece is in three level files. Written by hand from piece
  * E975EF5FA5159212. */
+#include "disc.h"
 #include "stretch.h"
 
 enum { O_OWNER = 0x54, O_BEGAN_AT = 0xFC, O_FLAGS = 0x100, O_FLAG_TEMP = 0xD4, O_REACHED = 0x140, O_KIND_ASKED = 0x144,
@@ -117,7 +118,7 @@ void dropped_colour(uint32_t at, uint32_t base)
     case 0x458: GO(0x460);
     case 0x3B8: case 0x468:
         v = r32(TOP);
-        w32(R[S6], 0xD55); w32(TOP, get(O_BEGAN_AT)); put(O_REACHED, v);
+        w32(R[S6], PAL(0xD55, 0x1000)); w32(TOP, get(O_BEGAN_AT)); put(O_REACHED, v);
         stack_moves(1);
         GO(at == 0x3B8 ? 0x3E0 : 0x490);
     case 0x3E8:
@@ -271,11 +272,13 @@ void dropped_follows(uint32_t at, uint32_t base)
         if (v == 0x300) GO(0xFD0);
         GO(0xFE8);
     case 0xF4C:
+#if !LATER_DISC /* on the other two discs it looks like the others */
         v = (((get(0x120) & 0xFFFFFF00u) | 0xA) & 0xFF00FFFFu) | 0x30000;
         mem_w16(o + 0x28, 0xD8); mem_w16(o + 0x2A, 0xD2); mem_w16(o + 0x2C, 9);
         mem_w16(o + 0x2E, 0xF493); mem_w16(o + 0x30, 0x61F); mem_w16(o + 0x32, 0x960);
         mem_w16(o + 0x20, 0x400);
         put(0x120, v);
+#endif
         stack_moves(-1);
         with_the_owner(o);
         GO(0x1058);

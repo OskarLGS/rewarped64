@@ -2,6 +2,7 @@
  * script's arguments and a start from their sender, move by that speed each picture, and fade their colour when they have
  * got far from the sender's height (docs/11, "The code of the level files"). The piece is in one level file. Written by hand
  * from piece 4C5EDD10BF711986. */
+#include "disc.h"
 #include "stretch.h"
 
 enum { T_SENDER = 0x50, T_HELD = 0x13C, T_HELD_FLAGS = 0x100, HOLDS_SOMETHING = 0x100000,
@@ -104,7 +105,7 @@ void thrown_moves(uint32_t at, uint32_t base)
     apart = size_of(z - r32(get(T_ANCHOR) + O_AT + 8));
     put(O_AT, x); put(O_AT + 4, y); put(O_AT + 8, z); put(T_APART, apart);
     if ((int32_t)FAR_APART < (int32_t)apart) {
-        push3((uint32_t)i16(o + O_COLOUR), 0x1000, 0x1C7);
+        push3((uint32_t)i16(o + O_COLOUR), 0x1000, PAL(0x1C7, 0x222));
         GO(0x2E0);
     }
     colour_asked_for_unless_whole(o, base);

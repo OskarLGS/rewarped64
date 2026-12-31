@@ -1,6 +1,7 @@
 /* Things that glide towards a target place in a number of steps and then keep to what they follow, drawn in when it is far off
  * and eased back when it is near; a second script of them stays inside a box and lets its look follow what it did (docs/11,
  * "The code of the level files"). Written by hand from piece F350BCAA6FD08697, in two level files. */
+#include "disc.h"
 #include "stretch.h"
 #include "stretch_divide.h"
 
@@ -82,7 +83,7 @@ void glider_pulls(uint32_t at, uint32_t base)
         if (!((a == 0) | (v == 0) | (((get(Q_STEP) & 1) ^ (get(0xDC) & 1)) == 0))) DONE;
         w32(OWN(0), 0); w32(OWN(1), 0); w32(OWN(2), 0); w32(OWN(3), get(O_AT)); w32(OWN(4), get(O_AT + 4));
         stack_moves(5);
-        y = get(O_AT + 4) - 0xD55;
+        y = get(O_AT + 4) - PAL(0xD55, 0x1000);
         put(O_AT + 4, y);
         if (is_less(y, get(Q_FLOOR))) put(O_AT + 4, get(Q_FLOOR));
         who = get(Q_FOLLOWED);
@@ -169,10 +170,13 @@ void glider_in_a_box(uint32_t at, uint32_t base)
         {
             const uint32_t x = get(O_AT), y = get(O_AT + 4);
             put(Q_PACE_FROM, r32(ARG(12))); put(O_DOES, 0x10);
+#ifdef R64_EUR /* a pace, a hurry and a number of steps of its own, if the script gives them */
+            if ((int32_t)r32(ARG(3)) >= 0) put(Q_PACE_FROM, r32(ARG(3)));
+#endif
             put(Q_START, x); put(Q_START_2, y);
             put(Q_LEFT, x - r32(ARG(11))); put(Q_RIGHT, x + r32(ARG(10)));
             put(Q_CEILING, y + r32(ARG(9))); put(Q_BOTTOM, y - r32(ARG(8)));
-            put(Q_EASE, (uint32_t)((int32_t)r32(ARG(4)) / 30));
+            put(Q_EASE, (uint32_t)((int32_t)PAL(r32(ARG(4)), (int32_t)r32(ARG(1)) >= 0 ? r32(ARG(1)) : r32(ARG(4))) / A_SECOND));
             put(O_AT + 8, r32(get(Q_FOLLOWED_2) + 0x68));
             put(0x80, 0x2000); put(0x7C, 0x2000); put(0x78, 0x2000);
         }
@@ -199,6 +203,9 @@ void glider_in_a_box(uint32_t at, uint32_t base)
         held_below(o, O_AT, get(Q_RIGHT));
         held_above(o, O_AT, get(Q_LEFT));
         put(Q_ASKED, 1); put(Q_COUNT_DOWN, 2);
+#ifdef R64_EUR
+        if ((int32_t)r32(ARG(2)) >= 0) w32(ARG(7), r32(ARG(2)));
+#endif
         t = r32(ARG(7));
         if (is_less(t, 2)) GO(0x964);
         {
@@ -268,7 +275,7 @@ void glider_in_a_box(uint32_t at, uint32_t base)
             put(Q_COUNT_DOWN, a - 1);
             if (is_less(a - 1, 1)) put(Q_ASKED, 0);
         }
-        if (!is_less(0x1C, r32(g + G_BUSY))) DONE;
+        if (!is_less(PAL(0x1C, 0x22), r32(g + G_BUSY))) DONE;
         put(Q_ASKED, 1);
         GO(0xD20);
     case 0xD28: put(Q_COUNT_DOWN, pop() + 2); DONE;

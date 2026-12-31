@@ -2,6 +2,7 @@
  * the level files"). Each keeps what it has to do in a few words of its own (0x16C counts it down, 0x174 holds it off), takes
  * the owner's place and speed, and bounces within the room it is given. The piece is in two level files. Written by hand
  * from piece 22D28C5F1805F85A. */
+#include "disc.h"
 #include "stretch.h"
 
 enum { O_OWNER = 0x54, O_FLAG = 0xD4, O_COUNT = 0x16C, O_HOLD = 0x174, G_ANGLE = 0xA4 };
@@ -20,15 +21,15 @@ static void settle_turn(uint32_t o, uint32_t v, uint32_t slot, int quarter, int 
     put(0xA4, 0); put(0x9C, v);
     w32(slot, a);
     stack_moves(-5);
-    if (0x22 < (int32_t)size_of(a)) w32(slot, (int32_t)a >= 0 ? 0x22 : 0xFFFFFFDEu);
+    if (PAL(0x22, 0x28) < (int32_t)size_of(a)) w32(slot, (int32_t)a >= 0 ? PAL(0x22, 0x28) : 0u - PAL(0x22, 0x28));
     c = r32(slot);
     t = get(0x74);
     put(0x70, b + c);
-    put(0x74, t + sar(c * 0x1E - t, 5));
+    put(0x74, t + sar(c * PAL(0x1E, 0x19) - t, 5));
     b = get(0x6C);
     a = sar(angle_diff(v, b), quarter ? 2 : 3);
     put(0x9C, a);
-    if (0x16 < (int32_t)size_of(a)) put(0x9C, (int32_t)a >= 0 ? 0x16 : 0xFFFFFFEAu);
+    if (PAL(0x16, 0x1B) < (int32_t)size_of(a)) put(0x9C, (int32_t)a >= 0 ? PAL(0x16, 0x1B) : 0u - PAL(0x16, 0x1B));
     b += get(0x9C);
     if (masked) b &= 0xFFF;
     w32(R[S6] + 4, 0); w32(R[S6], 0);
@@ -136,7 +137,7 @@ void drift_begins(uint32_t at, uint32_t base)
         }
         if (!get(O_FLAG)) goto done;
         v = get(0xDC);
-        if ((int32_t)(v - get(0x170)) >= 0x4B) put(O_HOLD, get(0x114) == 3 ? 5 : 6);
+        if ((int32_t)(v - get(0x170)) >= PAL(0x4B, 0x3E)) put(O_HOLD, get(0x114) == 3 ? 5 : 6);
         put(0x170, v);
         if ((int32_t)r32(OWN(0)) < -0xA9) w32(OWN(0), 0xFFFFFF56u);
         if ((int32_t)r32(OWN(0)) >= 0xAA) w32(OWN(0), 0xAA);
@@ -149,12 +150,12 @@ void drift_begins(uint32_t at, uint32_t base)
         stack_moves(1);
         GO(0x5F4);
     case 0x5FC:
-        a = sar(r32(TOP) * 0x215, 4);
+        a = sar(r32(TOP) * PAL(0x215, 0x280), 4);
         w32(TOP, 0u - r32(OWN(0)));
         put(0x8C, a);
         GO(0x62C);
     case 0x634:
-        a = sar(r32(TOP) * 0x215, 4);
+        a = sar(r32(TOP) * PAL(0x215, 0x280), 4);
         w32(TOP, sar(get(0x8C), 8));
         put(0x88, a);
         GO(0x664);
@@ -246,9 +247,9 @@ void drift_pushes(uint32_t at, uint32_t base)
         stack_moves(1);
         ow = get(O_OWNER);
         a = 0x800 - size_of(angle_diff(r32(ow + 0x70), get(0x70)));
-        b = 0x4955 + sar(a * 0xD55, 11);
+        b = PAL(0x4955, 0x5800) + sar(a * PAL(0xD55, 0x1000), 11);
         w32(OWN(1), a); w32(OWN(2), b);
-        w32(R[S6], b); w32(R[S6] + 4, 0xD55);
+        w32(R[S6], b); w32(R[S6] + 4, PAL(0xD55, 0x1000));
         stack_moves(2);
         GO(0xC1C);
     case 0xC24:
@@ -298,7 +299,7 @@ void drift_pushes(uint32_t at, uint32_t base)
         if (!get(O_FLAG)) goto its_speeds;
         GO(0xE2C);
     case 0xE34:
-        put(0x160, get(0xDC) + r32(TOP) + 0x2D);
+        put(0x160, get(0xDC) + r32(TOP) + PAL(0x2D, 0x25));
         stack_moves(-1);
         GO(0xE60);
     case 0xE68:
@@ -440,7 +441,7 @@ void drift_swings(uint32_t at, uint32_t base)
         if (!get(O_FLAG)) goto the_speeds;
         GO(0x1620);
     case 0x1628:
-        put(0x160, get(0xDC) + r32(TOP) + 0x1E);
+        put(0x160, get(0xDC) + r32(TOP) + PAL(0x1E, 0x19));
         stack_moves(-1);
         GO(0x1654);
     case 0x165C:
@@ -529,11 +530,11 @@ void drift_goes(uint32_t at, uint32_t base)
         put(0x10C, v + sar(get(0xD8) - v, 3));
         GO(0x1B68);
     case 0x1B70:
-        a = (sar(0u - get(0x10C) * 0xB, 10) + 0xA) << 8;
+        a = (sar(0u - get(0x10C) * PAL(0xB, 0xA), 10) + PAL(0xA, 0x8)) << 8;
         put(0xEC, a);
         if ((int32_t)a < 0) a = 0;
         put(0xEC, a);
-        if (0x1400 < (int32_t)a) put(0xEC, 0x1400);
+        if (PAL(0x1400, 0x1100) < (int32_t)a) put(0xEC, PAL(0x1400, 0x1100));
         GO(0x1BCC);
     case 0x1BF8:
         if (get(0xA8) & 0x20) { put(0x114, get(0x114) + 1); GO(0x1C24); }
@@ -541,7 +542,7 @@ void drift_goes(uint32_t at, uint32_t base)
     case 0x1C2C:
         v = r32(TOP);
         ow = get(O_OWNER);
-        a = (int32_t)r32(ow + 0x88) / 0x1E;
+        a = (int32_t)r32(ow + 0x88) / PAL(0x1E, 0x19);
         stack_moves(-1);
         put(0x134, v + 0x64000);
         put(0x144, r32(ow + 0x64) + (a << 3));
@@ -570,21 +571,21 @@ void drift_goes(uint32_t at, uint32_t base)
         stack_moves(2);
         ow = get(O_OWNER);
         a = 0x800 - size_of(angle_diff(r32(ow + 0x70), get(0x70)));
-        b = 0x4955 + sar(a * 0xD55, 11);
+        b = PAL(0x4955, 0x5800) + sar(a * PAL(0xD55, 0x1000), 11);
         w32(OWN(3), b); w32(OWN(2), a);
-        w32(R[S6], b); w32(R[S6] + 4, 0xD55);
+        w32(R[S6], b); w32(R[S6] + 4, PAL(0xD55, 0x1000));
         stack_moves(2);
         GO(0x1DE4);
     case 0x1DEC:
         v = r32(TOP);
         ow = get(O_OWNER);
-        a = r32(ow + 0x60) + (((int32_t)r32(ow + 0x84) / 0x1E) << 3);
-        b = r32(ow + 0x68) + (((int32_t)r32(ow + 0x8C) / 0x1E) << 3);
+        a = r32(ow + 0x60) + (((int32_t)r32(ow + 0x84) / PAL(0x1E, 0x19)) << 3);
+        b = r32(ow + 0x68) + (((int32_t)r32(ow + 0x8C) / PAL(0x1E, 0x19)) << 3);
         t = (r32(ow + 0x100) & 0x20) == 0 ? r32(ow + 0x108) == 0 : 0;
         put(0x104, v);
         w32(OWN(0), a); w32(OWN(1), b);
         stack_moves(-3);
-        if (t) put(0x144, r32(ow + 0x64) + (((int32_t)r32(ow + 0x88) / 0x1E) << 3));
+        if (t) put(0x144, r32(ow + 0x64) + (((int32_t)r32(ow + 0x88) / PAL(0x1E, 0x19)) << 3));
         w32(OWN(2), b - get(0x68));
         w32(OWN(3), a - get(0x60));
         stack_moves(3);
@@ -667,9 +668,9 @@ void drift_goes_on(uint32_t at, uint32_t base)
         stack_moves(1);
         ow = get(O_OWNER);
         a = 0x800 - size_of(angle_diff(r32(ow + 0x70), get(0x70)));
-        b = 0x4955 + sar(a * 0xD55, 11);
+        b = PAL(0x4955, 0x5800) + sar(a * PAL(0xD55, 0x1000), 11);
         w32(OWN(9), b); w32(OWN(8), a);
-        w32(R[S6], b); w32(R[S6] + 4, 0xD55);
+        w32(R[S6], b); w32(R[S6] + 4, PAL(0xD55, 0x1000));
         stack_moves(2);
         GO(0x2430);
     case 0x2438:
@@ -827,9 +828,9 @@ void drift_other(uint32_t at, uint32_t base)
         stack_moves(2);
         ow = get(O_OWNER);
         a = 0x800 - size_of(angle_diff(r32(ow + 0x70), get(0x70)));
-        b = 0x4955 + sar(a * 0xD55, 11);
+        b = PAL(0x4955, 0x5800) + sar(a * PAL(0xD55, 0x1000), 11);
         w32(OWN(5), b); w32(OWN(4), a);
-        w32(R[S6], b); w32(R[S6] + 4, 0xD55);
+        w32(R[S6], b); w32(R[S6] + 4, PAL(0xD55, 0x1000));
         stack_moves(2);
         GO(0x2CF4);
     case 0x2CFC:
@@ -861,7 +862,7 @@ void drift_other(uint32_t at, uint32_t base)
         if (!v) goto after_2f30;
         GO(0x2E88);
     case 0x2E90:
-        put(0x160, get(0xDC) + r32(TOP) + 0x2D);
+        put(0x160, get(0xDC) + r32(TOP) + PAL(0x2D, 0x25));
         stack_moves(-1);
         GO(0x2EBC);
     case 0x2EC4:
@@ -917,14 +918,14 @@ void drift_last(uint32_t at, uint32_t base)
         a = sar(angle_diff(sar(0x200 * v, 12) + get(0xA0), get(0x70)), 4);
         put(0xA0, a);
         stack_moves(-1);
-        if (0x22 < (int32_t)size_of(a)) put(0xA0, (int32_t)a >= 0 ? 0x22 : 0xFFFFFFDEu);
+        if (PAL(0x22, 0x28) < (int32_t)size_of(a)) put(0xA0, (int32_t)a >= 0 ? PAL(0x22, 0x28) : PAL(0xFFFFFFDEu, 0xFFFFFFD8u));
         b = get(0x70) + get(0xA0);
         t = get(0x74);
-        c = sar(get(0xA0) * 0x1E - t, 5);
+        c = sar(get(0xA0) * PAL(0x1E, 0x19) - t, 5);
         d = get(0x6C);
         a = sar(angle_diff(get(0x9C), d), 3);
         put(0x70, b); put(0x74, t + c); put(0x9C, a);
-        if (0xF < (int32_t)size_of(a)) put(0x9C, (int32_t)a >= 0 ? 0xF : 0xFFFFFFF1u);
+        if (PAL(0xF, 0x12) < (int32_t)size_of(a)) put(0x9C, (int32_t)a >= 0 ? PAL(0xF, 0x12) : PAL(0xFFFFFFF1u, 0xFFFFFFEEu));
         put(0x6C, d + get(0x9C));
         w32(R[S6] + 4, 0); w32(R[S6], 0);
         stack_moves(2);
@@ -962,7 +963,7 @@ void drift_last(uint32_t at, uint32_t base)
         GO(0x33D8);
     case 0x33E0:
         v = r32(TOP);
-        w32(R[S6], 0x155); w32(R[S6] - 4, 0x8555);
+        w32(R[S6], PAL(0x155, 0x199)); w32(R[S6] - 4, PAL(0x8555, 0xA000));
         put(0x110, v);
         stack_moves(1);
         GO(0x3408);
@@ -972,12 +973,12 @@ void drift_last(uint32_t at, uint32_t base)
         a = sar(angle_diff(0x31C, d), 3);
         put(0x104, v); put(0x9C, a);
         stack_moves(-1);
-        if (0x13 < (int32_t)size_of(a)) put(0x9C, (int32_t)a >= 0 ? 0x13 : 0xFFFFFFEDu);
+        if (PAL(0x13, 0x17) < (int32_t)size_of(a)) put(0x9C, (int32_t)a >= 0 ? PAL(0x13, 0x17) : PAL(0xFFFFFFEDu, 0xFFFFFFE9u));
         a = get(0x168);
-        b = a + 5;
+        b = a + PAL(5, 6);
         put(0x6C, d + get(0x9C));
         put(0x168, b);
-        if (0x88 < (int32_t)b) put(0x168, 0x88);
+        if (PAL(0x88, 0xA3) < (int32_t)b) put(0x168, PAL(0x88, 0xA3));
         w32(R[S6] + 4, 0); w32(R[S6], 0);
         put(0x74, (get(0x74) + get(0x168)) & 0xFFF);
         stack_moves(2);
@@ -1012,7 +1013,7 @@ void drift_last(uint32_t at, uint32_t base)
         goto positions;
     case 0x39A8:
         put(0x60, get(0x60) + get(0x84)); put(0x64, get(0x64) + get(0x88)); put(0x68, get(0x68) + get(0x8C));
-        if ((int32_t)(get(0xDC) - r32(OWN(0))) < 0xF) goto positions;
+        if ((int32_t)(get(0xDC) - r32(OWN(0))) < PAL(0xF, 0xC)) goto positions;
         stack_moves(-1);
         DONE;
     positions:

@@ -155,7 +155,7 @@ int do_nothing_b(void)
  * chain starts (+0x130). */
 enum {
     POOL_TOP = ARENA, POOL_LEFT = ARENA + 8u, POOL_END = ARENA + 0x10u, POOL_STARTED = ARENA + 0x18u,
-    POOL_CURSOR = ARENA + 0x128u, POOL_FIRST = ARENA + 0x130u,
+    POOL_CURSOR = 0x80060B60u, POOL_FIRST = 0x80060B68u, /* whole: on the Japanese disc they are 8 bytes farther from the others */
     END_MARK = 0xFFFFFFFEu,
 };
 

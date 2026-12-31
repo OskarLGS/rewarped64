@@ -3,6 +3,7 @@
  * follow, and ask the script a question each step that gives their turn (docs/11, "The code of the level files"). Four
  * copies of the script that keep the pace differently: one with a count of steps in between. Written by hand from piece
  * 49A22E8BF0D165F8, in one level file. */
+#include "disc.h"
 #include "stretch.h"
 
 enum {
@@ -101,7 +102,7 @@ void lane_free_starts(uint32_t at, uint32_t base)
         GO(0x394);
     case 0x39C:
         v = r32(TOP);
-        put(O_DOES, 0); put(O_STEP_OF, v << 8); put(W_PACE, 0x2155);
+        put(O_DOES, 0); put(O_STEP_OF, v << 8); put(W_PACE, PAL(0x2155, 0x2800));
         stack_moves(-1);
         GO(0x3CC);
     case 0x3D4: put(W_NEAR_ENOUGH, pop()); GO(0x3F0);
@@ -135,8 +136,8 @@ void lane_steps(uint32_t at, uint32_t base)
     case 0x530:
         v = pop();
         if (v) {
-            if ((int32_t)get(W_PACE) >= 0) { put(W_HEADING_WISH, 0xC00); put(W_PACE, 0xFFFFCAABu); }
-            else { put(W_HEADING_WISH, 0x400); put(W_PACE, 0x3555); }
+            if ((int32_t)get(W_PACE) >= 0) { put(W_HEADING_WISH, 0xC00); put(W_PACE, PAL(0xFFFFCAABu, 0xFFFFC000u)); }
+            else { put(W_HEADING_WISH, 0x400); put(W_PACE, PAL(0x3555, 0x4000)); }
         }
         GO(0x590);
     case 0x598:
@@ -147,16 +148,16 @@ void lane_steps(uint32_t at, uint32_t base)
     case 0x5E0:
         a = sar(get(W_TRY) - r32(OWN(0)), 5);
         put(W_TRY, a);
-        if (is_less(0x2800, a)) put(W_TRY, 0x2800);
-        if (is_less(get(W_TRY), 0xD55)) put(W_TRY, 0xD55);
+        if (is_less(PAL(0x2800, 0x3000), a)) put(W_TRY, PAL(0x2800, 0x3000));
+        if (is_less(get(W_TRY), PAL(0xD55, 0x1000))) put(W_TRY, PAL(0xD55, 0x1000));
         goto asks_for_speed;
     case 0x664:
         a = sar(get(W_TRY) + r32(OWN(0)), 5);
         put(W_TRY, a);
-        if (is_less(a, 0xFFFFD800u)) put(W_TRY, 0xFFFFD800u);
-        if (is_less(0xFFFFF2ABu, get(W_TRY))) put(W_TRY, 0xFFFFF2ABu);
+        if (is_less(a, PAL(0xFFFFD800u, 0xFFFFD000u))) put(W_TRY, PAL(0xFFFFD800u, 0xFFFFD000u));
+        if (is_less(PAL(0xFFFFF2ABu, 0xFFFFF000u), get(W_TRY))) put(W_TRY, PAL(0xFFFFF2ABu, 0xFFFFF000u));
     asks_for_speed:
-        push_pair(get(W_TRY), 0x355);
+        push_pair(get(W_TRY), PAL(0x355, 0x400));
         GO(0x6D0);
     case 0x6D8:
         v = r32(TOP);
@@ -171,8 +172,8 @@ void lane_steps(uint32_t at, uint32_t base)
         a = get(O_AT + 4);
         v = sar(get(W_TRY_DEEP) - a, 4);
         put(W_TRY_DEEP, v);
-        if (is_less(0x1400, v)) put(W_TRY_DEEP, 0x1400);
-        if (is_less(get(W_TRY_DEEP), 0xFFFFEC00u)) put(W_TRY_DEEP, 0xFFFFEC00u);
+        if (is_less(PAL(0x1400, 0x1800), v)) put(W_TRY_DEEP, PAL(0x1400, 0x1800));
+        if (is_less(get(W_TRY_DEEP), PAL(0xFFFFEC00u, 0xFFFFE800u))) put(W_TRY_DEEP, PAL(0xFFFFEC00u, 0xFFFFE800u));
         high = a + get(W_TRY_DEEP);
         push_pair(get(W_HEADING_WISH), 0x2C71);
         put(O_AT + 4, high);
@@ -201,7 +202,7 @@ static inline void turns_by_the_answer(uint32_t o)
 /* At its start it goes the other way if it was going out of the box; each time it asks what to do at an end */
 static inline void asks_at_the_end(uint32_t going_up)
 {
-    w32(R[S6] + 4, 0x355); w32(R[S6], going_up ? 0x2155 : 0xFFFFDEABu);
+    w32(R[S6] + 4, PAL(0x355, 0x400)); w32(R[S6], going_up ? PAL(0x2155, 0x2800) : 0u - PAL(0x2155, 0x2800));
     stack_moves(2);
 }
 
@@ -216,7 +217,7 @@ void lane_timed_a(uint32_t at, uint32_t base)
         goto the_end;
     case 0x88C:
         v = pop();
-        put(W_STEPS_LEFT, v + 6);
+        put(W_STEPS_LEFT, v + PAL(6, 5));
     the_end:
         if ((int32_t)get(W_PACE) >= 0) { push_one(!is_less(get(O_AT), get(W_RIGHT))); GO(0x8E4); }
         push_one(!is_less(get(W_LEFT), get(O_AT)));
@@ -243,17 +244,17 @@ void lane_timed_b(uint32_t at, uint32_t base)
     case 0x9FC:
         if (get(O_IS) & IS_AT_START) GO(0xA18);
         goto the_edges;
-    case 0xA20: v = pop(); put(W_STEPS_LEFT, v + 0x1E); GO(0xA40);
+    case 0xA20: v = pop(); put(W_STEPS_LEFT, v + PAL(0x1E, 0x19)); GO(0xA40);
     case 0xA48:
         v = r32(TOP);
         put(W_NEAR_ENOUGH, v);
         stack_moves(-1);
-        put(W_PACE, (int32_t)get(W_PACE) >= 0 ? 0x3555 : 0xFFFFCAABu);
+        put(W_PACE, (int32_t)get(W_PACE) >= 0 ? PAL(0x3555, 0x4000) : PAL(0xFFFFCAABu, 0xFFFFC000u));
     the_edges:
         if ((int32_t)get(W_PACE) >= 0) {
-            if (!is_less(get(O_AT), get(W_RIGHT))) { put(W_HEADING_WISH, 0xC00); put(W_PACE, 0xFFFFCAABu); put(W_STEPS_LEFT, get(W_STEPS_LEFT) + 9); }
+            if (!is_less(get(O_AT), get(W_RIGHT))) { put(W_HEADING_WISH, 0xC00); put(W_PACE, PAL(0xFFFFCAABu, 0xFFFFC000u)); put(W_STEPS_LEFT, get(W_STEPS_LEFT) + PAL(9, 7)); }
         } else if (!is_less(get(W_LEFT), get(O_AT))) {
-            put(W_HEADING_WISH, 0x400); put(W_PACE, 0x3555); put(W_STEPS_LEFT, get(W_STEPS_LEFT) + 9);
+            put(W_HEADING_WISH, 0x400); put(W_PACE, PAL(0x3555, 0x4000)); put(W_STEPS_LEFT, get(W_STEPS_LEFT) + PAL(9, 7));
         }
         goto the_count;
     case 0xB9C:
@@ -286,14 +287,14 @@ void lane_timed_c(uint32_t at, uint32_t base)
     switch (at) {
     case 0xCD4:
         if (get(O_IS) & IS_AT_START) {
-            if ((int32_t)get(W_PACE) >= 0) { put(W_HEADING_WISH, 0xC00); put(W_PACE, 0xFFFFCAABu); }
-            else { put(W_HEADING_WISH, 0x400); put(W_PACE, 0x3555); }
+            if ((int32_t)get(W_PACE) >= 0) { put(W_HEADING_WISH, 0xC00); put(W_PACE, PAL(0xFFFFCAABu, 0xFFFFC000u)); }
+            else { put(W_HEADING_WISH, 0x400); put(W_PACE, PAL(0x3555, 0x4000)); }
             GO(0xD30);
         }
         goto the_question;
     case 0xD38:
         v = pop();
-        put(W_STEPS_LEFT, v + 7);
+        put(W_STEPS_LEFT, v + PAL(7, 6));
     the_question:
         if ((int32_t)get(W_PACE) >= 0) { asks_at_the_end(1); GO(0xD88); }
         asks_at_the_end(0);

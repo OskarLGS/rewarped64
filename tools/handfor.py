@@ -8,7 +8,7 @@ Writes in the folder a copy of runtime/n_*.c, l_*.c and the headers that name pl
 A function goes in the list if it is the same one there but for addresses; or if runtime/natives_discs.txt says that ours has what the
 other disc does otherwise (#if in its C: R64_EUR, R64_JPN; runtime/disc.h). What is in neither keeps its translation, and is told.
 An address in the C that is already the other disc's is written THERE(80012345)."""
-import collections, contextlib, glob, io, os, re, subprocess, sys, tempfile
+import collections, contextlib, glob, hashlib, io, os, re, struct, subprocess, sys, tempfile
 sys.path.append(os.path.dirname(os.path.abspath(__file__)))
 import recomp  # noqa: E402
 import recomp_levels  # noqa: E402
@@ -41,7 +41,7 @@ class Program:
             self.own[f].append(a)
         mine = [p for p in lines_of("natives_discs.txt") if p[0] == region]
         self.new = [[p[1], p[2]] + p[4:] for p in mine if p[3:4] == ["new"]]  # functions the USA program does not have
-        self.done = {int(p[1], 16): (p[2], p[3:4], p[4:]) for p in mine if p[3:4] not in (["new"], ["used"])}
+        self.done = {int(p[1], 16): (p[2], p[3:4], p[4:]) for p in mine if p[3:4] not in (["new"], ["used"], ["level"])}
         self.used = {x for p in mine if p[3:4] == ["used"] for x in p[4:]}  # what only the USA one never gets to: not "spare" here
 
     def changed(self, p):
@@ -134,9 +134,37 @@ def lists(al, region, out, here, other):
     return left
 
 
-def level_list(al, out, exe):
+def stretch_sum(words, places, home):
+    """Of the code that is reached from those places, as a disc has it: what natives_discs.txt remembers of what was read."""
+    u = recomp_levels.Unit(words, 0, len(words), places, home or None)
+    return hashlib.md5(b"".join(struct.pack("<I", u.words[i]) for i in sorted(u.code | u.slots))).hexdigest()
+
+
+def with_said(at, said):
+    """Which word is which, with what natives_discs.txt says of it (the same instructions may be there twice, and be laid on the wrong
+    ones), and with the words alone between two that are known."""
+    at = dict(at)
+    for a, b in said:
+        at = {x: y for x, y in at.items() if (x < a) == (y < b) and x != a and y != b}
+        at[a] = b
+    for a in [x + 4 for x in at if x + 4 not in at and x + 8 in at and at[x + 8] == at[x] + 8]:
+        at[a] = at[a - 4] + 4
+    return at
+
+
+def steps_of(at, last):
+    """From which word of a piece on, how far it has moved there. What is on one disc only goes with what is before it."""
+    steps = [(0, 0)]
+    for a in sorted(at):
+        if a <= last and at[a] - a != steps[-1][1]:
+            steps.append((a, at[a] - a))
+    return steps
+
+
+def level_list(al, region, out, exe):
     """level_natives.txt for the other disc: the stretches that are the same there, at the same places of their piece."""
     lines, left, taken = [], [], set()
+    seen_to = {(p[1], p[4]): (p[2], [tuple(int(v, 16) for v in x.split("=")) for x in p[5:]]) for p in lines_of("natives_discs.txt") if p[0] == region and p[3:4] == ["level"]}
     by_sum = {recomp_levels.checksum(w): w for w in al.pairs}
     units = {}
     for words, _ in recomp_levels.gool_entries(os.path.dirname(exe)):
@@ -164,18 +192,37 @@ def level_list(al, out, exe):
             reached |= {i, i + 1} if recomp_levels.is_control(u.words[i]) else {i}
             todo += [j for j in u.after(i) if j not in u.seeds or j * 4 in places]
         bad = next((i * 4 for i in sorted(reached) if i * 4 not in at or i + 1 in reached and i * 4 + 4 in at and at[i * 4 + 4] != at[i * 4] + 4), None)
+        if bad is not None and (p[0], p[1]) in seen_to:
+            at = with_said(at, seen_to[p[0], p[1]][1])
+        if u is extra:  # where a call comes back may be inside what changed: the call is still found by what it calls
+            for x in places:
+                t, how = al.find(extra.home + x)
+                if x not in at and how == "code":
+                    at[x] = t - al.extra_units[1].home
         moved = {x: at.get(x) for x in places}
         shift = {moved[x] - x for x in places if moved[x] is not None}
+        if bad is not None and (p[0], p[1]) in seen_to:  # read on that disc, and settled in our C
+            lost = [x for x in places if x not in at]
+            sum_there = stretch_sum(best, [moved[x] // 4 for x in places if x in at], al.extra_units[1].home if u is extra else 0)
+            if lost and u is not extra:
+                print(f"{p[0]} {p[1]}: no place there for " + " ".join(f"{x:05X}" for x in lost))
+            elif sum_there != seen_to[p[0], p[1]][0]:
+                print(f"{p[0]} {p[1]}: runtime/natives_discs.txt has another sum: {sum_there}")
+            else:
+                bad = None
         if u is extra and bad is None:  # its C has whole addresses
-            lines.append([f"{recomp_levels.checksum(best):016X}", p[1]] + [x if x == "parts" else f"{moved[int(x, 16)]:05X}" for x in p[2:]])
+            lines.append([f"{recomp_levels.checksum(best):016X}", p[1]] + [x if x == "parts" else f"{moved[int(x, 16)]:05X}" for x in p[2:] if x == "parts" or moved[int(x, 16)] is not None])
             continue
-        if bad is not None or shift != {0}:
+        if bad is not None:
             left.append((p[1], p[0], bad, sorted(shift)))
             continue
-        key = recomp_levels.checksum(best), places[0]
+        key = recomp_levels.checksum(best), moved[places[0]]
         if key not in taken:
             taken.add(key)
-            lines.append([f"{key[0]:016X}"] + p[1:])
+            lines.append([f"{key[0]:016X}", p[1]] + [x if x == "parts" else f"{moved[int(x, 16)]:05X}" for x in p[2:]])
+            steps = steps_of(at, 4 * len(u.words))
+            if len(steps) > 1:  # even if none of its places has: where it sends the script to may have
+                lines[-1] += ["moved"] + [f"{a:X}:{s:X}" for a, s in steps]
     use = []  # n64/level_use.txt, with the sums of there. The extra code file too: it runs in every level, and without its line it lost its place
     there = {s: recomp_levels.checksum(al.pairs[w][0]) for s, w in by_sum.items()} | {recomp_levels.checksum(extra.words): recomp_levels.checksum(al.extra_units[1].words)}
     for p in open(os.path.join(ROOT, "n64", "level_use.txt"), encoding="utf-8"):
@@ -249,7 +296,7 @@ def main():
     os.makedirs(out, exist_ok=True)
     al = Alignment(here, other)
     left = lists(al, region, out, here, other)
-    level_list(al, out, here)
+    level_list(al, region, out, here)
     guesses = collections.defaultdict(set)
     for path in sorted(glob.glob(os.path.join(RUNTIME, "[nl]_*.c")) + glob.glob(os.path.join(RUNTIME, "*.h"))):
         name = os.path.basename(path)

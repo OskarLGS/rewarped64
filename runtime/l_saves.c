@@ -133,7 +133,7 @@ uint32_t saves_empty(uint32_t pc)
             R[A1] = 0; R[A2] = GAME_KEPT;
             CALL(80048100, 3, 80071ADC);
         } else for (i = 0; i < K_TIMES; i += 4) w32(R[S0] + i, 0);
-        w32(R[S0] + K_MARK, 6); w32(R[S0] + K_EMPTY, 1);
+        w32(R[S0] + K_MARK, MARK_OF_OURS); w32(R[S0] + K_EMPTY, 1);
         w32(R[S0] + K_NAME, r32(0x8006EB08)); mem_w16(R[S0] + K_NAME + 4, mem_r16(0x8006EB0C));
         w32(R[S0] + 0x20, 99); w32(R[S0] + 0x2C, 5);
         w32(R[S0] + 0x70, 255); w32(R[S0] + 0x74, 255);
@@ -197,7 +197,7 @@ uint32_t saves_summed(uint32_t pc)
     case 0:
         frame_in(0x20, 0x10, 2);
         R[S0] = saves() + C_GAMES;
-        w32(R[S0] + K_MARK, 6);
+        w32(R[S0] + K_MARK, MARK_OF_OURS);
         R[A0] = 999999;
         CALL(80032160, 1, 80071B8C);
         w32(R[S0] + K_SALT, R[V0]); w32(R[S0] + K_SUM, 0);
@@ -219,7 +219,7 @@ uint32_t saves_right(uint32_t pc)
         w32(R[S1] + C_GAMES + K_SUM, 0);
         sum = sum_of(R[S1] + C_GAMES, GAME_KEPT);
         R[V0] = 0;
-        if (sum != R[S0] || r32(R[S1] + C_GAMES + K_MARK) != 6) {
+        if (sum != R[S0] || r32(R[S1] + C_GAMES + K_MARK) != MARK_OF_OURS) {
             R[S0] = sum != R[S0] ? 1 : 2;
             CALL_AT(0x80071A64, 0, 80071C3C);
             R[V0] = R[S0];
@@ -257,7 +257,7 @@ static void times_of_both(void)
     int level, k;
     for (level = 0; level < 40; level++) {
         const uint32_t ours = TIMES_NOW + level * LEVEL_TIMES;
-        const uint32_t kept_ = saves() + C_GAMES + K_TIMES + level * LEVEL_TIMES + (level < 20 ? 0 : 0x2BC); /* the last twenty's are farther on */
+        const uint32_t kept_ = saves() + C_GAMES + K_TIMES + level * LEVEL_TIMES + (level < 20 ? 0 : TIMES_OF_HALF); /* the last twenty's are farther on */
         copied(kept_ + 3 * TIME, ours + 3 * TIME);
         for (k = 0; k < 3; k++) put_among(kept_, ours + k * TIME);
         for (k = 0; k < 3; k++) copied(ours + k * TIME, kept_ + k * TIME);
@@ -373,13 +373,23 @@ uint32_t another_program(uint32_t pc)
 {
     switch (pc) {
     case 0:
+#ifdef R64_JPN
+        frame_in(0x18, 0x10, 1);
+        R[S0] = R[A0]; /* that disc has two to choose from */
+#else
         frame_in(0x18, 0x10, 0);
+#endif
         R[A0] = 0x80061030; CALL(80015110, 1, 800721A8);
         CALL(80015658, 0, 800721B0);
         CALL(80048BC0, 0, 800721B8);
         CALL(80048BA8, 0, 800721C0);
+#ifdef R64_JPN
+        R[A0] = R[S0] == 1 ? THERE(0x8006EF70) : THERE(0x8006EF88); R[A1] = 0x801FFF00; R[A2] = 0; CALL(80048B88, 3, THERE(800724F4));
+        return frame_out(0x18, 0x10, 1);
+#else
         R[A0] = 0x8006EB10; R[A1] = 0x801FFF00; R[A2] = 0; CALL(80048B88, 3, 800721D8);
         return frame_out(0x18, 0x10, 0);
+#endif
     default: return leave_it(pc);
     }
 }

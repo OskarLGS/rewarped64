@@ -1,6 +1,7 @@
 /* What flies, puffs, sparks and fades: the scripts of the small things that other objects leave behind (docs/11, "The code
  * of the level files"). They are born, are given a chance speed, size and turn, show their few pictures and are gone.
  * The piece is in all the level files. Written by hand from piece 3DA5FD489A65704B. */
+#include "disc.h"
 #include "stretch.h"
 
 enum { NOTHING = 0u - O_NEVER };
@@ -28,7 +29,7 @@ void grows_and_fades(uint32_t at, uint32_t base)
     case 0x000: {
         uint32_t size = get(O_SIZE) + get(0x9C);
         put(O_SIZE + 4, size); put(O_SIZE, size);
-        if ((int32_t)(get(O_SINCE) - get(0xE0)) < 60) DONE;
+        if ((int32_t)(get(O_SINCE) - get(0xE0)) < PAL(60, 50)) DONE;
         push3((uint32_t)i16(o + O_COLOUR), 0x1000, 0x199); GO(0x060);
     }
     case 0x068: mem_w16(o + O_COLOUR, pop()); DONE;
@@ -175,8 +176,8 @@ void dark_puff(uint32_t at, uint32_t base)
     case 0xD54: put(O_SPEED + 4, r32(ARG(3)) + pop()); GO(0xD78);
     case 0xD80: put(O_SPEED + 8, r32(ARG(2)) + pop()); GO(0xDA4);
     case 0xDAC: v = 0x147 + pop(); put(O_SIZE + 8, 0); put(O_SIZE + 4, v); put(O_SIZE, v); put(O_DOES, 0x02000040); GO(0xDE4);
-    case 0xDF4: push3((uint32_t)i16(o + O_COLOUR), 0x1000, 0x111); GO(0xE1C);
-    case 0xE24: mem_w16(o + O_COLOUR, pop()); v = get(O_SIZE) - 0x10; put(O_SIZE + 4, v); put(O_SIZE, v); DONE;
+    case 0xDF4: push3((uint32_t)i16(o + O_COLOUR), 0x1000, PAL(0x111, 0x147)); GO(0xE1C);
+    case 0xE24: mem_w16(o + O_COLOUR, pop()); v = get(O_SIZE) - PAL(0x10, 0x13); put(O_SIZE + 4, v); put(O_SIZE, v); DONE;
     }
 }
 
@@ -226,7 +227,7 @@ void all_round(uint32_t at, uint32_t base)
     switch (at) {
     case 0x2490: GO(0x2498);
     case 0x24A0: w32(TOP, sar((0xE66 + r32(TOP)) * 0x34, 8)); GO(0x24C8); /* how loud: 0.9 and something, of a fifth */
-    case 0x24D8: if ((int32_t)game(OBJECTS) > 0x1D) GO(0x24FC); __attribute__((fallthrough)); /* no room for more */
+    case 0x24D8: if ((int32_t)game(OBJECTS) > PAL(0x1D, 0x24)) GO(0x24FC); __attribute__((fallthrough)); /* no room for more */
     case 0x2508: if (r32(ARG(4)) != NOTHING) GO(0x252C); __attribute__((fallthrough));
     case 0x2534:
         v = sar(r32(ARG(2)), 8);
@@ -241,9 +242,9 @@ void all_round(uint32_t at, uint32_t base)
         v = r32(OWN(0)) + 0x100; w32(OWN(0), v);
         if ((int32_t)v < i32(ARG(2))) GO(at == 0x25BC ? 0x2570 : 0x2630);
         stack_moves(-1);
-        if (at == 0x25BC && (int32_t)game(OBJECTS) < 0x17) { push(0); GO(0x2630); }
+        if (at == 0x25BC && (int32_t)game(OBJECTS) < PAL(0x17, 0x1C)) { push(0); GO(0x2630); }
         break;
-    case 0x26D8: if (!get(0x4C) || (int32_t)game(OBJECTS) > 0x1E) GO(0x270C); break; /* those it made are all gone */
+    case 0x26D8: if (!get(0x4C) || (int32_t)game(OBJECTS) > PAL(0x1E, 0x24)) GO(0x270C); break; /* those it made are all gone */
     }
     put(O_ANIM, 0); GO(0x26D0);
 }
@@ -266,7 +267,7 @@ falls:
     case 0x2870: v = pop(); put(O_TURN + 8, v); put(O_TURN + 4, v); GO(0x2890);
     case 0x2898: v = r32(ARG(1)) + pop(); put(O_SIZE + 8, 0x1000); put(O_SIZE + 4, v); put(O_SIZE, v); GO(0x28C8);
     case 0x28D0: if (!pop()) put(O_SIZE, 0u - size_of(get(O_SIZE))); GO(0x2908);
-    case 0x2928: push3((uint32_t)i16(o + O_COLOUR), 0x1000, 0x1C7); GO(0x2950);
+    case 0x2928: push3((uint32_t)i16(o + O_COLOUR), 0x1000, PAL(0x1C7, 0x222)); GO(0x2950);
     case 0x2958: mem_w16(o + O_COLOUR, pop()); DONE;
     }
 }
@@ -283,7 +284,7 @@ void drawn_to_a_place(uint32_t at, uint32_t base)
     case 0x2AE8: put(O_AT + 4, pop()); push2(get(0x158), r32(OWN(0))); GO(0x2B10);
     case 0x2B18: put(O_AT + 8, pop()); stack_moves(-1); push(get(0xB4) == 0x90009 && geti(O_AT + 4) >= (int32_t)game(0x1D8)); GO(0x2B74);
     case 0x2B7C: DONE;
-    case 0x2BB4: push3((uint32_t)i16(o + O_COLOUR), 0x1000, 0x555); GO(0x2BDC);
+    case 0x2BB4: push3((uint32_t)i16(o + O_COLOUR), 0x1000, PAL(0x555, 0x666)); GO(0x2BDC);
     case 0x2BE4: mem_w16(o + O_COLOUR, pop()); DONE;
     }
 }
@@ -296,7 +297,7 @@ void ten_pictures(uint32_t at, uint32_t base)
     switch (at) {
     case 0x2C04: GO(0x2C0C);
     case 0x2C18: put(O_SPEED + 4, sar(0xFFF83000u * pop(), 12)); same_sizes(o, r32(ARG(1))); put(O_TURN, 0); put(O_TURN + 4, 0); GO(0x2C64);
-    case 0x2C6C: put(O_TURN + 8, pop()); put(0x118, 0x28); put(O_DOES, i32(S_PICTURE) % 4 ? 0x40 : 0x50); put(O_HEADING, r32(ARG(4))); GO(0x2CC8);
+    case 0x2C6C: put(O_TURN + 8, pop()); put(0x118, 0x28); put(O_DOES, i32(S_PICTURE) % PAL(4, 3) ? 0x40 : 0x50); put(O_HEADING, r32(ARG(4))); GO(0x2CC8);
     case 0x2CD0: put(O_STEP_OF, NOTHING); next_picture(o, 0x100); GO(0x2CF8);
     case 0x2D00: if (!more(o, 0x100, 0xA01)) DONE; next_picture(o, 0x100); GO(0x2CF8);
     case 0x2D24: same_sizes(o, get(O_SIZE) + 0x199); put(0x154, sar(get(0x154) * 0x133, 8)); GO(0x2D64);

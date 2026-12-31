@@ -1,6 +1,7 @@
 /* The scripts of what flies about the hero, turns to him and shoots, and falls when it is hit, and of what rides on it (docs/11,
  * "The code of the level files"): one kind stays where it is, one flies along a path, and one along two, the second again and
  * again. Written by hand from piece 6429C6A8278D5007. */
+#include "disc.h"
 #include "stretch.h"
 
 enum {
@@ -67,7 +68,7 @@ static int in_reach(uint32_t o)
 enum { NOT_YET_, SHOOTS, WAITS };
 static int shoots(uint32_t o)
 {
-    if (!get(O_WAIT) || (int32_t)(get(O_SINCE) - get(F_SHOT)) < 30) return NOT_YET_;
+    if (!get(O_WAIT) || (int32_t)(get(O_SINCE) - get(F_SHOT)) < PAL(30, 25)) return NOT_YET_;
     return i32(get(HIM) + O_PACE) > 0x32000 ? SHOOTS : WAITS;
 }
 
@@ -120,11 +121,11 @@ static void leans(uint32_t o)
         w32(OWN(0), a);
         stack_moves(1);
         was = a;
-        by += (int32_t)was >= 0 ? 0u - 4 : 4;
+        by += (int32_t)was >= 0 ? 0u - PAL(4, 6) : PAL(4, 6);
         a += by;
         if ((int32_t)was >= 0 ? (int32_t)a <= 0 : (int32_t)a >= 0) {
             by -= sar(by, 2);
-            if ((int32_t)size_of(by) < 2) by = a = 0;
+            if ((int32_t)size_of(by) < PAL(2, 3)) by = a = 0;
         }
         put(F_ROLLS, by); put(O_PITCH, a);
         stack_moves(-1);
@@ -156,14 +157,14 @@ static void hit_or_not(uint32_t o, uint32_t at, uint32_t base, int looped)
     case 0xD54:
 falls:
         if (get(F_DOWN) != 2) goto on_the_ground;
-        v = get(O_SPEED + 4) - 0x71C; high = get(F_HIGH) + v;
+        v = get(O_SPEED + 4) - PAL(0x71C, 0xA3D); high = get(F_HIGH) + v;
         put(O_SPEED + 4, v); put(F_HIGH, high);
         if ((int32_t)high <= 0) { put(F_DOWN, 3); GO(0xDC8); }
-        put(O_AT + 4, high); put(O_HEADING, get(O_HEADING) + 0x10);
+        put(O_AT + 4, high); put(O_HEADING, get(O_HEADING) + PAL(0x10, 0x13));
         goto on_the_ground;
     case 0xDD4: eight(0x200); GO(0xE28);
     case 0xE30: eight(0x300); GO(0xE84);
-    case 0xE8C: put(F_ROLLS, get(F_ROLLS) - 0x2D);
+    case 0xE8C: put(F_ROLLS, get(F_ROLLS) - PAL(0x2D, 0x36));
 on_the_ground:
         if (get(F_DOWN) != 3) break;
         push2(0, 0x2000); GO(0xED8);
@@ -217,7 +218,7 @@ void flyer_on_a_path(uint32_t at, uint32_t base)
     case 0x89C: if (in_reach(o)) GO(0x930); goto turning;
     case 0x938: switch (shoots(o)) { case SHOOTS: GO(0x9A4); case WAITS: break; default: goto turning; } __attribute__((fallthrough));
     case 0x9B0: put(F_SHOT, get(O_SINCE)); w32(OWN(0), 0); stack_moves(1); GO(0x9D4); /* its lean gets a push, by chance */
-    case 0x9DC: w32(OWN(0), pop() + 15); GO(0x9FC);
+    case 0x9DC: w32(OWN(0), pop() + PAL(15, 18)); GO(0x9FC);
     case 0xA04:
         if (pop()) w32(OWN(0), 0u - r32(OWN(0)));
         put(F_ROLLS, get(F_ROLLS) + r32(OWN(0)));
@@ -269,7 +270,7 @@ ahead:
     case 0x17E4: if (in_reach(o)) GO(0x1878); goto heard;
     case 0x1880: switch (shoots(o)) { case SHOOTS: GO(0x18EC); case WAITS: break; default: goto heard; } __attribute__((fallthrough));
     case 0x18F8: put(F_SHOT, get(O_SINCE)); w32(OWN(4), 0); stack_moves(1); GO(0x191C);
-    case 0x1924: w32(OWN(4), pop() + 15); GO(0x1944);
+    case 0x1924: w32(OWN(4), pop() + PAL(15, 18)); GO(0x1944);
     case 0x194C:
         if (pop()) w32(OWN(4), 0u - r32(OWN(4)));
         put(F_ROLLS, get(F_ROLLS) + r32(OWN(4)));

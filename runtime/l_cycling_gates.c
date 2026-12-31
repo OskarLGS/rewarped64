@@ -3,6 +3,7 @@
  * shows and what it asks the script follow from that. It also drags along what stands on it while it swings, takes a
  * mirror image of its maker, and lifts what stands in its lane. Written by hand from piece 091E7804FE35F8F2, in two level
  * files. */
+#include "disc.h"
 #include "stretch.h"
 
 enum {
@@ -10,7 +11,7 @@ enum {
     O_SINCE_CARRY = 0xE0, O_NOW = 0xDC, O_IS_NOW = 0xA8, O_ON_IT = 0x58,
     O_START = 0x140, O_PERIOD = 0x144, O_PHASE = 0x148,
     O_SHOWS = 0xE8, O_SHOWN_AT = 0xEC, O_KEEPS = 0xAC, O_LIGHT_OF = 0x174, O_CAUGHT = 0x178, O_IN_LANE = 0x17C,
-    O_SIZE_SIGN = 0x78, REVEAL = 0x190000, SWAY = 0x2D,
+    O_SIZE_SIGN = 0x78, REVEAL = 0x190000, SWAY = PAL(0x2D, 0x25),
 };
 
 /* A signed division as the processor does it, so that nonsense in the registers does not stop the program */
@@ -29,7 +30,14 @@ static inline uint32_t remainder_of(uint32_t a, uint32_t b)
 static inline uint32_t in_the_count(uint32_t o) { return remainder_of(r32(S_PICTURE) + get(O_PHASE), get(O_PERIOD)); }
 /* What it shows is of one of two sets, by whether what it keeps is past a limit */
 static inline uint32_t shows_from(uint32_t o, uint32_t past, uint32_t before) { return (int32_t)REVEAL < (int32_t)get(O_NEAR) ? get(past) : get(before); }
-static inline uint32_t as_picture_place(uint32_t phase) { return (phase << 8) & 0xFFF; }
+static inline uint32_t as_picture_place(uint32_t phase) /* a turn of 16 pictures, or of 13 */
+{
+#ifdef R64_EUR
+    return remainder_of(phase << 8, 0xD00);
+#else
+    return (phase << 8) & 0xFFF;
+#endif
+}
 
 /* What it leaves for the script to ask about the one it follows: whether it is free of the ground and of being carried */
 static inline void ask_if_free(uint32_t o)
@@ -92,27 +100,27 @@ void gate_cycle(uint32_t at, uint32_t base)
             if (get(O_ASKING)) GO(0x434);
             goto shut;
         }
-        if ((int32_t)p >= (int32_t)start && (int32_t)p <= (int32_t)(start + 0x20)) {
-            a = p - start; b = divide(a * 0x1F00, 0x20);
+        if ((int32_t)p >= (int32_t)start && (int32_t)p <= (int32_t)(start + PAL(0x20, 0x1B))) {
+            a = p - start; b = divide(a * PAL(0x1F00, 0x1A00), PAL(0x20, 0x1B));
             w32(OWN(1), a); w32(OWN(2), b);
             stack_moves(1);
             put(O_SIZE_SIGN, size_of(get(O_SIZE_SIGN)));
             put(O_SHOWS, shows_from(o, 0x15C, 0x14C));
             put(O_SHOWN_AT, b);
-            if ((int32_t)b >= 0x1300) {
+            if ((int32_t)b >= PAL(0x1300, 0x1000)) {
                 if (!get(O_ASKING)) GO(0x598);
                 goto swinging_open;
             }
             if (get(O_ASKING)) GO(0x5D0);
             goto swung_shut;
         }
-        if ((int32_t)p >= (int32_t)(start + 0x20) && (int32_t)p <= (int32_t)(period - 0xF)) {
-            w32(OWN(1), p - (start + 0x20));
+        if ((int32_t)p >= (int32_t)(start + PAL(0x20, 0x1B)) && (int32_t)p <= (int32_t)(period - PAL(0xF, 0xC))) {
+            w32(OWN(1), p - (start + PAL(0x20, 0x1B)));
             if (!get(O_ASKING)) GO(0x654);
             goto open;
         }
-        if ((int32_t)p >= (int32_t)(period - 0xF) && (int32_t)p <= (int32_t)period) {
-            a = p - (period - 0xF); b = divide(a * 0xE00, 0xF);
+        if ((int32_t)p >= (int32_t)(period - PAL(0xF, 0xC)) && (int32_t)p <= (int32_t)period) {
+            a = p - (period - PAL(0xF, 0xC)); b = divide(a * PAL(0xE00, 0xB00), PAL(0xF, 0xC));
             w32(OWN(1), a); w32(OWN(2), b);
             stack_moves(1);
             if (!get(O_ASKING)) GO(0x774);
@@ -140,7 +148,7 @@ open:
         put(O_KEEPS, 0x40010);
         put(O_SIZE_SIGN, size_of(get(O_SIZE_SIGN)));
         put(O_SHOWS, shows_from(o, 0x160, 0x150));
-        put(O_SHOWN_AT, as_picture_place(in_the_count(o) - (get(O_START) + 0x20)));
+        put(O_SHOWN_AT, as_picture_place(in_the_count(o) - (get(O_START) + PAL(0x20, 0x1B))));
         goto leave;
     case 0x780:
 closing:
@@ -209,8 +217,8 @@ void gate_lights(uint32_t at, uint32_t base)
     switch (at) {
     case 0xE80: GO(0xE88);
     case 0xE90:
-        if ((int32_t)(get(O_NOW) - get(O_SINCE_CARRY)) >= 0xF) { push2(0, 0x222); GO(0xED0); }
-        push2(0x1000, 0x222);
+        if ((int32_t)(get(O_NOW) - get(O_SINCE_CARRY)) >= PAL(0xF, 0xC)) { push2(0, PAL(0x222, 0x28F)); GO(0xED0); }
+        push2(0x1000, PAL(0x222, 0x28F));
         GO(0xF14);
     case 0xED8: case 0xF1C:
         v = r32(TOP); stack_moves(-1);

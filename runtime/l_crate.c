@@ -1,6 +1,7 @@
 /* The scripts of the boxes that stand in every level, alone or in piles, to be broken (docs/11, "The code of the level
  * files"): how one is made, by what the level's file asks of it; what it does at each picture, falling, standing on
  * another, holding the hero up; and how it is shown when several of them take turns. Written by hand from piece 9960B547BA8BF882. */
+#include "disc.h"
 #include "stretch.h"
 
 enum {
@@ -129,6 +130,9 @@ void crate_that_changes(uint32_t at, uint32_t base)
     case 0x978: stack_moves(1); GO(0x98C);
     case 0x998:
         since = r32(OWN(1)); before = pop(); v = pop();
+#ifdef R64_EUR
+        before += 0x300; v |= get(C_ASKED) & 0x02000000;
+#endif
         if (v || (since && (int32_t)before >= (int32_t)since)) {
             if (get(C_KIND) == K_CHANGING_1) { put(C_KIND, K_SETTLED); GO(0xA08); }
             goto settled_1;
@@ -154,6 +158,9 @@ settled_1:
             int one = !(game(0) & 0xFF) && (level < 0x20 ? others >> level & 1 : level < 0x40 && (far >> (level - 0x20) & 1));
             w32(s + 4, game(0) == 0x1C00);
             v = (one || r32(s)) && (parent_flags(o) & 0x02000000) && i32(OWN(2)) >= 0x200;
+#ifdef R64_EUR
+            v = v || ((get(C_ASKED) & 0x02000000) && !game(NOT_THERE));
+#endif
         }
         put(O_WAIT, v);
         if (!v) goto drop_three;

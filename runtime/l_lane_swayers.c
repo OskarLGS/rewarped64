@@ -2,6 +2,7 @@
  * the two slots the level keeps for such things, work out a swing from the picture count, move with it, tell the script
  * when something is near, and sweep through the pictures they show. This is the whole piece, written by hand
  * from piece 259BC2AFDCFE8AB6. */
+#include "disc.h"
 #include "stretch.h"
 
 enum {
@@ -166,7 +167,7 @@ void swayer_swings(uint32_t at, uint32_t base)
         w = times_256ths(r32(TOP), sar(v, 4));
         a = get(O_HOME_X) + w;
         level = r32(R[FP] + LEVEL_CLOCK);
-        b = times_256ths(remainder_of(level, 0x27), 0x6906);
+        b = times_256ths(remainder_of(level, PAL(0x27, 0x20)), PAL(0x6906, 0x7E07));
         put(0x64, a); put(O_NEAR, b);
         stack_moves(-1);
         if ((int32_t)b > 0x800) put(O_NEAR, 0x1000 - b);
@@ -246,17 +247,17 @@ void pushed_start(uint32_t at, uint32_t base)
         put(O_RING_FROM, v);
         stack_moves(-1);
         if ((int32_t)v < 0x25800) put(O_RING_FROM, 0x25800);
-        put(O_RING_NOW, get(O_RING_FROM)); put(O_RING_STEP, get(O_RING_AT)); put(O_RING_BIG, 0x238);
+        put(O_RING_NOW, get(O_RING_FROM)); put(O_RING_STEP, get(O_RING_AT)); put(O_RING_BIG, PAL(0x238, 0x2AA));
     ring_now:
         if (!get(O_SLOT)) GO(0x9F0);
         __attribute__((fallthrough));
     case 0x9F8:
         if (get(O_RING_NOW) == get(O_RING_FROM)) GO(0xA1C);
-        push2(get(O_RING_NOW), 0x800);
+        push2(get(O_RING_NOW), PAL(0x800, 0x999));
         GO(0xA60);
     case 0xA24:
         put(O_RING_NOW, 0x25800 + r32(TOP)); stack_moves(-1);
-        push2(get(O_RING_NOW), 0x800);
+        push2(get(O_RING_NOW), PAL(0x800, 0x999));
         GO(0xA60);
     }
     DONE;
@@ -288,7 +289,7 @@ void pushed_ring(uint32_t at, uint32_t base)
     case 0xB3C:
         v = r32(TOP);
         a = (get(O_RING_TURN) + get(O_RING_BIG)) & 0xFFF;
-        w32(R[S6], 9); w32(R[S6] - 4, 0x9F);
+        w32(R[S6], PAL(9, 11)); w32(R[S6] - 4, PAL(0x9F, 0xBF));
         put(O_RING_AT, v); put(O_RING_TURN, a);
         stack_moves(1);
         GO(0xB7C);
@@ -317,7 +318,7 @@ void pushed_ring(uint32_t at, uint32_t base)
         a = get(O_SWING) - get(0x15C);
         put(O_NEAR, a);
         stack_moves(-3);
-        if (!((int32_t)a < (int32_t)get(0x164))) { push2(0x3E800, 0x2EAA); GO(0xD2C); }
+        if (!((int32_t)a < (int32_t)get(0x164))) { push2(0x3E800, PAL(0x2EAA, 0x3800)); GO(0xD2C); }
         goto test_near;
     case 0xD34:
         v = r32(TOP); stack_moves(-1); put(0x168, v);
@@ -366,7 +367,7 @@ void ringed_pull(uint32_t at, uint32_t base)
             else if ((int32_t)b < -0x32000) put(0x16C, a);
         }
         put(0x170, get(0x64) - get(0x16C));
-        put(0x180, 0x8555);
+        put(0x180, PAL(0x8555, 0xA000));
         hold = get(0x144);
         if (hold) {
             if (get(0x158)) { if ((int32_t)get(0x148) < (int32_t)get(0x60)) hold = 0; }
@@ -432,7 +433,7 @@ shrink:
     c = get(0x180);
     d = divide(sar(c, 8) * v, b) << 8;
     e = divide(sar(c, 8) * a, b) << 8;
-    w32(R[S6] - 8, 0x3555); w32(R[S6] - 12, 0x19000);
+    w32(R[S6] - 8, PAL(0x3555, 0x4000)); w32(R[S6] - 12, 0x19000);
     put(0x84, d); put(0x8C, e);
     stack_moves(-1);
     GO(0x117C);
@@ -444,7 +445,7 @@ void ringed_setup(uint32_t at, uint32_t base)
     IN_A_SCRIPT;
     uint32_t v;
     switch (at) {
-    case 0x12A0: push2(0x14D55, 0xB1C); GO(0x12C4);
+    case 0x12A0: push2(PAL(0x14D55, 0x19000), PAL(0xB1C, 0x1000)); GO(0x12C4);
     case 0x12CC: put(0x180, r32(TOP)); stack_moves(-1); DONE;
     case 0x12EC: push(0); put(0xAC, 0x40); GO(0x130C);
     case 0x1314:
@@ -511,7 +512,7 @@ void swayer_rides(uint32_t at, uint32_t base)
     case 0x15DC:
         who = get(0x50);
         v = r32(who + 0x118);
-        a = divide(0x1000 * remainder_of(r32(R[FP] + 0x50), 0xF), 0xF);
+        a = divide(0x1000 * remainder_of(r32(R[FP] + 0x50), PAL(0xF, 0xC)), PAL(0xF, 0xC));
         put(0x118, v); put(0x1AC, a);
         stack_moves(-1);
         if (!((int32_t)a < 0x800)) put(0x1AC, 0x1000 - a);
@@ -651,12 +652,12 @@ void swayer_drifts(uint32_t at, uint32_t base)
         if ((int32_t)get(O_SWING) < (int32_t)get(0x1A4)) goto speed;
         GO(0x1DAC);
     case 0x1DB4:
-        a = divide(r32(TOP) + 0x16800, 0x1E);
+        a = divide(r32(TOP) + 0x16800, PAL(0x1E, 0x19));
         put(0x1A0, get(0x1A0) + a);
         stack_moves(-1);
         GO(0x1DF4);
     case 0x1DFC:
-        v = r32(TOP) + 6;
+        v = r32(TOP) + PAL(6, 5);
         a = get(O_SWING) + v;
         stack_moves(-1);
         put(0x1A4, a);
@@ -665,7 +666,7 @@ void swayer_drifts(uint32_t at, uint32_t base)
         stack_moves(1);
         b = get(0x19C); c = get(0x1A0);
         if (c | (b == 0)) {
-            d = c - divide(b, 0x1E);
+            d = c - divide(b, PAL(0x1E, 0x19));
             a = b + d;
             put(0x19C, a); put(0x1A0, d);
             if ((int32_t)r32(OWN(3)) >= 0) { if ((int32_t)a <= 0) put(0x1A0, d - sar(d, 3)); }
@@ -683,8 +684,8 @@ void swayer_drifts(uint32_t at, uint32_t base)
     case 0x1F5C:
         v = sar(r32(TOP) * get(0x194), 12);
         a = get(0x68) + v;
-        b = (get(0x18C) + 0x88) & 0xFFF;
-        w32(R[S6], 0x400); w32(R[S6] - 4, get(0x198));
+        b = (get(0x18C) + PAL(0x88, 0xA3)) & 0xFFF;
+        w32(R[S6], PAL(0x400, 0x4CC)); w32(R[S6] - 4, get(0x198));
         put(0x68, a); put(0x18C, b);
         stack_moves(1);
         GO(0x1FB8);
@@ -740,7 +741,7 @@ void swayer_waits(uint32_t at, uint32_t base)
     case 0x21B8:
         if (get(O_IS_NOW) & 0x20) {
             a = get(0x1A0);
-            put(0x90, 0x1000); put(0x124, 0x800); put(0x1A8, 1); put(0x1A0, a + 0x1955);
+            put(0x90, 0x1000); put(0x124, 0x800); put(0x1A8, 1); put(0x1A0, a + PAL(0x1955, 0x1E66));
         }
         a = sar(0x580 * r32(R[FP] + 0x54), 10) + get(0xF4);
         b = get(0xF8);

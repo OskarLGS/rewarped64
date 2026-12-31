@@ -2,6 +2,7 @@
  * time and moves by a wave of the same length; the piece also holds a few small jobs that go with them: a height taken from
  * the script's stack, a tilt that follows the hero's way, and what the script is given back for its next question (docs/11,
  * "The code of the level files"). The piece is in four level files. Written by hand from piece 7167359D2C9AB569. */
+#include "disc.h"
 #include "stretch.h"
 #include "stretch_divide.h"
 
@@ -21,6 +22,12 @@ void cycle_turns(uint32_t at, uint32_t base)
     uint32_t length, in_cycle;
     (void)at;
     if (get(O_IS) & IS_ON_THE_GROUND) { put(O_REMEMBERED, get(O_AT)); put(O_REMEMBERED + 4, get(O_AT + 4)); put(O_REMEMBERED + 8, get(O_AT + 8)); }
+#ifdef R64_EUR /* the lengths are written for 30 pictures a second, and this disc shows 20 of those */
+    if (get(O_IS) & IS_ON_THE_GROUND) {
+        const uint32_t cycle = divide(get(O_CYCLE) * 2000, 3000), place = divide(get(O_PLACE_IN_CYCLE) * 2000, 3000);
+        put(O_CYCLE, cycle); put(O_PLACE_IN_CYCLE, place);
+    }
+#endif
     length = get(O_CYCLE);
     in_cycle = remainder_of(r32(S_PICTURE) + get(O_PLACE_IN_CYCLE), length);
     push2(0, 0);
@@ -42,25 +49,27 @@ void height_from_the_stack(uint32_t at, uint32_t base)
 /* A wave of its own, up and down once in a length. On the ground its length, step and starting place are made from the cycle's;
  * where the clock puts it in the wave goes in the object's frame, and its distance from the middle, scaled, is the size
  * of the wave now. The second stretch marks it when it is past the middle */
+/* How long the wave is, in pictures */
+static inline uint32_t in_pictures(uint32_t length) { return PAL(length, divide(length * 25, 30)); }
 void cycle_wave(uint32_t at, uint32_t base)
 {
     IN_A_SCRIPT;
     uint32_t length, from_middle;
     if (at == 0x24C) {
-        if (!((int32_t)r32(OWN(0)) < (int32_t)sar(get(O_WAVE_LENGTH), 1))) put(O_IS, get(O_IS) | IS_PAST_HALF);
+        if (!((int32_t)r32(OWN(0)) < (int32_t)sar(in_pictures(get(O_WAVE_LENGTH)), 1))) put(O_IS, get(O_IS) | IS_PAST_HALF);
         stack_moves(-1);
         GO(0x290);
     }
     if (get(O_IS) & IS_ON_THE_GROUND) {
-        const uint32_t more = get(O_CYCLE) + 1;
+        const uint32_t cycle = PAL(get(O_CYCLE), divide(get(O_CYCLE) * 2000, 3000)), more = cycle + 1;
         put(O_WAVE_SIZE, divide(get(O_CYCLE_HALF) << 1, more));
         put(O_WAVE_AT, sar(get(O_PLACE_IN_CYCLE) * more, 16));
-        put(O_WAVE_LENGTH, get(O_CYCLE));
+        put(O_WAVE_LENGTH, cycle);
     }
-    length = get(O_WAVE_LENGTH);
+    length = in_pictures(get(O_WAVE_LENGTH));
     w32(OWN(0), remainder_of(r32(S_PICTURE) + get(O_WAVE_AT), length));
     stack_moves(1);
-    from_middle = r32(OWN(0)) - sar(get(O_WAVE_LENGTH), 1);
+    from_middle = r32(OWN(0)) - sar(in_pictures(get(O_WAVE_LENGTH)), 1);
     put(O_WAVE_NOW, size_of(from_middle * get(O_WAVE_SIZE)));
     GO(0x244);
 }
