@@ -579,7 +579,7 @@ A polygon is kept as a record that the second processor can draw as it is (chapt
 | Europe (full speed: 1,200) | 913 | 829 | 1,202 | 1,200 | 1,328 | 1,310 |
 | Japan | 921 | 830 | 1,058 | 1,037 | 1,211 | 1,183 |
 
-It takes no memory. Making the store bigger instead (2,304 places and not 2,048, for 27 KB) had given 25 ms where this gives 91. With 8 MB, where everything fits, it is a little less work or the same: 774 to 767 in `10`, 717 to 699 in `1D`, 653 to 647 in level 1, and 670 to 683 in `27`.
+It takes no memory. Making the store bigger instead (2,304 places and not 2,048, for 27 KB) had given 25 ms where this gives 91. And on top of this, what is left free now is worth little: 20 KB more of textures, or 22 shared between both stores, 6 to 9 ms in Japan and nothing in the USA. So the sizes stay, and the margin too. With 8 MB, where everything fits, it is a little less work or the same: 774 to 767 in `10`, 717 to 699 in `1D`, 653 to 647 in level 1, and 670 to 683 in `27`.
 
 **Checked** with nine pictures out of ares, before and after: seven are the same to the last pixel, one differs in a single point by one step of colour, and the last, taken with a store made four times smaller on purpose, in 45. There the new one is the better: 10 pixels away from the picture with room for everything, where the old one was 55 away.
 
