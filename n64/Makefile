@@ -169,8 +169,8 @@ $(BUILD_DIR)/recomp_module.o: $(BUILD_DIR)/recomp_module.c ../runtime/r64.h
 else
 # Four files with the pieces and one with the tables that find them; the pieces are not linked with the program but, once it
 # is, each on its own for its place in level_room, and go in one file of the ROM.
-# (the European and Japanese pieces are longer: more of them are translated, not by hand. With 8 MB there is room for all that run together)
-LEVEL_ROOM_KB ?= $(if $(and $(filter eur jpn,$(REGION)),$(if $(FOUR),,8)),192,104)
+# (enough for all that run together in a level, on the three discs: levelcode.py says how much cannot be there at once, and has to say 0)
+LEVEL_ROOM_KB ?= 104
 LEVEL_USE = $(if $(HAND),$(HAND)/)level_use.txt
 LEVEL_PARTS = $(BUILD_DIR)/recomp_module_0 $(BUILD_DIR)/recomp_module_1 $(BUILD_DIR)/recomp_module_2 $(BUILD_DIR)/recomp_module_3
 $(BUILD_DIR)/recomp_module.c $(LEVEL_PARTS:%=%.c) $(BUILD_DIR)/recomp_module.txt &: ../tools/recomp_levels.py ../tools/recomp.py $(LISTS)/level_natives.txt $(BUILD_DIR)/options

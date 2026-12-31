@@ -1224,3 +1224,15 @@ Nonsense is no good for the memory card: its functions wait, call one another an
 **An address in two parts, again.** Running those cards showed something else, in the part that was done days ago: on the Japanese disc our memory allocator wrote in a place where the original writes nothing. It kept two of its words at "the record, and 0x128 more". On that disc those two are 8 bytes farther from the rest, so ours used what lies before. It worked, since it always used the same wrong place, and nobody had looked at the first twenty pictures with the comparison on. Now both are written whole. A search for all the other sums of that kind, with the table of what is where on each disc, found no more.
 
 **And in play:** the 42 level files of each disc, 7,000 frames of the automatic player in each, with the level code compared (`R64_NATIVE=levels`). Europe: 954 places, 4.6 million calls. Japan: 1,050 and 5.0 million. All get to the end, 0 different.
+
+**What it is worth on the console:** memory more than time, because the compiler's translation was already quick enough. The pieces are shorter, so the room they take turns in goes from 192 KB to the USA disc's 104. With the Expansion Pak, eight seconds from frame 6,000 (ms; full speed is 1,000 in Japan and 1,200 in Europe; the changes of level that fall there left out):
+
+| Level file | Japan, mean | work alone | Europe, mean | work alone |
+|---|---|---|---|---|
+| `03` | 1,001 | 622 | 1,201 | 718 |
+| `04` | 1,003 | 528 | 1,200 | 517 |
+| `10` | 1,003 | 776 | 1,206 | 752 |
+| `1D` | 1,003 | 698 | 1,203 | 749 |
+| `2A` | 1,003 | 458 | 1,206 | 560 |
+
+1,844 KB of memory are left in Europe.
