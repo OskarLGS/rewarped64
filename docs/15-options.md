@@ -7,7 +7,7 @@ Until now every choice was made when the ROM was built. This chapter is about le
 | Look | as on the PSX, best of N64, your own | at once; with a moment of black if the picture's size changes |
 | Picture | 512×240 (the original's), 512×480, 640×480 | on pressing A, after a moment of black |
 | Textures | sharp (the original's), smooth | at once |
-| Warping | on (the original's), off | at once; the drawing side is written apart |
+| Warping | on (the original's), off | at once |
 | Edges | sharp (the original's), smooth | at once |
 | Shapes | steady, wobbly (the original's) | at once |
 | Lights | simple, rich (nearer the original's) | at once |
@@ -135,6 +135,18 @@ The first try was *twice the amount, less one*, which cuts at a half, and every 
 
 It is off at first, as all that changes the original's look. It looks best with the bigger pictures, and the smooth surfaces are what gains most: water, skies, lava. What a small texture has of drawing, it loses a little.
 
+## Textures that do not bend
+
+The PSX stretches a texture evenly between the corners of a triangle on the screen. On a wall that goes away from the camera that is wrong: its far half should take fewer dots than the near one. The straight lines of the drawing break at the diagonal where two triangles meet, and seem to swim as the camera moves. To do it right the chip must know how far each corner is, and the PSX's was never told.
+
+The N64's drawing chip divides by the distance at every dot, if asked, in the same tick. And the second processor's program for the scenery worked out that distance, and its inverse, for each corner, to put it on the screen, and then forgot both. "Warping: off" makes it write them beside the corner (`n64/rsp_scene.S`). It is sixteen instructions more for each polygon that is seen, and the drawing mode's bit; the program had 120 bytes left, and now it has 24.
+
+Two details. What the routine that sets up the triangles wants is a distance and an inverse whose product is one; ours give a half, because the hardware's inverse comes halved. It is left so: only the proportion between the corners counts, and a product that never reaches one cannot go round when rounding pushes it. And the switch had to be in the program too, not only in the mode's bit, because that routine multiplies the texture's coordinates by the inverse in any case: without the division after it, the picture would be nonsense. With the option off all corners say one, as before.
+
+**It is seen less than one would think.** The people who made this game knew what their console did, and cut near floors and walls into small pieces, where the error is small. Side by side, in six levels, joints on walls seen from the side become straight, and one has to look for them. No hole or seam appeared.
+
+**Objects still bend**: boxes, creatures and the hero, and the land and sea of the open levels. Their triangles go from one program to the other in 48 bytes that are all taken, with no room for three distances, and the second program has none left to work out their inverses. They have small triangles too, except the boxes.
+
 ## Smooth edges
 
 Drawing an edge smoothly usually costs dear: the chip has to read what is already in the picture to mix it with the new colour, and reading takes as long as writing. This console was designed with a cheaper way, half of which is not in the graphics chip at all.
@@ -155,7 +167,7 @@ The original's 3D coprocessor gives the place of a corner in whole pixels. When 
 
 "Wobbly" gives it back. The program of the second processor (`n64/rsp_scene.S`) has one more number, a mask through which every corner passes: all ones, or all ones but the last two bits. It takes two instructions more for each polygon of the scenery, and as many for each triangle of an object. Our quarters were also moved half a pixel, which on average is what cutting takes away; that has to go when they are really cut.
 
-In one picture of level file `10` drawn both ways, 5,266 of its 122,880 dots change, all of them at edges, and no holes appear: neighbours share their corners, so they are cut the same way. The other half of that look, textures that bend, is always there: we draw them the original's way (chapter 9).
+In one picture of level file `10` drawn both ways, 5,266 of its 122,880 dots change, all of them at edges, and no holes appear: neighbours share their corners, so they are cut the same way. The other half of that look is textures that bend, the row above.
 
 With the bigger sizes the corners are still cut to the pixels of 512 by 240, that is, they jump by more than one dot. That is the original's trembling, only drawn finer.
 

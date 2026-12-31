@@ -47,9 +47,6 @@ typedef struct { uint8_t *data, *data_end; } rsp_ucode_t;
 #define DEFINE_RSP_UCODE(name) static rsp_ucode_t name /* never sent anywhere; draw_scenes is not called here */
 #define free_uncached free
 #define SOM_COVERAGE_DEST_CLAMP 0ull
-#define SOM_SAMPLE_MASK 0ull /* the filter is not tried here */
-#define SOM_SAMPLE_BILINEAR 0ull
-#define SOM_SAMPLE_POINT 0ull
 #define SOM_COVERAGE_DEST_ZAP (2ull << 8)
 #define SOM_COVERAGE_DEST_SAVE (3ull << 8)
 #define SOM_COVERAGE_DEST_MASK (3ull << 8)
@@ -113,7 +110,6 @@ void fatal(const char *f, ...) { fail(f); exit(1); }
 #undef R64_FIRST_GAMES /* the third game's drawing: what the first two do otherwise has no reference here */
 uint8_t ram[RAM_SIZE]; /* the land and the sea ask for it: not tested here either */
 #define ONE_PASS /* the textures drawn in two, solid and mixed, are not tested here */
-int filter;
 #ifdef LIGHT_LAYER
 #define rdpq_mode_filter(f) ((void)0)
 #define rdpq_texture_rectangle(t, x0, y0, x1, y1, s, u) (n_words = 0) /* nobody looks at these */
