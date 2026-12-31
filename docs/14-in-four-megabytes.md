@@ -438,6 +438,27 @@ Full speed is 1,000 ms in Japan and 1,200 in Europe, where televisions show 50 p
 | `18` | 2,858 → 2,023 | 3,024 → 1,914 | 3,456 → 2,526 | 3,778 → 2,022 | 4,651 → 2,306 | 4,452 → 2,103 |
 | `23` | 2,691 → 1,938 | 3,216 → 1,904 | 3,449 → 2,514 | 4,495 → 2,089 | 5,779 → 2,524 | 5,183 → 2,127 |
 
+**What is read when a level is entered** (31-12-2026). The Japanese disc was still the slowest. A list of its pages and how each is packed said why: nearly half of what `1B` unpacks to begin was left with LZMA. The counts in `tools/seen.txt` came from the USA disc, and what only the Japanese one has counted for nothing. Now all three are counted, and without the console: the PC's model of the pool (`R64_POOL`) says which pieces of 4 KB are asked for, 40 levels of a disc in two or three minutes. Added to that is the list of whole pages that a console with 8 MB brings, for the ROM is one for both. What comes together with much else counts ten times: when a level is entered everything stands still, for every player.
+
+Three things went wrong on the way, and all three looked like progress in one number:
+
+- *The same screens, forty times.* Every run begins with the title. Counted each time, those pages took the room from the levels. So there is a limit to what a page can count.
+- *Good for 8 MB, bad for 4.* The first pack, made from whole pages, took 0.8 s off the worst load with 8 MB and added 0.4 to 1 s to entering a level with 4. A console with 4 MB asks for a few pieces of a page, not all of it, and the room had gone to the rest. Now two sums, one for each console, are looked at for every trial.
+- *Three discs added up.* What they share was counted three times and pushed out what is of one alone. A player has one disc: the larger of the three counts is taken, not their sum.
+
+There was also some room nobody was using: the ROMs were 600 KB under the limit, and the packs are that much longer now. The worst 60 frames with 4 MB, in milliseconds, before and after (on the USA disc "before" is the table above):
+
+| | USA, entering | after | Japan, entering | after | Europe, entering | after |
+|---|---|---|---|---|---|---|
+| `04` | 1,754 → 1,638 | 1,322 → 1,199 | 2,023 → 2,042 | 2,063 → 1,888 | 1,983 → 1,827 | 2,063 → 1,789 |
+| `10` | 1,880 → 1,739 | 1,120 → 1,120 | 2,458 → 2,349 | 1,252 → 1,301 | 2,183 → 2,033 | 1,290 → 1,290 |
+| `1D` | 2,107 → 1,889 | 1,084 → 1,070 | 2,583 → 2,417 | 1,254 → 1,298 | 2,859 → 2,538 | 1,262 → 1,265 |
+| `1B` | 1,797 → 1,626 | 1,850 → 1,618 | 2,290 → 1,909 | 1,907 → 1,811 | 2,149 → 1,948 | 2,044 → 1,766 |
+| `18` | | | 2,542 → 2,391 | 2,006 → 1,856 | 2,384 → 2,083 | 2,083 → 1,823 |
+| `23` | | | 2,440 → 2,146 | 2,092 → 1,906 | 2,524 → 2,203 | 2,090 → 1,820 |
+
+Not all is better: two moments in play on the Japanese disc take some 45 ms more, and entering `04` there is the same. What it does with 8 MB is in [chapter 8](08-fitting-the-cartridge.md#the-next-pages-ahead-of-time).
+
 Of what is left, about half is not the pool: with 8 MB a level takes more than a second to come in too. Twelve level files of each disc were timed. The slowest while playing are still `1D` and `04`: means of 1,022 and 1,038 ms on the USA disc.
 
 ## What was left over
@@ -482,12 +503,21 @@ R64_NATIVE=objects R64_CD=direct R64_HW=direct R64_NODRAW=1 R64_TOUCHED=14820,60
 python3 -I tools/touched.py touched.log
 ```
 
-What each piece costs while playing, and the list for the pack (each log is a ROM's that starts in one level file, chapter 3's `LEVEL`):
+What each piece costs while playing (each log is a ROM's that starts in one level file, chapter 3's `LEVEL`):
 
 ```sh
 make -C n64 -j8 FOUR=1 BUILD_DIR=../build/n64seen REC=../build/bench/auto.rec IMAGE=../build/usa/both.pack EXTRA="-DLOG_PIECES -DLEVEL=0x04 -DLEVEL_LOADER=0x80014BC8"
 NOPAK=1 $CT n64/rewarped64.z64 - 6000 6000 > 04.log
-python3 -I tools/seen.py build/usa/both.pack *.log > tools/seen.txt
+```
+
+The list for the pack, on the PC: for each disc and level file, the pieces and the pages (Japan: `R64_POOL_SLOTS=80061458`; Europe: `800611B8`; `R64_POKE` as in chapter 3):
+
+```sh
+R64_POOL=880 R64_EVEN=1 R64_POOL_TOUCHES=t04.log R64_NATIVE=1 R64_NODRAW=1 R64_HW=direct R64_CD=direct R64_POKE=80014BC8,5,04,1 \
+  build/pc/trace extracted/usa/SCUS_942.44 "<image>.bin" 999999 build/bench/auto.rec
+R64_CDLOG=1 R64_NATIVE=1 R64_NODRAW=1 R64_HW=direct R64_CD=direct R64_POKE=80014BC8,5,04,1 \
+  build/pc/trace extracted/usa/SCUS_942.44 build/usa/both.pack 999999 build/bench/auto.rec | grep ^cdlog > c04.log
+python3 -I tools/seen.py old=<the list before> build/usa/both.pack t*.log c*.log + build/jpn/both.pack <its logs> > tools/seen.txt
 ```
 
 The pool, and the size of a pack in blocks (this one takes most of an hour):

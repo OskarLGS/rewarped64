@@ -217,7 +217,7 @@ The disc's own order gives the answer. Its makers laid each level out in the ord
 - **If the game asks for the one that is half made**, only the other half is waited for.
 - **The memory is only lent.** When the game is paused, or our page is opened from the title, all of it is given back, for there our page of options may want it, or a larger picture.
 
-The room between levels is still brought during its short scene, by the same road. On the European and Japanese discs that part is off (its sectors are other ones), and the rest is the same.
+The room between levels is still brought during its short scene, by the same road. (On the European and Japanese discs since 31-12-2026: the pages were found by comparing the names of what is in them.)
 
 | 16,800 frames of level 1, played by a person | Before | Now |
 |---|---|---|
@@ -233,6 +233,16 @@ The room between levels is still brought during its short scene, by the same roa
 Of the 19 left, some are the start of a level or its end, under black. Some are the hero sent back to where he last was safe, or a jump far ahead in the file: there is no guessing those. The others are not pages, but a scene that begins with everything new in it.
 
 To check it, for a whole recording each page that was given out was compared with the same one unpacked in one go: 928 times, no difference.
+
+**The cartridge while the processor works** (31-12-2026). A packed page was read 2 KB at a time, and the processor waited for each. Now the 2 KB are two halves: while one is unpacked the other comes. It takes 30 to 70 ms off a load of 1.7 to 2 seconds. More came from choosing again what is packed the quick way, by what is read when a level is entered ([chapter 14](14-in-four-megabytes.md#shorter-loads)). With 8 MB, the worst 60 frames, both things together:
+
+| | Before | Now |
+|---|---|---|
+| USA, entering `1B` | 1,679 ms | 1,549 |
+| Japan, entering `1B` | 1,989 | 1,705 |
+| Japan, `1B` begun again | 2,559 | 1,930 |
+| Japan, the same in `23` | 2,685 | 1,839 |
+| Europe, `1B` begun again (full speed: 1,200) | 1,323 | 1,307 |
 
 ## No drive
 

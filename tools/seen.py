@@ -69,7 +69,9 @@ def main():
             old = {int(s, 16): int(n) for s, n in (line.split() for line in f if line[0] != "#")}
     while rest:
         n = rest.index("+") if "+" in rest else len(rest)
-        count(rest[0], rest[1:n], times)
+        this = collections.Counter()
+        count(rest[0], rest[1:n], this)
+        times |= this  # the larger: a player has one disc, and what the three share must not push out what is of one alone
         rest = rest[n + 1:]
     print("# the sum of an entry, and how many times it was wanted (tools/seen.py)")
     for s, n in old.items():
