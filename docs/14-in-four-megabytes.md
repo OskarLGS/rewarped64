@@ -583,6 +583,23 @@ It takes no memory. Making the store bigger instead (2,304 places and not 2,048,
 
 **Checked** with nine pictures out of ares, before and after: seven are the same to the last pixel, one differs in a single point by one step of colour, and the last, taken with a store made four times smaller on purpose, in 45. There the new one is the better: 10 pixels away from the picture with room for everything, where the old one was 55 away.
 
+## The slowness that we brought ourselves
+
+*31-12-2026.* With 4 MB, even quiet seconds with 200 ms to spare took 1,019 or 1,020 ms, never 1,003 as with 8 MB, and the sound ran dry every second or two: 40 ms of silence each time. So regular a thing is not the game's.
+
+With three pictures in memory, one that is late is made up for: the next ones are already waiting. With two it is not: the next can only be begun when the screen lets go of the last, so each time the game misses a turn of the screen, it is a sixtieth of a second behind for good. The sound that is kept goes down by as much each time, until there is none.
+
+What came late once a second? The first suspect was our report of the speed, 1 KB of text every 60 frames. Measured: 1.2 ms, and writing it every 600 changed nothing. The second was it: while a *recording* plays, every 30 pictures the program stopped, waited for the picture to be finished and read all of it, for a sum that tells two builds apart. Some 20 ms. With 8 MB it went unnoticed; with 4 it cost a turn of the screen each time. In a person's game it never happens.
+
+Now that sum has to be asked for (`EXTRA=-DSUMS=1`). `1D` from power-on, 4 MB, frames 2,760 to 5,000 (m):
+
+| | 60 frames, mean, before | after | Times the sound ran dry since power-on, by frame 4,140 |
+|---|---|---|---|
+| USA | 1,011 | 1,003 | 13, 9 of them while the level is brought |
+| Japan | 1,037 | 1,025 | 32, where there were 52 |
+
+So every time in this chapter that was measured over a recording with 4 MB is up to some 17 ms a second too long, those of the tables above among them. The work is not: that is counted apart. What is left in Japan are seconds that are really too long, and after them the sound that was lost does not come back either.
+
 ## What this does not know
 
 - The robot does not play like a person and does not finish levels. "Never touched" means never in these runs.

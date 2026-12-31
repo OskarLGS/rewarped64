@@ -33,6 +33,9 @@ void draw_flush(void);
 void draw_scenes(void);
 void splash(void);
 
+#ifndef SUMS
+#define SUMS 0
+#endif
 static int to_debug(char *buf, unsigned int len) { fwrite(buf, 1, len, stderr); return (int)len; } /* what the runtime prints */
 
 /* The first controller as the original machine's pad: 16 bits, a clear bit is a pressed button.
@@ -625,7 +628,7 @@ static __attribute__((noinline, noreturn)) void run_all(void)
 #endif
             lists = 0;
             if (!draw_closed) picture_topped();
-            if ((replaying && flips % 30 == 0) || dump) { /* (never in a person's game: it takes 10 ms) now and then, look at what was drawn: lit pixels, for a script that cannot see the screen */
+            if ((SUMS && replaying && flips % 30 == 0) || dump) { /* (-DSUMS=1, and never in a person's game: it takes 20 ms, and with two pictures the game does not make up for them: docs/14) now and then, look at what was drawn: lit pixels, for a script that cannot see the screen */
                 const uint16_t *px = fb->buffer;
                 unsigned lit = 0, i;
                 uint32_t sum = 0; /* and a sum of all of it, to tell two builds' pictures apart */
