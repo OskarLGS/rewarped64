@@ -350,7 +350,7 @@ int guest_lands(uint32_t to, int page), guest_skips(uint32_t at);
 void *guest_lend(void), guest_given_back(void *place), *guest_lend_room(uint32_t bytes), guest_room_back(void);
 uint32_t guest_page_with(uint32_t at, uint32_t first, uint32_t second);
 int guest_heap_at(uint32_t a);
-extern uint32_t guest_away, guest_apart, guest_apart_most, guest_opened, guest_ticks, guest_stays, guest_tidied;
+extern uint32_t guest_away, guest_apart, guest_apart_most, guest_opened, guest_ticks, guest_stays, guest_tidied, guest_own;
 #endif
 int pack_open(FILE *file);                      /* sectors on the disc, 0 if the file is not a packed disc */
 void pack_sector(uint32_t lba, uint8_t *out);

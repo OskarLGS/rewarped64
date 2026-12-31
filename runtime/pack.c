@@ -579,11 +579,17 @@ static const uint8_t *whole(uint32_t id, const Entry *e) /* an entry, unpacked *
     return block_room[old];
 }
 
-void pack_part(const PackMap *m, uint32_t from, uint32_t to, uint8_t *out) /* the page's bytes from..to (within 4 KB); out: zeros */
+#ifdef N64
+static void straight(uint8_t *to, uint32_t n) { if (((uint32_t)to ^ pos) & 1) get(to, n); else bring(to, n); } /* n bytes as they are, not by way of in_buf: most of what comes while playing is not compressed */
+#else
+#define straight get
+#endif
+uint32_t pack_dear; /* what the parts asked for since it was last set to 0 cost to make, in microseconds, more or less and with no block kept: pool.c weighs with it which pieces to keep */
+void pack_part(const PackMap *m, uint32_t from, uint32_t to, uint8_t *out) /* the page's bytes from..to (within 4 KB), and zeros where it has none */
 {
     Entry e;
     uint32_t o, k, ids[8], have = 0, first = 0;
-    if (m->only_head) { if (from < 16) { at(20 + 16 * n_extents + 4 * n_pages + 8 * (at(m->recipe), word())); at(word() + from); get(out, 16 - from); } return; }
+    if (m->only_head) { memset(out, 0, to - from); if (from < 16) { at(20 + 16 * n_extents + 4 * n_pages + 8 * (at(m->recipe), word())); at(word() + from); get(out, 16 - from); } return; }
     if (from < m->table) { uint32_t n = (to < m->table ? to : m->table) - from; at(m->recipe - m->table + from); get(out, n); }
     o = m->first[from >> 12].at; k = m->first[from >> 12].k;
     for (; k < m->n && o < to; k++) {
@@ -595,11 +601,16 @@ void pack_part(const PackMap *m, uint32_t from, uint32_t to, uint8_t *out) /* th
         size = e.size & 0xFFFFFF;
         a = o > from ? o : from; b = o + size < to ? o + size : to;
         if (a < b) {
-            if (e.next - e.where == size) { at(e.where + (a - o)); get(out + (a - from), b - a); }
-            else memcpy(out + (a - from), whole(id, &e) + (a - o), b - a);
+            if (e.next - e.where == size) { at(e.where + (a - o)); straight(out + (a - from), b - a); pack_dear += 40 + (b - a) / 4; }
+            else {
+                pack_dear += e.size >> 24 == 255 ? 150 + size / 4 + (e.next - e.where) * 3 / 8 : 1000 + size / 4 + (e.next - e.where) * 4;
+                memcpy(out + (a - from), whole(id, &e) + (a - o), b - a);
+            }
         }
         o += size;
     }
+    if (o < from) o = from;
+    if (o < to) memset(out + (o - from), 0, to - o);
 }
 #endif
 #ifdef NO_PAGE_ROOM

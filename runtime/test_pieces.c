@@ -22,7 +22,7 @@ int main(int argc, char **argv)
             if (to > PAGE) to = PAGE;
             if (from < 2048 && map.only_head) to = 16 > from ? 16 : from; /* of a page of textures, only its head */
             else if (map.only_head) continue;
-            memset(out, 0, sizeof out);
+            memset(out, 0xDB, sizeof out);
             pack_part(&map, from, to, out);
             tries++;
             if (memcmp(out, raw + from, to - from)) { if (bad++ < 10) printf("page %d, %u to %u differs\n", p, (unsigned)from, (unsigned)to); }

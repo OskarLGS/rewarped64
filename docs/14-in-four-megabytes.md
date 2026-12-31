@@ -289,7 +289,7 @@ This is also the first half of the pages by pieces: the exception, the places an
 - *The level pages'.* When the game asks for a page of 64 KB, nothing is unpacked: we only write down which page is in which place, and where in the pack each 4 KB begin. A piece is made when it is touched. When its place is wanted for another, it goes, and what the game had written in it is put apart.
 - *The rest*: heap and stack. They stay.
 
-The piece that goes is the one longest unused. The processor does not tell which those are, so at every picture we close the pages' pieces: the first touch of each stops for an instant (some 2,000 times a second in all), opens it, and leaves the picture's number beside it.
+The piece that goes is the one longest unused. The processor does not tell which those are, so at every picture we close the pages' pieces: the first touch of each stops for an instant (some 2,000 times a second in all; since 31-12-2026 a third of that, "Which piece goes"), opens it, and leaves the picture's number beside it.
 
 **A pack that can be opened in the middle.** A compressed entry can only be unpacked from its start, and entries were up to 64 KB long. `cut` stores them in blocks of 8 KB, each compressed by itself. The three last blocks unpacked are kept, because the piece beside is often asked for next. `runtime/test_pieces.c` makes 125,340 parts of pages alone and compares them with the whole pages: 0 differ.
 
@@ -492,6 +492,54 @@ The other two discs, the same day, 4,500 frames each: the 41 of both run to the 
 - **Europe** (full speed: 1,200): 35 under 1,210 and the worst, `2A`, at 1,236 (1,199 since that afternoon: chapter 6, "A list for each disc"); 37 to 40 KB left.
 - **Japan**, before its shorter loads: 27 under 1,010, the worst, `1D`, at 1,079; 21 to 25 KB left. After them only the seven of the table in "Shorter loads" were timed again: `1D` 1,084, the rest up to 1,044.
 
+## Which piece goes
+
+*31-12-2026.* The slowest seconds while playing were looked at again, on the USA disc: what is a second over the 1,000 ms made of, in the build for 4 MB? A profile of each, beside the same second with 8 MB (m). For the worst, `04` at frame 3,420, it says something we did not expect: **most of it is not the 4 MB.** With 8 MB that second takes 990 ms. The other 170 are:
+
+- some 90, pieces coming: 20 of them, some from blocks with the slow compressor (some 20 ms each)
+- some 50, textures turned round again, because fewer are kept
+- some 40, scenery worked out again, for the same reason
+
+In `1D` it is even clearer: seconds of 900 ms of work in which not one piece comes.
+
+**Asking who is in use cost more than bringing.** To know which piece is the oldest, all were closed at every frame, and the first touch of each stopped the processor to open it: in `1D` 3,000 times a second, from 13 to 25 ms, also in the seconds in which nothing came and nobody had to go. Now they are closed every eight frames, or at the next one if four pieces have come. That is just as good for choosing: who has not been touched since they were closed is still older than who has. The stops go down to a third or a quarter. The program's own pieces are closed too now. They never were, so they went in the order in which they had come, in use or not.
+
+**What is dear stays longer.** Between two pieces that have rested about as long, the one that goes is the one that costs less to make again: the age is divided by its cost, plus 3 ms. Except among those in use since they were last closed. There it goes by turns as before, or the cheapest would come and go many times within one long picture.
+
+**Most of what comes is not compressed at all.** We had not looked: of the bytes of pieces that come while playing, about two thirds are stored as they are. They were copied by way of a small buffer, over a piece filled with zeros before, and each word was turned round by a call to a function. Now they go straight to their place.
+
+From power-on to frame 4,500, without the Expansion Pak, seconds from frame 3,000 on (m):
+
+| | `04`, before | after | `1D`, before | after |
+|---|---|---|---|---|
+| Work, mean | 773 | 754 | 835 | 810 |
+| 60 frames, mean | 1,028 | 1,022 | 1,019 | 1,016 |
+| 60 frames, worst | 1,198 | 1,183 | 1,078 | 1,049 |
+| Entering the level | 1,638 | 1,586 | 1,889 | 1,805 |
+| Pieces opened in a second | 1,622 | 472 | 2,766 | 754 |
+
+Every one of those 50 seconds has less work than before, from 10 to 35 ms. It is a modest gain, and the worst of `04` is still well over. The two builds count the same polygons, triangles and pixels in every second. The build with 8 MB is the same code as before, to the letter.
+
+And from snapshots, frame 6,000 on (the first second left out, for it is the snapshot being put in place), work in six seconds and the worst 60 frames (m):
+
+| | Work, mean, before | after | Worst 60 frames, before | after |
+|---|---|---|---|---|
+| `1D` | 885 | 847 | 1,137 | 1,103 |
+| `10` | 903 | 877 | 1,101 | 1,083 |
+| `03` | 747 | 717 | 1,016 | 1,010 |
+| Level 1, recorded game | 749 | 718 | 1,039 | 1,036 |
+
+One of those 24 seconds has more work than before (`10`, frame 6,240, 23 ms): it brings two pieces more. The European and the Japanese disc use the same code and were not timed.
+
+**How ways of choosing were tried: on the PC.** A build and a run take a quarter of an hour, so few ideas get tried. `R64_POOL_OPENS` writes down each piece that the game touches in each frame, whatever the pool did, and `tools/poolsim.py` plays that list again with other rules, in seconds. With 125 places for the level pages it brings about as many pieces as the console does in the same seconds. What it said of the ideas that were left:
+
+- *Bringing the pieces beside the last one, in the time left over.* Dropped. A third to a half of those brought go again without having been used, and they push out others. The time lost on pieces in 10,000 frames goes from 21.6 to 20.6 ms a second in `04` and gets worse in `1D` (33.4 to 34.8) and `10` (18.5 to 19.0).
+- *Keeping five unpacked blocks and not three.* 2 to 3% less time on pieces, for 16 KB of the 24 that are left. Not worth it.
+- *Closing the pieces seldom, no matter what comes.* As good as every frame, nearly; with the rule of the four pieces, the same.
+- *What a written piece costs twice, counted twice.* No difference on the PC. On the console, from a snapshot, it was worse: there everything starts as written, and what nobody wanted stayed.
+
+What is left for those seconds is work that the 8 MB build has too. Of what belongs to the 4 MB, the largest single thing is the slow compressor: one block with LZMA is worth five of the others.
+
 ## What this does not know
 
 - The robot does not play like a person and does not finish levels. "Never touched" means never in these runs.
@@ -507,6 +555,14 @@ make                                                    # Linux: the switch uses
 R64_NATIVE=objects R64_CD=direct R64_HW=direct R64_NODRAW=1 R64_TOUCHED=14820,60 \
   build/pc/trace extracted/usa/SCUS_942.44 build/usa/quick.pack 999999 build/level1s.rec > touched.log
 python3 -I tools/touched.py touched.log
+```
+
+Other ways of choosing the piece that goes, without a console ("Which piece goes"; the image is the raw one, the pack one made with `cut`):
+
+```sh
+R64_POOL=700 R64_POOL_OPENS=04.opens R64_POKE=80014BC8,5,04,1 R64_NATIVE=objects R64_CD=direct R64_HW=direct R64_NODRAW=1 R64_MUTE=1 \
+  build/pc/trace extracted/usa/SCUS_942.44 "<image>.bin" 99999 build/bench/auto.rec
+python3 -I tools/poolsim.py build/usa/both.pack q1,now,c3+q8+m4+b5 04.opens
 ```
 
 What each piece costs while playing (each log is a ROM's that starts in one level file, chapter 3's `LEVEL`):

@@ -727,10 +727,10 @@ static __attribute__((noinline, noreturn)) void run_all(void)
             { heap_stats_t h; sys_get_heap_stats(&h); debugf("  memory left: %d KB\n", (h.total - h.used) >> 10); }
 #ifdef R64_POOL
             {
-                static uint32_t b, w, o, t;
-                debugf("  the game's memory: %lu pieces there (at most %lu), %lu to stay; %lu brought, %lu sent away, %lu opened, %lu ms; words apart: %lu KB (at most %lu), %lu pieces ahead of time\n", guest_pieces, guest_most, guest_stays,
-                       guest_brought - b, guest_away - w, guest_opened - o, (guest_ticks - t) / 46875, guest_apart / 16, guest_apart_most / 16, guest_tidied);
-                b = guest_brought; w = guest_away; o = guest_opened; t = guest_ticks;
+                static uint32_t b, w, o, t, own;
+                debugf("  the game's memory: %lu pieces there (at most %lu), %lu to stay; %lu brought (%lu of the program), %lu sent away, %lu opened, %lu ms; words apart: %lu KB (at most %lu), %lu pieces ahead of time\n", guest_pieces, guest_most, guest_stays,
+                       guest_brought - b, guest_own - own, guest_away - w, guest_opened - o, (guest_ticks - t) / 46875, guest_apart / 16, guest_apart_most / 16, guest_tidied);
+                b = guest_brought; own = guest_own; w = guest_away; o = guest_opened; t = guest_ticks;
 #ifdef COUNT_REFILLS
                 { void guest_refills_say(void); guest_refills_say(); }
 #endif

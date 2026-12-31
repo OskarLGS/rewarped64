@@ -4,6 +4,7 @@
  *   R64_POOL=<KB>[,<ahead>[,<spoil>]]   with R64_CD=direct and a raw disc image, on Linux
  *   R64_POOL_LOG=<file>                 a line for each frame (tools/pool.py adds it up)
  *   R64_POOL_TOUCHES=<file>             a line for each piece brought: the frame, the sector and the byte in it that was asked for (tools/seen.py)
+ *   R64_POOL_OPENS=<file>               a line for each piece's first touch in each frame, there or not: the frame, the piece, which words of the disc its first and last are, whether to write (tools/poolsim.py)
  *   R64_POOL_SLOTS=800611B8             where the game keeps its list of places: this, on the European disc; 80061458, on the Japanese
  *
  * A piece that is not in the pool has no permissions and is full of rubbish. The game's first touch ends in a signal; then
@@ -47,7 +48,7 @@ static struct Piece {
 } piece[ALL];
 static uint64_t now;
 static uint32_t in_pool, last_missing;
-static FILE *out, *touches;
+static FILE *out, *touches, *opens;
 static struct { uint32_t brought, blocks, changed, apart, touched, sectors, early; } f; /* this frame */
 static uint64_t brought, taken, taken_changed, words_back;
 static uint32_t most_kept, most_live;
@@ -143,6 +144,7 @@ static void touch(int sig, siginfo_t *info, void *context)
             if (ahead) also((p * PIECE - base) % 0x2000 < PIECE ? p + 1 : p - 1, now - 1);
         }
     }
+    if (opens && (!q->open || (write && !q->dirty)) && !q->apart) fprintf(opens, "%lu %u %u %u %d\n", hw_frames, (unsigned)p, (unsigned)word_of[p * WORDS], (unsigned)word_of[p * WORDS + WORDS - 1], write);
     if (!q->open) { q->open = 1; f.touched += !q->apart; }
     q->used = now;
     q->dirty |= (uint8_t)write;
@@ -237,6 +239,7 @@ void pool_open(const char *asked, const char *image)
     cd_landing = landed;
     if (getenv("R64_POOL_SLOTS")) SLOTS = (uint32_t)strtoul(getenv("R64_POOL_SLOTS"), 0, 16);
     if (getenv("R64_POOL_TOUCHES") && !(touches = fopen(getenv("R64_POOL_TOUCHES"), "w"))) fatal("cannot write the pool's touches");
+    if (getenv("R64_POOL_OPENS") && !(opens = fopen(getenv("R64_POOL_OPENS"), "w"))) fatal("cannot write what the pool opens");
     if (getenv("R64_POOL_LOG") && !(out = fopen(getenv("R64_POOL_LOG"), "w"))) fatal("cannot write the pool's log");
 }
 
@@ -246,6 +249,7 @@ void pool_report(void)
            (unsigned long long)brought, (unsigned long long)taken, (unsigned long long)taken_changed, (unsigned long long)words_back, (unsigned)most_kept, (unsigned)most_live);
     if (out) fclose(out);
     if (touches) fclose(touches);
+    if (opens) fclose(opens);
     pool_whole(); first = end = 0; cd_landing = 0;
 }
 #else
