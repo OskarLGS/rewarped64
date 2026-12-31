@@ -21,8 +21,9 @@ import pack  # noqa: E402
 
 
 # What a piece counts, and an entry of a page: when at least so many are read within NEAR frames, as when a level is entered, it is time standing still.
-# And the most it can come to in all: each of these runs begins with the same screens, and a player sees them once.
-PIECES, PAGES = (10, 30, 20), (5, 8, 10)
+# Then the most it can come to in all: each of these runs begins with the same screens, and a player sees them once. And what it counts when
+# it comes alone, in play: with 4 MB that is a halt that is seen; with 8 the page was mostly brought ahead of time.
+PIECES, PAGES = (10, 30, 20, 12), (5, 8, 10, 1)
 NEAR = 10
 
 
@@ -44,10 +45,10 @@ def count(name, logs, times):
                     came.update((int(w[1]), (p + (at - a) // 32, ((at - a) % 32 * 2048 + byte) // 4096 * 4096)) for a, n, _, p in runs if a <= at < a + n)
                 if len(w) == 4 and w[0] == "cdlog":
                     burst.update({(int(w[1]), p + (lba - a) // 32) for lba in range(int(w[2]), int(w[2]) + int(w[3]), 32) for a, n, _, p in runs if a <= lba < a + n})
-        for these, to, (start, many, most) in ((came, asked, PIECES), (burst, read, PAGES)):
+        for these, to, (start, many, most, alone) in ((came, asked, PIECES), (burst, read, PAGES)):
             frames = collections.Counter(f for f, _ in these)
             for frame, what in these:
-                to[what] = min(most, to[what] + (start if sum(frames[f] for f in range(frame - NEAR, frame + NEAR + 1)) >= many else 1))
+                to[what] = min(most, to[what] + (start if sum(frames[f] for f in range(frame - NEAR, frame + NEAR + 1)) >= many else alone))
     sums = {}
     for (page, start), n in [*asked.items(), *(((p, None), n) for p, n in read.items())]:
         at, = struct.unpack_from("<I", data, 20 + 16 * extents + 4 * page)

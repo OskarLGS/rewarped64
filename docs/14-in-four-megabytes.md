@@ -440,11 +440,12 @@ Full speed is 1,000 ms in Japan and 1,200 in Europe, where televisions show 50 p
 
 **What is read when a level is entered** (31-12-2026). The Japanese disc was still the slowest. A list of its pages and how each is packed said why: nearly half of what `1B` unpacks to begin was left with LZMA. The counts in `tools/seen.txt` came from the USA disc, and what only the Japanese one has counted for nothing. Now all three are counted, and without the console: the PC's model of the pool (`R64_POOL`) says which pieces of 4 KB are asked for, 40 levels of a disc in two or three minutes. Added to that is the list of whole pages that a console with 8 MB brings, for the ROM is one for both. What comes together with much else counts ten times: when a level is entered everything stands still, for every player.
 
-Three things went wrong on the way, and all three looked like progress in one number:
+Four things went wrong on the way, and all of them looked like progress in one number:
 
 - *The same screens, forty times.* Every run begins with the title. Counted each time, those pages took the room from the levels. So there is a limit to what a page can count.
 - *Good for 8 MB, bad for 4.* The first pack, made from whole pages, took 0.8 s off the worst load with 8 MB and added 0.4 to 1 s to entering a level with 4. A console with 4 MB asks for a few pieces of a page, not all of it, and the room had gone to the rest. Now two sums, one for each console, are looked at for every trial.
 - *Three discs added up.* What they share was counted three times and pushed out what is of one alone. A player has one disc: the larger of the three counts is taken, not their sum.
+- *The way in, at the price of play.* With a level's way in counted ten times and a piece asked for in play only once, the Japanese `2A` got halts of 160 ms in play where they had been of 70. A slow way in is mostly black; a halt in play is seen. So a piece that comes alone counts twelve now. By the PC's sums, the halts in play are shorter than before any of this on the three discs, and the ways in lose 1 to 4% of what they had gained.
 
 There was also some room nobody was using: the ROMs were 600 KB under the limit, and the packs are that much longer now. The worst 60 frames with 4 MB, in milliseconds, before and after (on the USA disc "before" is the table above):
 
@@ -457,7 +458,7 @@ There was also some room nobody was using: the ROMs were 600 KB under the limit,
 | `18` | | | 2,542 → 2,391 | 2,006 → 1,856 | 2,384 → 2,083 | 2,083 → 1,823 |
 | `23` | | | 2,440 → 2,146 | 2,092 → 1,906 | 2,524 → 2,203 | 2,090 → 1,820 |
 
-Not all is better: two moments in play on the Japanese disc take some 45 ms more, and entering `04` there is the same. What it does with 8 MB is in [chapter 8](08-fitting-the-cartridge.md#the-next-pages-ahead-of-time).
+The table was made before the fourth repair. After it, on the Japanese disc: `10` 2,348 and 1,268, `1D` 2,433 and 1,240, `1B` 1,997 and 1,812, `04` 2,042 and 1,918. The worst second of `2A` in play is 1,336 ms; it was 1,278 before all this and 1,464 before the repair. What it does with 8 MB is in [chapter 8](08-fitting-the-cartridge.md#the-next-pages-ahead-of-time).
 
 Of what is left, about half is not the pool: with 8 MB a level takes more than a second to come in too. Twelve level files of each disc were timed. The slowest while playing are still `1D` and `04`: means of 1,022 and 1,038 ms on the USA disc.
 
@@ -488,7 +489,7 @@ Two traps. **"Memory left" is printed too early:** 44 KB more are taken after it
 
 The other two discs, the same day, 4,500 frames each: the 41 of both run to the end, none stopped. Means from frame 3,000 on:
 
-- **Europe** (full speed: 1,200): 35 under 1,210 and the worst, `2A`, at 1,236; 37 to 40 KB left.
+- **Europe** (full speed: 1,200): 35 under 1,210 and the worst, `2A`, at 1,236 (1,199 since that afternoon: chapter 6, "A list for each disc"); 37 to 40 KB left.
 - **Japan**, before its shorter loads: 27 under 1,010, the worst, `1D`, at 1,079; 21 to 25 KB left. After them only the seven of the table in "Shorter loads" were timed again: `1D` 1,084, the rest up to 1,044.
 
 ## What this does not know
