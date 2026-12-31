@@ -486,6 +486,11 @@ Two traps. **"Memory left" is printed too early:** 44 KB more are taken after it
 - 24 have a mean under 1,010 ms, and only 6 are over 1,022: `10`, `1A`, `1D`, `07`, `23` and `24`, the worst 1,035. That includes the changes of level, of 1.7 to 1.9 seconds, which most of the slower ones have.
 - Of 101 stretches of 60 frames in each, the heaviest, `1D`, has 23 over 1,030 ms and 5 over 1,100. `10` has 21, `04` 17, `11` 16, and no other more than 14.
 
+The other two discs, the same day, 4,500 frames each: the 41 of both run to the end, none stopped. Means from frame 3,000 on:
+
+- **Europe** (full speed: 1,200): 35 under 1,210 and the worst, `2A`, at 1,236; 37 to 40 KB left.
+- **Japan**, before its shorter loads: 27 under 1,010, the worst, `1D`, at 1,079; 21 to 25 KB left. After them only the seven of the table in "Shorter loads" were timed again: `1D` 1,084, the rest up to 1,044.
+
 ## What this does not know
 
 - The robot does not play like a person and does not finish levels. "Never touched" means never in these runs.
