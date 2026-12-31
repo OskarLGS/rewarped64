@@ -902,10 +902,12 @@ Steps from the original, and the estimate of what the drawing chip takes per 60 
 **Made quick enough, and for every size** (30-12-2026). Three things were missing for it to be more than a trial:
 
 - *The search for the line of colours.* The profile said it at once: with the smoke of `10`, 175 ms in a second. Smoke is a drawing that changes, so each picture had new textures, and for each one 36 lines were tried against up to 81 texels. But the new texture has the same sixteen colours as the last. Now what was found is kept by those colours, and of the texels only the different ones are tried: 28 ms, and in `05` and `1B` nothing that can be seen.
-- *The big sizes.* The layer is always half as wide as the picture and as tall as the game's, 320 by 240 at most. Its lights are drawn by the version of the scenery's program that leaves the height alone, the one that pictures with half the lines use (chapter 15). Only the sum, square by square, is done in the picture's own dots.
+- *The big sizes.* The layer is always half as wide as the picture and as tall as the game's, 320 by 240 at most (by 256 on the European disc). Its lights are drawn by the version of the scenery's program that leaves the height alone, the one that pictures with half the lines use (chapter 15). Only the sum, square by square, is done in the picture's own dots.
 - *Changing it while playing.* A model's triangles are kept painted for one way or the other, so when the player changes it they are all forgotten and painted again.
 
 It also came out broken, five days after it was written, and nothing had said so: the option for smooth edges wrote its own drawing modes over the layer's, and a glow became a flat blue disc. Code that is off is not tried by anybody. That is one more reason for the row in the page.
+
+And on the European disc it wrote where it should not (found by reading, on 31-12-2026). That game draws all of its 256 lines and the layer had 240, a figure written by hand: a light at the foot of the picture was drawn, and its squares cleared, up to 10 KB past the layer's end, on whatever the memory held there. `n64/test_draw.c`, built for that disc and with the compiler's checks of memory (`-fsanitize=address`), said it at once. Now it is as tall as the picture (`SCREEN_LINES`).
 
 | Steps from the original | `05`, 6,190 | `05`, 6,205 | `1B`, 6,200 | `18`, 6,250 | `10`, 6,200 |
 |---|---|---|---|---|---|

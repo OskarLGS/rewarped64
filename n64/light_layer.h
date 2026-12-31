@@ -10,10 +10,11 @@
  * whatever else is to be drawn closes it (layer_end) and goes on top.
  * The layer has half the picture's columns, and the game's rows also when the picture has twice as many: light is soft, and the chip that paints
  * has that many fewer pixels to go through for every light. So it is drawn by that program for the scenery which leaves the height alone. */
+#include "page.h" /* SCREEN_LINES */
 #ifndef LIGHT_CELLS
 #define LIGHT_CELLS 150
 #endif
-enum { LAYER_W = 320, LAYER_H = 240, CELL_W = 64 /* of the picture; half of it on the layer */, CELL_H = 16, LAYER_ROWS = 2 * LAYER_H / CELL_H,
+enum { LAYER_W = 320, LAYER_H = SCREEN_LINES /* the European game draws down to the last of its 256 */, CELL_W = 64 /* of the picture; half of it on the layer */, CELL_H = 16, LAYER_ROWS = 2 * LAYER_H / CELL_H,
        LAYER_SMALL = 2000,   /* pixels: a smaller light does not open it */
        LAYER_CELLS = LIGHT_CELLS };  /* squares in a picture of 512 by 240; from there on, the game's own commands stay out of it */
 #define CELLS_MOST (LAYER_CELLS * draw_wide * draw_tall / 4)
