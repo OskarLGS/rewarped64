@@ -315,7 +315,7 @@ uint16_t options_pad(uint16_t pad)
     pack_let_go(paused || open); /* the memory is for the page, and for changing the picture's size. (On the title, when it is opened: the opening is the title too) */
 #endif
 #ifdef LANGUAGES
-    if (SEVERAL && !open && now_in() != language) mem_w32(LANGUAGE_AT, (uint32_t)language << 8); /* before the menu appears; and after loading a game saved in another */
+    if (SEVERAL && (!open || !title) && now_in() != language) mem_w32(LANGUAGE_AT, (uint32_t)language << 8); /* before the menu appears; after loading a game saved in another; and from the pause */
 #elif !defined R64_JPN /* where it is always shown */
     if (title) mem_w32(THIRD_SHOWN, 1);
     else if (was) mem_w32(THIRD_SHOWN, 0);

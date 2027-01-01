@@ -332,15 +332,20 @@ int draw_back(void)
     rdpq_tex_blit(&s, 0, 0, &(rdpq_blitparms_t){ .scale_x = (float)draw_wide / (float)clean.wide, .scale_y = (float)draw_tall / (float)clean.tall });
     return 1;
 }
-/* The picture as it is now, all but what is ours. It stays as it is when the player changes the size: there may be no room for another. Without memory, black. */
+/* The picture as it is now, all but what is ours. It stays as it is when the player changes the size: there may be no room for another. Without the
+ * memory for a big one, in the 512 by 240 of the original; without that either, black. */
 void draw_keep(void)
 {
-    const size_t bytes = (size_t)(drawing->stride * screen_h * draw_tall);
+    const uint16_t *from = drawing->buffer;
+    int x, y, wide = draw_wide, tall = draw_tall;
     if (clean.px) return;
     draw_wait();
-    clean.px = clean_room(bytes);
-    clean.stride = drawing->stride / 2; clean.wide = draw_wide; clean.tall = draw_tall;
-    if (clean.px) memcpy(clean.px, drawing->buffer, bytes);
+    clean.px = clean_room((size_t)(drawing->stride * screen_h * tall));
+    if (!clean.px && (wide > 4 || tall > 1)) { wide = 4; tall = 1; clean.px = clean_room((size_t)(screen_w * screen_h * 2)); }
+    clean.wide = wide; clean.tall = tall; clean.stride = wide == draw_wide && tall == draw_tall ? drawing->stride / 2 : screen_w;
+    if (!clean.px) return;
+    if (wide == draw_wide && tall == draw_tall) { memcpy(clean.px, from, (size_t)(drawing->stride * screen_h * tall)); return; }
+    for (y = 0; y < screen_h; y++, from += draw_tall * drawing->stride / 2) for (x = 0; x < screen_w; x++) clean.px[y * screen_w + x] = from[x * draw_wide / 4];
 }
 
 /* The newest picture, other than the one being drawn, that covers that place of video memory (x0, y0 included, x1, y1 not), or 0. */

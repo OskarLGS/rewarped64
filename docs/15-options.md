@@ -66,9 +66,18 @@ It all comes to some 165 KB (120 on the European disc, whose logo is smaller), a
 
 This was the only hard part. In its pause the game does not draw the scene again: it draws its panels, and leaves the corner with the frozen level as it was. Nor does it ever draw the 12 rows above and below its window. On the original that is fine, because nobody else touches the picture. Our page covers it all, so after closing it the corner showed pieces of the page.
 
-The first idea, to copy that corner from one picture to the next, was wrong: it is not copied, each picture simply still has it. What works is to put a clean picture aside while the game is paused (one copy, as big as the picture, let go when the pause ends) and, after closing the page, to lay it *under* the next pictures, before the game draws its panels: one for each picture that still had the page in it. If there is no memory for the copy those pictures begin black.
+The first idea, to copy that corner from one picture to the next, was wrong: it is not copied, each picture simply still has it. What works is to put a clean picture aside while the game is paused (one copy, as big as the picture, let go when the pause ends) and, after closing the page, to lay it *under* the next pictures, before the game draws its panels: one for each picture that still had the page in it. If there is no memory for a copy of a big picture, it is made in the original's 512 by 240 (1-1-2027); only without memory for that either do those pictures begin black. The European disc needs it: with its 512 lines at 640 dots a picture is 640 KB, the longest free piece of memory in a pause was some 560, and the corner came out black.
 
 If the player chooses another size in the meantime, the copy stays in the old one and is stretched when it is laid down: there may be no room for two. The frozen corner then looks a little coarser or finer than the rest, until the game goes on.
+
+### The place that was too small for what had just left it
+
+On the European disc, going from 640 by 480 to the original's size and back, in one pause, stopped the program (found and mended on 1-1-2027; the USA disc got through the same test). Two mistakes together:
+
+- Before changing, the program asks for the memory of the new pictures to see if it is there. It still asked for two, from when there were two; now there are three, and the SDK stops everything when the third does not fit.
+- And the third did not fit in the very place that three as big had just left. A picture must begin at a multiple of 64 bytes, so a few bytes more than it needs are asked for, and what is over is given back. The first time there is free memory behind and nobody notices. Later there is something else there, and the place is exactly as long as the three pictures: too short by less than a hundred bytes.
+
+So now it asks for as many as there will be, and 8 KB are set aside beside the first pictures, and let go for the moment of the change.
 
 ## The size of the picture
 
@@ -196,7 +205,7 @@ That disc asks for the language in the title too: a third line, changed with lef
 
 **A cartridge has room for two.** Speech is what takes the room, 5.9 million bytes per language (chapter 8). `only=en+es` in `tools/pack.py` keeps two instead of one, and notes at the end of the pack which ones; the page offers just those. English and Spanish are 61.5 million bytes. With `only=es`, or any other alone, there is nothing to choose, and the title has no third line.
 
-**The game changes its own language.** A variable says which one it is. Written before the menu appears, it is enough: that is how the choice kept in the cartridge comes back. Written afterwards it is not, because the menu has already made its lines of text. So then the page does what a player would: it tells the game that somebody is pressing left or right on that line, as many times as it takes, and the game does the rest. Left and right pressed by the real player on that line are kept from it, since that is done in our page now.
+**The game changes its own language.** A variable says which one it is. Written before the menu appears, it is enough: that is how the choice kept in the cartridge comes back. Written afterwards it is not, because the menu has already made its lines of text. So then the page does what a player would: it tells the game that somebody is pressing left or right on that line, as many times as it takes, and the game does the rest. Left and right pressed by the real player on that line are kept from it, since that is done in our page now. From the pause there is no such menu, and the variable is enough. (Until 1-1-2027 it was written there only when the page closed, so the row seemed dead: it went on showing the old language, and would not move again.) Whether the words of the pause already on the screen follow has not been looked at.
 
 Since the same day a ROM made the usual way has one language (chapter 8), and then the row is not there. The page has the other four, in that language: until that afternoon the European ROM still carried the original's sound and video memory and there was no room for them.
 
@@ -211,7 +220,7 @@ The page was laid out for 240 lines and is stretched to 256. In the ROM's header
 
 ## Where the choice is kept
 
-In the cartridge's save memory, in a sector of the memory card that the card's own format never uses, with a mark and a check. The game does not see it and saved games are not touched. A ROM started for the first time has the original's size, sharp edges and steady shapes.
+In the cartridge's save memory, in a sector of the memory card that the card's own format never uses, with a mark and a check. The game does not see it and saved games are not touched. What a ROM started for the first time has is in "Two looks, and your own". `runtime/test_options.c` goes through these rules on the PC with the page's own code, as part of `make test`: a first start with the box and without it, everything chosen the other way, the box taken out and put back, and what an older ROM had kept.
 
 ## What it cost when nobody had chosen anything
 
@@ -240,7 +249,8 @@ By script, in ares, with builds that press the buttons by themselves (`EXTRA=-DP
 - the European ROM with English and Spanish: the page and the menu change language, and the second start is in Spanish. Every sector of its pack was compared with the disc's;
 - the European ROM in Spanish alone: the menu's third line, the page without the language's row, and a level on a PAL and on an NTSC console, with the counters whole;
 - the textures' row (31-12-2026): four levels at 640 by 480 without and with the filter, side by side, and the page with its seven rows, over a recording that pauses and presses L (`EXTRA=-DSHOW_PAGE`; without it the page stays shut over a recording);
-- the look (31-12-2026, USA disc): the page as it starts, "best of N64", and back to "your own" after touching the warping; the size changes once; and level 1 played on with each of the two looks. The widths of the texts in the six languages were worked out from the letters, but the European and the Japanese page have only been compiled since the row was added, not looked at;
+- the look (31-12-2026, USA disc): the page as it starts, "best of N64", and back to "your own" after touching the warping; the size changes once; and level 1 played on with each of the two looks. The widths of the texts in the six languages were worked out from the letters;
+- the page on the other two discs (1-1-2027), from a pause in a level: the line "L: MORE OPTIONS" and the page in the five European languages and in Japanese, the ten rows with two languages, and the page as a console without the box shows it. Nothing is cut nor overlaps: the nearest that a name and its value come is 24 of the 512 dots (the look, in French), and the longest line of help takes 396. On both discs the look, the size there and back, closing, and playing on. The pictures in the other four languages are of the Spanish cartridge told that it has another: the page's words are right there and the game's stay Spanish;
 - the Japanese ROM: every row of the page, the title's third line, and a game saved with a name, which is there after switching off.
 
 Not checked: any of it on a real console; flicker with 480 lines; how the smoothing looks on a television; the size's choice on the first screen, which nobody has looked at since it was written; and the speech in the second language, by ear. The whirl into a level at 640 dots was seen with a faint seam, and has not been looked at again.

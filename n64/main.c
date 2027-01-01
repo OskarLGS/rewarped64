@@ -408,11 +408,21 @@ static void pictures_made(void)
     gpu_list_sent = pictures < 3 ? list_sent : 0;
 }
 #ifdef OUR_PAGE
+/* The place of three big pictures has to do for three as big later on, and asking for memory at a multiple of 64 takes some bytes more than it
+ * then keeps: what has just been left is too small for the same again. So a little more is asked for before the first ones, next to them. */
+enum { SPARE = 8192 };
+static void *spare;
+/* As display_init will ask for them, as many, and with something over for what else it asks for. (It was tried with two when there were already
+ * three: the third stopped the program.) */
 static int room_for(int size)
 {
-    void *one = malloc((size_t)(sizes[size].width * sizes[size].height * 2 + 64)), *two = one ? malloc((size_t)(sizes[size].width * sizes[size].height * 2 + 64)) : 0;
-    free(two); free(one);
-    return two != 0;
+    surface_t s[SCREEN_PICTURES];
+    void *const over = malloc(SPARE / 2);
+    int i, all = over != 0;
+    for (i = 0; i < SCREEN_PICTURES; i++) { s[i] = surface_alloc(FMT_RGBA16, sizes[size].width, sizes[size].height); all &= s[i].buffer != 0; }
+    for (i = 0; i < SCREEN_PICTURES; i++) if (s[i].buffer) surface_free(&s[i]);
+    free(over);
+    return all;
 }
 /* Smoothing is only a few bits of the screen's chip, the same that display_init would write. Making the pictures again for it wanted some bytes
  * more than they had just left, and with 4 MB there are none. Written while the chip shows nothing. */
@@ -434,9 +444,12 @@ static void pictures_change(void)
     if (picture_wanted == was) { if (smooth != smooth_now) smoothing(); picture_wanted = -1; options_save(); return; }
     for (i = 1; i < pictures; i++) while (!display_try_get()) rspq_flush(); /* all but the one on the screen are ours: none is on its way there */
     display_close();
+    free(spare);
+    if (!room_for(picture_wanted)) draw_let_go(); /* the clean picture of the pause may be in the way: the corner will be black */
     picture_size = room_for(picture_wanted) ? picture_wanted : was; /* what was there before fits */
     picture_wanted = -1;
     pictures_made();
+    spare = malloc(SPARE / 2); /* in what was over, so that nothing else settles there */
     draw_size(picture_size == 2 ? 5 : 4, picture_size ? 2 : 1);
     options_save();
     debugf("picture %s, frame %lu\n", size_names[picture_size], hw_frames);
@@ -472,6 +485,9 @@ static __attribute__((noinline, noreturn)) void run_all(void)
 #ifndef R64_FIRST_GAMES
     draw_wide = picture_size == 2 ? 5 : 4; draw_tall = picture_size ? 2 : 1;
     register_VI_handler(picture_lines); /* before the SDK's, which is then called first */
+#endif
+#if defined OUR_PAGE && !defined R64_FOUR /* (there they have one size) */
+    spare = malloc(SPARE);
 #endif
     pictures_made();
 #ifdef R64_FOUR
