@@ -1878,7 +1878,7 @@ static void as_picture(int corners, Corner *p)
 /* A command that adds light (a beam of fire, the bars of a door) or takes a colour (a clear red panel takes green and blue, a footprint in the snow yellow). The blender
  * gives front * a + back * (1 - a), and has one a for the three colours. If the front is made of the back, it can be exact: back + light / a comes out as back + light,
  * and back - light / a as back - light, each colour its own, whatever the texel leaves of a. a is the smallest with which the front fits between black and white, and at most
- * twice what it was, or four times if it takes: where the ground is not as at the corners, a big one would hide it. So the back is needed, and is read a little inside of each
+ * twice what it was, or four times if it takes: where the ground is not as at the corners, a big one would hide it, and a very big one (the sun's glare over the whole picture) would show its own two triangles: for those, half as much. So the back is needed, and is read a little inside of each
  * corner from an earlier picture, without this one's own share, which is there already: with it in, a light that stays grew whiter with every picture. Of what takes and has a
  * shape, or takes the same of all three colours, the darkest corner stands for all. What takes the same of the three and is big, or a shape, stays black with its
  * amount: a whole picture that goes dark is one of those. Lights with a shape are left as they were. */
@@ -1939,7 +1939,7 @@ static __attribute__((noinline, optimize("Os"))) void over_ground(const uint32_t
     for (k = 0; k < corners; k++) {
         const int *const from = p[k].rgba & 255 ? light[k] : light[best]; /* black: no light, but of the strongest one's colour (same_light) */
         const int share = (int)(p[p[k].rgba & 255 ? k : best].rgba & 255);
-        int a = 1, most = share * (takes ? 4 : 2);
+        int a = 1, most = share * (takes ? 4 : 2) / (big ? 2 : 1);
         uint32_t sum = 0;
         for (i = 0; i < 3; i++) {
             const int over = even ? back[k][i] : least[i], room = takes ? over : 255 - over, need = from[i] >= room ? 255 : from[i] * 255 / room;
