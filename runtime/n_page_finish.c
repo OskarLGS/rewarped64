@@ -20,6 +20,25 @@ static uint32_t bucket_of(uint32_t entry)
     return r32(r32(PM + 8u) + ((r32(r32(entry + 0x10u) + 4u) >> 13) & 0x3FCu));
 }
 
+/* What page_unload wants to know of each page, written down here, where its items are looked at anyway. It used to read them again, and in a
+ * memory by pieces most of a page that leaves is not there any more (docs/14, "Pieces brought to be thrown away"). */
+FinishedPage finished_pages[FINISHED_PAGES];
+static FinishedPage *finished_of(uint32_t rec) { uint32_t k = (rec - (PM + 0x2Cu)) / 0x2Cu; return k < FINISHED_PAGES ? &finished_pages[k] : 0; }
+static void item_noted(FinishedPage *f, uint32_t page, uint32_t k, uint32_t page_at, uint32_t item, uint32_t record) /* the k-th; the comparison with the original comes by here several times for each */
+{
+    const uint32_t leaves = r32(TABLE_OF_KINDS + r32(item + 8u) * 28u + 0x14u), flag = r32(item + 0x10u) + 0x2BCu - page_at;
+    uint32_t i;
+    if (!k) { f->page = page; f->first = record; f->look = f->n_flags = 0; }
+    f->last = record; f->items = (uint16_t)(k + 1);
+    if (!leaves) return;
+    if (leaves == 0x80021474u && flag < 0x10000u) { /* type_unmark_swapped: the word at +0x2BC of what the item's first word points at. It is 0 on the three discs */
+        for (i = 0; i < f->n_flags && f->flag[i] != flag; i++) {}
+        if (i < f->n_flags) return;
+        if (i < FLAGS_MOST) { f->flag[f->n_flags++] = (uint16_t)flag; return; }
+    }
+    f->look = 1;
+}
+
 /* Finishes the page of the record whose handle is a0, by the kind of its entry: kinds 0 and 5 give each of the entry's
  * items to its own data word in the hash bucket and let the item's kind do what it needs (the function at +0x10 of the
  * kind's row); kind 1 puts the page's items into the buffer records and has them loaded (the library prints a line,
@@ -53,6 +72,7 @@ uint32_t page_finished(uint32_t pc)
             kind = r32(child + 4u);
             while (r32(R[S0]) != kind) { R[S0] += 8u; R[S3] += 8u; }
             w32(R[S3], child);
+            { FinishedPage *f = finished_of(R[S1]); if (f) item_noted(f, r32(R[S1] + 0x14u), R[S2], entry, child, R[S3]); }
             mem_w8(R[S1] + 0xFu, mem_r8(R[S1] + 0xFu) + 1u);
             fn = r32(R[S4] + r32(child + 8u) * 28u + 0x10u);
             if (fn != 0) {

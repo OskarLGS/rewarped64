@@ -27,6 +27,13 @@ enum {
     PAD = 0x80065BC8,           /* the pad as the game reads it: the way asked for (0x3C), how much (0x40), 8 for none (0x44) */
 };
 
+/* What a level page's going away needs to know of it, kept from when it came (n_page_finish.c): its number, and the records of its items,
+ * which are between `first` and `last`; for those of the kind that has something to do when it goes, where their word with the flag is, in
+ * the page. look: there is more to it than that, the page has to be read. */
+enum { FINISHED_PAGES = 24 /* the game has 22 places at most */, FLAGS_MOST = 8 /* and that, what one page has on the three discs */ };
+typedef struct { uint32_t page, first, last; uint16_t items; uint8_t look, n_flags; uint16_t flag[FLAGS_MOST]; } FinishedPage;
+extern FinishedPage finished_pages[FINISHED_PAGES];
+
 /* The game's functions keep their caller's registers s0, s1... one after the other in the stack, and ra last. */
 static inline __attribute__((always_inline)) void frame_in(uint32_t size, uint32_t at, uint32_t n)
 {

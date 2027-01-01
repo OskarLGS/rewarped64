@@ -575,6 +575,26 @@ int pages_not_held_count(void)
     return 1;
 }
 
+/* The same without looking at the page, from what page_finished wrote down of it; 0: it has to be looked at, for something in it has more to do
+ * than its records: a kind marked as in use, or what the hero points at. */
+static int unload_unseen(uint32_t rec)
+{
+    FinishedPage *f = &finished_pages[(rec - (PAGE_MGR + SLOT_STRIDE)) / SLOT_STRIDE];
+    uint32_t page = r32(rec + 0x14u), at = r32(rec), r, i, found = 0;
+    if (f >= finished_pages + FINISHED_PAGES || !f->items || f->look || f->page != page) return 0;
+    if (f->n_flags && r32(r32(HERO) + 0x18u) - at < 0x10000u) return 0;
+#ifdef R64_POOL
+    for (i = 0; i < f->n_flags; i++) if (guest_changed(at + f->flag[i])) return 0; /* (they were 0 when it came) */
+#else
+    for (i = 0; i < f->n_flags; i++) if (r32(at + f->flag[i])) return 0;
+#endif
+    for (r = f->first; r <= f->last; r += 8u) found += r32(r) - at < 0x10000u;
+    if (found != f->items) return 0;
+    for (r = f->first; r <= f->last; r += 8u) if (r32(r) - at < 0x10000u) w32(r, page);
+    f->items = 0;
+    return 1;
+}
+
 /* Throws a loaded page out of its slot (USA 80012B00). A page of one of the kinds that need nothing done (1, 3, 4 of
  * its entry), or a slot that holds no page, is simply let go. For the other kinds the entry's items are found among the
  * records of its hash bucket, one after the other, each item's own function called (the game's table of kinds, 28 bytes
@@ -589,6 +609,7 @@ uint32_t page_unload(uint32_t pc)
         R[S3] = R[A0];
         if (r32(PAGE_MGR + 0xA2Cu) == R[S3]) w32(PAGE_MGR + 0xA2Cu, 0);
         if (mem_r16(R[S3] + 4u) - 0x14u >= 2u) goto plain;
+        if (unload_unseen(R[S3])) goto given_back;
         entry = r32(R[S3]);
         v = mem_r16(entry + 2u);
         if (v == 1 || v == 3 || v == 4) {
@@ -620,6 +641,7 @@ uint32_t page_unload(uint32_t pc)
                 R[S2]++;
             } while (R[S2] < r32(r32(R[S3]) + 8u));
         }
+    given_back:
         free_slot(R[S3]);
         R[V0] = 0xFFFFFF01u;
         SPARE(COMPILED);

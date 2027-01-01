@@ -165,11 +165,11 @@ static int put_apart(uint32_t p) /* the words that are not as the cartridge says
     return ok;
 }
 
-static void put_back(uint32_t p, uint32_t *to)
+static uint32_t put_back(uint32_t p, uint32_t *to, uint32_t only) /* to 0: nothing is written, and the answer is how much was added to the word `only` */
 {
     uint32_t recent[RECENT] = { 0 }, c = apart[p], n = 0, i = ~0u, b, k, more;
 #define HEAR() (n == ROOM ? (c = chunks[c - 1].next, n = 1, chunks[c - 1].b[0]) : chunks[c - 1].b[n++])
-    if (!c) return;
+    if (!c) return 0;
     while (b = HEAR(), (k = b >> 5) != END) {
         if (b & 31) i += b & 31; else { b = HEAR(); i += b << 8 | HEAR(); }
         if (k < RECENT) more = recent[k];
@@ -180,9 +180,17 @@ static void put_back(uint32_t p, uint32_t *to)
             if (k == SHORT) more = (uint32_t)(int32_t)(int16_t)more;
             k = RECENT - 1;
         }
-        to[i] += same_again(recent, k, more);
+        more = same_again(recent, k, more);
+        if (to) to[i] += more; else if (i >= only) return i == only ? more : 0;
     }
 #undef HEAR
+    return 0;
+}
+
+uint32_t guest_changed(uint32_t a) /* for a word that is 0 in the cartridge: what the game wrote there, without bringing its piece (n_page_slots.c) */
+{
+    const uint32_t p = (a & (RAM_SIZE - 1)) / PIECE;
+    return place_of[p] ? at_place(p)[a % PIECE / 4] : put_back(p, 0, a % PIECE / 4);
 }
 
 /* An even piece only goes to an even place: see guest.c. */
@@ -312,7 +320,7 @@ static void bring(uint32_t p)
 #else
         made(p, w);
 #endif
-        put_back(p, w);
+        (void)put_back(p, w, 0);
 #ifdef CHECK_POOL
         check_back(p);
 #endif

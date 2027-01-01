@@ -653,9 +653,39 @@ With 4 MB, from power-on to frame 4,500; the seconds (60 frames) from 2,760 on, 
 | USA `1D` | 1,005 → 1,005 | 2 → 2 | 1,061 → 1,061 | 14 → 14 |
 | Japan `1D` | 1,006 → 1,008 | 1 → 2 | 1,158 → 1,189 | 15 → 16 |
 
-So it is worth having where the hero walks from page to page, and worth nothing where he does not: in Japan's `1D` four lists were made and none was used. The price shows in the worst second of `11`, where 62 pieces are brought and not 53. The guess was that the lists were sitting on places that were needed just then, so they were made to give them up whenever the pool was about to send away a piece used in the last half second. It changed nothing there (1,237), nor in the other four, and it was taken out. Why those nine pieces more, is not known.
+So it is worth having where the hero walks from page to page, and worth nothing where he does not: in Japan's `1D` four lists were made and none was used. The price shows in the worst second of `11`, where 62 pieces are brought and not 53. The guess was that the lists were sitting on places that were needed just then, so they were made to give them up whenever the pool was about to send away a piece used in the last half second. It changed nothing there (1,237), nor in the other four, and it was taken out. Why those nine pieces more, the next section tells.
 
 `EXTRA=-DCHECK_LISTS` makes each list again when it is used and stops if it is another: none was. The report of each second says how many were made ahead and how many parts were taken from them.
+
+## Pieces brought to be thrown away
+
+*1-1-2027.* The worst second of USA's `11`, the one that ends at frame 4,500, was looked at piece by piece: which comes, who touches it, when it went last and what it pushes out, and how long each picture takes.
+
+**What happens in it.** The hero dies, or so it looks from the numbers: the picture closes to black, he is put back at a place where he was before, and the picture opens again. All the work of that change falls in three pictures, all three black (the PC's are 0% lit there): 105, 53 and 169 ms, where there is room for 33. With two pictures in memory what is late is not made up for ("The slowness that we brought ourselves"), so the second is as much longer. The rest of it runs at full speed and even waits: 222 ms of it for the sound's output. Nothing of this is seen; it is heard, or it is only a wait.
+
+**Who brought the pieces.** To put the hero back the game asks for a level page that had left. It is given the place of another that is wanted too, that one the place of a third, and the third that of a fourth: three pages go in those pictures. When a page goes, the game walks over its items once more: from each it reads its name, to write in the level's index that it is not in memory now, and its kind, for one kind has something to do before it leaves. Each item is in another place of the page, so that farewell touches nearly all of its pieces. In the original they are in memory. Here most had gone long before, so **17 of the second's pieces were made only to be read once and thrown away with their page a moment later**: 75 of the 170 ms that its pieces took. And each of them took the place of another that was wanted right after.
+
+That explains the nine pieces of the section before too. With twenty places lent to the lists, the pool has fewer for the rest. At frame 4,349, as another page came, it sent away three pieces that the game had not looked at for 1,586 frames: a good choice, and nobody would have missed them. But they were of a page that left at 4,479, and its farewell made all three again. They were of the slow compressor's, 16 to 19 ms each, 55 in all. Making the lists give way to pieces used in the last half second could not help: these were the oldest of all.
+
+**The repair.** When a page comes, its items are looked at anyway. So what the farewell will ask is written down then: between which two lines of the index its items are, how many, and where in the page is the flag that the special kind looks at (32 bytes a page, with room for eight flags, the most that a page has on the three discs). When it leaves, those lines are found by where they point, and no piece is touched. If the flag is raised, or the hero holds something of that page, or the lines are not as many as they were, it is done the old way. The flag may have been written and its piece be away: what the game wrote is kept apart as differences, and one word can be looked up among them without making the piece (`guest_changed`, `n64/pool.c`). `page_finished` and `unload_unseen` in `runtime/n_page_*.c`. It is in both memories, and with 8 MB it only saves a few reads.
+
+With 4 MB, from power-on to frame 4,500, the same source with and without it; seconds (60 frames) from 2,760 on (m):
+
+| | Mean, before | after | The worst, before | after | Times the sound ran dry since power-on |
+|---|---|---|---|---|---|
+| USA `11` | 1,008 | 1,006 | 1,220 | 1,153 | 3 → 3 |
+| USA `1D` | 1,005 | 1,005 | 1,060 | 1,059 | 13 → 14 |
+| USA `2A` | 1,003 | 1,003 | 1,037 | 1,070 | 3 → 3 |
+| USA `0F` | 1,003 | 1,005 | 1,036 | 1,037 | 3 → 3 |
+| Japan `1D` | 1,008 | 1,007 | 1,202 | 1,207 | 16 → 14 |
+
+So it mends `11` and the rest stay as they were: where no page leaves, there is nothing to save. What moves in them by some 30 ms is one picture that falls at one side or the other of a turn of the screen.
+
+**Japan's `1D` is another thing with the same face.** At the same frame, by the same buttons, the screen fades there as well, and the three late pictures are the same ones. But no page leaves. Of their work, 67 ms are pieces (19, more than half of it in four blocks of the slow compressor) and some 190 are not: everything in the new place is worked out for the first time. That is not touched.
+
+**What is left in `11`:** 92 ms of pieces in those three pictures, 34 of them in three pieces of the slow compressor, and the same first look at the new place.
+
+**Checked.** Ten thousand frames of `11` on the PC with each function beside the original: 0 different, 106 pages thrown out. The console counts the same polygons, triangles and pixels in that second with and without. The looking up of one word was compared with the whole piece for 128 written pieces as they left, all their words: the same. A page that leaves with its flag raised did not happen in any run.
 
 ## What this does not know
 

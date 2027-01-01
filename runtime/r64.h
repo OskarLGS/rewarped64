@@ -347,6 +347,7 @@ void pack_page_map(uint32_t page, PackMap *map);
 void pack_part(const PackMap *map, uint32_t from, uint32_t to, uint8_t *out);
 void guest_slots(uint32_t at, uint32_t n), guest_emptied(uint32_t at, uint32_t size), guest_picture(void), guest_idle(void), guest_from_snapshot(void);
 int guest_lands(uint32_t to, int page), guest_skips(uint32_t at);
+uint32_t guest_changed(uint32_t a); /* by how much the word at a is not as the cartridge says, without bringing it */
 void pack_landed(uint32_t p), pack_lists_go(void), pack_lists_ahead(uint32_t ticks); /* pack.c, for pool.c and main.c: the lists of the next pages */
 void *guest_lend_idle(void); /* 0: every piece has been wanted lately */
 void *guest_lend(void), guest_given_back(void *place), *guest_lend_room(uint32_t bytes), guest_room_back(void);
