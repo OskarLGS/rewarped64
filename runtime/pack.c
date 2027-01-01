@@ -801,6 +801,15 @@ void pack_page_map(uint32_t p, PackMap *m)
     for (; next < 16; next++) { m->first[next].k = (uint16_t)k; m->first[next].at = 0; }
 }
 
+#ifdef LOG_BLOCKS /* which entries are unpacked and what each costs: the frame, its number in the pack, microseconds (tools/seen.py, docs/14) */
+static void timed(uint32_t id, uint8_t *out, uint32_t size, uint32_t packed, uint32_t settings)
+{
+    uint32_t t = C0_COUNT();
+    unpack(out, size, packed, settings);
+    debugf("block %lu %lu %lu\n", hw_frames, id, (C0_COUNT() - t) / 47);
+}
+#define unpack(...) timed(id, __VA_ARGS__)
+#endif
 static const uint8_t *whole(uint32_t id, const Entry *e) /* an entry, unpacked */
 {
     uint32_t size = e->size & 0xFFFFFF, i, old = 0;
@@ -817,6 +826,9 @@ static const uint8_t *whole(uint32_t id, const Entry *e) /* an entry, unpacked *
     block_is[old] = id + 1; block_used[old] = ++block_now;
     return block_room[old];
 }
+#ifdef LOG_BLOCKS
+#undef unpack
+#endif
 
 #ifdef N64
 /* The lists of the next pages, ahead of time (docs/14). Pages come while the hero walks, in the order that they have on the disc; and one that

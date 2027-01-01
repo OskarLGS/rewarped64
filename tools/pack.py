@@ -17,7 +17,7 @@ textures does the same with the pages of textures, for runtime/gpu_cart.c.
 cut stores the entries longer than 8 KB in blocks of that length, each compressed alone, so that a piece of a page can be made
 without the rest (n64/guest.c, docs/14). A recipe is a list of what comes next in a page, so nothing else changes. The draw order
 lists are then cut where one of their items ends, and written in a way of their own, which takes little more than half (tools/lists.py).
-seen=tools/seen.txt says which entries the console asked for while playing, and how many times (tools/seen.py makes it, docs/14): with
+seen=tools/seen.txt says which entries the console asks for while playing, and how much it hurts (tools/seen.py makes it, docs/14): with
 quick, what is wanted more often is made quick first.
 
 What goes in: the game's own files only (the demo of another game and the padding are left
@@ -210,45 +210,46 @@ QUICK_SIZE = 61_400_000  # the ROM is some 3 MB more and must not pass 66,977,79
 
 
 def cost(kind, size, packed):
-    """Milliseconds an entry takes the console, measured in ares."""
-    return {"lzma": 4.4 * packed, "aplib": 0.2 * packed + 0.35 * size, "lists": 0.2 * packed + 0.45 * size, "bare": 0.2 * size}[kind] / 1024
+    """Milliseconds an entry takes the console to bring, measured with the program for 4 MB (EXTRA=-DLOG_BLOCKS, 1-1-2027)."""
+    each, a, b = {"lzma": (.9, 3.8, .2), "lists": (.5, 2.44, .25), "aplib": (.06, .43, .165), "bare": (.04, .25, 0)}[kind]
+    return each + (a * packed + b * size) / 1024
 
 
-HEAT = 2.5e6  # with seen: what each time an entry was wanted weighs, over the room there is, beside the 1 that all have. Little (a third) with 7 MB: whoever
-# made the list did not get to the end of the levels, and a player does. More when there is room for few
+ALL = .15  # with seen: every entry counts this much of the average of its kind, whether it was wanted or not. Whoever made the list did not get to the end of the levels, and a player does
+READY = .5  # of the draw order lists that are asked for in play, how many the console has not made yet: the rest it made ahead of time (docs/14)
+AT_ONCE = 4500  # of an entry left as it is only what is asked for is read: a piece of 4 KB, and now and then two
 
 
 def choose(entries, blobs, sizes, often, room, wanted):
     """The entries again, compressed in the way that suits quick, with at most `room` bytes more. Those left as they are come
     first, in the order of the pages: the console reads neighbours in one go. Every length even: it cannot read odd places."""
     rest = [e for e, s in zip(entries, sizes) if s >> 24 != LISTS]
-    quick, heat = dict(zip(rest, squeeze_fast(rest))), min(4, HEAT / max(room, 1))
-    now, steps = [], []
+    quick = dict(zip(rest, squeeze_fast(rest)))
+    kinds = [s >> 24 == LISTS for s in sizes]
+    average = [sum(wanted.get(e, 0) for e, k in zip(entries, kinds) if k == kind) / max(1, kinds.count(kind)) or 1 for kind in (False, True)]
+    now, ways = [(z, s) for z, s in zip(blobs, sizes)], {}
     for i, (e, z, s) in enumerate(zip(entries, blobs, sizes)):
-        bare = e, len(e)
-        a, t = quick.get(e, bare)  # a draw order list is quick already
-        now.append((z, s))
         if len(z) == len(e):
             continue
         if e in often:
-            now[i] = bare
+            now[i] = e, len(e)
             room -= len(e) - len(z)
             continue
-        first = cost("lists" if s >> 24 == LISTS else "lzma", len(e), len(z))
-        ways = [(first - cost("bare", len(e), len(e)), len(e) - len(z), bare)]
+        times, (a, t) = (ALL * average[kinds[i]] + wanted.get(e, 0)) * (READY if kinds[i] else 1), quick.get(e, (e, len(e)))  # a draw order list has no other way
+        ways[i] = [(times * cost("lists" if kinds[i] else "lzma", len(e), len(z)), 0, (z, s)),
+                   (times * cost("bare", 0, min(len(e), AT_ONCE if wanted else PAGE)), len(e) - len(z), (e, len(e)))]
         if len(a) < len(e):
-            ways.append((first - cost("aplib", len(e), len(a)), len(a) - len(z), (a, t)))
-        # one step to the way that gains most for each byte, and another from there to the quickest, if that is another
-        best = max(ways, key=lambda w: w[0] / max(w[1], 1))
-        times = 1 + heat * wanted.get(e, 0)
-        steps.append((times * best[0] / max(best[1], 1), best[1], i, best[2]))
-        top = max(ways, key=lambda w: w[0])
-        if top is not best and top[1] > best[1]:
-            steps.append((min(times * (top[0] - best[0]) / (top[1] - best[1]), steps[-1][0]), top[1] - best[1], i, top[2]))
-    for _, more, i, way in sorted(steps, key=lambda s: -s[0]):
-        if more <= room:
-            room -= more
-            now[i] = way
+            ways[i].append((times * cost("aplib", len(e), len(a)), len(a) - len(z), (a, t)))
+    # How many ms a byte has to save to be worth it: the price at which all that is worth it just fits. Each entry then goes the way that is cheapest, ms and bytes.
+    low, high = 1e-12, 1e6
+    for _ in range(80):
+        price = (low * high) ** .5
+        if sum(min(w, key=lambda x: x[0] + price * x[1])[1] for w in ways.values()) > room:
+            low = price
+        else:
+            high = price
+    for i, w in ways.items():
+        now[i] = min(w, key=lambda x: x[0] + high * x[1])[2]
     how = {"bare": [0, 0], "aplib": [0, 0], "lists": [0, 0], "lzma": [0, 0]}
     order = sorted(range(len(entries)), key=lambda i: len(now[i][0]) != len(entries[i]) or len(entries[i]) % 2)
     out = []
@@ -613,6 +614,8 @@ def main():
         if cut < PAGE:  # by pieces it is known which of them are wanted: those only, and they weigh more
             wanted.update({e: wanted[e] * PASSED for e in often if e in wanted})
             often = set()
+        # The root: or what all the levels have would take the room, and a level's own things, wanted once in it, would all go slow
+        wanted = {e: n ** .5 for e, n in wanted.items()}
         entries, blobs, sizes = choose(entries, blobs, sizes, often, quick - whole, wanted)
         blobs, sizes = tuple(blobs), tuple(sizes)
     entries += list(sheets) + list(bare)  # last, as they are

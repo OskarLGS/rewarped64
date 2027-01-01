@@ -286,6 +286,8 @@ But a whole entry is unpacked at once, and whoever unpacks it can follow the pat
 
 `tools/lists.py` writes them and explains each bit; `unlist` in `runtime/pack.c` reads them. With `cut`, a page is made by pieces of 8 KB at most, so a long entry is parted where one of its items ends, and each part but the first starts with the list as it is by then: some 700 bytes each, and with them it still is 7.0. An entry that is not laid out as the others goes the usual way: 14 of 2,006.
 
+(Since 1-1-2027 those that are wanted most while playing are left as they are, if there is room: [chapter 14](14-in-four-megabytes.md#which-blocks-go-quick).)
+
 **What it gives.** 4.6 million bytes, for nothing, and about as much on the other two discs, whose lists are nearly the same. `quick` turns them into speed: in the Japanese pack what is left with LZMA goes from 25.8 millions to 3.7 (in the USA one, to 0.1). By the same sums as above, in milliseconds:
 
 | | USA | Japan | Europe, Spanish |

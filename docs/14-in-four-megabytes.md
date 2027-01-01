@@ -683,9 +683,57 @@ So it mends `11` and the rest stay as they were: where no page leaves, there is 
 
 **Japan's `1D` is another thing with the same face.** At the same frame, by the same buttons, the screen fades there as well, and the three late pictures are the same ones. But no page leaves. Of their work, 67 ms are pieces (19, more than half of it in four blocks of the slow compressor) and some 190 are not: everything in the new place is worked out for the first time. That is not touched.
 
-**What is left in `11`:** 92 ms of pieces in those three pictures, 34 of them in three pieces of the slow compressor, and the same first look at the new place.
+**What is left in `11`:** 92 ms of pieces in those three pictures, 34 of them in three pieces that we took for the slow compressor's (they are draw order lists: next section), and the same first look at the new place.
 
 **Checked.** Ten thousand frames of `11` on the PC with each function beside the original: 0 different, 106 pages thrown out. The console counts the same polygons, triangles and pixels in that second with and without. The looking up of one word was compared with the whole piece for 128 written pieces as they left, all their words: the same. A page that leaves with its flag raised did not happen in any run.
+
+## Which blocks go quick
+
+*1-1-2027.* The pieces that hurt most while playing were put down to LZMA, here and in "Which piece goes", and the plan was to choose better which blocks go without it. First, which blocks are they? `EXTRA=-DLOG_BLOCKS` writes down every block that is unpacked, its number in the pack and its time. In the last half minute of USA's `11` and Japan's `1D`:
+
+| | USA `11` | Japan `1D` |
+|---|---|---|
+| LZMA | 2 blocks, 6 ms | none |
+| aPLib | 128 blocks, 277 ms | 59 blocks, 121 ms |
+| Draw order lists | 19 blocks, 149 ms | 22 blocks, 177 ms |
+
+**It was not LZMA.** Since the lists take half the room (above), it is hardly in the packs, and nearly never in play. The dear blocks are the lists themselves, 7 to 11 ms each, and in the packer's eyes they cost 4: its prices were of another day. Nobody had asked what each was made of, only whether it was "one of the quick ones". The same prices said that a block that LZMA takes down to a twentieth is quicker with it than with aPLib, and it is the other way round (4 ms and 1.5): that is why there were 148 of them in the USA pack and 833 in the European one. The prices now, in ms, with both lengths in KB:
+
+| | Each | Packed | Unpacked |
+|---|---|---|---|
+| LZMA | 0.9 | 3.8 | 0.2 |
+| Draw order lists | 0.5 | 2.44 | 0.25 |
+| aPLib | 0.06 | 0.43 | 0.165 |
+| As it is (only what is asked for) | 0.04 | 0.25 | |
+
+**The choice, made again.** A list can now be left as it is too: 3 KB more, and 6 ms less. Each block goes the way in which its time and its bytes cost least together, at the one price for a byte with which the pack comes out as long as it has to. How much each is wanted comes from the PC: what the game touches in each frame, 41 level files on each disc for 9,000 frames, and over that the console's pool (`tools/seen.py`, `tools/poolsim.py`). What makes a picture late counts 1, what falls where there is time to spare 0.3, and what comes with a level, under a black screen, 0.6.
+
+Three traps:
+
+- *The judge had seen the exam.* The list of before was made from the recording that we time with. So it was good at that one, and any other list looks worse than it is. The new one is made from other seeds of the robot (11, 12 and 13, one for each disc) and was compared with seed 21, that neither had seen, and with the old recording (seed 1), which helps the old list.
+- *The larger of the three discs' counts*, as before, filled the USA pack with what only others had wanted. It is the average now.
+- *What is added up forgets the small.* What every level has was wanted forty times, and took the room from what one level has alone: `2A`, a short scene, got slower. So it is the square root of the count that weighs.
+
+With 4 MB, from power-on to frame 4,500, seconds from 2,760 on (ms; full speed 1,000, in Europe 1,200). "Pieces" is all that they took in those 30 seconds or so; the first four runs are the fair ones:
+
+| | Mean | 30 over full speed | The worst | Pieces | Times the sound ran dry | Entering the level, worst |
+|---|---|---|---|---|---|---|
+| USA `11`, seed 21 | 1,003 → 1,003 | 2 → 2 | 1,037 → 1,036 | 232 → 186 | 3 → 1 | 1,374 → 1,342 |
+| USA `1D`, seed 21 | 1,006 → 1,006 | 4 → 4 | 1,070 → 1,053 | 173 → 110 | 13 → 9 | 1,724 → 1,624 |
+| USA `04`, seed 21 | 1,006 → 1,007 | 7 → 6 | 1,071 → 1,075 | 429 → 463 | 6 → 6 | 1,436 → 1,469 |
+| Japan `1D`, seed 21 | 1,006 → 1,005 | 4 → 4 | 1,070 → 1,070 | 193 → 134 | 16 → 13 | 1,756 → 1,738 |
+| USA `11`, seed 1 | 1,006 → 1,005 | 3 → 3 | 1,137 → 1,120 | 389 → 304 | 3 → 1 | 1,356 → 1,324 |
+| USA `2A`, seed 1 | 1,003 → 1,003 | 1 → 1 | 1,036 → 1,069 | 386 → 418 | 2 → 1 | 1,168 → 1,202 |
+| Japan `1D`, seed 1 | 1,007 → 1,005 | 1 → 1 | 1,186 → 1,155 | 328 → 244 | 15 → 13 | 1,772 → 1,766 |
+| Japan `2A`, seed 1 | 1,003 → 1,003 | 1 → 1 | 1,071 → 1,077 | 455 → 540 | 5 → 5 | 1,235 → 1,284 |
+| Europe `1D`, seed 1 | 1,200 → 1,200 | 1 → 0 | 1,282 → 1,226 | 474 → 351 | 13 → 10 | 2,424 → 2,206 |
+| Europe `2A`, seed 1 | 1,199 → 1,201 | 0 → 0 | 1,217 → 1,222 | 392 → 407 | 4 → 3 | 1,372 → 1,372 |
+
+**What it is worth:** less than hoped. a twelfth less time in pieces over these ten runs (an eighth in the four that neither list had seen), 62 silences of the sound where there were 80, and levels that come in 30 ms sooner on average. Six of the ten bring their pieces in less time. The other four, `2A` on each disc and `04`, take more, and enter up to 50 ms later: the room is the same, and what one level gains another gives. The pictures that are late are late for other work too, so means and worst seconds hardly move. With 8 MB, the slowest second on the way in: USA `1B` 1,497 → 1,543, Japan `1D` 1,692 → 1,653.
+
+**Checked:** every sector out of each new pack is the same as out of the one before (and on the Japanese disc as on the disc's image), and so is every part made alone. By the PC's sums with seed 21, pictures with more than 15 ms of pieces: 52 to 36 in seven level files of the USA disc, 56 to 46 in four of Japan's.
+
+Two things to know. mkasset does not give the same bytes each time for the same block, a few more or less, so two packs made alike differ by some KB in length. And the two level files between levels (chapter 8) still count four times, before the root: nobody has measured whether that is right.
 
 ## What this does not know
 
@@ -719,14 +767,15 @@ make -C n64 -j8 FOUR=1 BUILD_DIR=../build/n64seen REC=../build/bench/auto.rec IM
 NOPAK=1 $CT n64/rewarped64.z64 - 6000 6000 > 04.log
 ```
 
-The list for the pack, on the PC: for each disc and level file, the pieces and the pages (Japan: `R64_POOL_SLOTS=80061458`; Europe: `800611B8`; `R64_POKE` as in chapter 3):
+Which blocks are unpacked, and what each costs: the same with `-DLOG_BLOCKS`.
+
+The list for the pack, on the PC: for each disc and level file, what the game touches (Japan: `R64_POOL_SLOTS=80061458`; Europe: `800611B8`; `R64_POKE` as in chapter 3). Some 10 MB each, 1 with gzip. Time with a seed that is not among them:
 
 ```sh
-R64_POOL=880 R64_EVEN=1 R64_POOL_TOUCHES=t04.log R64_NATIVE=1 R64_NODRAW=1 R64_HW=direct R64_CD=direct R64_POKE=80014BC8,5,04,1 \
-  build/pc/trace extracted/usa/SCUS_942.44 "<image>.bin" 999999 build/bench/auto.rec
-R64_CDLOG=1 R64_NATIVE=1 R64_NODRAW=1 R64_HW=direct R64_CD=direct R64_POKE=80014BC8,5,04,1 \
-  build/pc/trace extracted/usa/SCUS_942.44 build/usa/both.pack 999999 build/bench/auto.rec | grep ^cdlog > c04.log
-python3 -I tools/seen.py old=<the list before> build/usa/both.pack t*.log c*.log + build/jpn/both.pack <its logs> > tools/seen.txt
+python3 -I tools/autoplay.py s11.rec 9000 11
+R64_POOL=880 R64_EVEN=1 R64_POOL_OPENS=04.opens R64_NATIVE=1 R64_NODRAW=1 R64_HW=direct R64_CD=direct R64_MUTE=1 R64_POKE=80014BC8,5,04,1 \
+  build/pc/trace extracted/usa/SCUS_942.44 "<image>.bin" 999999 s11.rec
+python3 -I tools/seen.py build/usa/both.pack *.opens + build/jpn/both.pack <its logs> + build/eur/es-both.pack <its logs> > tools/seen.txt
 ```
 
 The pool, and the size of a pack in blocks (this one takes most of an hour):

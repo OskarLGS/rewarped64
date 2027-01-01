@@ -12,10 +12,16 @@ A way is letters and figures joined by +, or "now" for what the console does (c3
 One line for each: milliseconds of pieces for each 60 frames from frame 3,000 on, mean, and the worst with their frame; then the counts. The costs are estimates; compare ways, not consoles."""
 import bisect
 import collections
+import gzip
+import os
 import struct
 import sys
 
-STORED, HEAD, LAZY = lambda b: .04 + b * .00025, 254, 255
+sys.path.append(os.path.dirname(os.path.abspath(__file__)))  # last: our dis.py is not Python's
+import pack as packer  # noqa: E402
+
+STORED, HEAD = lambda b: packer.cost("bare", b, b), packer.BLOCKS
+KINDS = {packer.APLIB: "aplib", packer.LISTS: "lists"}
 
 
 class Pack:
@@ -49,28 +55,32 @@ class Pack:
         first = (self.runs[j][0] + k * 32) * 512
         return self.runs[j][3] + k, first, first + 32 * 512 - 1
 
+    def inside(self, first, last):
+        """The entries in the piece with those two words (plus one; 0: nothing of the disc's): number, and how many bytes of it, how long, packed, how."""
+        parts, here = [], {}
+        if first and last - first == 1023:
+            parts = [(first - 1, last - 1)]
+        else:  # it is shared by two pages
+            for w, down in ((first, 0), (last, 1)):
+                page = w and self.page_of(w - 1)
+                if page:
+                    parts.append((max(w - 1 - 1023, page[1]), w - 1) if down else (w - 1, min(w - 1 + 1023, page[2])))
+        for a, b in parts:
+            page = self.page_of(a)
+            if page:
+                a, b = (a - page[1]) * 4, (b - page[1]) * 4 + 4
+                here.update({i: (min(b, o + size) - max(a, o), size, long, how) for o, size, long, how, i in self.page(page[0]) if o < b and o + size > a and how != HEAD})
+        return here
+
     def needs(self, first, last):
         """Of the piece with those two words (plus one; 0: nothing of the disc's): what is read as it is, in ms, and the packed entries (number, ms, long?)."""
         if (first, last) not in self.pieces:
-            parts, plain, packed = [], .1, []
-            if first and last - first == 1023:
-                parts = [(first - 1, last - 1)]
-            else:  # it is shared by two pages
-                for w, down in ((first, 0), (last, 1)):
-                    page = w and self.page_of(w - 1)
-                    if page:
-                        parts.append((max(w - 1 - 1023, page[1]), w - 1) if down else (w - 1, min(w - 1 + 1023, page[2])))
-            for a, b in parts:
-                page = self.page_of(a)
-                if not page:
-                    continue
-                a, b = (a - page[1]) * 4, (b - page[1]) * 4 + 4
-                for o, size, long, how, i in self.page(page[0]):
-                    if o < b and o + size > a and how != HEAD:
-                        if long == size:
-                            plain += STORED(min(b, o + size) - max(a, o))
-                        else:
-                            packed.append((i, .15 + size * .00025 + long * .0004 if how == LAZY else 1 + long * .0042 + size * .0003, size > 2048))
+            plain, packed = .1, []
+            for i, (many, size, long, how) in self.inside(first, last).items():
+                if long == size:
+                    plain += STORED(many)
+                else:
+                    packed.append((i, packer.cost(KINDS.get(how, "lzma"), size, long), size > 2048))
             self.pieces[first, last] = plain, packed
         return self.pieces[first, last]
 
@@ -153,15 +163,21 @@ class Pool:
         return ms
 
 
+def read(log):
+    """Frame: what is touched in it (piece, its words, whether to write)."""
+    frames = collections.defaultdict(list)
+    with (gzip.open if log.endswith(".gz") else open)(log, "rt", encoding="ascii") as f:
+        for line in f:
+            w = list(map(int, line.split()))
+            if len(w) == 5:
+                frames[w[0]].append((w[1], (w[2], w[3]), w[4]))
+    return frames
+
+
 def main():
     pack = Pack(sys.argv[1])
     for log in sys.argv[3:]:
-        frames = collections.defaultdict(list)
-        with open(log, encoding="ascii") as f:
-            for line in f:
-                w = list(map(int, line.split()))
-                if len(w) == 5:
-                    frames[w[0]].append((w[1], (w[2], w[3]), w[4]))
+        frames = read(log)
         for way in sys.argv[2].split(","):
             pool, end = Pool(pack, way), max(frames)
             took = [pool.frame(f, frames.get(f, ())) for f in range(end + 1)]

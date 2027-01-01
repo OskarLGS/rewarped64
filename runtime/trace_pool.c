@@ -3,8 +3,8 @@
  *
  *   R64_POOL=<KB>[,<ahead>[,<spoil>]]   with R64_CD=direct and a raw disc image, on Linux
  *   R64_POOL_LOG=<file>                 a line for each frame (tools/pool.py adds it up)
- *   R64_POOL_TOUCHES=<file>             a line for each piece brought: the frame, the sector and the byte in it that was asked for (tools/seen.py)
- *   R64_POOL_OPENS=<file>               a line for each piece's first touch in each frame, there or not: the frame, the piece, which words of the disc its first and last are, whether to write (tools/poolsim.py)
+ *   R64_POOL_TOUCHES=<file>             a line for each piece brought: the frame, the sector and the byte in it that was asked for
+ *   R64_POOL_OPENS=<file>               a line for each piece's first touch in each frame, there or not: the frame, the piece, which words of the disc its first and last are, whether to write (tools/poolsim.py, tools/seen.py)
  *   R64_POOL_SLOTS=800611B8             where the game keeps its list of places: this, on the European disc; 80061458, on the Japanese
  *
  * A piece that is not in the pool has no permissions and is full of rubbish. The game's first touch ends in a signal; then
