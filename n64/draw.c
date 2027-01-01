@@ -2207,6 +2207,7 @@ static void object_texture(ObjectTexture *o, uint32_t code, const uint32_t *uv, 
     for (k = 0; k < 3; k++) o->st[k] = p[k].st;
     o->far = p[0].rgba;
     o->tints = bl && (texpage & 0x20) && !MANY_OF(t) ? 0 : ~0u; /* light: paint has put how much there is in "a" and left the colour at its brightest. Fog on both would dim it twice */
+    if (code & 0x400) { m = 8; o->far = 0; o->tints = 0; } /* veiled: its own colours, or the black that takes from what is behind, and the fog takes from how much of them there is */
     w = (uint32_t)(!t ? 0 : code & 2 ? 0x7FFF << 1 : (uv[0] >> 16 & 0x7FFF) << 1) << 16 | (t ? TEXTURED | t->kind : SHADED) | (uint32_t)CODE(m, t) << 3 | LATER;
     o->tag = (uint16_t)(w >> 16); o->how = (uint16_t)w;
     o->tile = t ? PhysicalAddr(t->texels) : 0;
@@ -2225,6 +2226,7 @@ static void object_paint(uint32_t *rgba, const uint32_t *colors, uint32_t code, 
     uint32_t page = texpage;
     Corner p[3];
     int k;
+    if (code & 0x800) { rgba[0] = rgba[1] = rgba[2] = 128; return; } /* black, half of it: see object_texture */
     texpage = uv[1] >> 16 & 0x1FF;
     bl = (code & 2) && !(t && t->solid);
 #ifdef R64_SECOND_GAME

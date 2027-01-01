@@ -822,7 +822,14 @@ The other two draw nothing of this kind, and are 3% slower. The program for the 
 
 Pictures of three frames out of the console, with the clouds whole and half faded: 0.44, 0.61 and 0.48 steps of 31 from the original, the same as before the change. On the PC, commands against the second processor's way: 0.01% of the pixels differ in `13`, 0.00% in `03` and `05`; `1C`, 1.45%, over the limit of 1%, the same as before the change; `10` could not be compared at the frame chosen, 7,000, neither before nor after. Not seen: a triangle that is left out because nothing remains of it. The plane never came that near.
 
-**What still goes by commands**, counted on the PC over the 76 moments of `build/bench`: light with no texture in `03` (one object of 140 triangles in a picture, on purpose: "Few calls, many triangles", below), the fog that also takes from what is behind (`VEILED`, 12 triangles an object, up to 210 objects in eight seconds of `27`), and now and then an object that arrives when a picture has no room left. None of it was worth more code.
+**What still goes by commands**, counted on the PC over the 76 moments of `build/bench`: light with no texture in `03` (one object of 140 triangles in a picture, on purpose: "Few calls, many triangles", below), and now and then an object that arrives when a picture has no room left. None of it was worth more code.
+
+**The fog that also takes from what is behind** (`VEILED`) was in that list, with 12 triangles an object in `27`. Level file `04` begins with an enemy of 240 that appears out of nothing that way, and then it is a third of a second's work (chapter 14, "An enemy out of the fog"; 1-1-2027). In the original each triangle is two: a grey that is subtracted, and then the colour, added, both the weaker the more fog there is. Here (`VEILS`, `runtime/objects.c`):
+
+- With a texture it is also two of the model's list. The first is black, half of it at most, and covers what is behind; the second adds its light, as any glowing thing. In both the fog takes from *how much* of them there is and not from their colour, which the second processor's program already knew how to do for light. So neither changes from one picture to the next, and the list is made once.
+- Without a texture it is one. What is behind, less half of white, plus a colour: over a middling grey that is the same as covering it with the colour, and the console does that in one go.
+
+Beside the original, three pictures of that enemy are 0.76, 0.83 and 0.90 steps of 31 apart; as commands they were 0.74, 0.78 and 0.87. Without the black part they were 0.91, 1.02 and 1.22.
 
 ## The hole in the whirl
 

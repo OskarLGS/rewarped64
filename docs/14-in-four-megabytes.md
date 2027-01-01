@@ -617,6 +617,22 @@ Now, when both places hold something that is being shown, the two beside them ar
 
 On the USA disc, which was lucky there, nothing changes: 1,003 and 1,004. One of the two slow seconds left, the worst (1,180), brings 18 pieces at once.
 
+## An enemy out of the fog
+
+*1-1-2027.* All of Japan's level files were then timed with 4 MB, from power-on to frame 4,500. Of 40, 34 keep a mean of 1,007 ms or less over the last half minute, and what the others have is one second of 1,450 to 1,550: the level file being loaded again, with the screen black. What is left is the first seconds of a level, and `04` has the worst: five in a row between 1,120 and 1,370.
+
+The first of them was too long with 8 MB as well, so memory was not the reason. Its profile was a third commands, the slow way, where a level should have next to none. An enemy of 240 triangles appears there out of nothing, in a fog of a kind that had been left as commands because nobody had seen more than 12 triangles in it. Now it goes as the other objects do (chapter 9, "What still goes by commands").
+
+That second went from 1,304 ms to 1,003, and the next ones got *slower*: 1,120 to 1,254, 1,139 to 1,212. The shadow of an object is made with the list kept of its model, looked for by the model's address. But once the enemy is all there it stops being a thing in the fog, and then the same model has two lists: the one of before, that nobody brings up to date any more, and the good one. The shadow took the first that it found, saw that it was old, and went the slow way, all its triangles one by one. Now it takes the one seen last.
+
+| Level file `04` (ms) | Before | After |
+|---|---|---|
+| Japan, 4 MB, from frame 2,220: six seconds | 1,344, 1,276, 1,120, 1,371, 1,137, 1,019 | 1,017, 1,256, 1,075, 1,286, 1,083, 1,002 |
+| Times the sound ran dry, to frame 4,500 | 31 | 21 |
+| USA, 8 MB: work of the worst second | 838 | 511 |
+
+The two that are still long make 270 and 300 textures each: the camera flies through the level. Two ways of making them cheaper were written and timed, and **neither stayed**. Looking for a free place in one byte for each place, and not in the textures' own notes: 49 ms down to 39. Letting the next blocks of a texture come from the cartridge while the palette and the rows before them are made: the waits went from 96 ms to 69, but the processor then waited for the first block somewhere else, and of a second of 1,250 it all took away 5 to 7.
+
 ## What this does not know
 
 - The robot does not play like a person and does not finish levels. "Never touched" means never in these runs.

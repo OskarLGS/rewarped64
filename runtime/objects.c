@@ -37,7 +37,7 @@ enum { ONE_POSE = 0x474, TWO_POSES = 0x1474, NORMAL = 0x3E30, TWO_BASES = 0x3E14
 #ifdef LIGHT_LAYER
 enum { LIGHT_BIG = 2000 }; /* pixels of the screen that hold a light worth the layer */
 #endif
-enum { GLOWS = 1, FADES = 2, GLASS = 0x40000000 }; /* FADES: see faded. to hand_object, where the table of glints would be: all of it adds its light to what is behind. With the table's address: SHINY_2 */
+enum { GLOWS = 1, FADES = 2, VEILS = 3, GLASS = 0x40000000 }; /* FADES, VEILS: see faded, veiled. to hand_object, where the table of glints would be: all of it adds its light to what is behind. With the table's address: SHINY_2 */
 enum { SLOTS = 0x800 };
 #ifdef R64_FIRST_GAMES
 /* The second game has the loop twice, one for each way to fetch a corner, and one routine for the commands that does
@@ -313,6 +313,13 @@ static SMALL uint32_t texture_words(const Model *m, uint32_t id, uint32_t *uv, u
 {
     int k;
     if (m->shiny == 4) { for (k = 0; k < 3; k++) uv[k] = mem_r32(m->table + 12 * id - 12 + 4 * (uint32_t)k); return 0x36; } /* always textured, as the texture says: with none, what is before the first */
+    if (m->shiny == 6) { /* without a texture, over what is behind, as much of it as the fog leaves (object_texture, n64/draw.c); with one, as the
+                          * commands say: what it takes from there (behind), and then its light */
+        if (!id || behind) { uv[0] = uv[1] = uv[2] = 0; return behind ? 0xC30 : 0x430; }
+        for (k = 0; k < 3; k++) uv[k] = mem_r32(m->table + 12 * id - 12 + 4 * (uint32_t)k);
+        uv[1] = (uv[1] & ~0x600000u) | 0x200000;
+        return 0x36;
+    }
     if (!id) { uv[0] = uv[2] = 0; uv[1] = m->shiny == 2 ? 0x200000 : 0; return m->shiny == 2 ? 0x32 : 0x30; }
     for (k = 0; k < 3; k++) uv[k] = mem_r32(m->table + 12 * id - 12 + 4 * (uint32_t)k);
     if (m->shiny == 2) { uv[1] = (uv[1] & ~0x600000u) | 0x200000; return 0x36; }
@@ -409,14 +416,15 @@ static RARE SMALL int walk(Model *m, uint32_t word, int two_bases, uint32_t shif
                 colors[0] = (mem_r32(m->colors + 4 * color_1) >> (shift & 31)) & mask;
                 colors[1] = color_2 == color_1 ? colors[0] : (mem_r32(m->colors + 4 * color_2) >> (shift & 31)) & mask;
                 colors[2] = color_3 == color_2 ? colors[1] : (mem_r32(m->colors + 4 * color_3) >> (shift & 31)) & mask;
-                if (m->shiny == 4) f.how &= (uint16_t)~FACE_NO_FOG;
-                k = texture_words(m, id, uv, 0) | FOR_LAYER(m); object_hooks.paint(f.rgba, colors, k, uv, t); }
+                if (m->shiny == 4 || m->shiny == 6) f.how &= (uint16_t)~FACE_NO_FOG;
+                k = texture_words(m, id, uv, m->shiny == 6 ? tex & FAR_SIDE : 0) | FOR_LAYER(m); object_hooks.paint(f.rgba, colors, k, uv, t); }
             for (k = 0; k < sizeof f / 4; k++) ((Word *)&out[faces])[k] = ((const Word *)&f)[k];
         }
     written:
         faces++;
 #ifdef BOTH_SIDES
         if (m->shiny & 1 && !(word & 0x10000000) && !(tex & FAR_SIDE)) { tex |= FAR_SIDE; goto side; }
+        if (m->shiny == 6 && tex && !(tex & FAR_SIDE)) { tex |= FAR_SIDE; goto side; } /* the one that takes: of two in the same place of the table the last is drawn first */
 #endif
     next:
         word = mem_r32(list);
@@ -667,7 +675,7 @@ static RARE int hand_object(int two_bases, uint32_t average, uint32_t screen, in
     Pose as_they_were[2];
     ObjectCall o;
     static uint8_t paint_these[sizeof order / sizeof *order];
-    int again = 0, some = 0, taken, look = glints == GLOWS ? 2 : glints == FADES ? 4 : glints & GLASS ? 3 : glints != 0;
+    int again = 0, some = 0, taken, look = glints == GLOWS ? 2 : glints == FADES ? 4 : glints == VEILS ? 6 : glints & GLASS ? 3 : glints != 0;
     uint32_t faces, need, g0 = 0, g2 = 0, g3 = 0, pose0[2];
     int32_t origin_y = (int16_t)(model.origin_xy >> 16) & ~1, origin_y_m = origin_y, r12 = 0, r22 = 0, r32 = 0;
     uint32_t turns[2][8], as_it_was[8];
@@ -977,7 +985,10 @@ static RARE SMALL int sil_draw(uint32_t edge)
     const ObjectFace *faces;
 
     if (!r[T9] || model.mask != (model.poses == 1 ? 0x1FE01FE0u : 0x00FF00FFu)) return 0;
-    if (m->list != list) { Model *o = BESIDE(models, m); m = m[1].list == list ? m + 1 : o->list == list ? o : o + 1; }
+    { /* of its four places, the one seen last: a hero that has just appeared (veiled) has left another, that nobody brings up to date */
+        Model *o = BESIDE(models, m), *const four[4] = { m, m + 1, o, o + 1 };
+        for (k = 1; k < 4; k++) if (four[k]->list == list && (m->list != list || four[k]->used > m->used)) m = four[k];
+    }
     if (m->list != list || ram_r32(MEM_AT(list - 4)) != r[T0] || (uint32_t)(m->n_faces - 1) >= 2046u || m->faces == ~0u || !FRESH(m->at)
         || (m->loads & 0xFFu) != cd_loaded[list >> 16 & 31]) return 0;
     if (object_given - scene_since() > KEPT_MEMORY / 4) return 0;
@@ -1127,7 +1138,8 @@ static int draw(uint32_t start)
     }
     if (emit == GLOWING) glints = GLOWS;
     if (emit == FADING && !SECOND && average == OBJECT_THIRD && !(gte_read(32 + 21) | gte_read(32 + 22) | gte_read(32 + 23))) glints = FADES; /* to black: the only kind seen */
-    if (object_hooks.draw && emit != SILHOUETTE && (emit != FADING || glints) && emit != VEILED && hand_object(emit == TWO_BASES, SECOND ? 0x400 : (uint32_t)average, edge, 0, 0, ~0u, 0, 0, 0, emit == SHINY_2 ? glints | GLASS : glints)) return 1;
+    if (emit == VEILED && fog && !(gte_read(32 + 21) | gte_read(32 + 22) | gte_read(32 + 23))) glints = VEILS; /* the same */
+    if (object_hooks.draw && emit != SILHOUETTE && (emit != FADING || glints) && (emit != VEILED || glints || !fog) && hand_object(emit == TWO_BASES, SECOND ? 0x400 : (uint32_t)average, edge, 0, 0, ~0u, 0, 0, 0, emit == SHINY_2 ? glints | GLASS : glints)) return 1;
     if (object_hooks.draw && emit == SILHOUETTE && sil_draw(edge)) return 1;
     for (; object_colours; object_colours--) ram_w32(PAD(P_KEPT + 4 * (object_colours - 1)), mem_r32(model.colors + 4 * (object_colours - 1)));
     if (!++now) { memset(kept_in, 0, sizeof kept_in); now = 1; }
