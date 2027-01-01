@@ -229,6 +229,25 @@ void *guest_lend(void)
     guest_pieces++;
     return places + k * PIECE;
 }
+/* The same, if there is one that is free, or whose piece nobody has wanted in two seconds and can go as it is. */
+void *guest_lend_idle(void)
+{
+    uint32_t k, p, age, most = 0, best = NONE;
+    for (k = 0; k < PLACES; k++) {
+        if (!holds[k].piece) { best = k; break; }
+        if (holds[k].piece == LENT || used[k] == ~0u) continue;
+        p = holds[k].piece - 1u;
+        if (written[p] || p == kept || (p >= LOW && !of_pages(p)) || now - used[k] <= 120) continue;
+        age = now - used[k];
+        age = (age < 0xFFFF ? age : 0xFFFF) * cheap[k];
+        if (age > most) most = age, best = k;
+    }
+    if (best == NONE) return 0;
+    if (holds[best].piece) { p = holds[best].piece - 1u; holds[best].piece = 0; place_of[p] = 0; guest_pieces--; guest_away++; entry(p); }
+    holds[best].piece = LENT;
+    if (++guest_pieces > guest_most) guest_most = guest_pieces;
+    return places + best * PIECE;
+}
 void guest_given_back(void *place)
 {
     uint32_t k = (uint32_t)((uint8_t *)place - places) / PIECE;
@@ -242,6 +261,7 @@ void *guest_lend_room(uint32_t bytes)
 {
     uint32_t n = (bytes + PIECE - 1) / PIECE, k, to, p, stay = 0;
     n += n & 1; /* it begins at an even place */
+    pack_lists_go();
     for (k = 0; k < PLACES; k++) stay += holds[k].piece && (holds[k].piece == LENT || (holds[k].piece > LOW ? !of_pages(holds[k].piece - 1u) : written[holds[k].piece - 1u]));
     if (room_n || stay + n + 16 > PLACES) return 0;
     room_n = n;
@@ -354,6 +374,7 @@ void guest_slots(uint32_t at, uint32_t n) /* the game has just asked for that ma
 {
     uint32_t p;
     if (n > MOST_SLOTS) fatal("%u places for pages", (unsigned)n);
+    pack_lists_go();
     slots_at = at & (RAM_SIZE - 1); n_slots = n;
     memset(slot, 0, sizeof slot);
     for (p = slots_at / PIECE; of_pages(p); p++) {
@@ -365,6 +386,7 @@ void guest_slots(uint32_t at, uint32_t n) /* the game has just asked for that ma
 void guest_emptied(uint32_t at, uint32_t size) /* the game's heap, all of it, starts again from nothing */
 {
     uint32_t p, from = at & (RAM_SIZE - 1), end = from + size;
+    pack_lists_go();
     n_slots = 0;
     for (p = 0; p < ALL; p++) if (p * PIECE >= from && (p + 1) * PIECE <= end) drop(p); else forget(p);
 }
@@ -384,7 +406,7 @@ int guest_lands(uint32_t to, int page)
     }
     kept = NONE;
     slot[k].is = 0;
-    if (page >= 0) { pack_page_map((uint32_t)page, &slot[k].map); slot[k].is = (uint16_t)(page + 1); }
+    if (page >= 0) { pack_page_map((uint32_t)page, &slot[k].map); slot[k].is = (uint16_t)(page + 1); pack_landed((uint32_t)page); }
     for (p = base / PIECE; p * PIECE < base + PAGE; p++) if (place_of[p]) { /* those: the new page's part, over it */
         uint32_t a = p * PIECE > base ? p * PIECE : base, b = (p + 1) * PIECE < base + PAGE ? (p + 1) * PIECE : base + PAGE, *w = at_place(p) + a % PIECE / 4;
         if (page >= 0) pack_part(&slot[k].map, a - base, b - base, (uint8_t *)w); else memset(w, 0, b - a);

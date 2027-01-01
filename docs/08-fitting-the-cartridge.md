@@ -295,7 +295,7 @@ But a whole entry is unpacked at once, and whoever unpacks it can follow the pat
 | Pages asked for at once, 8 MB: mean | 394 → 339 | 721 → 360 | 413 → 340 |
 | the slowest level | 538 → 455 | 1,380 → 476 | 543 → 452 |
 
-And on the console, the Japanese disc, the slowest 60 frames of the way in: `1B` with 8 MB, 1,831 → 1,581 ms, the same program with one pack and the other. With 4 MB, [chapter 14](14-in-four-megabytes.md#shorter-loads). It no longer is the slow one of the three. Of those 1,581 ms, some 400 are still unpacking, half of it the lists: `unlist` could still be made quicker. It was first 10 KB of code, which 4 MB have no room for; now it is 4, and no slower to speak of.
+And on the console, the Japanese disc, the slowest 60 frames of the way in: `1B` with 8 MB, 1,831 → 1,581 ms, the same program with one pack and the other. With 4 MB, [chapter 14](14-in-four-megabytes.md#shorter-loads). It no longer is the slow one of the three. Of those 1,581 ms, some 400 are still unpacking, half of it the lists (since 1-1-2027 `unlist` is quicker: [chapter 14](14-in-four-megabytes.md#the-lists-of-the-page-to-come)). It was first 10 KB of code, which 4 MB have no room for; now it is 4, and no slower to speak of.
 
 Checked: every sector that the C reader gives from the new packs against the old packs', on the three discs, and against the image on the Japanese one, 85,228 with data. Doing that showed that `make packcheck` had not been checking much for some time: a variable used for two things had ended the loop at the first sector left out on purpose, the 287th with data. (With `nodemo` or `only=` it stops at the first page that those options change, as it should.)
 

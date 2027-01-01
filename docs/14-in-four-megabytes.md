@@ -633,6 +633,30 @@ That second went from 1,304 ms to 1,003, and the next ones got *slower*: 1,120 t
 
 The two that are still long make 270 and 300 textures each: the camera flies through the level. Two ways of making them cheaper were written and timed, and **neither stayed**. Looking for a free place in one byte for each place, and not in the textures' own notes: 49 ms down to 39. Letting the next blocks of a texture come from the cartridge while the palette and the rows before them are made: the waits went from 96 ms to 69, but the processor then waited for the first block somewhere else, and of a second of 1,250 it all took away 5 to 7.
 
+## The lists of the page to come
+
+*1-1-2027.* All the level files of the three discs had now been timed with 4 MB, from power-on to frame 4,500. Nearly all keep full speed over the last half minute, and the few others have in it a second of loading, under a black screen. What is left while playing are single pictures that take 80 or 100 ms: four or five turns of the screen at once, and a hole in the sound. They come when the hero walks into another part of the level. The game asks for the page of that part in the very picture that first uses it, and with 4 MB its pieces are made as they are touched: five to seven blocks of draw-order lists in one picture, 8 to 12 ms each.
+
+**Quicker lists.** `unlist` (chapter 8) took most of its time in two things. Most of a list is the same as at the point before, and that was copied name by name: now four at a time. And each new name was three calls to functions, with a fourth to move a few bytes: now one. The worst picture of USA's `11` went from 96 ms to 81. This is for both memories. Checked by adding up every list of the three packs, 8,332 blocks, made the old way and the new: the same.
+
+**Ahead of time.** The pages of a level come in the order that they have on the disc: after one, the next. So what each picture has left over, which most have, goes into the lists of the next two pages. A list takes longer than what is left in one picture, so it can stop half way and go on in the next; if something else of the cartridge is wanted in the meantime, it is finished first, because both use the same tables.
+
+Ten blocks are kept, in pieces of the pool that are free, or that nobody has wanted in two seconds and need no writing back. First it was fourteen blocks, four pages ahead, and pieces left alone for one second. That helped most levels and made `1D` worse, the one with the least to spare: what was lent to the lists was missed elsewhere. When the pool needs its pieces for something large, or the level changes, all are given back.
+
+With 4 MB, from power-on to frame 4,500; the seconds (60 frames) from 2,760 on, before both changes and after (m):
+
+| | Mean | Seconds over 1,030 | The worst | Times the sound ran dry since power-on |
+|---|---|---|---|---|
+| USA `0F` | 1,008 → 1,004 | 3 → 0 | 1,086 → under 1,030 | 6 → 3 |
+| USA `2A` | 1,005 → 1,003 | 2 → 1 | 1,103 → 1,037 | 4 → 3 |
+| USA `11` | 1,008 → 1,008 | 4 → 3 | 1,170 → 1,221 | 6 → 3 |
+| USA `1D` | 1,005 → 1,005 | 2 → 2 | 1,061 → 1,061 | 14 → 14 |
+| Japan `1D` | 1,006 → 1,008 | 1 → 2 | 1,158 → 1,189 | 15 → 16 |
+
+So it is worth having where the hero walks from page to page, and worth nothing where he does not: in Japan's `1D` four lists were made and none was used. The price shows in the worst second of `11`, where 62 pieces are brought and not 53. The guess was that the lists were sitting on places that were needed just then, so they were made to give them up whenever the pool was about to send away a piece used in the last half second. It changed nothing there (1,237), nor in the other four, and it was taken out. Why those nine pieces more, is not known.
+
+`EXTRA=-DCHECK_LISTS` makes each list again when it is used and stops if it is another: none was. The report of each second says how many were made ahead and how many parts were taken from them.
+
 ## What this does not know
 
 - The robot does not play like a person and does not finish levels. "Never touched" means never in these runs.

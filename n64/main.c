@@ -653,11 +653,16 @@ static __attribute__((noinline, noreturn)) void run_all(void)
 #ifdef R64_POOL
             { static uint32_t run_then; if (t_run - run_then < 22 * 46875) guest_idle(); run_then = t_run; }
 #endif
-#ifdef PACK_AHEAD
+#if defined PACK_AHEAD || defined R64_POOL
             { /* what is left of this picture's two frames, with something kept back for showing it and for the next one's start */
                 static uint32_t then;
                 const uint32_t work = t_run + t_sound, much = work - then, all = 28 * 46875;
-                pack_ahead(much >= all ? 0 : all - much > 12 * 46875 ? 12 * 46875 : all - much);
+                const uint32_t left = much >= all ? 0 : all - much > 12 * 46875 ? 12 * 46875 : all - much;
+#ifdef PACK_AHEAD
+                pack_ahead(left);
+#else
+                pack_lists_ahead(left);
+#endif
                 then = work;
             }
 #endif
@@ -715,6 +720,9 @@ static __attribute__((noinline, noreturn)) void run_all(void)
             debugf("  pages asked for so far: %lu were here already, %lu not\n", (unsigned long)pack_found, (unsigned long)pack_missed);
 #endif
 #ifdef TEXTURE_CART
+#ifdef R64_POOL
+            { extern unsigned lists_made, lists_used; debugf("  lists of polygons ahead of time: %u made, %u parts taken from them\n", lists_made, lists_used); lists_made = lists_used = 0; }
+#endif
             debugf("  textures: %u blocks and %u pieces of palettes from the cartridge in %lu ms; pages not known so far %u, blocks in memory %u\n", tex_blocks, tex_pieces, (unsigned long)(tex_ticks / 46875), tex_unknown, tex_own); tex_blocks = tex_pieces = tex_ticks = 0;
 #endif
             debugf("  memory accesses done the long way: %lu\n", guest_faults); /* (guest.c) many: some function talks to the hardware and the translator did not see it */

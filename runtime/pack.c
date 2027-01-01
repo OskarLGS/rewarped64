@@ -39,7 +39,13 @@ static uint8_t in_buf[PIECE + 16] __attribute__((aligned(16)));
  * its library of files, and C's on top of that, copied everything twice more. ---- */
 #ifdef N64
 static uint32_t rom, pos;
+#ifdef R64_POOL
+static int list_half;         /* a list is half made (lists_ahead), with in_buf and the tables for itself: whoever wants something else of the pack waits for its end */
+static void list_ends(void);
+static void at(uint32_t p) { if (list_half) list_ends(); pos = p; }
+#else
 static void at(uint32_t p) { pos = p; }
+#endif
 /* Into a buffer that shares no line of the cache with anything else (in_buf, page). RAM and cartridge both even or both odd. */
 static void bring(uint8_t *to, uint32_t n)
 {
@@ -306,32 +312,51 @@ static uint32_t taken_bits(Bits *b, uint32_t n) /* the next n, 16 at most */
     b->bits -= n;
     return b->held >> b->bits & ((1u << n) - 1);
 }
-static __attribute__((noinline)) uint32_t taken_code(Bits *b, const Codes *c) /* the value whose code comes next */
+static uint32_t long_code(uint32_t held, uint32_t *bits, const Codes *c) /* one of more than eight bits */
 {
-    uint32_t held = b->held, bits = b->bits, q, n;
-    if (bits < LONGEST_CODE) {
-        const uint8_t *ip = b->ip, *iend = b->iend;
-        do { held = held << 8 | IN(); bits += 8; } while (bits <= 24);
-        b->ip = ip; b->iend = iend; b->held = held;
-    }
-    q = c->quick[held >> (bits - 8) & 255];
-    if (q) { b->bits = bits - (q & 15); return q >> 4; }
+    uint32_t n, q;
     for (n = 9; ; n++) {
         if (n > LONGEST_CODE) fatal("packed disc: bad data");
-        q = held >> (bits - n) & ((1u << n) - 1);
+        q = held >> (*bits - n) & ((1u << n) - 1);
         if (q < c->past[n]) break;
     }
-    b->bits = bits - n;
+    *bits -= n;
     return c->order[(c->before[n] + q - c->first[n]) & 255];
 }
-static __attribute__((noinline)) uint32_t taken_name(Bits *b, const Codes *c, uint8_t *row) /* a polygon's: the high byte by its place in the row, which goes first */
+#define AT_LEAST(n) do { if (bits < (n)) { const uint8_t *ip = b->ip, *iend = b->iend; do { held = held << 8 | IN(); bits += 8; } while (bits <= 24); b->ip = ip; b->iend = iend; b->held = held; } } while (0)
+static __attribute__((noinline)) uint32_t taken_code(Bits *b, const Codes *c) /* the value whose code comes next */
 {
-    uint32_t r = taken_code(b, c);
+    uint32_t held = b->held, bits = b->bits, q;
+    AT_LEAST(LONGEST_CODE);
+    q = c->quick[held >> (bits - 8) & 255];
+    if (q) { b->bits = bits - (q & 15); return q >> 4; }
+    q = long_code(held, &bits, c);
+    b->bits = bits;
+    return q;
+}
+/* A polygon's name: the high byte by its place in the row, which goes first. It is nearly all that there is in a list: what taken_code and taken_bits
+ * do is here again, or each would be three calls; and the row moves by a few places, for which a call to memmove is too much. */
+static __attribute__((noinline, optimize("no-tree-loop-distribute-patterns"))) uint32_t taken_name(Bits *b, const Codes *c, uint8_t *row)
+{
+    uint32_t held = b->held, bits = b->bits, r, q;
+    AT_LEAST(LONGEST_CODE + 8);
+    q = c->quick[held >> (bits - 8) & 255];
+    if (q) { bits -= q & 15; r = q >> 4; } else r = long_code(held, &bits, c);
+    bits -= 8; b->bits = bits;
     if (r) { uint8_t h = row[r]; do row[r] = row[r - 1]; while (--r); row[0] = h; }
-    return (uint32_t)row[0] << 8 | taken_bits(b, 8);
+    return (uint32_t)row[0] << 8 | (held >> bits & 255);
+}
+typedef struct { uint64_t v; } __attribute__((packed, aligned(2), may_alias)) Four; /* names, wherever they begin */
+static __attribute__((noinline)) void names_copied(uint16_t *to, const uint16_t *from, uint32_t n) /* most of a list is as in the point before: what lies between two changes */
+{
+    for (; n >= 4; n -= 4, to += 4, from += 4) ((Four *)to)->v = ((const Four *)from)->v;
+    for (; n; n--) *to++ = *from++;
 }
 
-__attribute__((optimize("Os"))) static void unlist(uint8_t *out, uint32_t size) /* small: 4 MB have no room to spare */
+/* part: 0 all of it; 1 begin it, and 2 go on, but only until the clock says lists_until: then 0 is the answer, and all that it needs to go on is in half_way */
+static uint32_t lists_until;
+static struct { Bits in; uint32_t o, first, last, items, count, table, start; uint16_t *now, *then; uint8_t row[256]; } half_way;
+__attribute__((optimize("Os"))) static int unlist(uint8_t *out, uint32_t size, int part) /* small: 4 MB have no room to spare */
 {
     Bits in = { 0, 0, in_buf, in_buf };
     uint32_t o = 0, first, last, items, i, k, n, p, v, count, table = 0, start = 0;
@@ -341,6 +366,11 @@ __attribute__((optimize("Os"))) static void unlist(uint8_t *out, uint32_t size) 
     if (lists_in != probs) lists_open();
     c = (const Codes *)(const void *)(probs + LISTS_FROM);
     now = probs; then = probs + MOST + 1;
+    if (part == 2) {
+        in = half_way.in; o = half_way.o; first = half_way.first; last = half_way.last; items = half_way.items; count = half_way.count; table = half_way.table; start = half_way.start;
+        now = half_way.now; then = half_way.then; memcpy(row, half_way.row, sizeof row);
+        goto going_on;
+    }
     for (i = 0; i < 256; i++) row[i] = (uint8_t)i;
 #define TAKE(b, to) ((to) = taken_bits(&in, b))
 #define CODE(t, to) ((to) = taken_code(&in, c + (t)))
@@ -361,8 +391,17 @@ __attribute__((optimize("Os"))) static void unlist(uint8_t *out, uint32_t size) 
     if (count > MOST) fatal("packed disc: bad data");
     for (i = 0; i < count; i++) NAME(T_HI, now[i]);
     if (first) { ENTRY(); FULL(); start--; items--; }
-    for (items -= last; items; items--) {
+    items -= last;
+going_on:
+    for (; items; items--) {
         uint32_t head = o, out_at, out_end, in_at, in_end, sw_at, many[3], here, taken, made, left_out, left_in, g;
+#ifdef N64
+        if (part && (int32_t)(C0_COUNT() - lists_until) >= 0) {
+            half_way.in = in; half_way.o = o; half_way.first = first; half_way.last = last; half_way.items = items; half_way.count = count; half_way.table = table; half_way.start = start;
+            half_way.now = now; half_way.then = then; memcpy(half_way.row, row, sizeof row);
+            return 0;
+        }
+#endif
         ENTRY(); start -= first;
         for (k = 0; k < 3; k++) { CODE(T_N, many[k]); if (many[k] == LARGE) TAKE(12, many[k]); }
         o += 8;
@@ -395,7 +434,7 @@ __attribute__((optimize("Os"))) static void unlist(uint8_t *out, uint32_t size) 
                 to = next_out < next_in ? next_out : next_in;
                 if (to >= 1u << 20) to = count;
                 if (to > count || made + to - here > MOST) fatal("packed disc: bad data");
-                while (here < to) then[made++] = now[here++];
+                if (here < to) { names_copied(then + made, now + here, to - here); made += to - here; here = to; }
                 if (next_out == here) {
                     if (here >= count) fatal("packed disc: bad data");
                     SET(out_at, now[here]); out_at += 2; here++; taken++; left_out--;
@@ -440,6 +479,7 @@ __attribute__((optimize("Os"))) static void unlist(uint8_t *out, uint32_t size) 
     TAKE(8, n);
     for (; n; n--) { TAKE(12, i); TAKE(16, v); SET(2 * i, v); }
     if (o != size) fatal("packed disc: bad data");
+    return 1;
 #undef TAKE
 #undef CODE
 #undef NAME
@@ -472,7 +512,7 @@ static int unpack_some(uint8_t *out, uint32_t size, uint32_t packed, uint32_t se
     const uint8_t *ip = in_buf, *iend = in_buf;
     if (!h || !h->going) in_left = packed;
     if (settings == 255) return unaplib(out, size, h);
-    if (settings == 253) { probs_open(); unlist(out, size); return 1; }
+    if (settings == 253) { probs_open(); (void)unlist(out, size, 0); return 1; }
     if (lc + lp > (list_tables ? 3 : 4) || pb > 4) fatal("packed disc: bad data");
     probs_open();
     if (h && h->going) { o = h->o; state = h->state; rep0 = h->rep0; rep1 = h->rep1; rep2 = h->rep2; rep3 = h->rep3; range = h->range; code = h->code; ip = h->ip; iend = h->iend; }
@@ -779,6 +819,91 @@ static const uint8_t *whole(uint32_t id, const Entry *e) /* an entry, unpacked *
 }
 
 #ifdef N64
+/* The lists of the next pages, ahead of time (docs/14). Pages come while the hero walks, in the order that they have on the disc; and one that
+ * has lists is wanted at once by several pieces: 60 ms and more in one picture. So what is left over in each picture makes the
+ * lists of the pages after the last that came, a little at a time, and leaves them in places of the pool that nobody has wanted in a while. */
+#define SMALLER __attribute__((optimize("Os")))
+enum { READY = 10, PAGES_ON = 2 };
+static struct { uint32_t is, page; uint8_t *half[2]; } ready[READY]; /* is: the entry, plus one; 0: none */
+static struct { uint32_t last, end, page, open; Recipe r; } look;    /* the last page that came, where its file ends; the page being looked at; whether r is its recipe */
+static struct { uint32_t id, size; int to, room; } half_list;
+unsigned lists_made, lists_used;
+
+SMALLER void pack_landed(uint32_t p)
+{
+    uint32_t i;
+    if (p == look.last) return;
+    look.last = p;
+    for (i = 0; i < n_extents; i++) if (extents[i * 4 + 2] == 1 && p - extents[i * 4 + 3] < extents[i * 4 + 1] / 32) look.end = extents[i * 4 + 3] + extents[i * 4 + 1] / 32;
+    if (look.page <= p || look.page > p + PAGES_ON) { look.page = p + 1; look.open = 0; }
+}
+SMALLER void pack_lists_go(void) /* their places are wanted back */
+{
+    int i;
+    list_half = 0; look.last = look.page = look.end = look.open = 0;
+    for (i = 0; i < READY; i++) { if (ready[i].half[0]) guest_given_back(ready[i].half[0]); if (ready[i].half[1]) guest_given_back(ready[i].half[1]); }
+    memset(ready, 0, sizeof ready);
+}
+SMALLER static int list_goes_on(int part) /* 1: it is whole, and in its place */
+{
+    const int k = half_list.to;
+    list_half = 0; /* what it reads is its own */
+    if (!unlist(block_room[half_list.room], half_list.size, part)) { list_half = 1; return 0; }
+    memcpy(ready[k].half[0], block_room[half_list.room], CUT / 2);
+    memcpy(ready[k].half[1], block_room[half_list.room] + CUT / 2, CUT / 2);
+    ready[k].is = half_list.id + 1;
+    lists_made++;
+    return 1;
+}
+static void list_ends(void) { lists_until = C0_COUNT() + (1u << 30); (void)list_goes_on(2); }
+SMALLER static int next_list(void) /* begins one; 0: there is none, or no place for it */
+{
+    Entry e;
+    uint32_t id, i;
+    int k, to = -1;
+    while (look.page <= look.last + PAGES_ON && look.page < look.end) {
+        if (!look.open) { (void)recipe_open(&look.r, look.page); look.open = 1; }
+        for (k = 0; k < READY && to < 0; k++) if (!ready[k].is || ready[k].page < look.last) to = k;
+        if (to < 0) return 0;
+        for (k = 0; k < 2; k++) if (!ready[to].half[k] && !(ready[to].half[k] = guest_lend_idle())) return 0;
+        while (look.r.left) {
+            id = recipe_next(&look.r, &e);
+            if (e.size >> 24 != 253 || (e.size & 0xFFFFFF) <= SMALL) continue;
+            for (k = 0; k < READY && ready[k].is != id + 1; k++) {}
+            if (k < READY) { ready[k].page = look.page; continue; }
+            ready[to].is = 0; ready[to].page = look.page;
+            half_list.id = id; half_list.size = e.size & 0xFFFFFF; half_list.to = to;
+            for (i = 1, half_list.room = 0; i < BLOCKS_KEPT; i++) if (block_used[i] < block_used[half_list.room]) half_list.room = (int)i;
+            block_is[half_list.room] = 0; block_used[half_list.room] = ++block_now;
+            probs_open();
+            at(e.where); in_left = e.next - e.where;
+            return 1;
+        }
+        look.page++; look.open = 0;
+    }
+    return 0;
+}
+SMALLER void pack_lists_ahead(uint32_t ticks) /* called at every picture, with the time that is left in it */
+{
+    const uint32_t until = C0_COUNT() + ticks;
+    int part;
+    if (!ticks || !list_tables || !look.last) return;
+    while ((int32_t)(C0_COUNT() - until) < 0) {
+        part = list_half ? 2 : 1;
+        if (part == 1 && !next_list()) return;
+        lists_until = until;
+        if (!list_goes_on(part)) return;
+    }
+}
+SMALLER static int made_already(uint32_t id, uint32_t from, uint32_t n, uint8_t *to)
+{
+    uint32_t k, some;
+    for (k = 0; k < READY && ready[k].is != id + 1; k++) {}
+    if (k == READY) return 0;
+    for (; n; n -= some, from += some, to += some) { some = CUT / 2 - from % (CUT / 2); if (some > n) some = n; memcpy(to, ready[k].half[from / (CUT / 2)] + from % (CUT / 2), some); }
+    lists_used++;
+    return 1;
+}
 static void straight(uint8_t *to, uint32_t n) { if (((uint32_t)to ^ pos) & 1) get(to, n); else bring(to, n); } /* n bytes as they are, not by way of in_buf: most of what comes while playing is not compressed */
 #else
 #define straight get
@@ -803,7 +928,14 @@ void pack_part(const PackMap *m, uint32_t from, uint32_t to, uint8_t *out) /* th
             if (e.next - e.where == size) { at(e.where + (a - o)); straight(out + (a - from), b - a); pack_dear += 40 + (b - a) / 4; }
             else {
                 pack_dear += e.size >> 24 == 255 ? 150 + size / 4 + (e.next - e.where) * 3 / 8 : 1000 + size / 4 + (e.next - e.where) * 4;
+#ifdef N64
+                if (list_half && half_list.id == id) list_ends();
+                if (e.size >> 24 != 253 || !made_already(id, a - o, b - a, out + (a - from)))
+#endif
                 memcpy(out + (a - from), whole(id, &e) + (a - o), b - a);
+#ifdef CHECK_LISTS /* the same as made all at once? */
+                else { static unsigned same; if (memcmp(out + (a - from), whole(id, &e) + (a - o), b - a)) fatal("list %u made ahead is another", (unsigned)id); if (!(++same & 15)) debugf("lists made ahead: %u parts the same\n", same); }
+#endif
             }
         }
         o += size;
