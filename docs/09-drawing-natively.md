@@ -864,7 +864,7 @@ Mean difference to the original in steps of 31. Time per 60 frames: `03` from 1,
 
 ## Light on a layer of its own
 
-Written on 25-12-2026 as a trial, off. Since 30-12-2026 the player chooses it in our page of options (`LIGHTS`: `SIMPLE` or `RICH`; [chapter 15](15-options.md)). It starts as `SIMPLE`. The build for 4 MB does not have it.
+Written on 25-12-2026 as a trial, off. Since 30-12-2026 the player chooses it in our page of options (`LIGHTS`: `SIMPLE` or `RICH`; [chapter 15](15-options.md)). It started as `SIMPLE`, and since 1-1-2027 as `RICH`, by the author's choice. The build for 4 MB does not have it.
 
 **The problem.** To add a light to a picture is a sum for each of red, green and blue, which stops at the brightest. The part of the N64 that mixes with the picture, the blender, does not stop: past the brightest it starts again from black. So we ask it for something else, light × a + picture × (1 - a), which cannot pass. But "a" is one number for the three colours. A strong red light has a high "a", and takes away the ground's green and blue, which a sum would have left alone. Lights that cross lose even more.
 
@@ -934,7 +934,7 @@ What it costs, at 512 by 240, with the code placed again for it (`tools/cachetra
 | Drawing chip, simple | 514, 671 | 487, 648 | 463, 594 | 488, 611 | 429, 467 | 482, 531 |
 | Drawing chip, rich | 570, 807 | 663, 943 | 634, 799 | 589, 803 | 447, 487 | 497, 533 |
 
-The drawing chip in `1B` is the tightest, 943 of 1,000 by a calculation that leaves out the waits for the shared memory. So it is the first thing to look at on a real console, and why the option starts as `SIMPLE` even if ares keeps up with everything.
+The drawing chip in `1B` is the tightest, 943 of 1,000 by a calculation that leaves out the waits for the shared memory. So it is the first thing to look at on a real console. For that reason the option started as `SIMPLE`; the author has since seen the pictures and wants `RICH` from the start (1-1-2027). If a console cannot keep up, `SIMPLE` is one row away.
 
 ## Few calls, many triangles
 

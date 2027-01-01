@@ -29,7 +29,14 @@ Seven rows about the picture are many for somebody who only wants the game to lo
 
 **The look is not kept anywhere.** It is worked out each time from the other rows (`look_now` in `n64/page.c`): if they are those of one of the two columns, it says so; if not, "your own". So there cannot be a look that says one thing and rows that say another, whatever the order in which they are touched. Left and right only go to one of the two: "your own" is a result, not a choice. The counter and the language have no say in it.
 
-A ROM started for the first time says "your own", because what it does is a mixture: all as the original but the shapes, which are steady. That was so before this row and has not been touched.
+**What one gets without touching anything is the best of N64** (1-1-2027). Until then a ROM started for the first time was as the original in all but the shapes, and the rest was for whoever went looking for it. Then the author saw the comparisons side by side and chose smooth textures, no warping, rich lights and smooth edges from the start; and, with the Expansion Pak, 640 by 480 by itself: who has put the box in should see it without opening a menu. Without the box there is no room for the bigger picture (640 dots across are 108 KB more for the two, and under 30 KB are free in the worst level) nor for the layer of the lights. There the smooth edges are what makes the picture finer, without a byte more.
+
+Two things had to be thought of:
+
+- *What the cartridge kept from before.* The ROM writes its options at every start, touched or not, so a cartridge used before had "512 by 240, sharp, warping, sharp, simple" kept as if somebody had asked for it. Now what is written carries a mark. Without the mark those are taken as never chosen, and with it they are obeyed. Whoever had left one of them so on purpose has to do it once more.
+- *The box that comes and goes.* Without it the size is the original's, and that used to be written too: with the box back, the picture stayed small. Now what is kept is the size that was wanted, and it comes back with the box.
+
+For the old look in a build, to compare times or pictures with those of before: `EXTRA="-DPICTURE_SIZE=0 -DFILTER=0 -DSTRAIGHT=0 -DLIGHTS=0 -DSMOOTH=0"`. The first two games have no page and stay as they were.
 
 A change of size takes the picture away for a moment. The row writes all the values first and asks for the size once, so there is one moment of black and not one for each thing; between two looks of the same size there is none.
 
@@ -133,7 +140,7 @@ Switching it on is one field in the command that sets the drawing mode. Making i
 
 The first try was *twice the amount, less one*, which cuts at a half, and every fruit came out inside a coloured square. The chip works that sum out with nine bits, and what goes below minus a half goes round and comes back as a large number. A hole gave minus one: solid. With the gentler sum it gives exactly minus a half, the last one that counts as nothing.
 
-It is off at first, as all that changes the original's look. It looks best with the bigger pictures, and the smooth surfaces are what gains most: water, skies, lava. What a small texture has of drawing, it loses a little.
+It was off at first; since 1-1-2027 it is on from the start. It looks best with the bigger pictures, and the smooth surfaces are what gains most: water, skies, lava. What a small texture has of drawing, it loses a little.
 
 ## Textures that do not bend
 

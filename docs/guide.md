@@ -180,13 +180,13 @@ Up and down choose a line; left and right change it; `B` goes back. The choice i
 
 | Line | Choices |
 |---|---|
-| `LOOK` | All the lines about the picture at once: `AS ON THE PSX`, or `BEST OF N64` (with the Expansion Pak, at 640 by 480). `YOUR OWN` is what it says when they are a mixture, as at the start |
-| `PICTURE` | `512X240`, as the original; `512X480`, sharper; `640X480`, sharpest (in the busiest scenes a console paints half the lines, so as not to slow down). Press `A` to use it. The last two need the Expansion Pak |
-| `TEXTURES` | `SHARP`, as the original, or `SMOOTH`: their dots blended together, as N64 games do |
-| `WARPING` | `ON`, as the original: textures bend on big surfaces near the camera; or `OFF` |
-| `EDGES` | `SHARP`, as the original, or `SMOOTH` |
+| `LOOK` | All the lines about the picture at once: `AS ON THE PSX`, or `BEST OF N64` (with the Expansion Pak, at 640 by 480), which is how it starts. `YOUR OWN` is what it says when they are a mixture |
+| `PICTURE` | `512X240`, as the original; `512X480`, sharper; `640X480`, sharpest (in the busiest scenes a console paints half the lines, so as not to slow down). Press `A` to use it. The last two need the Expansion Pak, and with it the game starts at `640X480` |
+| `TEXTURES` | `SMOOTH` (at the start): their dots blended together, as N64 games do; or `SHARP`, as the original |
+| `WARPING` | `OFF` (at the start), or `ON`, as the original: textures bend on big surfaces near the camera |
+| `EDGES` | `SMOOTH` (at the start), or `SHARP`, as the original |
 | `SHAPES` | `STEADY`, or `WOBBLY`: they tremble as they move, as on the PSX |
-| `LIGHTS` | `SIMPLE`, or `RICH`: big explosions and glows, brighter and nearer to the original's. Not in the build for 4 MB |
+| `LIGHTS` | `RICH` (at the start): big explosions and glows, brighter and nearer to the original's; or `SIMPLE`, less work for the console. Only with the Expansion Pak |
 
 How it works, and what each thing costs: [chapter 15](15-options.md).
 
@@ -208,6 +208,6 @@ How it works, and what each thing costs: [chapter 15](15-options.md).
 - **N64 speed (in `ares`, USA disc, 25-12-2026):** practically the original's: 60 video frames, a second of the game, take 1.00 to 1.05 seconds in 41 of the 42 level files, and up to 1.4 in the second in which a level is left. `ares` does not count the time the graphics chip takes to paint, so a console may be slower in some scenes.
 - **Not yet tested on real hardware or Project64:** the N64 port (including its TLB memory mapping and RSP microcode) has only been run in `ares`.
 - **Hardly tried by a person:** the author has played several levels of an older version in `ares`. Nobody has judged the sound since it is read from the cartridge, nor felt the vibration of a gamepad or a Rumble Pak.
-- **Graphics gaps on N64:** texture windows are missing, and light that adds to the picture (glows, explosions) is paler than the original's, unless `LIGHTS` is `RICH` in the page of options; and then the biggest flashes still are.
+- **Graphics gaps on N64:** texture windows are missing, and light that adds to the picture (glows, explosions) is paler than the original's, if `LIGHTS` is `SIMPLE` or there is no Expansion Pak; with `RICH` only the biggest flashes still are.
 - **Disc size:** the five European languages do not fit together inside a 64 MB cartridge: a ROM has the one you choose (`only=`).
 - **Save memory:** PC supports slot 1 (`card1.mcd`); N64 stores that same 128 KB card in cartridge SRAM (`sram1m`). Controller Pak saving is not implemented yet.

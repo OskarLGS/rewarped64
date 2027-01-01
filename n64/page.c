@@ -7,8 +7,18 @@
 #include "page.h"
 #define PAGE_TALL (SCREEN_LINES / 240.0f) /* everything here is worked out for 240 lines */
 
-#ifndef PICTURE_SIZE
-#define PICTURE_SIZE 0
+#ifdef PICTURE_SIZE
+#define SIZE_GIVEN /* when the ROM was built */
+#else
+#define PICTURE_SIZE 0 /* until options_load */
+#endif
+#if defined WOBBLE || defined SMOOTH || defined LIGHTS || defined FILTER || defined STRAIGHT
+#define LOOK_GIVEN /* when the ROM was built: what the cartridge keeps does not count */
+#endif
+#ifdef R64_FIRST_GAMES /* they have no page to choose it in: as the original */
+#define ADDED 0
+#else
+#define ADDED 1 /* smooth textures and edges, no warping and rich lights from the first time (the author, 1-1-2027) */
 #endif
 #ifndef WOBBLE
 #define WOBBLE 0
@@ -19,17 +29,17 @@ int counter = 1;
 int counter;
 #endif
 #ifndef SMOOTH
-#define SMOOTH 0
+#define SMOOTH ADDED
 #endif
 int picture_size = PICTURE_SIZE, picture_wanted = -1; /* wanted: main.c makes it so when a picture is over, and the two below; -1: nothing to do */
 #ifndef LIGHTS
-#define LIGHTS 0
+#define LIGHTS ADDED
 #endif
 #ifndef FILTER
-#define FILTER 0
+#define FILTER ADDED
 #endif
 #ifndef STRAIGHT
-#define STRAIGHT 0
+#define STRAIGHT ADDED
 #endif
 int straight = STRAIGHT; /* textures by the depth of each corner: they do not bend */
 int filter = FILTER; /* textures: 1: each dot mixed from the four texels around it (draw_look) */
@@ -39,26 +49,34 @@ const char *const size_names[SIZES] = { "512X240", "512X480", "640X480" };
 
 /* Kept in a sector of the saved games' card that its format leaves unused for ever: 56 to 62 of its first block. */
 enum { SECTOR = 62 };
+enum { CHOSEN = 1 << 6 }; /* in its ninth byte: written by a ROM where the four of ADDED start on and the size is the biggest. Before, they started off, with the original's size, and that was kept at every start, chosen or not */
 static const uint8_t mark[4] = { 'R', '6', '4', 'O' };
 /* The big sizes need the Expansion Pak: without it they cannot be chosen, and one chosen before goes back to the original's. And they need the memory
- * that a disc's version gains by leaving its textures in the cartridge: only the USA's does. */
+ * that a version gains by leaving its textures in the cartridge: not the first two games. Nor the program for 4 MB, which only runs without the box. */
 int size_fits(int size)
 {
-#if defined TEXTURE_CART && !defined NO_PAK /* -DNO_PAK: to see the page as a console without it would show it */
+#if defined TEXTURE_CART && !defined R64_FOUR && !defined NO_PAK /* -DNO_PAK: to see the page as a console without it would show it */
     return !size || is_memory_expanded();
 #else
     return !size;
 #endif
 }
+/* With the Expansion Pak the biggest, without asking (the author, 1-1-2027). It is what the cartridge says, or will: also while the box is out and the size is the original's, for
+ * when it is back. The program for 4 MB keeps it in the same way for the other one. */
+static int size_kept = SIZES - 1;
 static int language = -1; /* as the game numbers them (European disc); -1: not chosen yet */
 void options_load(void)
 {
-#if PICTURE_SIZE == 0
+#ifndef SIZE_GIVEN
     const uint8_t *s = load_sector(SECTOR);
-    if (!memcmp(s, mark, 4) && s[4] < SIZES && s[5] == (uint8_t)~s[4]) picture_size = s[4];
+    if (!memcmp(s, mark, 4) && s[4] < SIZES && s[5] == (uint8_t)~s[4] && (s[4] || (s[9] == (uint8_t)~s[8] && s[8] & CHOSEN))) size_kept = s[4];
+    picture_size = size_kept;
     if (!memcmp(s, mark, 4) && s[7] == (uint8_t)~s[6]) language = (int8_t)s[6];
-#if !WOBBLE && !SMOOTH && !LIGHTS && !FILTER && !STRAIGHT
-    if (!memcmp(s, mark, 4) && s[9] == (uint8_t)~s[8]) { wobble = s[8] & 1; smooth = s[8] >> 1 & 1; lights = s[8] >> 3 & 1; filter = s[8] >> 4 & 1; straight = s[8] >> 5 & 1; }
+#ifndef LOOK_GIVEN
+    if (!memcmp(s, mark, 4) && s[9] == (uint8_t)~s[8]) {
+        wobble = s[8] & 1;
+        if (s[8] & CHOSEN) { smooth = s[8] >> 1 & 1; lights = s[8] >> 3 & 1; filter = s[8] >> 4 & 1; straight = s[8] >> 5 & 1; }
+    }
 #endif
 #ifndef SHOW_COUNTER
     if (!memcmp(s, mark, 4) && s[9] == (uint8_t)~s[8]) counter = s[8] >> 2 & 1;
@@ -69,7 +87,8 @@ void options_load(void)
 void options_save(void)
 {
     uint8_t s[128] = { 0 };
-    memcpy(s, mark, 4); s[4] = (uint8_t)picture_size; s[5] = (uint8_t)~s[4]; s[6] = (uint8_t)language; s[7] = (uint8_t)~s[6]; s[8] = (uint8_t)(wobble | smooth << 1 | counter << 2 | lights << 3 | filter << 4 | straight << 5); s[9] = (uint8_t)~s[8];
+    if (size_fits(SIZES - 1)) size_kept = picture_size;
+    memcpy(s, mark, 4); s[4] = (uint8_t)size_kept; s[5] = (uint8_t)~s[4]; s[6] = (uint8_t)language; s[7] = (uint8_t)~s[6]; s[8] = (uint8_t)(wobble | smooth << 1 | counter << 2 | lights << 3 | filter << 4 | straight << 5 | CHOSEN); s[9] = (uint8_t)~s[8];
     if (memcmp(load_sector(SECTOR), s, sizeof s)) save_sector(SECTOR, s);
 }
 
