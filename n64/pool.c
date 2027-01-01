@@ -469,7 +469,14 @@ int pieces_open(void)
 
 /* A snapshot has the pages in memory as they were. The pack says the same but for what the game had written, so only that has to be
  * written (snapshot.c, which compares): first the places take the pages that the game's own table says (n_page_slots.c). */
-enum { TABLE = 0x80061030u, FIRST_SECTOR = 0x80061050u, HERE = 0x14 };
+#ifdef R64_EUR
+enum { TABLE = 0x80061190u };
+#elif defined R64_JPN
+enum { TABLE = 0x80061430u };
+#else
+enum { TABLE = 0x80061030u };
+#endif
+enum { FIRST_SECTOR = TABLE + 0x20, HERE = 0x14 };
 void guest_from_snapshot(void)
 {
     uint32_t n = mem_r32(TABLE + 0x28), at = mem_r32(TABLE + 0x2C), i;
