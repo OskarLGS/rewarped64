@@ -989,15 +989,48 @@ With 640 by 480, smooth textures and edges, straight textures and rich lights on
 
 **What the mending cost, and how it was taken back.** The first version made every second of `05` and `10` 36 ms longer, with next to no more work in it. Two busy functions, `command` and `convert`, had outgrown the room that the list of places leaves them (chapter 6, "Placed from what really happens"), and `command` now lay over the next one in the cache. What is seldom needed went out into functions of its own (`rectangle`, `rim_of`, `solid_or_light`), both ended smaller than they were, and the times came back: 632 ms of work in a second of `05` before and now, 791 and 793 in `10`, and the same worst second in `1B`, 878. So after touching a busy function, look at its size too.
 
-What stays, because it was so before or because the chip cannot do it:
+### Nearer to the original for little
 
-- Small lights are paler than the original's, and the see-through energy bars (`05`, `13`, `17`) keep their own pink where the original's turn yellow or white over the ground.
-- What takes from the picture takes it evenly from the three colours: the footprints of `03` are grey and not violet, and the panels behind the portraits (`0A`, `28`) clearer. It could be done for real with the layer's trick, on a second pass.
-- A boat's wake comes out in bands (`0D`, `19`). The sea, which in the original only adds light, is drawn here as a cover ("The land and the sea"), so a strip of sea that the game draws after a piece of the wake hides part of it. (Worked out from the order of the commands and from the bands' edges, which follow the sea's squares and not the wake's; no build was made to prove it.) With light that only adds, the order did not matter; with a cover it does. The wake would have to wait until the whole sea is there.
-- A far building that appears little by little (`20` at 9,090) is grey until it is whole: it is a texture of many colours that adds light, and here a texture of light has one colour, or a line of them.
-- A big light is cut by the floor in a straight line in some moments (`07` at 6,290), because all its triangles have the depth of its middle.
-- Objects with colours brighter than their texture (`2A`, the gems of the warp rooms) stop at the texture's own colour. The scenery and the commands have a mode for that (see "Checking all 42 levels"); the third game's objects do not.
-- With twice the lines, a crack of half a dot between two polygons that do not share a corner can be seen as a black hair (`12` at 9,090), and there are black dashes, one line high, at the very top of the picture where the sky does not reach it (`0B`, `0D`, `19`, `1D`).
+A second round, the same day, went through the list of what was left and took what asked for no time of the chip and hardly any memory. The idea behind most of it is the same: if the hardware's formula is fixed, choose what goes into it.
+
+- **A true sum, and a true subtraction.** The blender gives front × a + back × (1 - a), with one "a" for the three colours. But if the front is made *from* the back, front = back + light / a, what comes out is back + light exactly, each colour its own; and with a minus, back - light, just as exact. `over_ground` did it for lights without a texture. Now it does it for those whose texture is one dot and for what takes away, reading the back in an earlier picture at the corners. So the energy bars turn from pink towards yellow over the grass (`13`), as in the original, and the footprints in the snow are violet (`03`), since they take more yellow than blue. Where the ground inside the polygon is not like the ground at its corners there is an error, as big as "a". So the smallest "a" that the sum allows is used. And for the panels behind the portraits (`0A`, `28`) the darkest corner stands for all four: one corner was over the portrait's yellow hair, and the whole panel came out brown.
+- **It was tried for every light with a shape too** (rings, foam, sparks) and taken out: 38 ms of every second of `10`, for a difference that could hardly be seen. Those keep the quarter of white that stands for what is behind.
+- **Objects brighter than their texture** (`2A`, the fruit of `10`). In the game 128 means "as the texture is", and an object's colours go up to twice that; our combiner multiplies by one at most. It can go twice as far in two cycles a dot, and the scenery does that, but nearly every object has some such colour, and twice the cycles for all of them is more than the chip has left. It is not needed. Most of those textures are dark, so their palette is made as bright as it can be and the corners' colours darker by as much (`lifted`, `Tile.lift`). The product is the same, and there is room over 128. A texture that already has white in it gains nothing: about half of what `03` has over 128 is right now, nine tenths in `10` (counted by area in the lists of the original's commands).
+- **A boat's wake in bands** (`0D`, `19`). The sea, which in the original only adds light, is a cover here ("The land and the sea"), so a square of sea drawn after a piece of wake hid part of it. With light that only adds the order does not matter; with a cover it does. The wake goes two squares of the sea nearer in the drawing order (`FOAM_AT` in `runtime/n_wake.c`), on the N64 only.
+- **A far building that was grey while it appeared** (`20`). It is a picture of many colours that the game adds to the sky, a little more each time, and here a texture of light has one colour. If none of its texels is dark or a hole it is no light but a picture (`Tile.many`): it is drawn in its own colours, as much of it as the game would add, *in place* of that much of the sky. It is a little darker than the sum and it ends exactly where the whole building begins. Two attempts went nowhere because they were made on the objects' road and on the commands': the list of the original's commands said in a minute that the building is scenery.
+- **White rings on dark water** (`10`). Their texture is a grey no brighter than 9 of 31, where one unit less in one colour is already a tenth less. "How near to white" took that for a colour, and made the other texels wholly white. The limit under which a grey is a grey is wider now (`GREYS`), and the rings are the blue-green of their corners. It also took away a step of colour between the pieces of the wake, whose greys were a little pink or a little green.
+- **A shadow that turned pale beside a white line** (`14`). The ground's brightness was read at the four corners of the shadow and averaged: with two corners on the painted line, the shadow was pale all over, also on the dark road where the hero was. Now each corner has its own amount, and the shadow goes from one to the other (`ground_light`).
+- **Black dashes on the top line** (`0B`, `0D`, `19`, `1D`): not a fault of the picture but of smoothing its edge, [chapter 15](15-options.md#smooth-edges).
+
+These are small things in a big picture, so the mean of the whole hardly moves. Steps of 31 from the original in the piece of the picture where each one is, before and after:
+
+| What | Level file and frame | Before | After |
+|---|---|---|---|
+| bar | `13`, 9,090 | 4.64 | 3.87 |
+| bar | `05`, 6,290 | 3.39 | 2.44 |
+| footprints | `03`, 6,200 | 0.72 | 0.64 |
+| panels | `0A`, 6,060 | 2.56 | 2.34 |
+| panels | `28`, 6,060 | 2.73 | 2.53 |
+| colours over 128 | `2A`, 6,060 | 2.41 | 2.18 |
+| rings | `10`, 6,100 | 1.03 | 0.97 |
+| far building | `20`, 9,090 | 3.09 | 2.92 |
+| wake | `19`, 9,090 | 1.18 | 1.10 |
+| wake | `0D`, 6,060 | 0.86 | 0.78 |
+| shadow | `14`, 6,088 | 0.87 | 0.79 |
+
+**What it costs.** The drawing chip's second is the same (787, 760 and 663 ms in `05`, `10` and `1B`; 784, 761 and 661 before). The main processor's has 16, 21 and 27 ms more of work in it (648, 814 and 847), and is as long as before, 1,001 or 1,002 ms. Of those, some 10 in `10` are the new work itself; the rest is spread over functions that did not change, which wait more for the memory because others moved in the caches, and that is settled when the list of places is made again (chapter 6, "Placed from what really happens"). The program has 3.0 KB more with the Expansion Pak and 1.8 KB without. On the way there the first was 8 KB, for 40 bytes too many: the variables begin at a multiple of 8 KB, and the code had just gone over one.
+
+**Does it flicker?** What is read from an earlier picture could jump from one picture to the next. Eight pictures in a row of `05`, `10`, `14` and `1B`, out of the console and out of the original: for each dot, how much it leaves and comes back in three pictures in a row. Out of the console it is less than out of the original in `05`, `14` and `1B`, because smooth edges and textures tremble less, and about the same in `10`; and in the map of where it happens there is no polygon that stands out.
+
+**With the Expansion Pak taken out** nine level files (`0A`, `10`, `13`, `14`, `18`, `1B`, `1D`, `1F`, `2A`) were looked at from power-on. They are the same picture with paler lights, which is how that build is meant to be.
+
+What stays, because the chip cannot do it or because three attempts did not find the way:
+
+- Small lights of objects are paler than the original's: their sum is done by the second processor, which does not know what is behind.
+- A big light is cut by the floor in a straight line in some moments (`07` at 6,290). It was thought to be because all its triangles have the depth of its middle. But neither the depth of its nearest corner, nor half way there, nor the place of its first triangle in the drawing order changed the picture at all, so it is something else: perhaps the floor's own place in the order.
+- The bars are still a little darker than the original's, and over snow (`17`) pink where it has them nearly white: the back is known only from a picture where they already are, and where the sum was cut at white nobody can say what was under it.
+- What takes the same of the three colours and is big, or is a shape (shadows, a whole picture that goes dark), still takes a part of what is behind and not a fixed amount.
+- With twice the lines, a crack of half a dot between two polygons that do not share a corner can be seen as a black hair (`12` at 9,090). The original has the same cracks, and at its 240 lines hardly any dot falls in them. Closing them would mean to know which polygon is beside which, or to draw every one a little bigger, and then the smooth edges would be painted twice.
 
 ## Few calls, many triangles
 

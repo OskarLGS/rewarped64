@@ -12,6 +12,12 @@
 
 enum { V = 0x1F800000, NEWEST = 0x138, FOAM = 0x13C, RING = 0x140, PIECE = 0x40, ROUND = PIECE * 8 - 1 };
 
+#ifdef R64_SMALL /* on the N64 the sea is no light but a cover, and a square of it (32 places of the drawing order) drawn after the foam hid it: bands (docs/09). So the foam is two squares nearer */
+enum { FOAM_AT = 0x770 + 64 };
+#else
+enum { FOAM_AT = 0x770 };
+#endif
+
 typedef struct { int32_t dx, dz, far; } Slope; /* from the corner with the right angle; far: of the cell's two triangles, the second */
 
 /* The sea's height, 256 to a unit, at (x, z) in the same measure. A cell is two triangles: which one the place is in,
@@ -184,7 +190,7 @@ int draw_wake(void)
             uint32_t p = to + i * 0x10, picture = pictures + ((n - R[A0] + i * 4) & 7) * 16, first = r32(picture + 4), second = r32(picture + 8), last = r32(picture + 12), place;
             /* the first side counts one of its corners twice, and another not at all */
             uint32_t depths = r32(p + EACH + 12) + r32(p + 4) + r32(p + 12) + r32(p + EACH + (i ? 4 : 12));
-            int32_t slot = 0x770 - ((int32_t)depths >> 5);
+            int32_t slot = FOAM_AT - ((int32_t)depths >> 5);
             place = state + 0x20 + (uint32_t)(slot < 0 ? 0 : slot) * 4;
             w32(next + 4, 0x3E000000); w32(next + 8, r32(p + EACH)); w32(next + 12, first);
             w32(next + 16, grey(i32(to + EACH + 0x20 + i * 4) - older)); w32(next + 20, r32(p + EACH + 8)); w32(next + 24, second);

@@ -25,6 +25,7 @@ enum { RDPQ_CMD_TRI = 8, RDPQ_CMD_TRIANGLE = 0x1E, RDPQ_CMD_TRIANGLE_DATA = 0x1F
        RDPQ_CMD_LOAD_TLUT = 0x30, RDPQ_CMD_LOAD_BLOCK = 0x33, RDPQ_CMD_LOAD_TILE = 0x34, RDPQ_CMD_SYNC_TILE = 0x28, RDPQ_CMD_SET_TEXTURE_IMAGE = 0x3D };
 #define RDPQ_OVL_ID 0xC0000000u
 #define RDPQ_COMBINER_SHADE 1
+#define RDPQ_COMBINER_FLAT 0
 #define RDPQ_COMBINER_TEX_SHADE 2
 #define RDPQ_COMBINER_TEX_FLAT 3
 #define RDPQ_COMBINER1(rgb, alpha) 4
@@ -218,6 +219,7 @@ static void rdpq_words(uint32_t *w, const Float *v, int tex)
     w[3] = (uint32_t)s << 16 | (t & 0xFFFF); w[4] = w[5] = tex ? 0x10000 : 0;
 }
 /* The corner's colours and amount, in fractions. t: its tile, if the primitive is textured. over: brighter than its texture somewhere */
+static int shape; /* its texture is more than a dot */
 static void colours(Float *p, uint32_t c, int op, int how, int mixed, const Tile *t, int over)
 {
     float q[3], m;
@@ -236,7 +238,7 @@ static void colours(Float *p, uint32_t c, int op, int how, int mixed, const Tile
     if (mixed && how == 0) p->a = 0.5f;
     else if (mixed && how == 2) { q[0] = q[1] = q[2] = 0; p->a = (op & 4) ? (m > 0.5f ? 1.0f : m * 2.0f) : m;
         if ((op & 4) && t->kind == 2 && m * 255 < 31.5f) p->a = (float)((int)(m * 255 + 0.5f) * 31 / 128 * 8 + 4) / 255.0f; } /* direct colours, little: whole steps of 31 */
-    else if (mixed) { float white = op & 4 ? 0.25f : 0; for (i = 0; i < 3 && m > 0; i++) q[i] = (1 - white) * q[i] / m + white; /* with no texture its colour goes pure: over_ground adds what is behind (not here: no picture has been shown) */ p->a = how == 3 ? m * 0.25f : m; }
+    else if (mixed) { float white = op & 4 && shape ? 0.25f : 0; for (i = 0; i < 3 && m > 0; i++) q[i] = (1 - white) * q[i] / m + white; /* with no texture, or one that is a dot, its colour goes pure: over_ground adds what is behind (not here: no picture has been shown) */ p->a = how == 3 ? m * 0.25f : m; }
     p->r = q[0]; p->g = q[1]; p->b = q[2];
 }
 
@@ -250,7 +252,7 @@ static uint16_t plain_pixel(uint16_t p, int dark, const uint8_t *hue)
         if (b < low) low = b;
         if (hue[2] < pale) pale = hue[2];
         white = low * 255 / m - pale;
-        white = white > 0 && pale <= 240 ? white * 255 / (255 - pale) : 0; /* a grey light has no way to white */
+        white = white > 0 && pale <= GREYS ? white * 255 / (255 - pale) : 0; /* a grey light has no way to white */
         m = (m * 8 + m / 4) * (dark - 2);
         return (uint16_t)(white * 256 + (m > 255 ? 255 : m));
     }
@@ -380,6 +382,7 @@ static void polygon_test(void)
     if (tex && !(op & 1) && !mixed && !prepared_one) for (k = 0; k < corners; k++) for (i = 0; i < 24; i += 8) if (((uint32_t)p[k].s >> i & 255) > 128) over = 1;
     if (n_words && over != doubled) fail("doubled or not");
     n_doubled += (unsigned long)over;
+    for (shape = 0, k = 1; tex && k < corners; k++) if ((u[k] ^ u[0]) & 0xFC || (v[k] ^ v[0]) & 0xFC) shape = 1;
     for (k = 0; k < corners; k++) {
         float c = p[k].s;
         colours(&p[k], (uint32_t)c, op & 7, (int)(texpage >> 5 & 3), mixed, loaded, over);

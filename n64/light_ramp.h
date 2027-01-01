@@ -39,6 +39,8 @@ static __attribute__((noinline, optimize("Os"))) void ramp_of(Tile *t, const uin
     uint32_t of = 2166136261u;
     struct { float n[3], most, times; } place[81];
     int end, step, i, k, c, ones = 0;
+    if (t->pale > GREYS) { t->hue[0] = t->hue[1] = t->hue[2] = 255; t->pale = 1; return; } /* greys, each rounded to five bits its own way: all the colour is the corners', and no end is
+    * theirs (rings on dark water were white, not blue, and a wake's pieces pink and green) */
     if (!palette) palette = texels, colours = n;
     for (i = 0; i < colours; i++) of = (of ^ palette[i]) * 16777619u;
     of |= 1;

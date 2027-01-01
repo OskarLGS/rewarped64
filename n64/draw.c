@@ -75,8 +75,11 @@ typedef struct {
     uint8_t solid;                  /* most of its colours carry no see-through mark: drawn solid even by a see-through primitive */
     uint8_t twice, hue[3], pale;    /* for a primitive that adds: its amounts are doubled; the colour of its light and how near to white that is (see light_of) */
     uint8_t bright[3];              /* brightest channel (0..255) in this tile, to keep 2*TEX0*SHADE below the RDP CC wrap at 1.5 */
-#ifdef R64_FIRST_GAMES
+#ifndef R64_FIRST_GAMES
+    uint8_t lift;                   /* an object's, solid: its texels are brighter than the game's, 128 of these for each lift of those; 128: as they are */
+#endif
     uint8_t many;                   /* a light of several hues (an insect of red and green): drawn in its own colours, see light_of */
+#ifdef R64_FIRST_GAMES
     uint16_t ci8_t, ci8_p;          /* ci8_rtiles only: slots in the shared CI8 texel and palette caches, and their generations */
     uint32_t ci8_tg, ci8_pg;
 #endif
@@ -385,6 +388,12 @@ static __attribute__((noinline)) void copy_into(const uint32_t *f, int clip_x, i
 
 static int sx11(uint32_t v) { return ((int)(v & 0x7FF) ^ 0x400) - 0x400; }
 
+/* A light with a "pale" (see pixel) over this is a grey one, whose texels were each rounded to five bits its own way. */
+#ifdef R64_FIRST_GAMES
+enum { GREYS = 240 };
+#else
+enum { GREYS = 224 }; /* dim ones too: of 9 parts of 31, one less is 226 */
+#endif
 #ifdef LIGHT_LAYER
 extern int lights; /* page.c */
 #include "light_ramp.h"
@@ -413,7 +422,7 @@ static uint16_t pixel(uint32_t p, int dark, uint32_t pale)
             uint32_t l = r < g ? (r < b ? r : b) : (g < b ? g : b);
             l = l * 255 / m;
             white = l > pale ? (l - pale) * 255 / (255 - pale) : 0;
-            if (pale > 240) white = 0; /* greys, each rounded to five bits its own way: the corners' colour, or a red light through them is white */
+            if (pale > GREYS) white = 0; /* greys, each rounded to five bits its own way: the corners' colour, or a red light through them is white */
         }
         m = m << 3 | m >> 2;
         if (dark == 4) m = m > 127 ? 255 : m * 2;
@@ -431,6 +440,9 @@ static inline const uint16_t *texel_row(int tx, int y, int depth, int cu, int w)
     if (cu + w > 256) cu = 0, w = 256;
     return gpu_part(0, y, tx + (cu >> (2 - depth)), w >> (2 - depth));
 }
+#ifndef R64_FIRST_GAMES
+static int may_be_picture; /* scene_make: see light_of */
+#endif
 static int allow_mixed; /* command() can draw two passes (solid texels, then marked ones) */
 #ifdef R64_FIRST_GAMES
 #define MIXED(dark) (dark)
@@ -500,6 +512,19 @@ static __attribute__((noinline, optimize("Os"))) int solid_or_light(Tile *t, con
     if (t->solid == 1 && dark) { dark = 1; t->twice = t->pale = 0; } /* it will be drawn in its own colours */
     return dark;
 }
+#ifndef R64_FIRST_GAMES
+static int lifting; /* object_texture: see lifted */
+/* The game's colours pass 128, which means "as the texture is", up to twice as bright; the hardware multiplies by one at most. It can go twice as far in two cycles a
+ * dot, and the scenery does, but nearly all the objects have such a colour somewhere. Most of their textures are dark, though: so their palette is made as bright as it can
+ * be and the corners' colours are made darker by as much (painted), and then there is room over 128 for nothing. */
+static __attribute__((noinline, optimize("Os"))) uint32_t lifted(Tile *t, uint32_t c, uint32_t most)
+{
+    uint32_t k, out = c & 0x8000;
+    if (t->lift == 128) t->lift = (uint8_t)(most < 16 ? 64 : (most * 128 + 30) / 31);
+    for (k = 0; k < 15; k += 5) { const uint32_t v = ((c >> k & 31) * 128 + t->lift / 2) / t->lift; out |= (v > 31 ? 31 : v) << k; }
+    return c ? out ? out : 1 : 0;
+}
+#endif
 static void convert(Tile *t, int tx, int ty, int cu, int cv, int s, int cx, int cy, int dark)
 {
     int depth = kinds[t->kind].depth, w = kinds[t->kind].w, h = kinds[t->kind].h, i, j, n = depth ? 256 : 16, marked = 0, plain = 0;
@@ -523,9 +548,16 @@ static void convert(Tile *t, int tx, int ty, int cu, int cv, int s, int cx, int 
             clear = rim_of(t, colours, marked + plain < n); /* of those at the rim: a dark outline stays dark */
         }
 #endif
+#ifndef R64_FIRST_GAMES
+        const uint32_t most = lifting && !solid_only && dark < 2 && (!bl || t->solid == 1) ? br > bg ? br > bb ? br : bb : bg > bb ? bg : bb : 31;
+        if (most < 30 && clear) clear = pixel(lifted(t, (clear >> 11 & 31) | (clear >> 1 & 0x3E0) | (clear << 9 & 0x7C00), most), 0, 0) & ~1u;
+#endif
         for (i = 0; i < n; i++) {
             uint32_t c = colours[(cx + i) & (VW - 1)];
             uint16_t px;
+#ifndef R64_FIRST_GAMES
+            if (most < 30) c = lifted(t, c, most);
+#endif
             if (solid_only && (c & 0x8000)) px = 0;
             else if (t->solid == 2 && !(c & 0x8000)) px = 0;
 #ifdef LIGHT_LAYER
@@ -578,6 +610,9 @@ static void convert(Tile *t, int tx, int ty, int cu, int cv, int s, int cx, int 
  * If they are all dim, the amounts are kept doubled: then a corner's colour can brighten them
  * up to twice, as the original does, where otherwise it stops at "as it is".
  * ponytail: the first primitive to need the tile decides, and 64 or so texels of it are looked at. */
+#ifndef R64_FIRST_GAMES
+__attribute__((optimize("Os"))) /* once for each new tile; its place among the others is small (code_*.ld) */
+#endif
 static __attribute__((noinline)) void light_of(Tile *t, int depth, int tx, int ty, int cx, int cy, int u0, int v0, int u1, int v1)
 {
     uint32_t sum[3] = { 0, 0, 0 }, most = 0, brightest = 0;
@@ -585,24 +620,30 @@ static __attribute__((noinline)) void light_of(Tile *t, int depth, int tx, int t
     uint16_t seen[81];
     int n = 0;
 #endif
-#ifdef R64_FIRST_GAMES
-    uint32_t each = 0, strongest; /* the strongest channel of every texel: with a single hue it is always the same one */
+#ifndef R64_FIRST_GAMES
+    uint32_t weakest = 31;
 #endif
+    uint32_t each = 0, strongest; /* the strongest channel of every texel: with a single hue it is always the same one */
     int u, v, i, du = ((u1 - u0) >> 3) + 1, dv = ((v1 - v0) >> 3) + 1;
     const uint16_t *colours = depth < 2 ? gpu_part(1, cy, cx, depth ? 256 : 16) : 0;
     for (v = v0; v <= v1; v += dv) for (u = u0; u <= u1; u += du) {
         uint32_t c = gpu_part(0, ty + v, tx + (u0 >> (2 - depth)), ((u1 - u0) >> (2 - depth)) + 2)[(tx + (u >> (2 - depth))) & (VW - 1)];
         if (depth == 0) c = colours[(cx + ((c >> ((u & 3) * 4)) & 15)) & (VW - 1)];
         else if (depth == 1) c = colours[(cx + ((c >> ((u & 1) * 8)) & 255)) & (VW - 1)];
+#ifdef R64_FIRST_GAMES
         if (!(c & 0x8000)) continue; /* this one does not add */
+#else
+        if (!(c & 0x8000)) { weakest = 0; continue; } /* the same */
+#endif
 #ifdef LIGHT_LAYER
         if (n < 81) seen[n++] = (uint16_t)c;
 #endif
-#ifdef R64_FIRST_GAMES
         strongest = c & 31;
         if ((c >> 5 & 31) > strongest) strongest = c >> 5 & 31;
         if ((c >> 10 & 31) > strongest) strongest = c >> 10 & 31;
         each += strongest;
+#ifndef R64_FIRST_GAMES
+        if (strongest < weakest) weakest = strongest;
 #endif
         for (i = 0; i < 3; i++) {
             uint32_t k = (c >> (5 * i)) & 31;
@@ -622,6 +663,12 @@ static __attribute__((noinline)) void light_of(Tile *t, int depth, int tx, int t
     /* Several hues have no colour in common to give to the corners. As the blender wants a texel's amount or its colour, not both,
      * the colour is chosen: nearly solid (MANY_ALPHA), without its darkest texels, which would add next to nothing. */
     if (most * 4 < each * 3) { t->many = 1; t->twice = 0; }
+#else
+#ifndef ONE_PASS
+    /* The same, for a picture (a far building that comes little by little, light over what has just been darkened). A light has dark at its rim, and would take from what is
+     * behind: so only if no texel is dark or a hole, and only the scenery (scene_make) asks for it. */
+    if (may_be_picture && most * 16 < each * 15 && weakest > 2) { t->many = 1; t->twice = 0; t->hue[0] = t->hue[1] = t->hue[2] = 255; }
+#endif
 #endif
 }
 
@@ -915,6 +962,11 @@ static const Tile *tile_for_rect(uint32_t page, uint32_t clut, int u0, int v0, i
 /* The tile holding the patch (u0..u1, v0..v1) of a page, made now if the cache does not have it.
  * Its corner and shrink, to turn the game's texture coordinates into the tile's, are in its patch. */
 static int in_colour; /* photograph */
+#ifndef R64_FIRST_GAMES
+#define LIFT_KEY | (lifting ? 1u << 5 : 0) /* free: how the page mixes is not in the key */
+#else
+#define LIFT_KEY
+#endif
 static const Tile *tile_for(uint32_t page, uint32_t clut, int u0, int v0, int u1, int v1)
 {
     int depth = (int)((page >> 7) & 3), kind, s = 0, i, cu, cv, tx, ty;
@@ -932,7 +984,7 @@ static const Tile *tile_for(uint32_t page, uint32_t clut, int u0, int v0, int u1
             if (u1 < cu + w && v1 < cv + h) break;
         }
     }
-    key = (page & 0x19F) | (depth < 2 ? clut << 9 : 0) | (uint32_t)dark << 30 | (allow_mixed && MIXED(dark) && depth < 2 ? 1u << 28 : 0) | (ramp ? RAMP_KEY : 0);
+    key = (page & 0x19F) | (depth < 2 ? clut << 9 : 0) | (uint32_t)dark << 30 | (allow_mixed && MIXED(dark) && depth < 2 ? 1u << 28 : 0) | (ramp ? RAMP_KEY : 0) LIFT_KEY;
     patch = (uint32_t)cu | (uint32_t)cv << 8 | (uint32_t)s << 16 | (uint32_t)kind << 20;
 #ifdef R64_FIRST_GAMES
     /* not a rectangle's: its palette is not after its texels, where rsp_scene.S looks for a triangle's */
@@ -960,17 +1012,26 @@ static const Tile *tile_for(uint32_t page, uint32_t clut, int u0, int v0, int u1
 #endif
     live(t);
     t->twice = t->pale = 0;
-#ifdef R64_FIRST_GAMES
     t->many = 0;
+#ifndef R64_FIRST_GAMES
+    t->lift = 128;
 #endif
     if (dark == 3) light_of(t, depth, tx, ty, t->px0, t->py, u0, v0, u1, v1);
+#ifndef R64_FIRST_GAMES
+    else if (dark == 2 && allow_mixed) { light_of(t, depth, tx, ty, t->px0, t->py, u0, v0, u1, v1); t->twice = t->pale = t->many = 0; } /* what it takes has a colour too (a footprint in the snow takes the yellow): over_ground */
+#endif
 #ifdef R64_FIRST_GAMES
     if (t->many) dark = MANY;
+#else
+    if (t->many) dark = 1;
 #endif
 #ifdef LIGHT_LAYER
     if (ramp) { convert(t, tx, ty, cu, cv, s, t->px0, t->py, RAMP); return t; }
 #endif
     convert(t, tx, ty, cu, cv, s, t->px0, t->py, dark + t->twice);
+#ifndef R64_FIRST_GAMES
+    if (t->many) t->twice = 2; /* use: its palette is not that of a light with the same colours */
+#endif
     return t;
 }
 
@@ -1173,7 +1234,7 @@ static int true_light; /* the light's own colour, with no white in it: over_grou
 #endif
 #ifndef R64_FIRST_GAMES
 static int doubled_later; /* light of an object: rsp_object.S doubles its amount after the fog; before, it stopped at 255 and then dimmed */
-#define LATER (bl && t && !t->twice && (texpage & 0x20) ? 0x1000u : 0u)
+#define LATER (bl && t && (!t->twice || t->many) && (texpage & 0x20) ? 0x1000u : 0u)
 #else
 #define LATER 0u
 #endif
@@ -1191,7 +1252,12 @@ static inline __attribute__((always_inline)) uint32_t painted(uint32_t c, int ti
 #ifdef R64_FIRST_GAMES
         if (!bright && (many || !(bl && t && t->twice)) && !(true_light && (how == 1 || how == 3))) { r = r > 127 ? 255 : r * 2; g = g > 127 ? 255 : g * 2; b = b > 127 ? 255 : b * 2; }
 #else
-        if (!bright && !(how >= 0 && t && (t->twice || (doubled && (how & 1))))) { r = r > 127 ? 255 : r * 2; g = g > 127 ? 255 : g * 2; b = b > 127 ? 255 : b * 2; }
+        if (!bright && !(how >= 0 && t && (t->twice || (doubled && (how & 1))))) {
+            uint32_t by = t ? t->lift : 128;
+            r = r * by >> 6; g = g * by >> 6; b = b * by >> 6;
+            r |= (uint32_t)((int32_t)(255 - r) >> 31); g |= (uint32_t)((int32_t)(255 - g) >> 31); b |= (uint32_t)((int32_t)(255 - b) >> 31);
+            r &= 255; g &= 255; b &= 255;
+        }
 #endif
         if (bright && t) {
             /* The RDP CC wraps 2*TEX0*SHADE to 0 once it hits 1.5 (384/255): cap each channel safely below that. */
@@ -1251,9 +1317,7 @@ static int tex_mode(const Tile *t, int base)
 {
     int own = kinds[t->kind].depth == 2; /* no palette */
     if (own) base |= 4;
-#ifdef R64_FIRST_GAMES
-    if (bl && t->many) return base | 8;
-#endif
+    if (bl && t->many && !(t->page & RAMP_KEY)) return base | 8;
     if (bl) base |= 8 | (t->kind == 5 || (!own && (texpage & 0x60)) ? 16 : 0);
     return base;
 }
@@ -1293,8 +1357,12 @@ static __attribute__((noinline, optimize("Os"))) void other_height(void)
 }
 #endif
 
-#ifdef LIGHT_LAYER
-void draw_done(void) { if (layer_on) layer_end(); draw_flush(); } /* before a picture is handed over */
+/* before a picture is handed over */
+#ifndef R64_FIRST_GAMES
+static void draw_rim(void);
+void draw_done(void) { if (layer_on) layer_end(); draw_flush(); draw_rim(); }
+#elif defined LIGHT_LAYER
+void draw_done(void) { if (layer_on) layer_end(); draw_flush(); }
 #endif
 
 /* For what goes over a finished picture, anywhere on the screen (page.c). */
@@ -1348,9 +1416,9 @@ static __attribute__((noinline)) const Tile *solid_twin(const Tile *mixed, uint3
     t->hash = (uint8_t)hash; t->next = first[hash]; first[hash] = (int16_t)(t - tiles);
     t->x0 = mixed->x0; t->y0 = mixed->y0; t->x1 = mixed->x1; t->y1 = mixed->y1;
     t->px0 = mixed->px0; t->px1 = mixed->px1; t->py = mixed->py;
-    t->twice = t->pale = 0;
-#ifdef R64_FIRST_GAMES
-    t->many = 0;
+    t->twice = t->pale = t->many = 0;
+#ifndef R64_FIRST_GAMES
+    t->lift = 128;
 #endif
     live(t);
     convert(t, tx, ty, cu, cv, s, t->px0, t->py, -1);
@@ -1585,22 +1653,31 @@ __attribute__((optimize("Os"))) int draw_silhouette(const uint32_t *f, int n, in
 /* Four dots of an earlier picture, from that place (of the original's 512 by 240: in a picture of another size, where it is there). */
 static inline uint64_t behind(const Shown *q, int x, int y) { return *(const Eight *)(const void *)&q->px[y * q->tall * q->stride + (x * draw_wide / 4 & ~3)]; }
 /* A shadow takes the same from any ground; the blender can only multiply, and the amounts of paint() are right over a ground of middle brightness: on a
- * dark road there was almost no shadow. So: the brightness of what is at its corners, where it takes nothing, in an earlier picture; slowly, or it would flicker. 128: middle. */
-static __attribute__((noinline, optimize("Os"))) uint32_t ground_light(const uint32_t *f, int off_x, int off_y)
+ * dark road there was almost no shadow. So: the brightness of what is at its corners, where it takes nothing, in an earlier picture; half of the way to the new one in each picture, or it would jump. Each corner has its own. 128: middle. */
+static __attribute__((noinline, optimize("Os"))) void ground_light(const uint32_t *f, int off_x, int off_y, uint32_t *light)
 {
-    static uint32_t light = 128, when;
+    static uint32_t before[4], when;
     const Shown *q = &shown[1]; /* the newest one may still be on its way through the hardware */
-    uint32_t sum = 0, n = 0;
+    uint32_t all = 0, seen = 0;
     int k, i;
-    for (k = 0; k < 4 && q->px; k++) {
+    for (k = 0; k < 4; k++) {
         int x = sx11(f[1 + k * 2]) + off_x, y = sx11(f[1 + k * 2] >> 16) + off_y;
+        uint32_t sum = 0, n = 0;
         uint64_t four;
-        if (x < 0 || y < top || x + 8 > screen_w || y >= top + window_h) continue;
+        light[k] = 0;
+        if (!q->px || x < 0 || y < top || x + 8 > screen_w || y >= top + window_h) continue;
         four = behind(q, x, y);
         for (i = 0; i < 12; i++, four >>= i % 3 ? 5 : 6) { uint32_t c = (uint32_t)four >> 1 & 31; sum += c * c * 8; n += c; } /* the three colours: the brighter, the more it counts, or a blue floor would be left black */
+        light[k] = n ? sum / n : 1;
+        all += light[k]; seen++;
     }
-    if (n) { sum /= n; light = when + 8 < now ? sum : (light * 7 + sum + 4) / 8; when = now; }
-    return light < 32 ? 32 : light;
+    for (k = 0; k < 4; k++) {
+        if (!light[k]) light[k] = seen ? all / seen : before[k] ? before[k] : 128; /* out of the picture */
+        if (light[k] < 32) light[k] = 32;
+        if (when + 8 >= now && before[k]) light[k] = (before[k] + light[k] + 1) / 2; /* not at once, or it would jump */
+        before[k] = light[k];
+    }
+    when = now;
 }
 #endif
 static __attribute__((noinline, optimize("Os"))) int from_shadow(const uint32_t *f, int off_x, int off_y)
@@ -1628,11 +1705,11 @@ static __attribute__((noinline, optimize("Os"))) int from_shadow(const uint32_t 
         a = cr > cg ? (cr > cb ? cr : cb) : (cg > cb ? cg : cb);
         a = a > 63 ? 255 : a * 4; /* match paint()'s double scale for subtract-blended textures */
         rgba = (a * m) / 255u;
-#ifndef R64_FIRST_GAMES
-        rgba = rgba * 128 / ground_light(f, off_x, off_y);
-        if (rgba > 255) rgba = 255;
-#endif
     }
+#ifndef R64_FIRST_GAMES
+    uint32_t light[4];
+    ground_light(f, off_x, off_y, light);
+#endif
     draw_flush();
     set_mode(14);
     rdpq_sync_tile();
@@ -1644,7 +1721,11 @@ static __attribute__((noinline, optimize("Os"))) int from_shadow(const uint32_t 
     for (k = 0; k < 4; k++) {
         int u = (int)(f[2 + k * 2] & 255), v = (int)(f[2 + k * 2] >> 8 & 255);
         p[k].xy = pair((sx11(f[1 + k * 2]) + off_x) * 4, (sx11(f[1 + k * 2] >> 16) + off_y) * 4);
+#ifndef R64_FIRST_GAMES
+        p[k].rgba = rgba * 128 / light[k] > 255 ? 255 : rgba * 128 / light[k];
+#else
         p[k].rgba = rgba;
+#endif
         p[k].st = pair((u * 32) >> 2, (v - vy) * 32);
         p[k].w = p[k].inv_w = 0x10000;
     }
@@ -1787,28 +1868,96 @@ static __attribute__((noinline)) int add_to_ground(const uint32_t *f, int corner
 #endif
 
 #ifndef R64_FIRST_GAMES
-/* A command without texture that adds light (a beam of fire). The blender gives front * a + back * (1 - a), never past white; if the front is the light's colour plus the
- * back's, that is light * a + back, a true sum, and nothing is taken from what is bright. So the back is needed, and is read at each corner from
- * an earlier picture, less this light's own share, which is there already: with it in, a light that stays grew whiter with every picture. */
-static __attribute__((noinline)) void over_ground(const uint32_t *f, int corners, int step, int off_x, int off_y, Corner *p)
+/* A picture that comes little by little (Tile.many), and not a light: as much of it as the game adds, in place of what is behind. paint has put how much in "a", not doubled. */
+static void as_picture(int corners, Corner *p)
 {
+    int k;
+    for (k = 0; k < corners; k++) p[k].rgba += (p[k].rgba & 255) > 127 ? 255 - (p[k].rgba & 255) : p[k].rgba & 255;
+}
+
+/* A command that adds light (a beam of fire, the bars of a door) or takes a colour (a clear red panel takes green and blue, a footprint in the snow yellow). The blender
+ * gives front * a + back * (1 - a), and has one a for the three colours. If the front is made of the back, it can be exact: back + light / a comes out as back + light,
+ * and back - light / a as back - light, each colour its own, whatever the texel leaves of a. a is the smallest with which the front fits between black and white, and at most
+ * twice what it was, or four times if it takes: where the ground is not as at the corners, a big one would hide it. So the back is needed, and is read a little inside of each
+ * corner from an earlier picture, without this one's own share, which is there already: with it in, a light that stays grew whiter with every picture. Of what takes and has a
+ * shape, or takes the same of all three colours, the darkest corner stands for all. What takes the same of the three and is big, or a shape, stays black with its
+ * amount: a whole picture that goes dark is one of those. Lights with a shape are left as they were. */
+static int strongest(uint32_t c) { int r = c & 31, g = c >> 5 & 31, b = c >> 10 & 31; return (r > g ? r > b ? r : b : g > b ? g : b) * 8; }
+static __attribute__((noinline, optimize("Os"))) void over_ground(const uint32_t *f, int corners, int step, int off_x, int off_y, Corner *p, const Tile *t)
+{
+    enum { PANEL = 128 }; /* how far from its middle, at most: one that takes the same of all three colours is exact too if it is small (the panels under the signs) */
     const Shown *q = &shown[1];
-    int k, i;
+    const int takes = !(texpage & 0x20), op = (int)(f[0] >> 24), depth = (int)(texpage >> 7 & 3), s = depth < 2 ? 2 - depth : 0;
+    int k, i, mx = 0, my = 0, best = 0, even = 1, big = 0, own = 256, light[4][3], back[4][3], least[3] = { 255, 255, 255 }; /* even: its texture is a dot or a few, all alike */
+    uint32_t result[4];
+    if (t && t->many) { as_picture(corners, p); return; }
+    for (k = 1; t && k < corners; k++) if ((f[2 + k * step] ^ f[2]) & 0xFCFC) even = 0;
+    if (!even && !takes) { /* rings, foam, sparks: there may be tens of them in a picture, and it is not worth the time. A quarter of white (painted) stands for what is behind */
+        for (k = 0; k < corners; k++) if (p[k].rgba) p[k].rgba += (~p[k].rgba >> 2 & 0x3F3F3F00);
+        return;
+    }
     if (!q->px) return;
+    for (k = 0; k < corners; k++) { mx += sx11(f[1 + k * step]); my += sx11(f[1 + k * step] >> 16); if ((p[k].rgba & 255) > (p[best].rgba & 255)) best = k; }
+    for (k = 0; k < corners; k++) if (abs(sx11(f[1 + k * step]) * corners - mx) > PANEL * corners || abs(sx11(f[1 + k * step] >> 16) * corners - my) > PANEL * corners) big = 1;
+    if (t) { /* how much of it the corners' texel lets through: of a shape they are its rim, nothing */
+        own = 0;
+        if (even) {
+            const int u = (int)(f[2] & 255), tx = (int)(texpage & 15) * 64 + (u >> s), cx = (int)(f[2] >> 16 & 63) * 16;
+            uint32_t texel = gpu_part(0, (int)(texpage >> 4 & 1) * 256 + (int)(f[2] >> 8 & 255), tx, 1)[tx & (VW - 1)];
+            if (s) texel = gpu_part(1, (int)(f[2] >> 22 & 0x1FF), cx, depth ? 256 : 16)[(cx + (texel >> ((u & ((1 << s) - 1)) << (2 + depth)) & (depth ? 255 : 15))) & (VW - 1)];
+            if (texel & 0x8000) own = strongest(texel) << t->twice;
+        }
+    }
     for (k = 0; k < corners; k++) {
-        int x = (sx11(f[1 + k * step]) + off_x) & ~3, y = sx11(f[1 + k * step] >> 16) + off_y;
-        uint32_t c = p[k].rgba, share = c & 255, back[3] = { 0, 0, 0 }, sum = 0;
+        const uint32_t c = takes ? op & 1 ? 0x808080 : f[op & 0x10 ? k * step : 0] : p[k].rgba;
+        for (i = 0; i < 3; i++) {
+            int mine = takes ? (int)(c >> 8 * i & 255) << (t != 0) : (int)((c >> (24 - 8 * i) & 255) * (c & 255) >> 8);
+            if (mine > 255) mine = 255;
+            light[k][i] = takes && t ? mine * t->hue[i] / 255 : mine;
+        }
+    }
+    if (takes && abs(light[best][0] - light[best][1]) + abs(light[best][1] - light[best][2]) < (int)(p[best].rgba & 255) >> 2) {
+        if (big || !even) return;
+        even = 0; /* the darkest corner for all: another may be over a bright thing (a portrait beside a panel), and the panel took its colour */
+    }
+    for (k = 0; k < corners; k++) {
+        int x = sx11(f[1 + k * step]), y = sx11(f[1 + k * step] >> 16);
         uint64_t four;
+        x += off_x + (mx > x * corners ? 1 : -5); y += off_y + (my > y * corners ? 1 : -2);
         x = x < 0 ? 0 : x + 4 > screen_w ? screen_w - 4 : x;
         y = y < top ? top : y >= top + window_h ? top + window_h - 1 : y;
         four = behind(q, x, y);
-        for (i = 0; i < 4; i++, four >>= 16) { back[0] += (uint32_t)four >> 10 & 62; back[1] += (uint32_t)four >> 5 & 62; back[2] += (uint32_t)four & 62; } /* a quarter of eight times five bits: twice */
-        for (i = 0; i < 3; i++, c <<= 8) {
-            uint32_t light = c >> 24, own = light * share >> 8, v = light + (back[i] > own ? back[i] - own : 0);
-            sum = sum << 8 | (v > 255 ? 255 : v);
+        for (i = 0; i < 3; i++) {
+            int v = 0, j;
+            const int mine = light[k][i] * own >> 8;
+            for (j = 10 - 5 * i; j < 64; j += 16) v += (int)(four >> j & 62); /* a quarter of eight times five bits: twice */
+            v = takes ? v + mine : v > mine ? v - mine : 0;
+            back[k][i] = v = v > 255 ? 255 : v;
+            if (v < least[i]) least[i] = v;
         }
-        p[k].rgba = sum << 8 | (p[k].rgba & 255);
     }
+    for (k = 0; k < corners; k++) {
+        const int *const from = p[k].rgba & 255 ? light[k] : light[best]; /* black: no light, but of the strongest one's colour (same_light) */
+        const int share = (int)(p[p[k].rgba & 255 ? k : best].rgba & 255);
+        int a = 1, most = share * (takes ? 4 : 2);
+        uint32_t sum = 0;
+        for (i = 0; i < 3; i++) {
+            const int over = even ? back[k][i] : least[i], room = takes ? over : 255 - over, need = from[i] >= room ? 255 : from[i] * 255 / room;
+            back[k][i] = over;
+            if ((room > 7 || !even) && need > a) a = need; /* (nothing there in that colour: it does not matter, unless it stands for brighter places) */
+        }
+        if (a > most) a = most;
+        if (a < share && !takes && !t) a = share;
+        if (a > 255) a = 255;
+        if (!a) a = 1;
+        for (i = 0; i < 3; i++) {
+            int v = from[i] * 255 / a;
+            v = takes ? back[k][i] - v : back[k][i] + v;
+            sum = sum << 8 | (uint32_t)(v < 0 ? 0 : v > 255 ? 255 : v);
+        }
+        result[k] = sum << 8 | (p[k].rgba & 255 ? (uint32_t)a : 0);
+    }
+    for (k = 0; k < corners; k++) p[k].rgba = result[k];
 }
 #endif
 
@@ -1922,10 +2071,10 @@ static void command(const uint32_t *f, int n, int off_x, int off_y, int clip_x, 
         again = bl && (texpage & 0x20) && !(t && t->many) && add_to_ground(f, corners, step, off_x, off_y, p, t, more);
         if (t && bl && (texpage >> 5 & 3) == 2) take_from_ground(f, corners, step, off_x, off_y, p);
 #else
-        allow_overbright = allow_mixed = 1; true_light = !textured;
+        allow_overbright = allow_mixed = true_light = 1;
         t = make_up(f, corners, step, p, &m);
         allow_overbright = allow_mixed = true_light = 0;
-        if (bl && !t && (texpage & 0x20)) over_ground(f, corners, step, off_x, off_y, p);
+        if (bl && texpage & 0x60 && !(t && t->kind == 2)) over_ground(f, corners, step, off_x, off_y, p, t);
 #endif
         if (t && t->solid == 2) draw_solid_pass(f, corners, step, off_x, off_y, p, t);
 #ifdef R64_FIRST_GAMES
@@ -2144,7 +2293,14 @@ static uint32_t scene_make(SceneRecord *r, const uint32_t *f, int corners)
     Corner p[4];
     const Tile *t;
     allow_overbright = 1;
+#ifndef R64_FIRST_GAMES
+    may_be_picture = 1;
+#endif
     t = make_up(f, corners, f[0] >> 24 & 4 ? 3 : 2, p, &mode_needed);
+#ifndef R64_FIRST_GAMES
+    may_be_picture = 0;
+    if (t && t->many && bl) as_picture(corners, p);
+#endif
     allow_overbright = 0;
     texpage = page; /* that one is the drawing commands' */
     for (k = 0; k < corners; k++) { r->rgba[k] = p[k].rgba; r->st[k] = p[k].st; }
@@ -2164,10 +2320,10 @@ static void scene_raw(SceneRecord *r, uint32_t what, const uint32_t *f, int corn
 {
     int textured = f[0] >> 26 & 1, step = textured ? 3 : 2, k;
     const Tile *t = textured ? &tiles[what & 511] : 0;
-    int mixed = textured && (f[0] >> 25 & 1) && !t->solid, adds = mixed && (f[5] >> 21 & 3); /* (no scenery without texture is see-through) */
+    int mixed = textured && (f[0] >> 25 & 1) && !t->solid, adds = mixed ? f[5] >> 21 & 3 : 0; /* (no scenery without texture is see-through) */
     if (r->how & 0x40) r->how ^= r->how & 8 ? 0x50 : 0x48; /* not modes 8 and 9, which double too (to 1 and 3): the effect stops at white and those may go past it */
     if (adds) r->how |= SCENE_LIT_ALPHA;
-    if (adds && (f[5] >> 21 & 3) == 3) return; /* a quarter of it: no level has one with an effect. As painted, near enough */
+    if (adds == 3 || (adds && t->many)) return; /* a quarter of it: no level has one with an effect. As painted, near enough */
     if (textured && !(mixed && t->twice)) r->how |= SCENE_LIT_TWICE;
     for (k = 0; k < corners; k++) {
         uint32_t c = f[k * step], red = c & 255, green = c >> 8 & 255, blue = c >> 16 & 255;
@@ -2258,6 +2414,11 @@ static uint32_t object_overlay;
 #else
 #define MANY_OF(t) 0
 #endif
+#ifndef R64_FIRST_GAMES
+#define LIFTED(t) ^ ((t)->lift != 128 ? 0x4000 : 0) /* a palette that is not the scenery's of the same place. All of them are in the lower half of video memory, so this names none */
+#else
+#define LIFTED(t)
+#endif
 static void object_texture(ObjectTexture *o, uint32_t code, const uint32_t *uv, uint32_t far, uint32_t *tint)
 {
     uint32_t f[9], page = texpage, w;
@@ -2273,6 +2434,7 @@ static void object_texture(ObjectTexture *o, uint32_t code, const uint32_t *uv, 
     if (code & 0x100) allow_overbright = 2; /* polished: their glints */
 #ifndef R64_FIRST_GAMES
     doubled_later = 1;
+    lifting = (code & 0x304) == 4;
 #endif
 #ifdef LIGHT_LAYER
     ramp = true_light = code >> 9 & 1; /* hand_object: for the layer */
@@ -2282,18 +2444,18 @@ static void object_texture(ObjectTexture *o, uint32_t code, const uint32_t *uv, 
     ramp = true_light = 0;
 #endif
 #ifndef R64_FIRST_GAMES
-    doubled_later = 0;
+    doubled_later = lifting = 0;
 #endif
     allow_overbright = 0;
     for (k = 0; k < 3; k++) o->st[k] = p[k].st;
     o->far = p[0].rgba;
     o->tints = bl && (texpage & 0x20) && !MANY_OF(t) ? 0 : ~0u; /* light: paint has put how much there is in "a" and left the colour at its brightest. Fog on both would dim it twice */
     if (code & 0x400) { m = 8; o->far = 0; o->tints = 0; } /* veiled: its own colours, or the black that takes from what is behind, and the fog takes from how much of them there is */
-    w = (uint32_t)(!t ? 0 : code & 2 ? 0x7FFF << 1 : (uv[0] >> 16 & 0x7FFF) << 1) << 16 | (t ? TEXTURED | t->kind : SHADED) | (uint32_t)CODE(m, t) << 3 | LATER;
+    w = (uint32_t)(!t ? 0 : code & 2 ? 0x7FFF << 1 : ((uv[0] >> 16 & 0x7FFF) LIFTED(t)) << 1) << 16 | (t ? TEXTURED | t->kind : SHADED) | (uint32_t)CODE(m, t) << 3 | LATER;
     o->tag = (uint16_t)(w >> 16); o->how = (uint16_t)w;
     o->tile = t ? PhysicalAddr(t->texels) : 0;
     o->what = t ? (uint32_t)(t - tiles) | (uint32_t)t->turn << 9 : ~0u;
-    *tint = !bl ? 0 : !t ? 1 : MANY_OF(t) ? 3 << 28 : 1 | (uint32_t)t->twice << 1 | (texpage >> 5 & 3) << 2 | (uint32_t)(t->hue[0] >> 1) << 4 | (uint32_t)t->hue[1] << 11 | (uint32_t)t->hue[2] << 19;
+    *tint = !bl ? 0 : !t ? 1 : MANY_OF(t) ? 3 << 28 : 1 | (t->twice & 1u) << 1 | (texpage >> 5 & 3) << 2 | (uint32_t)(t->hue[0] >> 1) << 4 | (uint32_t)t->hue[1] << 11 | (uint32_t)t->hue[2] << 19;
 #ifdef LIGHT_LAYER
     if (code & 0x200 && !(t && t->page & RAMP_KEY && t->pale)) *tint = 0; /* solid texels in it: not only light */
 #endif
@@ -2529,7 +2691,10 @@ static const Tile *sea_tile(const Surface *o)
         t->kind = 1; t->hash = (uint8_t)(key >> 3); t->next = first[t->hash]; first[t->hash] = (int16_t)(t - tiles);
         t->x0 = (uint16_t)(tx + u0 / 2); t->x1 = (uint16_t)(t->x0 + 33); t->y0 = (uint16_t)(ty + v0); t->y1 = (uint16_t)(t->y0 + 64);
         t->px0 = (uint16_t)cx; t->px1 = (uint16_t)(cx + 256); t->py = (uint16_t)cy;
-        t->solid = t->twice = t->pale = 0;
+        t->solid = t->twice = t->pale = t->many = 0;
+#ifndef R64_FIRST_GAMES
+        t->lift = 128;
+#endif
         live(t);
         const uint16_t *colours = gpu_part(1, cy, cx, 256);
         for (j = 0; j < 32; j++) for (i = 0; i < 64; i++) {
@@ -2727,6 +2892,24 @@ void draw_size(int wide, int tall)
 /* How it looks, which the player chooses (page.c). Wobble: corners on whole pixels, as the original. Smooth: each pixel at a triangle's edge
  * is written with how much of it the triangle covers, and the chip that sends the picture to the screen mixes it with those beside it
  * (main.c asks it to). Nothing is read back for that, so painting costs the same. What is see-through leaves the number that was there. */
+#ifndef R64_FIRST_GAMES
+/* At the end of a picture. To smooth an edge the screen's chip mixes its dots with those above and below, and beyond the picture's first and last lines there is black:
+ * wherever two triangles of the sky met there, a black dash. So the dots of those two lines are said to be whole: a strip of nothing at all over them, which
+ * leaves every colour as it was. */
+static __attribute__((noinline, optimize("Os"))) void draw_rim(void)
+{
+    if (!smooth_edges || !window_h) return;
+    rdpq_sync_pipe();
+    rdpq_set_mode_standard();
+    rdpq_mode_blender(RDPQ_BLENDER_MULTIPLY);
+    rdpq_mode_combiner(RDPQ_COMBINER_FLAT);
+    rdpq_set_prim_color(RGBA32(0, 0, 0, 0));
+    rdpq_fill_rectangle(0, top * draw_tall, WIDER(screen_w), (top + 1) * draw_tall);
+    rdpq_fill_rectangle(0, (top + window_h - 1) * draw_tall, WIDER(screen_w), (top + window_h) * draw_tall);
+    mode = -1;
+    busy = 1;
+}
+#endif
 void draw_look(int wobble, int smooth)
 {
     static const uint8_t used[] = { 0, 8, 2, 6, 10, 14, 26, 30, 34, 38 };
