@@ -127,7 +127,7 @@ What it gives, at 640 by 480 (mean and worst milliseconds of the chip in a secon
 | `18` | 915, **1,055** | 538, 680 (85%) |
 | `1D` | 903, **1,085** | 808, 938 (13%) |
 
-No second passes a thousand any more. `18` and `1B` spend nearly all of that time in the room between levels, whose light and glass are the most expensive thing to paint there is.
+No second passes a thousand any more. (That was with simple lights. With rich ones, the start since 1-1-2027, `1B` has two that do, 1,056 and 1,086, all of their pictures with half the lines: [chapter 9](09-drawing-natively.md#the-heaviest-seconds-1-1-2027).) `18` and `1B` spend nearly all of that time in the room between levels, whose light and glass are the most expensive thing to paint there is.
 
 **How it was tried, and what has not been.** ares paints in no time and its counter says 0, so there the picture is always whole. Two ways round it: `tools/cachetrace` now answers that counter with its own estimate, and there the table comes from; and `EXTRA=-DHALVES=2` changes the height every 20 pictures whatever they cost, to look at it in ares (play, the whirl, the pause and our page, a change of size). `HALVES=0` switches it off. **On a console nobody has seen it yet**, and two things there can be different: whether that counter counts what we believe, and how many of the chip's clocks go on waiting for memory (it counts those too, which is what we want).
 

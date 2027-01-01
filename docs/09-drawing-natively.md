@@ -936,6 +936,29 @@ What it costs, at 512 by 240, with the code placed again for it (`tools/cachetra
 
 The drawing chip in `1B` is the tightest, 943 of 1,000 by a calculation that leaves out the waits for the shared memory. So it is the first thing to look at on a real console. For that reason the option started as `SIMPLE`; the author has since seen the pictures and wants `RICH` from the start (1-1-2027). If a console cannot keep up, `SIMPLE` is one row away.
 
+### The heaviest seconds (1-1-2027)
+
+With everything at its best from the start (640 by 480, rich lights, smooth textures and edges, no warping), some seconds no longer fitted in a second. Each option was taken away alone, and the answer was plain: without the rich lights the main processor has the same work as with the original's look, 747 ms of 1,000 in `05` at 640 by 480 and at 512 by 240. The size, the filters and the warping are work for the others. So all that the main processor had gained in work, 158 ms in that second, came from the lights:
+
+- **62 ms waiting for room.** The sum of the layer and the picture goes square by square, and each was seven commands for the SDK, 16 words. The biggest explosion of `05` adds 576 squares in a picture, 9,000 words, and the queue of commands holds 8,000. While the second processor was busy with the scenery, the main one stood at the full queue. Now there is a small program for it, `n64/rsp_light.S`. The main processor says which squares of each row are wanted, four words a row, and the second one writes the same commands as before and sends a row in one go, where the SDK sent them one by one. It has less to do too.
+- **54 ms looking for lines of colours.** A fading explosion has a new palette in each picture, so what had been found for the last one was no use. It tries the same 36 lines and comes to the same answer, to the last bit (tried on the PC with 400,000 made-up textures), but what does not change is worked out once, and a line is left as soon as it is further off than the best so far. Now 12 ms.
+- **The modes of the sum**, asked from the SDK piece by piece each time. They are worked out once, at the start.
+
+| Worst second, ms of 1,000 | `05` | `10` | `1B` | `18` |
+|---|---|---|---|---|
+| All of it, before and now | 1,090, 1,006 | 1,034, 1,018 | 1,001, 1,010 | 1,029, 1,002 |
+| Main processor's work, before and now | 905, 778 | 1,017, 997 | 985, 952 | 1,014, 976 |
+| The same with the original's look | 747 | 962 | 947 | 950 |
+| Second processor, before and now | 838, 833 | 785, 743 | 813, 778 | 867, 810 |
+
+(The seconds from frame 6,060 to 6,480, as `tools/bench.sh` does it. The 1,010 of `1B` is a second in which the level ends and the next is read; the ones with lights take 1,001 at most.) The pictures are the same dot by dot, at 640 by 480 in `05` (frames 6,191 and 6,205), `1B` (6,201) and `10` (6,201), and at 512 by 240 in `05`. The drawing chip has the same work as before: with these lights it is over a thousand in `1B` (1,086) even with half the lines.
+
+What is left in `10` is not work but waiting for code: 25 ms more than with the original's look, with no more instructions run. The functions that only work with rich lights were not seen running when the places in the caches were given out, and lie wherever there was room (`n64/code_usa.ld`).
+
+**Tried and left out:** the box around a light, which says which squares it may touch, with its eight corners projected together and its points compared eight at a time. Fewer instructions, and not a millisecond less: it is called seldom, and the bigger routine has to be brought into the cache each time.
+
+**Half the squares are black.** Counted in ares, looking at the layer before each sum: of the squares added, 52% in `05`, 69% in `10` and 51% in `1B` have no light at all. The box around a model is much bigger than what it lights, and nothing says so to the chip, which adds black to them. Boxes that fit closer would save part of that. They would also change the picture a little: a square that goes through the sum comes out with all its edges marked as fully covered, so "smooth edges" does nothing there, and in the squares left alone it would. Not done: it is for the author to say.
+
 ## Few calls, many triangles
 
 Counted by calls, nearly everything was on the second processor. Counted by triangles it was not, and that is what the main processor pays for (24-12-2026):

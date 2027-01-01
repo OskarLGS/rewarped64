@@ -72,28 +72,22 @@ static __attribute__((noinline, optimize("Os"))) void layer_begin(void)
  * towards white by the light (from over white it comes back). Against min(1, picture + light) it is a little more in the dark and a little less near
  * white; on the way through the layer lights that pile up have lost a little, so it even suits. */
 #define LAYER_SUM RDPQ_COMBINER2((TEX1, 0, ENV, TEX0), (0, 0, 0, 1), (1, COMBINED, TEX1, COMBINED), (0, 0, 0, 1))
+DEFINE_RSP_UCODE(rsp_light);
+static uint32_t light_overlay;
+static uint64_t sum_mode;
 static __attribute__((noinline, optimize("Os"))) void layer_end(void)
 {
-    int row, x;
+    int row;
     draw_flush();
     layer_on = 0;
     layer_target(drawing, screen_w * draw_wide / 4, draw_tall);
-    rdpq_set_mode_standard();
-    rdpq_mode_combiner(LAYER_SUM);
-    rdpq_mode_filter(FILTER_BILINEAR); /* between two columns of the layer; the picture's pixels fall on its texels' very places and stay as they are */
+    rdpq_set_combiner_raw(LAYER_SUM);
+    rdpq_set_other_modes_raw(sum_mode);
     rdpq_set_env_color(RGBA32(115, 115, 115, 255));
     rdpq_set_tile(TILE2, FMT_RGBA16, 0, CELL_W * 2, NULL);
     rdpq_set_tile(TILE3, FMT_RGBA16, 2048, CELL_W, &(rdpq_tileparms_t){ .s.clamp = true, .t.clamp = true, .s.shift = 1, .t.shift = draw_tall == 2 });
-    for (row = 0; row < LAYER_ROWS; row++) for (x = 0; touched[row] >> x; x++) if (touched[row] >> x & 1) {
-        uint32_t s = (uint32_t)x * CELL_W, t = (uint32_t)row * CELL_H, from = s << 14 | t << 2, to = (s + CELL_W - 1) << 14 | (t + CELL_H - 1) << 2,
-                 t2 = t / (uint32_t)draw_tall, from_2 = s << 13 | t2 << 2, to_2 = (s / 2 + CELL_W / 2 - 1) << 14 | (t2 + CELL_H / (uint32_t)draw_tall - 1) << 2;
-        rspq_write(RDPQ_OVL_ID, RDPQ_CMD_SYNC_LOAD, 0, 0, CMD(RDPQ_CMD_SYNC_TILE), 0,
-                   CMD(RDPQ_CMD_SET_TEXTURE_IMAGE) | FMT_RGBA16 << 19 | (uint32_t)(drawing->width - 1), PhysicalAddr(drawing->buffer),
-                   CMD(RDPQ_CMD_LOAD_TILE) | from, 2u << 24 | to);
-        rspq_write(RDPQ_OVL_ID, RDPQ_CMD_SET_TEXTURE_IMAGE, FMT_RGBA16 << 19 | (LAYER_W - 1), PhysicalAddr(layer.buffer),
-                   CMD(RDPQ_CMD_LOAD_TILE) | from_2, 3u << 24 | to_2);
-        rdpq_texture_rectangle(TILE2, (int)s, (int)t, (int)s + CELL_W, (int)t + CELL_H, (int)s, (int)t);
-    }
+    for (row = 0; row < LAYER_ROWS; row++) if (touched[row]) /* square by square: rsp_light.S */
+        rspq_write(light_overlay, 0, (uint32_t)row << 16 | touched[row], PhysicalAddr(drawing->buffer), PhysicalAddr(layer.buffer), (uint32_t)(drawing->width - 1) << 16 | (draw_tall == 2));
     rspq_write(RDPQ_OVL_ID, RDPQ_CMD_SYNC_TILE, 0, 0);
     rdpq_set_tile(TILE2, kinds[2].format, 0, kinds[2].pitch, NULL); /* back as the tiles want them */
     rdpq_set_tile_size(TILE2, 0, 0, kinds[2].w, kinds[2].h);
@@ -206,6 +200,12 @@ static void layer_init(View *shadows, const View *of_runs)
         light_modes[1 + i][2] = 0xFC000000 | ((uint32_t)(to_end[i % 3] >> 32) & 0xFFFFFF);
         light_modes[1 + i][3] = (uint32_t)to_end[i % 3];
     }
+    light_overlay = rspq_overlay_register(&rsp_light);
+    rdpq_set_mode_standard();
+    rdpq_mode_combiner(LAYER_SUM);
+    rdpq_mode_filter(FILTER_BILINEAR); /* between two columns of the layer; the picture's pixels fall on its texels' very places and stay as they are */
+    sum_mode = rdpq_get_other_modes_raw();
+    mode = -1;
     *v = *of_runs;
     memcpy(v->modes, light_modes, sizeof v->modes);
     light_run_view = PhysicalAddr(v);

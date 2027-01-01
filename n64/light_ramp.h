@@ -27,7 +27,9 @@ static float ramp_place(uint32_t p, const float *hue, int end, float *most, floa
 
 /* After light_of, with the texels it looked at: which end, and where the line begins. The average it found is somewhere along the
  * line, so the beginning is looked for from there away from the end, in twelve steps. That is long, and an animated light is a new tile in every
- * picture: so what was found is kept for the next one with the same colours (the palette's; without one, the texels'). */
+ * picture: so what was found is kept for the next one with the same colours (the palette's; without one, the texels'). And a fading one
+ * has new colours each time, so it must not be long either: what does not change is worked out once (the sums are ramp_place's, to the
+ * last bit), and a line is left as soon as it is further off than the best. */
 static __attribute__((noinline, optimize("Os"))) void ramp_of(Tile *t, const uint16_t *texels, int n, const uint16_t *palette, int colours)
 {
     static struct { uint32_t of; uint8_t hue[3], pale; } known[64];
@@ -35,7 +37,8 @@ static __attribute__((noinline, optimize("Os"))) void ramp_of(Tile *t, const uin
     uint16_t one[81]; /* the colours seen, and how many times each */
     uint8_t times[81];
     uint32_t of = 2166136261u;
-    int end, step, i, k, ones = 0;
+    struct { float n[3], most, times; } place[81];
+    int end, step, i, k, c, ones = 0;
     if (!palette) palette = texels, colours = n;
     for (i = 0; i < colours; i++) of = (of ^ palette[i]) * 16777619u;
     of |= 1;
@@ -47,13 +50,33 @@ static __attribute__((noinline, optimize("Os"))) void ramp_of(Tile *t, const uin
         times[k]++;
     }
     for (i = 0; i < 3; i++) from[i] = (float)t->hue[i] / 255;
+    for (k = i = 0; k < ones; k++) { /* black is nowhere on the line */
+        float *n = place[i].n, m = 0;
+        for (c = 0; c < 3; c++) { n[c] = (float)(one[k] >> 5 * c & 31); if (n[c] > m) m = n[c]; }
+        if (m == 0) continue;
+        for (c = 0; c < 3; c++) n[c] /= m;
+        place[i].most = m; place[i++].times = (float)times[k];
+    }
+    ones = i;
     for (step = 0; step < 12; step++) for (end = 0; end < 3; end++) {
-        float sum = 0;
+        float sum = 0, d[3], all = 0;
         for (i = 0; i < 3; i++) {
-            hue[i] = from[i] - ((float)ramp_ends[end][i] / 255 - from[i]) * (float)step / 11;
+            const float to = (float)ramp_ends[end][i] / 255;
+            hue[i] = from[i] - (to - from[i]) * (float)step / 11;
             hue[i] = hue[i] < 0 ? 0 : hue[i] > 1 ? 1 : hue[i];
+            d[i] = to - hue[i];
+            all += d[i] * d[i];
         }
-        for (k = 0; k < ones; k++) { float most, off; ramp_place(one[k], hue, end, &most, &off); sum += off * most * most * (float)times[k]; }
+        for (k = 0; k < ones && sum < best; k++) {
+            const float *n = place[k].n;
+            float up = 0, off = 0, at = 0;
+            if (all > .05f) {
+                for (i = 0; i < 3; i++) up += (n[i] - hue[i]) * d[i];
+                at = up <= 0 ? 0 : up >= all ? 1 : up / all;
+            }
+            for (i = 0; i < 3; i++) { float o = hue[i] + d[i] * at - n[i]; off += o * o; }
+            sum += off * place[k].most * place[k].most * place[k].times;
+        }
         if (sum < best) { best = sum; t->pale = (uint8_t)(end + 1); for (i = 0; i < 3; i++) t->hue[i] = (uint8_t)(hue[i] * 255); }
     }
     k = (int)(of >> 26);
