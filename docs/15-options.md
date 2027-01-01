@@ -163,7 +163,45 @@ Two details. What the routine that sets up the triangles wants is a distance and
 
 **It is seen less than one would think.** The people who made this game knew what their console did, and cut near floors and walls into small pieces, where the error is small. Side by side, in six levels, joints on walls seen from the side become straight, and one has to look for them. No hole or seam appeared.
 
-**Objects still bend**: boxes, creatures and the hero, and the land and sea of the open levels. Their triangles go from one program to the other in 48 bytes that are all taken, with no room for three distances, and the second program has none left to work out their inverses. They have small triangles too, except the boxes.
+### Objects, the land and the sea too
+
+At first only the scenery had it. Boxes, creatures, the hero, and the land and sea of the open levels went on bending, because their triangles are made by one program of the second processor and drawn by another, and go from one to the other in 48 bytes that were all taken; and the one that draws them had no room left to work out inverses.
+
+First it was measured whether it mattered (1-1-2027). On the PC, for every textured triangle in 600 frames of sixteen moments, how far from its place the worst dot of its texture falls, in dots of a picture 320 wide:
+
+| What | Of its surface on the screen, farther than 1 dot | Farther than 4 dots |
+|---|---|---|
+| Land flown over (`05`, `13`, `17`) | 61 to 67% | 15 to 30% |
+| Sea, from just over it (`27`) | 85% | 67% |
+| Sea, from high up (`0E`) | nearly none | none |
+| Objects of few triangles (boxes, platforms) near the camera (`05`, `10`, `27`, level 1) | 38 to 96% | 16 to 53% |
+| The same, far away (`0A`, `18`, `1E`, `23`) | none | none |
+| Creatures and the hero | under 10% in half of the moments, 52% at worst | usually none |
+
+So it did, and most in the biggest things. Three findings made it cheap:
+
+- **No distances have to travel, only proportions.** For a triangle's texture it is enough to know how near two of its corners are *beside the nearest one*. So the nearest goes first, and the other two are numbers between 0 and 1.
+- **There were 24 bits free after all.** The link to the next triangle took 32 bits and needs 16, and the address of the texture never uses its first 8. That is 12 bits for each of the two corners: one part in 4,096, where a hundredth of a dot is lost.
+- **Zero means one.** The routine that sets up the triangles looks only at the part after the point, and then takes one off it: 0 becomes all ones, "as near as can be". So a triangle with nothing written there is drawn as it always was, without anybody asking about the option, and the triangles that the main processor leaves in the same form did not have to change.
+
+The division is done by the program that makes the triangles, which had room (`n64/rsp_object.S`, `n64/rsp_surface.inc`): it kept a depth for each corner already, to put the triangle in the table. It is only done for those that have a texture (the hero is mostly plain colour) and whose corners differ by more than one part in 128. The program that draws (`n64/rsp_scene.S`) only unpacks: a few instructions more, paid for by copying colours and texture places four at a time. It has the 24 bytes left that it had.
+
+**A trap.** The SDK has two routines that set up triangles, and the first one that one finds reading is not the one that is used. They differ just here: one stops at the most there is, the other goes round. Made for the first, every box came out as a fan of stripes.
+
+What it costs, in ms of each second, as the mean of some seven seconds (in brackets the worst one), with "Warping: off" before and after:
+
+| Level file | Second processor busy, before | After | Work of the main one, before | After |
+|---|---|---|---|---|
+| `05` (land) | 775 (871) | 797 (881) | 637 (705) | 639 (707) |
+| `10` | 696 (748) | 703 (760) | 791 (889) | 792 (891) |
+| `1B` | 568 (827) | 577 (851) | 741 (866) | 743 (867) |
+| `1D` | 758 (815) | 766 (832) | 700 (774) | 701 (775) |
+| `13` (land) | 662 (732) | 685 (762) | 692 (727) | 695 (729) |
+| `27`, frame 7,000 (sea) | 673 (838) | 700 (881) | 782 (1,009) | 784 (1,012) |
+
+So 7 to 27 ms of the second processor, which has them to spare, and no memory. The seconds stay where they were: 998 to 1,001 ms on average, though in `1B` and `1D` the worst one has a picture one turn of the screen later (1,018 ms, where it was 1,002 and 1,001). On a console of 4 MB, `05` goes from 1,000 to 1,005 ms, `13` from 1,001 to 1,006 and `1D` from 1,027 to 1,029: one or two pictures a turn later in seven seconds. Looking for the texture first was worth it: without that, between 12 and 32 ms.
+
+**What still bends:** triangles that the main processor draws by itself (sparks, smoke: nearly all face the camera, and there is nothing to correct); and, of an object reflected in water, those triangles that the surface cuts in two.
 
 ## Smooth edges
 

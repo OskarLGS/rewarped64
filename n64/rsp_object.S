@@ -79,6 +79,7 @@ OBJECT:  .ds.b 112                # as object_draw in draw.c writes it
 #define MOST        OBJECT + 0x66 /* triangles there is room for */
 #define UP          OBJECT + 0x68 /* three numbers, of 4,096 */
 #define FADE        OBJECT + 0x6E
+#define NEAREST     OBJECT + 0x1E /* the least that a corner's depth counts for, as DEPTH has it; 0: the textures as the original's, by nobody's depth */
 #define FOG         OBJECT + 0x2E /* not zero, if it fades */
 PLACE:   .ds.b CORNERS * 4        # on the screen: x, y
 DEPTH:   .ds.b CORNERS * 2        # times 32 thirds of what the table's places take: see average
@@ -137,6 +138,8 @@ LIT:     .ds.b 64
 #define v_tf        $v22
 #define v__         $v23
 #define v_up        $v24          /* UP */
+#define v_d         $v24          /* among the triangles: the depths of the one at hand, and the least of them */
+#define v_least     $v25
 
 	.func Object_Draw
 Object_Draw:
@@ -625,13 +628,13 @@ Not_light:
 	vmudn v_fog, v_fog, v_limits.e5
 1:
 #endif
-	addu t4, t5
-	addu t4, t6
-	srl t4, DEPTHS
+	addu t7, t4, t5                 # (the three are kept: for the texture, below)
+	addu t7, t6
+	srl t7, DEPTHS
 	andi t0, how, 8                 # FACE_BASE_2
 	srl t0, 1
 	lw slot, %lo(BASES)(t0)
-	subu slot, t4
+	subu slot, t7
 	bgez slot, 2f
 	addiu t0, slot, -0x7FF
 	move slot, zero
@@ -680,6 +683,72 @@ Not_light:
 	sh t0, %lo(MASK) + 12
 	sw t1, %lo(TEXTURE) + 0x14      # the fog's colour twice: two corners are mixed at a time
 6:
+#ifndef R64_FIRST_GAMES
+	# For its texture (docs/15, "Textures that do not bend"), how near each corner is beside the nearest of the three: twelve bits for
+	# each of the other two, in what is free of a record. The nearest goes first (v0: in bytes, which colour changes places with the first's)
+	lw t1, %lo(TEXTURE) + 24
+	lhu t0, %lo(NEAREST)
+	andi t1, 0x200                  # has it one?
+	beqz t1, Flat
+	srl t1, t6, 7                   # all three much the same?
+	subu t2, t4, t6
+	addu t2, t1
+	subu t3, t5, t6
+	addu t3, t1
+	sll t1, 1
+	sltu t2, t2, t1
+	sltu t3, t3, t1
+	beqz t0, Flat
+	and t2, t3
+	bnez t2, Flat
+	mtc2 t4, v_d.e0
+	mtc2 t5, v_d.e1
+	mtc2 t6, v_d.e2
+	mtc2 t0, v_d.e4
+	vge v_d, v_d, v_d.e4
+	vrcp v_rf.e0, v_d.e0            # 2 to the 31st over each
+	vrcph v_ri.e0, v_d.e0
+	vrcp v_rf.e1, v_d.e1
+	vrcph v_ri.e1, v_d.e1
+	vlt v_least, v_d, v_d.e1
+	vrcp v_rf.e2, v_d.e2
+	vrcph v_ri.e2, v_d.e2
+	vlt v_least, v_least, v_d.e2
+	vmudn v__, v_rf, v_least.e0
+	vmadh v_ri, v_ri, v_least.e0    # and times the least: of 32,768
+	mfc2 t1, v_ri.e0
+	mfc2 t4, v_ri.e1
+	mfc2 t5, v_ri.e2
+	slt t0, t1, t4
+	bnez t0, 1f
+	slt t0, t1, t5
+	beqz t0, 3f
+	li v0, 0
+2:	move t5, t1
+	b 3f
+	li v0, 8
+1:	slt t0, t4, t5
+	bnez t0, 2b
+	nop
+	move t4, t1
+	li v0, 4
+3:	addiu t4, 4                     # to the nearest of 4,096 parts, all of them being 0
+	addiu t5, 4
+	sll a0, t4, 1
+	andi a0, 0xFFF0
+	srl t0, t5, 3
+	andi t0, 15
+	or a0, t0
+	srl t5, 7
+	b 4f
+	sll t5, 24
+Flat:
+	li v0, 0
+	li a0, 0
+	li t5, 0
+4:
+	sh a0, 44(output)
+#endif
 	lw t0, 8(face)
 	lw t1, 12(face)
 	lw t2, 16(face)
@@ -731,16 +800,43 @@ Not_light:
 	sw xy_1, 0(output)
 	sw xy_2, 4(output)
 	sw t4, 8(output)
+#ifndef R64_FIRST_GAMES
+	or t3, t5
+#endif
 	sw t3, 12(output)
 	sw xy_3, 28(output)
 	sw t0, 32(output)
 	sw t1, 36(output)
 	sw t2, 40(output)
 	lhu t4, %lo(CUT)
+#ifdef R64_FIRST_GAMES
 	beqz t4, Send
+#else
+	beqz t4, Nearest_first
+#endif
 	lw t4, %lo(CUTTING)
 	bnez t4, Cut
 	nop
+#ifndef R64_FIRST_GAMES
+Nearest_first:
+	beqz v0, Send
+	addu t4, output, v0
+	lw t3, 16(output)               # the colours, and the texture's places
+	lw t5, 16(t4)
+	sw t0, 32(t4)
+	sw t3, 16(t4)
+	sw t5, 16(output)
+	andi t5, v0, 4
+	bnez t5, 1f
+	nop
+	sw t2, 32(output)
+	sw xy_3, 0(output)
+	b Send
+	sw xy_1, 28(output)
+1:	sw t1, 32(output)
+	sw xy_2, 0(output)
+	sw xy_1, 4(output)
+#endif
 Send:
 	move s0, record
 	addiu record, RECORD
@@ -762,6 +858,10 @@ Drop:
 
 	# what is seen of a triangle that crosses the water. The record has it whole: its corners out of there first
 Cut:
+#ifndef R64_FIRST_GAMES
+	sh zero, 44(output)             # and its texture by nobody's depth
+	sb zero, 12(output)
+#endif
 	sw xy_1, %lo(VERT) + 4
 	sw xy_2, %lo(VERT) + 20
 	sw xy_3, %lo(VERT) + 36

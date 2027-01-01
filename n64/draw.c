@@ -1092,6 +1092,8 @@ static void polygon(uint32_t how, const Corner *p, int corners)
  * That program finds chains by a table with one for each place: here a table that never changes, in which place n
  * has the chain that begins at triangle n. */
 typedef struct { uint32_t xy0, xy1, tag_how, tile, rgba[3], xy2, st[3], next; } Ready;
+/* In what was free of it goes how near the second corner and the third are beside the first, 12 bits each: the upper half of next has the second's and
+ * the last 4 of the third's, and the first byte of tile its other 8 (rsp_object.S, for textures that do not bend). Zeros: the three the same */
 enum { RUN = RUN_ROOM }; /* triangles in a picture; the rest go through the queue. Two pictures' worth: see scene_draw */
 static Ready *run;                     /* 0: this way is closed */
 static int run_open, run_next, run_end; /* the first of the run at hand, the next free one, the end of this picture's half */
@@ -2416,6 +2418,9 @@ static int object_draw(Scene *s, const ObjectCall *o)
     block[23] = (int16_t)(o->fade || o->fog > 0xFFF ? 0xFFFF : o->fog << 4);
     w[0] = (uint32_t)o->base[0]; w[1] = (uint32_t)o->base[1];
     block[14] = (int16_t)o->level;
+#ifndef R64_FIRST_GAMES
+    block[15] = (int16_t)(straight ? (uint32_t)(uint16_t)block[9] * (uint16_t)block[22] >> 16 : 0); /* NEAREST, in the depths' own units (none for a shadow: it has no texture) */
+#endif
     w[2] = o->side; w[3] = screen << 18 | (screen >> 14 & 0xFFFC);
 #undef screen
     at = PhysicalAddr(object_hooks.memory);
@@ -2427,7 +2432,7 @@ static int object_draw(Scene *s, const ObjectCall *o)
     w[13] = (uint32_t)(o->cut != 0) << 16 | (OBJECT_DRAWN - (s->turn - surface_turn < 3 ? surface_most : 0)); /* CUT and MOST: the land or the sea has the rest */
     w[14] = (uint32_t)(uint16_t)o->up[0] << 16 | (uint16_t)o->up[1]; w[15] = (uint32_t)(uint16_t)o->up[2] << 16 | (o->fade != 0);
 #ifdef LIGHT_LAYER
-    if (o->light) light_block(o->light, block);
+    if (o->light) { light_block(o->light, block); block[15] = 0; } /* the layer's modes know of no depths */
 #endif
     place = object_passing(s->turn, sizeof block);
     for (i = 0; i < (int)sizeof block / 8; i++) ((Eight *)(void *)(object_hooks.memory + place))[i] = ((const Eight *)(const void *)block)[i];
@@ -2446,7 +2451,7 @@ typedef struct {
     int16_t view[16], ramp[8], fade[8], up, mix;
     uint16_t first, last, behind, ahead, each, round;
     uint32_t heads, ready, screen, lines, size, pitch, second, along_x, how, tile, colour;
-    uint16_t whose, unused;
+    uint16_t whose, nearest;
 } SurfaceBlock;
 typedef struct { uint32_t at; int16_t fixed; uint8_t begin, end, from, to; uint16_t index; union { struct { uint16_t row, column; } land; uint32_t coast; } u; } SurfaceLine;
 typedef struct { uint32_t cap, solid, mixed, tile, st[4]; } SurfacePattern; /* cap: the brightest a corner can be (red, green, blue, and 255) in the mode that doubles, see paint */
@@ -2541,7 +2546,7 @@ static const Tile *sea_tile(const Surface *o)
 }
 
 #ifdef CHECK_SURFACE
-/* EXTRA=-DCHECK_SURFACE: what the second processor has left in memory against the same worked out in plain C, for every
+/* EXTRA="-DCHECK_SURFACE -DSTRAIGHT=0" (otherwise the corners come with the nearest first): what the second processor has left in memory against the same worked out in plain C, for every
  * triangle: places on the screen (a pixel and a half, the original's being whole, and what two units more or less are at that
  * distance: the waves here are not cut to whole heights), how much is left of each corner, and how many. */
 #include "surface_ref.h"
@@ -2577,7 +2582,7 @@ static void check_triangle(const Surface *o, const RefCorner *a, const RefCorner
         check.found++;
         if ((r->tag_how >> 3 & 15) >= 8) { /* the mode that doubles: past one and a half it goes round */
             const Tile *t = tiles;
-            while (t < tiles + TILES && PhysicalAddr(t->texels) != r->tile) t++;
+            while (t < tiles + TILES && PhysicalAddr(t->texels) != (r->tile & 0xFFFFFF)) t++;
             check.bright++;
             for (k = 0; k < 9 && t < tiles + TILES; k++) if ((r->rgba[k / 3] >> (24 - 8 * (k % 3)) & 255) * t->bright[k % 3] >= 190u * 255u) { check.wraps++; break; }
         }
@@ -2642,6 +2647,7 @@ static int surface_draw(Scene *s, const Surface *o)
     q->lines = at + sizeof b.block;
     q->size = o->along_x ? (uint32_t)n * 4 + 8 - 1 : (uint32_t)(n - 1) << 12 | (8 - 1);
     q->pitch = (uint32_t)n * 4;
+    q->nearest = straight ? (uint16_t)q->view[9] : 0;
     q->second = o->sea ? waves - map : at + sizeof b;
     if (o->sea) {
         q->how = (t->page >> 9 & 0x7FFF) << 17 | TEXTURED | t->kind | (uint32_t)mode_code(10) << 3;

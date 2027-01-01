@@ -64,6 +64,7 @@ BLOCK:   .ds.b 128                # as surface_draw in draw.c writes it
 #define TILE        BLOCK + 0x74
 #define COLOUR      BLOCK + 0x78
 #define WHOSE       BLOCK + 0x7C  /* which line's piece of coast tells of a cell: 0 the one before, 1 the last made */
+#define NEAREST     BLOCK + 0x7E  /* the least that a corner's depth counts for; 0: the textures by nobody's depth */
 LINE:    .ds.b 16
 #define MAP_AT      LINE + 0      /* the first column's corner in the map (column 0 of the map, or the line's row of it) */
 #define FIXED       LINE + 4      /* the lines' place across */
@@ -672,12 +673,61 @@ Line_done:
 	# One triangle, of the corners t3, t4 and t6
 	.func Triangle
 Triangle:
+	# how near each corner is beside the nearest, which goes first: as in rsp_object.S
+	lhu t0, %lo(NEAREST)
+	li t5, 0
+	beqz t0, 4f
+	li t2, 0
+	mtc2 t0, v_di.e4
+	lsv v_di.e0, 12,t3
+	lsv v_di.e1, 12,t4
+	lsv v_di.e2, 12,t6
+	vge v_di, v_di, v_di.e4
+	vrcp v_rf.e0, v_di.e0
+	vrcph v_ri.e0, v_di.e0
+	vrcp v_rf.e1, v_di.e1
+	vrcph v_ri.e1, v_di.e1
+	vlt v_df, v_di, v_di.e1
+	vrcp v_rf.e2, v_di.e2
+	vrcph v_ri.e2, v_di.e2
+	vlt v_df, v_df, v_di.e2
+	vmudn v__, v_rf, v_df.e0
+	vmadh v_ri, v_ri, v_df.e0
+	mfc2 t0, v_ri.e0
+	mfc2 t1, v_ri.e1
+	mfc2 t2, v_ri.e2
+	slt t5, t0, t1
+	bnez t5, 1f
+	slt t5, t0, t2
+	beqz t5, 3f
+	nop
+2:	move t5, t3
+	move t3, t6
+	move t6, t5
+	b 3f
+	move t2, t0
+1:	slt t5, t1, t2
+	bnez t5, 2b
+	move t5, t3
+	move t3, t4
+	move t4, t5
+	move t1, t0
+3:	addiu t1, 4
+	addiu t2, 4
+	sll t5, t1, 1
+	andi t5, 0xFFF0
+	srl t1, t2, 3
+	andi t1, 15
+	or t5, t1
+	srl t2, 7
+4:	sh t5, 44(output)
+	sb t2, %lo(TILE)
 	addiu number, 1
 	andi t0, slot, 31
 	sll t0, 1
 	lhu t1, %lo(HEADS)(t0)
 	sh number, %lo(HEADS)(t0)
-	sw t1, 44(output)
+	sh t1, 46(output)
 	lw t0, 0(t3)
 	lw t1, 0(t4)
 	lw t2, 0(t6)

@@ -366,22 +366,16 @@ Placed:
 	nop
 #endif
 Colours:
-	lw t1, 32(record)
-	lw t2, 36(record)
-	lw t3, 40(record)
-	lw t4, 44(record)
-	sw t1, 8 + VERTEX * 0(t0)
-	sw t2, 8 + VERTEX * 1(t0)
-	sw t3, 8 + VERTEX * 2(t0)
-	sw t4, 8 + VERTEX * 3(t0)
-	lw t1, 48(record)
-	lw t2, 52(record)
-	lw t3, 56(record)
-	lw t4, 60(record)
-	sw t1, 12 + VERTEX * 0(t0)
-	sw t2, 12 + VERTEX * 1(t0)
-	sw t3, 12 + VERTEX * 2(t0)
-	sw t4, 12 + VERTEX * 3(t0)
+	lqv v_x, 32,record
+	lqv v_y, 48,record
+	slv v_x.e0, 8 + VERTEX * 0,t0
+	slv v_x.e2, 8 + VERTEX * 1,t0
+	slv v_x.e4, 8 + VERTEX * 2,t0
+	slv v_x.e6, 8 + VERTEX * 3,t0
+	slv v_y.e0, 12 + VERTEX * 0,t0
+	slv v_y.e2, 12 + VERTEX * 1,t0
+	slv v_y.e4, 12 + VERTEX * 2,t0
+	slv v_y.e6, 12 + VERTEX * 3,t0
 
 	lhu t4, 26(record)              # how to draw it: first, the mode
 	lw t1, %lo(MODE_NOW)
@@ -485,13 +479,20 @@ Object:
 	vmadh v_x, v_x, v_z
 1:
 #ifndef R64_FIRST_GAMES
-	lui t1, 1                       # all as far: nobody says how far they are
+	# The distances are 1, and the inverses, how near each corner is beside the first, which is the nearest: of 65,536, and 0 is all of it
+	# (the triangles' routine looks at no whole part). The second's: 12 bits; the third's: the next 4, and 8 more over the address of the texels
+	lui t1, 1
 	sw t1, VERTEX * 0 + 16(t0)
-	sw t1, VERTEX * 0 + 20(t0)
 	sw t1, VERTEX * 1 + 16(t0)
-	sw t1, VERTEX * 1 + 20(t0)
 	sw t1, VERTEX * 2 + 16(t0)
-	sw t1, VERTEX * 2 + 20(t0)
+	sh zero, VERTEX * 0 + 22(t0)
+	lhu t1, 60(record)
+	lbu t2, 28(record)
+	sb zero, 28(record)
+	sh t1, VERTEX * 1 + 22(t0)
+	sll t1, 4
+	sb t2, VERTEX * 2 + 22(t0)
+	sb t1, VERTEX * 2 + 23(t0)
 #endif
 	slv v_x.e0, VERTEX * 0,t0
 	slv v_x.e2, VERTEX * 1,t0
@@ -694,7 +695,7 @@ Fetch:
 1:	mfc0 t0, COP0_DMA_BUSY          # an object's triangle: which is the next in its chain, it says itself
 	bnez t0, 1b
 	nop
-	lw t4, 60(record)
+	lhu t4, 62(record)
 	bnez t4, Chain
 	nop
 Scenery:
