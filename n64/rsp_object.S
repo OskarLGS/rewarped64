@@ -20,6 +20,9 @@
 # Objects that fade (FADE) have a fog for each corner, by its depth (DARK_FROM in r64.h). The depths kept for the table are
 # those times two thirds (OBJECT_THIRD), and serve: nothing more is kept, and the sum is made for each triangle that is seen.
 
+# The lights that are drawn on a layer (LIGHT) say as well which squares of it their triangles touch, in LIT: a bit for each 32 dots
+# across, 16 for each 8 lines. rsp_light.S then adds no others to the picture (docs/09, "The heaviest seconds").
+
 #include <rsp_queue.inc>
 
 	.set noreorder
@@ -69,7 +72,10 @@ OBJECT:  .ds.b 112                # as object_draw in draw.c writes it
 #define RECORDS     OBJECT + 0x54
 #define N_EIGHTS    OBJECT + 0x58
 #define N_FACES     OBJECT + 0x5C
-#define FIRST       OBJECT + 0x60
+#define FIRST       OBJECT + 0x62
+#define LIGHT       OBJECT + 0x60 /* 0, or 1, and 2 more if the picture is 640 wide. What follows is in the room of UP, for there is no water then */
+#define LIT_AT      OBJECT + 0x68
+#define LIT_DOWN    OBJECT + 0x6C /* how far down the picture begins, in quarters of a line */
 #define MOST        OBJECT + 0x66 /* triangles there is room for */
 #define UP          OBJECT + 0x68 /* three numbers, of 4,096 */
 #define FADE        OBJECT + 0x6E
@@ -83,6 +89,9 @@ HEADS:   .ds.b 64                 # a piece of the table: the last triangle that
 TEXTURE: .ds.b 32                 # the last one needed
 OUTPUT:  .ds.b RECORD * 4         # triangles on their way out
 OUTPUT_END:
+#ifndef R64_FIRST_GAMES
+LIT:     .ds.b 64
+#endif
 #define POSE_2      POSE_1 + EIGHT * 4
 #define CUT         OBJECT + 0x64
 #define CUT_CORNERS 296
@@ -135,7 +144,7 @@ Object_Draw:
 	li t0, DMA_SIZE(112, 1)
 	jal DMAIn
 	li s4, %lo(OBJECT)
-	lw t0, %lo(FIRST)
+	lhu t0, %lo(FIRST)
 	beqz t0, Corners
 	lw s0, %lo(HEADS_AT)
 
@@ -383,6 +392,14 @@ Triangles:
 	addu t0, t1
 	lw record, %lo(RECORDS)
 	addu record, t0
+#ifndef R64_FIRST_GAMES
+	lhu t0, %lo(LIGHT)
+	beqz t0, Next
+	li t0, DMA_SIZE(64, 1)
+	lw s0, %lo(LIT_AT)
+	jal DMAIn
+	li s4, %lo(LIT)
+#endif
 
 Next:
 	beqz left, Finished
@@ -515,6 +532,64 @@ Seen:
 Whole:
 	sw v0, %lo(CUTTING)
 Placed:
+#ifndef R64_FIRST_GAMES
+	lhu t0, %lo(LIGHT)
+	beqz t0, Not_light
+	vlt v_ab, v_a, v_b              # the squares of the layer under it, and a dot more on each side
+	vlt v_ab, v_ab, v_c
+	vge v_ac, v_a, v_b
+	vge v_ac, v_ac, v_c
+	mfc2 a0, v_ab.e0
+	mfc2 v0, v_ac.e0
+	andi t0, 2
+	beqz t0, 1f
+	lh t0, %lo(LIT_DOWN)
+	sra t1, a0, 2                   # 5 dots for 4
+	addu a0, t1
+	sra t1, v0, 2
+	addu v0, t1
+1:	mfc2 t1, v_ab.e1
+	mfc2 t2, v_ac.e1
+	addu t1, t0
+	addu t2, t0
+	addiu a0, -4
+	addiu v0, 4
+	addiu t1, -4
+	addiu t2, 4
+	bltz v0, Not_light
+	sra a0, 7
+	bltz t2, Not_light
+	sra v0, 7
+	bgez a0, 1f
+	sra t1, 5
+	li a0, 0
+1:	bgez t1, 1f
+	sra t2, 5
+	li t1, 0
+1:	slti t0, a0, 16
+	beqz t0, Not_light
+	slti t0, v0, 16
+	bnez t0, 1f
+	slti t0, t2, 32
+	li v0, 15
+1:	bnez t0, 1f
+	li t3, 2
+	li t2, 31
+1:	sllv t3, t3, v0
+	li t0, 1
+	sllv t0, t0, a0
+	subu t3, t0                     # from its first column to its last
+	subu t2, t1                     # how many rows, less one
+	bltz t2, Not_light
+	sll t1, 1
+2:	lhu t0, %lo(LIT)(t1)
+	or t0, t3
+	sh t0, %lo(LIT)(t1)
+	addiu t1, 2
+	bgtz t2, 2b
+	addiu t2, -1
+Not_light:
+#endif
 
 	# its place in the table
 	srl t4, 1
@@ -824,6 +899,16 @@ Finished:
 	li t0, DMA_SIZE(64, 1)
 	jal DMAOut
 	li s4, %lo(HEADS)
-1:	j RSPQ_Loop
+1:
+#ifndef R64_FIRST_GAMES
+	lhu t0, %lo(LIGHT)
+	beqz t0, 1f
+	li t0, DMA_SIZE(64, 1)
+	lw s0, %lo(LIT_AT)
+	jal DMAOut
+	li s4, %lo(LIT)
+1:
+#endif
+	j RSPQ_Loop
 	nop
 	.endfunc

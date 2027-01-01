@@ -3,6 +3,9 @@
 # A square of 64 by 16 dots of the picture is eight words of the graphics chip's: both pictures' piece loaded as textures, and a rectangle with
 # the two. There are up to some 600 in a picture, more than the queue of commands holds: sent one command at a time, the main
 # processor stood waiting for room. Now it says only which squares of a row, and the words are written here, a row in one go.
+#
+# It knows them by the box around each model, half of whose squares have no light. Those where there is some are known to rsp_object.S,
+# which leaves them in main memory, a list for each group of lights; Light_Lists brings those of the groups that are on the layer.
 
 #include <rsp_queue.inc>
 
@@ -11,12 +14,20 @@
 
 #define CELLS  10                 /* in a row, at most */
 #define WORDS  64                 /* bytes of a square */
+#define GROUPS 10                 /* light_layer.h too */
 
 	.data
 	RSPQ_BeginOverlayHeader
-		RSPQ_DefineCommand Light_Sum, 16
+		RSPQ_DefineCommand Light_Sum, 8
+		RSPQ_DefineCommand Light_Lists, 20
 	RSPQ_EndOverlayHeader
-	RSPQ_EmptySavedState
+	.align 4
+	RSPQ_BeginSavedState            # the sound's program may come in between
+LIT:     .ds.b 64                 # LIT in rsp_object.S
+PICTURE: .ds.l 1
+LAYER:   .ds.l 1
+WIDTH:   .ds.l 1                  # of the picture, less 1; and under it 1, if it is twice as tall as the layer
+	RSPQ_EndSavedState
 
 	.bss
 	.align 4
@@ -29,15 +40,68 @@ OUTPUT:  .ds.b CELLS * WORDS
 #define from_2      t4            /* and on the layer, half as wide, and as tall or half */
 #define size_2      t5
 
-	# a0: the row, and a bit for each of its squares   a1: the picture   a2: the layer
-	# a3: the picture's width less 1, and 1 if it is twice as tall as the layer
+	# What does not change from row to row. a0: a bit for each group   a1: where the lists are   a2, a3 and a fifth word: PICTURE, LAYER, WIDTH
+	.func Light_Lists
+Light_Lists:
+	lw t0, CMD_ADDR(16, 20)
+	sw a2, %lo(PICTURE)
+	sw a3, %lo(LAYER)
+	sw t0, %lo(WIDTH)
+	move s0, a1
+	li t0, DMA_SIZE(GROUPS * 64, 1)
+	jal DMAIn
+	li s4, %lo(OUTPUT)
+	vxor $v01, $v01, $v01
+	vxor $v02, $v02, $v02
+	vxor $v03, $v03, $v03
+	vxor $v04, $v04, $v04
+	li t0, %lo(OUTPUT)
+	li t1, %lo(OUTPUT) + GROUPS * 64
+1:	andi t2, a0, 1
+	beqz t2, 2f
+	srl a0, 1
+	lqv $v05, 0x00,t0
+	lqv $v06, 0x10,t0
+	lqv $v07, 0x20,t0
+	lqv $v08, 0x30,t0
+	vor $v01, $v01, $v05
+	vor $v02, $v02, $v06
+	vor $v03, $v03, $v07
+	vor $v04, $v04, $v08
+2:	addiu t0, 64
+	bne t0, t1, 1b
+	nop
+	li t0, %lo(LIT)
+	sqv $v01, 0x00,t0
+	sqv $v02, 0x10,t0
+	sqv $v03, 0x20,t0
+	j RSPQ_Loop
+	sqv $v04, 0x30,t0
+	.endfunc
+
+	# a0: the row, and a bit for each square that was made black: it is added if LIT says so too
+	# a1: a bit for each square that is added in any case
 	.func Light_Sum
 Light_Sum:
+	lw a3, %lo(WIDTH)
+	lw a2, %lo(LAYER)
 	srl t0, a0, 16
 	andi t0, 0xFF
 	sll from, t0, 6
 	sll st, t0, 9
 	andi t3, a3, 1
+	bnez t3, 1f
+	sll t0, 1
+	sll t0, 1                       # a row of 16 lines of the layer: two of LIT
+1:	lhu t5, %lo(LIT)(t0)
+	bnez t3, 1f
+	and t6, a0, t5
+	lhu t5, %lo(LIT) + 2(t0)
+	and t5, a0
+	or t6, t5
+1:	or a0, a1, t6
+	beqz a0, None
+	lw a1, %lo(PICTURE)
 	srlv from_2, from, t3
 	lui size_2, 31 << 14 >> 16
 	beqz t3, 1f
@@ -59,7 +123,6 @@ Light_Sum:
 	lui s6, 0x0200
 	lui s7, 0x0400                  # a texel for a dot, across
 	ori s7, 0x0400                  # and down
-	andi a0, 0xFFFF
 	li s4, %lo(OUTPUT)
 	move s3, s4
 Square:
@@ -98,6 +161,9 @@ Next:
 	bnez a0, Square
 	addu st, t0
 	jal_and_j RDPQ_Send, RSPQ_Loop
+None:
+	j RSPQ_Loop
+	nop
 	.endfunc
 
 #include <rsp_rdpq.inc>

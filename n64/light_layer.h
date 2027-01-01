@@ -20,11 +20,23 @@ enum { LAYER_W = 320, LAYER_H = SCREEN_LINES /* the European game draws down to 
 #define CELLS_MOST (LAYER_CELLS * draw_wide * draw_tall / 4)
 #define LAYER_PROGRAM scene_overlays[draw_most != 1]
 static surface_t layer;
-static uint16_t touched[LAYER_ROWS];    /* a bit for each square of a row */
+static uint16_t touched[LAYER_ROWS];    /* a bit for each square of a row that has been made black */
+/* And what follows the lights' View in memory. Not variables of their own: some bytes more among those of draw.c and everything after them falls
+ * elsewhere in the data cache, 10 ms of a second in level file 05. */
+typedef struct {
+    uint64_t lit[2][10][8];             /* LIT (rsp_object.S) of the groups of lights of two pictures; never through the cache */
+    uint16_t surely[LAYER_ROWS];        /* squares that have to be added whatever LIT says */
+    uint32_t lists;                     /* the groups on the layer, a bit each, and which picture's */
+    int down;                           /* where the last list was drawn: the next will be there too, or its LIT will not be looked at (so at first it may say anything) */
+} LightMore;
+#ifndef MORE /* test_draw.c */
+#define MORE ((LightMore *)(uintptr_t)(0x80000000u + light_run_view + sizeof(View)))
+#endif
+#define LIT_OF(list, g) ((uint64_t *)UncachedAddr(MORE->lit[(list) >> 8][(g) - groups[(list) >> 8]]))
 static uint32_t light_modes[10][6];     /* modes, for a list or a run that is for the layer: 1 to 6 are its own (light_code) */
 
 /* Black, and to be added at the end: the squares under these places of the picture (the last ones included). */
-static void layer_cover(int x0, int y0, int x1, int y1)
+static __attribute__((noinline, optimize("Os"))) void layer_cover(int x0, int y0, int x1, int y1, int sure)
 {
     int row, x;
     if (x0 < 0) x0 = 0;
@@ -34,7 +46,9 @@ static void layer_cover(int x0, int y0, int x1, int y1)
     if (x0 > x1) return;
     x0 = x0 * draw_wide / 4; x1 = x1 * draw_wide / 4; y0 *= draw_tall; y1 = y1 * draw_tall + draw_tall - 1;
     for (row = y0 / CELL_H; row <= y1 / CELL_H; row++) {
-        uint32_t want = ((2u << x1 / CELL_W) - 1) & ~((1u << x0 / CELL_W) - 1) & ~(uint32_t)touched[row];
+        uint32_t want = ((2u << x1 / CELL_W) - 1) & ~((1u << x0 / CELL_W) - 1);
+        if (sure) MORE->surely[row] |= (uint16_t)want;
+        want &= ~(uint32_t)touched[row];
         if (!want) continue;
         touched[row] |= (uint16_t)want;
         draw_flush();
@@ -64,6 +78,8 @@ static __attribute__((noinline, optimize("Os"))) void layer_begin(void)
     rdpq_set_env_color(RGBA32(ramp_ends[1][0], ramp_ends[1][1], ramp_ends[1][2], 255));
     rdpq_set_prim_color(RGBA32(ramp_ends[2][0], ramp_ends[2][1], ramp_ends[2][2], 255));
     memset(touched, 0, sizeof touched);
+    memset(MORE->surely, 0, sizeof MORE->surely);
+    MORE->lists = 0;
     layer_on = 1;
 }
 
@@ -86,8 +102,9 @@ static __attribute__((noinline, optimize("Os"))) void layer_end(void)
     rdpq_set_env_color(RGBA32(115, 115, 115, 255));
     rdpq_set_tile(TILE2, FMT_RGBA16, 0, CELL_W * 2, NULL);
     rdpq_set_tile(TILE3, FMT_RGBA16, 2048, CELL_W, &(rdpq_tileparms_t){ .s.clamp = true, .t.clamp = true, .s.shift = 1, .t.shift = draw_tall == 2 });
-    for (row = 0; row < LAYER_ROWS; row++) if (touched[row]) /* square by square: rsp_light.S */
-        rspq_write(light_overlay, 0, (uint32_t)row << 16 | touched[row], PhysicalAddr(drawing->buffer), PhysicalAddr(layer.buffer), (uint32_t)(drawing->width - 1) << 16 | (draw_tall == 2));
+    rspq_write(light_overlay, 1, MORE->lists & 0xFFFF, PhysicalAddr(MORE->lit[MORE->lists >> 16]), PhysicalAddr(drawing->buffer), PhysicalAddr(layer.buffer), (uint32_t)(drawing->width - 1) << 16 | (draw_tall == 2));
+    for (row = 0; row < LAYER_ROWS; row++) if (MORE->lists ? touched[row] : MORE->surely[row]) /* square by square: rsp_light.S */
+        rspq_write(light_overlay, 0, (uint32_t)row << 16 | touched[row], MORE->surely[row]);
     rspq_write(RDPQ_OVL_ID, RDPQ_CMD_SYNC_TILE, 0, 0);
     rdpq_set_tile(TILE2, kinds[2].format, 0, kinds[2].pitch, NULL); /* back as the tiles want them */
     rdpq_set_tile_size(TILE2, 0, 0, kinds[2].w, kinds[2].h);
@@ -104,14 +121,22 @@ static __attribute__((noinline, optimize("Os"))) void layer_end(void)
  * own; each list is drawn on the layer when the game's order comes to it. Between two lists there may be something else to draw, and then
  * each is a sum of its own: so once the lists of a picture could take CELLS_MOST squares, a light goes with the one nearest to it. */
 enum { GROUPS = 10, BOXES = 6 };
-typedef struct { uint32_t list; int far, n; int16_t box[BOXES][4]; } LightGroup;
+typedef struct { uint32_t list; int far; int8_t n, wide; int16_t down, box[BOXES][4]; } LightGroup; /* down, wide: for which picture LIT is */
+_Static_assert(GROUPS == 10, "lit, and rsp_light.S");
 static LightGroup groups[2][GROUPS];
+static __attribute__((noinline, optimize("Os"))) LightGroup *group_of(uint32_t list)
+{
+    LightGroup *g = groups[list >> 8];
+    int i;
+    for (i = 0; i < GROUPS; i++) if (g[i].list == list) return &g[i];
+    return 0;
+}
 static int cells_of(const int *box)
 {
     int x0 = box[0] < 0 ? 0 : box[0], x1 = box[2] >= screen_w ? screen_w - 1 : box[2], y0 = box[1] < 0 ? 0 : box[1], y1 = box[3] >= LAYER_H ? LAYER_H - 1 : box[3];
     return x0 > x1 || y0 > y1 ? 0 : (x1 * draw_wide / 4 / CELL_W - x0 * draw_wide / 4 / CELL_W + 1) * (y1 * draw_tall / CELL_H - y0 * draw_tall / CELL_H + 1);
 }
-static uint32_t light_list(Scene *s, int far, const int *box, int *fresh)
+static __attribute__((noinline, optimize("Os"))) uint32_t light_list(Scene *s, int far, const int *box, int *fresh)
 {
     static uint32_t turn;
     static int n, cells;
@@ -125,7 +150,10 @@ static uint32_t light_list(Scene *s, int far, const int *box, int *fresh)
     *fresh = 0;
     if (!best || (abs(best->far - far) > 1 && n < GROUPS && cells + more <= CELLS_MOST)) {
         uint32_t list = shadow_list(s);
-        if (list) { best = &g[n++]; best->list = list; best->far = far; best->n = 0; *fresh = 1; }
+        if (list) { best = &g[n++]; best->list = list; best->far = far; best->n = 0; *fresh = 1;
+            best->down = (int16_t)MORE->down; best->wide = (int8_t)draw_wide;
+            for (i = 0; i < 8; i++) LIT_OF(list, best)[i] = 0;
+        }
         else if (!best) return 0;
     }
     cells += more;
@@ -133,15 +161,30 @@ static uint32_t light_list(Scene *s, int far, const int *box, int *fresh)
     else for (k = 0; k < 4; k++) if (k < 2 ? box[k] < best->box[BOXES - 1][k] : box[k] > best->box[BOXES - 1][k]) best->box[BOXES - 1][k] = (int16_t)box[k];
     return best->list;
 }
-static void light_out(uint32_t list, int off_x, int off_y)
+/* What is different in the block of an object whose triangles are for one of those lists (object_draw): where they go, and which squares they
+ * touch (LIT in rsp_object.S). */
+static __attribute__((noinline, optimize("Os"))) void light_block(uint32_t list, int16_t *block)
 {
-    const LightGroup *g = groups[list >> 8];
-    int i, n = (int)(list & 255);
-    for (i = 0; i < GROUPS && g[i].list != list; i++) {}
-    if (i == GROUPS) return;
+    const LightGroup *g = group_of(list);
+    uint32_t *w = (uint32_t *)(void *)&block[24];
+    block[22] = 0;
+    w[0] = w[1] = list & 255;
+    w[8] = PhysicalAddr(shadow_heads[list >> 8]);
+    w[12] |= (draw_wide == 5 ? 3u : 1u) << 16;
+    w[14] = PhysicalAddr(LIT_OF(list, g));
+    w[15] = (w[15] & 0xFFFF) | (uint32_t)g->down << 18;
+}
+static __attribute__((noinline, optimize("Os"))) void light_out(uint32_t list, int off_x, int off_y)
+{
+    const LightGroup *g = group_of(list);
+    int i, n = (int)(list & 255), known;
+    if (!g) return;
     if (!layer_on) layer_begin();
     off_y += top;
-    for (g += i, i = 0; i < g->n; i++) layer_cover(g->box[i][0] + off_x, g->box[i][1] + off_y, g->box[i][2] + off_x, g->box[i][3] + off_y);
+    known = off_x == 0 && g->down == off_y && g->wide == draw_wide && (!MORE->lists || MORE->lists >> 16 == list >> 8);
+    MORE->down = off_y;
+    if (known) MORE->lists |= 1u << (g - groups[list >> 8]) | list >> 8 << 16;
+    for (i = 0; i < g->n; i++) layer_cover(g->box[i][0] + off_x, g->box[i][1] + off_y, g->box[i][2] + off_x, g->box[i][3] + off_y, !known);
     draw_flush();
     if (mode == 1) set_mode(0); /* as in scene_draw */
     rspq_write(LAYER_PROGRAM, 0, PhysicalAddr(&shadow_view[list >> 8]), 0, 0, pair(off_x * 2, off_y * 4), pair(n - 1, n));
@@ -173,7 +216,7 @@ static __attribute__((noinline)) int light_command(const uint32_t *f, int off_x,
     ramp = true_light = 0;
     if (!t->pale || !run_room()) { texpage = (uint32_t)was; return 0; } /* solid texels in it: not only light */
     if (!layer_on) layer_begin();
-    layer_cover(x0, y0, x1, y1);
+    layer_cover(x0, y0, x1, y1, 1);
     for (k = 0; k < corners; k++) { rgba[k] = p[k].rgba; st[k] = p[k].st; }
     for (; k < 3; k++) xy[k] = rgba[k] = st[k] = 0;
     run_add(26, t, 0x7FFF, xy, rgba, st, 0);
@@ -189,7 +232,7 @@ static void layer_init(View *shadows, const View *of_runs)
     static const rdpq_combiner_t to_end[3] = { RDPQ_COMBINER1((1, SHADE, TEX0, SHADE), (TEX0, 0, SHADE, 0)),
                                                RDPQ_COMBINER1((ENV, SHADE, TEX0, SHADE), (TEX0, 0, SHADE, 0)),
                                                RDPQ_COMBINER1((PRIM, SHADE, TEX0, SHADE), (TEX0, 0, SHADE, 0)) };
-    View *v = malloc_uncached_aligned(16, sizeof *v);
+    View *v = malloc_uncached_aligned(16, sizeof *v + sizeof(LightMore) + 15 /* whole lines */);
     void *px = malloc_uncached_aligned(64, LAYER_W * LAYER_H * 2);
     int i;
     if (!v || !px) fatal("no memory for the light");

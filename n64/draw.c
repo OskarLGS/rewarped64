@@ -2349,12 +2349,12 @@ static int object_draw(Scene *s, const ObjectCall *o)
     w[8] = PhysicalAddr(ready + (s->turn & 1) * (HEADS_BYTES + READY_BYTES)); w[9] = w[8] + HEADS_BYTES;
     w[10] = (uint32_t)(o->n_corners + 7) / 8; w[11] = (uint32_t)o->n_faces;
     w[12] = !s->objects;
-#ifdef LIGHT_LAYER
-    if (o->light) { w[0] = w[1] = o->light & 255; w[8] = PhysicalAddr(shadow_heads[o->light >> 8]); block[22] = 0; }
-#endif
     if (o->shadow) { w[0] = w[1] = o->shadow & 255; w[7] = PhysicalAddr(shadow_texture); w[8] = PhysicalAddr(shadow_heads[o->shadow >> 8]); }
     w[13] = (uint32_t)(o->cut != 0) << 16 | (OBJECT_DRAWN - (s->turn - surface_turn < 3 ? surface_most : 0)); /* CUT and MOST: the land or the sea has the rest */
     w[14] = (uint32_t)(uint16_t)o->up[0] << 16 | (uint16_t)o->up[1]; w[15] = (uint32_t)(uint16_t)o->up[2] << 16 | (o->fade != 0);
+#ifdef LIGHT_LAYER
+    if (o->light) light_block(o->light, block);
+#endif
     place = object_passing(s->turn, sizeof block);
     for (i = 0; i < (int)sizeof block / 8; i++) ((Eight *)(void *)(object_hooks.memory + place))[i] = ((const Eight *)(const void *)block)[i];
     rspq_write(object_overlay, 0, at + place);

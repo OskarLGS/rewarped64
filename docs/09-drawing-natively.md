@@ -951,13 +951,31 @@ With everything at its best from the start (640 by 480, rich lights, smooth text
 | The same with the original's look | 747 | 962 | 947 | 950 |
 | Second processor, before and now | 838, 833 | 785, 743 | 813, 778 | 867, 810 |
 
-(The seconds from frame 6,060 to 6,480, as `tools/bench.sh` does it. The 1,010 of `1B` is a second in which the level ends and the next is read; the ones with lights take 1,001 at most.) The pictures are the same dot by dot, at 640 by 480 in `05` (frames 6,191 and 6,205), `1B` (6,201) and `10` (6,201), and at 512 by 240 in `05`. The drawing chip has the same work as before: with these lights it is over a thousand in `1B` (1,086) even with half the lines.
+(The seconds from frame 6,060 to 6,480, as `tools/bench.sh` does it. The 1,010 of `1B` is a second in which the level ends and the next is read; the ones with lights take 1,001 at most.) The pictures are the same dot by dot, at 640 by 480 in `05` (frames 6,191 and 6,205), `1B` (6,201) and `10` (6,201), and at 512 by 240 in `05`. The drawing chip had the same work as before, over a thousand in `1B` (1,086) even with half the lines: that is the next part.
 
 What is left in `10` is not work but waiting for code: 25 ms more than with the original's look, with no more instructions run. The functions that only work with rich lights were not seen running when the places in the caches were given out, and lie wherever there was room (`n64/code_usa.ld`).
 
 **Tried and left out:** the box around a light, which says which squares it may touch, with its eight corners projected together and its points compared eight at a time. Fewer instructions, and not a millisecond less: it is called seldom, and the bigger routine has to be brought into the cache each time.
 
-**Half the squares are black.** Counted in ares, looking at the layer before each sum: of the squares added, 52% in `05`, 69% in `10` and 51% in `1B` have no light at all. The box around a model is much bigger than what it lights, and nothing says so to the chip, which adds black to them. Boxes that fit closer would save part of that. They would also change the picture a little: a square that goes through the sum comes out with all its edges marked as fully covered, so "smooth edges" does nothing there, and in the squares left alone it would. Not done: it is for the author to say.
+### Light only where there is light
+
+**Half the squares were black.** Counted in ares, looking at the layer before each sum: of the squares added, 52% in `05`, 69% in `10` and 51% in `1B` had no light at all. The box around a model is much bigger than what it lights, and the drawing chip was adding black to the picture there.
+
+The main processor cannot know better without projecting the model itself, but the second one does project it. So now, as it draws a light, it notes which squares of the layer each triangle can touch (the box around the triangle, with a dot to spare): 64 bytes for each group of lights, a bit for each column of 32 dots and row of 8 lines. The program that writes the sum puts together the notes of the lights on the layer and leaves out the squares that nobody noted. The main processor says in the same four words which squares are to be added in any case: those of the lights that the game draws with its own commands, which leave no notes. Nothing else follows the closer boxes: the layer is cleared, shared out and limited by the old ones, so what is on it is the same.
+
+| Worst second, ms of 1,000, before and now | `05` | `10` | `1B` | `18` |
+|---|---|---|---|---|
+| Drawing chip | 981, 978 | 967, 965 | 1,086, 978 | 938, 834 |
+| Drawing chip, mean | 801, 791 | 801, 762 | 763, 697 | 734, 660 |
+| Main processor's work | 778, 781 | 997, 998 | 952, 952 | 976, 978 |
+| Second processor | 833, 849 | 743, 746 | 778, 784 | 810, 818 |
+| All of it | 1,006, 1,005 | 1,018, 1,019 | 1,010, 1,003 | 1,002, 1,003 |
+
+The two seconds of `1B` over a thousand, 1,056 and 1,086, are 954 and 978: with the rich lights none of these four goes over now. In `05` part of the gain is not in the table: 88 of its pictures had half the lines, and now 59. In `10` it is the other way round in two seconds (20 and 24 of 30, now all), and that is part of what the chip saves there.
+
+**What changes in the picture.** A square that goes through the sum comes out with all its edges marked as fully covered, so "smooth edges" did nothing there. In the squares now left alone it works: on the screen, 1.4% of the dots change in `1B` (frame 6,201), 2.1% in `18` (6,201), 1.3% in `05` (6,191) and none in `10` (6,201), all of them along edges. That nothing else changes was tried without the smoothing (`EXTRA=-DSMOOTH=0`): not a dot of difference in `05` (6,191 and 6,205), `1B` (6,201) and `10` (6,201) at 640 by 480, nor in `05` at 512 by 240. Such a comparison has to be made on the screen and not in the picture's memory: the smoothing is done by the chip that sends the picture out, and ares does it too. The ROM was made to stop at one picture, and the emulator's window photographed.
+
+**The trap was the cache again.** The first version saved the same on the chip and cost the main processor up to 39 ms, with hardly more instructions: two busy functions had outgrown their places in `n64/code_usa.ld` and a few new variables had moved others. What is only for lights went into a function of its own, called when there is one, and the new notes into memory that was already set aside.
 
 ## Few calls, many triangles
 

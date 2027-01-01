@@ -114,6 +114,8 @@ uint8_t ram[RAM_SIZE]; /* the land and the sea ask for it: not tested here eithe
 #define rdpq_mode_filter(f) ((void)0)
 #define rdpq_texture_rectangle(t, x0, y0, x1, y1, s, u) (n_words = 0) /* nobody looks at these */
 int lights;
+static _Alignas(16) uint8_t light_more[4096];
+#define MORE ((LightMore *)(void *)light_more)
 void objects_forget(void) {}
 #endif
 #include "draw.c"
@@ -505,7 +507,7 @@ static Ready run_memory[2 * RUN];
 static void layer_test(void)
 {
     static uint16_t picture[2 * 256 * 512];
-    int tall;
+    int tall, row;
     layer = surface_make(picture, FMT_RGBA16, LAYER_W, LAYER_H, LAYER_W * 2);
     for (tall = 1; tall <= 2; tall++) {
         static surface_t of[3]; /* they are looked at in the pictures after */
@@ -516,7 +518,11 @@ static void layer_test(void)
         piped = 1; draw_begin(fb); draw_command(fill, 3, 0, 0, 0, 0); piped = 1;
         if (window_h != SCREEN_LINES) fail("the tallest window");
         layer_begin(); filled_to = 0;
-        layer_cover(100, SCREEN_LINES - 40, 400, SCREEN_LINES + 40);
+        layer_cover(100, SCREEN_LINES - 40, 400, SCREEN_LINES + 40, 0);
+        for (row = 0; row < LAYER_ROWS; row++) if (MORE->surely[row]) fail("squares added whether there is light in them or not");
+        layer_cover(200, SCREEN_LINES - 40, 300, SCREEN_LINES + 40, 1); /* black already, and now wanted in any case */
+        row = (SCREEN_LINES * tall - 1) / CELL_H;
+        if (MORE->surely[row] != (((2u << 299 / CELL_W) - 1) & ~((1u << 200 / CELL_W) - 1)) || MORE->surely[row] & ~touched[row]) fail("the squares that have to be added");
         if (filled_to != LAYER_H) fail("the light's layer is not as tall as the picture");
         n_words = 0; piped = 1; layer_end();
     }
