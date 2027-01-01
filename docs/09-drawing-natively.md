@@ -977,6 +977,28 @@ The two seconds of `1B` over a thousand, 1,056 and 1,086, are 954 and 978: with 
 
 **The trap was the cache again.** The first version saved the same on the chip and cost the main processor up to 39 ms, with hardly more instructions: two busy functions had outgrown their places in `n64/code_usa.ld` and a few new variables had moved others. What is only for lights went into a function of its own, called when there is one, and the new notes into memory that was already set aside.
 
+## Every level with the new look (1-1-2027)
+
+With 640 by 480, smooth textures and edges, straight textures and rich lights on from the start, the level files were looked at again beside the original, two moments of each (some frames after 6,000 and after 9,000; `3A` left out, which ends in a loop of the original's, and `02` at one moment only). Not the picture in memory this time, but ares's window: half of what makes the edges smooth is in the video chip, and a picture printed from memory does not have it. Most are between 0.3 and 2 steps of 31 from the original. What was wrong, and is mended:
+
+- **A black disc on the aeroplanes' noses** (`13`, `17`, `1F`). A texture can have solid texels and texels that only add light, and which of the two a piece is was decided by counting colours in its *palette*. But palettes are shared: the one of the propeller's glow has more solid colours than the other kind, and the glow uses none of them. Now the piece's own texels are counted, 64 of them (`texels_of` in `n64/draw.c`).
+- **A gun's sights half see-through** (`05`). Solid lines over a clear glass, in one texture, mixed half and half with what is behind. Drawing in two goes, first the solid texels and then the others, was there for light that adds and for what takes away; now for half and half too.
+- **Hardly any shadow on a dark road** (`14`, `15`, `20`). The original takes a fixed amount from the ground; our blender can only keep a part of it, and the part had been measured over grounds of middle brightness. A tenth less of what is nearly black cannot be seen. Now the brightness of the ground at the shadow's corners is read in an earlier picture, and the darker it is, the more of it is taken (`ground_light`). The first formula weighed red, green and blue alike, and over a blue floor (`22`), where only one of the three has anything to take, the shadow was a black hole: the brighter of the three now counts for more.
+- **A beam of light that read the wrong place.** To add to what is behind, `over_ground` reads an earlier picture; it did not know that the picture can have more rows and columns than the game's, so at 640 by 480 it took its colours from elsewhere.
+- **Lines under the energy bars, brown rims round the portraits, and thin things that disappeared:** [chapter 15](15-options.md#smooth-textures), "Smooth textures" and "Smooth edges".
+
+**What the mending cost, and how it was taken back.** The first version made every second of `05` and `10` 36 ms longer, with next to no more work in it. Two busy functions, `command` and `convert`, had outgrown the room that the list of places leaves them (chapter 6, "Placed from what really happens"), and `command` now lay over the next one in the cache. What is seldom needed went out into functions of its own (`rectangle`, `rim_of`, `solid_or_light`), both ended smaller than they were, and the times came back: 632 ms of work in a second of `05` before and now, 791 and 793 in `10`, and the same worst second in `1B`, 878. So after touching a busy function, look at its size too.
+
+What stays, because it was so before or because the chip cannot do it:
+
+- Small lights are paler than the original's, and the see-through energy bars (`05`, `13`, `17`) keep their own pink where the original's turn yellow or white over the ground.
+- What takes from the picture takes it evenly from the three colours: the footprints of `03` are grey and not violet, and the panels behind the portraits (`0A`, `28`) clearer. It could be done for real with the layer's trick, on a second pass.
+- A boat's wake comes out in bands (`0D`, `19`). The sea, which in the original only adds light, is drawn here as a cover ("The land and the sea"), so a strip of sea that the game draws after a piece of the wake hides part of it. (Worked out from the order of the commands and from the bands' edges, which follow the sea's squares and not the wake's; no build was made to prove it.) With light that only adds, the order did not matter; with a cover it does. The wake would have to wait until the whole sea is there.
+- A far building that appears little by little (`20` at 9,090) is grey until it is whole: it is a texture of many colours that adds light, and here a texture of light has one colour, or a line of them.
+- A big light is cut by the floor in a straight line in some moments (`07` at 6,290), because all its triangles have the depth of its middle.
+- Objects with colours brighter than their texture (`2A`, the gems of the warp rooms) stop at the texture's own colour. The scenery and the commands have a mode for that (see "Checking all 42 levels"); the third game's objects do not.
+- With twice the lines, a crack of half a dot between two polygons that do not share a corner can be seen as a black hair (`12` at 9,090), and there are black dashes, one line high, at the very top of the picture where the sky does not reach it (`0B`, `0D`, `19`, `1D`).
+
 ## Few calls, many triangles
 
 Counted by calls, nearly everything was on the second processor. Counted by triangles it was not, and that is what the main processor pays for (24-12-2026):

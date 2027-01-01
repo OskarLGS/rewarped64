@@ -415,6 +415,19 @@ int main(int argc, char **argv)
                 printf("picture %lu frame %lu: %u%% lit, rows %d to %d of %d, sum %08X\n", shown = gpu_flips, hw_frames, lit * 100 / (unsigned)(w * h | 1), first, last, h, (unsigned)sum);
             }
         }
+        if (getenv("R64_SHOWN")) { /* R64_SHOWN=<file>,<from>,<to>: the pictures shown between those frames, one after another: a line "frame <n>", then 512 by 240 dots of 15 bits */
+            static unsigned long shown;
+            static char name[512];
+            static unsigned long from, to;
+            if (!name[0] && sscanf(getenv("R64_SHOWN"), "%511[^,],%lu,%lu", name, &from, &to) != 3) { fprintf(stderr, "R64_SHOWN=<file>,<from>,<to>\n"); return 2; }
+            if (gpu_flips != shown && hw_frames >= from && hw_frames <= to) {
+                FILE *f = fopen(name, "ab");
+                int x, y, w, h;
+                gpu_display(&x, &y, &w, &h);
+                if (f) { fprintf(f, "frame %lu\n", hw_frames); for (int j = 0; j < 240; j++) fwrite(gpu_row(j) + (x & 512), 2, 512, f); fclose(f); }
+            }
+            shown = gpu_flips;
+        }
         if (getenv("R64_WORK")) work_step();
         if (hw_frames % 600 == 0) printf("frame %lu: the game has swapped buffers %lu times\n", hw_frames, gpu_flips);
     }

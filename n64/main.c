@@ -401,7 +401,9 @@ static void pictures_made(void)
 #endif
 #ifndef R64_FIRST_GAMES
     sound_rate();
-    whole_lines = *(volatile uint32_t *)0xA4400034; whole_control = *(volatile uint32_t *)0xA4400000;
+    whole_lines = *(volatile uint32_t *)0xA4400034; whole_control = *(volatile uint32_t *)0xA4400000 & ~(1u << 4); /* not the "divot" that the SDK asks for with the smoothing: near an edge it takes each dot for the
+    * middle one of it and its neighbours, and whatever is one dot wide (a signpost far away, snow, a spark) is an edge and disappears (docs/15) */
+    *(volatile uint32_t *)0xA4400000 = whole_control;
 #endif
     moved_to = 0x260; /* the screen's chip has just been set up again */
     smooth_now = smooth;
@@ -429,7 +431,7 @@ static int room_for(int size)
 static void smoothing(void)
 {
     volatile uint32_t *const control = (volatile uint32_t *)0xA4400000, *const line = (volatile uint32_t *)0xA4400010;
-    uint32_t bits = smooth ? 1u << 8 | 1u << 4 /* smoothed edges; and the odd dots taken out */ : UNSMOOTHED == FILTERS_DISABLED ? 3u << 8 : 2u << 8;
+    uint32_t bits = smooth ? 1u << 8 /* smoothed edges */ : UNSMOOTHED == FILTERS_DISABLED ? 3u << 8 : 2u << 8;
     while ((*line & 0x3FE) > 2) { }
     whole_control = (whole_control & ~(3u << 8 | 1u << 4 | 1u << 16)) | bits;
     *control = whole_control;
@@ -638,7 +640,10 @@ static __attribute__((noinline, noreturn)) void run_all(void)
 #ifndef DUMP_STEP
 #define DUMP_STEP 0
 #endif
-            int dump = hw_frames >= DUMP_PICTURE + dumped * DUMP_STEP && dumped < DUMP_COUNT;
+#ifndef DUMP_TOGETHER /* -DDUMP_TOGETHER=2: with a step, so many in a row each time: for what comes and goes */
+#define DUMP_TOGETHER 1
+#endif
+            int dump = hw_frames >= DUMP_PICTURE + dumped / DUMP_TOGETHER * DUMP_STEP && dumped < DUMP_COUNT;
 #else
             int dump = 0;
 #endif
@@ -657,14 +662,21 @@ static __attribute__((noinline, noreturn)) void run_all(void)
                     unsigned x, y;
                     dumped++;
                     debugf("dump picture %lu, frame %lu\n", flips, hw_frames);
+#ifndef DUMP_HOLD /* -DDUMP_HOLD=<ms>: no text, the picture stays that long on the screen for whoever photographs the window: what the video chip does to the edges is only there */
                     for (y = 0; y < fb->height; y++) {
                         static char line[640 * 4 + 1];
                         for (x = 0; x < fb->width; x++) sprintf(line + x * 4, "%04X", px[y * (fb->stride / 2) + x]);
                         debugf("px %s\n", line);
                     }
+#else
+                    (void)x; (void)y;
+#endif
                 }
 #endif
                 if (!draw_closed) picture_ready(fb);
+#if defined DUMP_PICTURE && defined DUMP_HOLD
+                if (dump) { uint32_t from; wait_ms(200); debugf("held\n"); from = get_ticks_ms(); while (get_ticks_ms() - from < DUMP_HOLD) {} debugf("let go\n"); }
+#endif
             } else if (!draw_closed) picture_show();
 #ifdef R64_POOL
             { static uint32_t run_then; if (t_run - run_then < 22 * 46875) guest_idle(); run_then = t_run; }

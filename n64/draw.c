@@ -432,11 +432,21 @@ static inline const uint16_t *texel_row(int tx, int y, int depth, int cu, int w)
     return gpu_part(0, y, tx + (cu >> (2 - depth)), w >> (2 - depth));
 }
 static int allow_mixed; /* command() can draw two passes (solid texels, then marked ones) */
-static __attribute__((noinline)) int is_mixed_tile(const uint16_t *colours, int depth, int w, int h, int tx, int ty, int cu, int cv, int s, int cx)
+#ifdef R64_FIRST_GAMES
+#define MIXED(dark) (dark)
+#define HAS(has) 0 /* by the palette, as their pictures were compared */
+#else
+#define MIXED(dark) ((dark) || bl) /* half and half too (dark 0): a gun's sights, solid lines over a clear glass */
+#define HAS(has) ((has) >= 0)
+#endif
+/* Which texels the piece has: 1 (bit 0) if more are solid than marked as see-through; 2 (bit 1) if both are common; -1: nothing but holes. */
+static __attribute__((noinline)) int texels_of(const Tile *t, const uint16_t *colours)
 {
 #ifdef ONE_PASS /* test_draw.c: its textures are noise, and all of them would be */
-    return 0;
+    return -1;
 #endif
+    const int depth = kinds[t->kind].depth, w = kinds[t->kind].w, h = kinds[t->kind].h;
+    const int tx = (int)(t->page & 15) * 64, ty = (int)(t->page >> 4 & 1) * 256, cu = (int)(t->patch & 255), cv = (int)(t->patch >> 8 & 255), s = (int)(t->patch >> 16 & 15), cx = t->px0;
     /* Sample 8x8 texels from cached guest VRAM to check if both kinds are common (>= ~10%). */
     int du = w >> 3, dv = h >> 3, solid_px = 0, mark_px = 0, i, j;
     for (j = 0; j < h; j += dv) {
@@ -449,16 +459,53 @@ static __attribute__((noinline)) int is_mixed_tile(const uint16_t *colours, int 
             if (c & 0x8000) mark_px++; else if (c) solid_px++;
         }
     }
-    return solid_px >= 6 && mark_px >= 6;
+    return solid_px + mark_px ? (solid_px > mark_px) | (solid_px >= 6 && mark_px >= 6) << 1 : -1;
 }
 
+#ifndef R64_FIRST_GAMES
+/* The average of the texels at the rim of a cut-out shape, as the hardware wants it: in one row of each four, those with a see-through one beside them. If there are none, of the palette. */
+static __attribute__((noinline, optimize("Os"))) uint32_t rim_of(const Tile *t, const uint16_t *colours, int holes)
+{
+    const int depth = kinds[t->kind].depth, w = kinds[t->kind].w, h = kinds[t->kind].h;
+    const int tx = (int)(t->page & 15) * 64, ty = (int)(t->page >> 4 & 1) * 256, cu = (int)(t->patch & 255), cv = (int)(t->patch >> 8 & 255), s = (int)(t->patch >> 16 & 15), cx = t->px0;
+    uint32_t r = 0, g = 0, b = 0, n = 0;
+    int i, j;
+    for (j = 1; holes && j < h; j += 4) {
+        const uint16_t *row = texel_row(tx, ty + ((cv + (j << s)) & 255), depth, cu, w << s);
+        uint32_t was = 0, c;
+        for (i = 0; i < w; i++, was = c) {
+            int u = (cu + (i << s)) & 255;
+            c = depth == 0 ? ((row[(tx + u / 4) & (VW - 1)] >> ((u & 3) * 4)) & 15) : ((row[(tx + u / 2) & (VW - 1)] >> ((u & 1) * 8)) & 255);
+            c = colours[(cx + c) & (VW - 1)];
+            if (i && !c != !was) { const uint32_t e = c | was; r += e & 31; g += e >> 5 & 31; b += e >> 10 & 31; n++; }
+        }
+    }
+    if (!n) for (i = 0; i < (depth ? 256 : 16); i++) { /* no rim in those rows: the palette's */
+        const uint32_t e = colours[(cx + i) & (VW - 1)];
+        r += e & 31; g += e >> 5 & 31; b += e >> 10 & 31; n += e != 0;
+    }
+    return n ? (r / n) << 11 | (g / n) << 6 | (b / n) << 1 : 0;
+}
+#endif
+/* Whether a tile is solid (t->solid: 0 no, 1 yes, 2 both, drawn in two goes), and how its texels are to be made (dark, see pixel). */
+static __attribute__((noinline, optimize("Os"))) int solid_or_light(Tile *t, const uint16_t *colours, int dark, int solid_only, int plain, int marked)
+{
+    /* The palette cannot say it when it is shared: that of a propeller's glow has more solid colours than marked ones, and none of them in the glow, which came out as a black disc. */
+    const int has = !solid_only && (dark || bl) && plain && marked ? texels_of(t, colours) : -1;
+    t->solid = solid_only ? 1 : HAS(has) ? has & 1 : plain > marked;
+#ifdef LIGHT_LAYER
+    if (dark == RAMP) t->solid = has > 0 || (has < 0 && plain > marked); /* then it is not only light */
+#endif
+    if (allow_mixed && MIXED(dark) && has > 1) t->solid = 2; /* two-pass: solid twin first, then marked texels blended here */
+    if (t->solid == 1 && dark) { dark = 1; t->twice = t->pale = 0; } /* it will be drawn in its own colours */
+    return dark;
+}
 static void convert(Tile *t, int tx, int ty, int cu, int cv, int s, int cx, int cy, int dark)
 {
     int depth = kinds[t->kind].depth, w = kinds[t->kind].w, h = kinds[t->kind].h, i, j, n = depth ? 256 : 16, marked = 0, plain = 0;
     const uint16_t *colours = depth < 2 ? gpu_part(1, cy, cx, n) : 0;
-    int orig_dark = dark, solid_only = dark < 0;
-    uint8_t orig_twice = t->twice, orig_pale = t->pale;
-    uint32_t br = 0, bg = 0, bb = 0, sr = 0, sg = 0, sb = 0, clear = 0; /* clear: what a see-through texel is under its nothing */
+    int solid_only = dark < 0;
+    uint32_t br = 0, bg = 0, bb = 0, clear = 0; /* clear: what a see-through texel is under its nothing */
     uint64_t *out = (uint64_t *)t->texels, v = 0;
 
     if (solid_only) dark = 0;
@@ -469,22 +516,11 @@ static void convert(Tile *t, int tx, int ty, int cu, int cv, int s, int cx, int 
             if ((c & 31) > br) br = c & 31;
             if ((c >> 5 & 31) > bg) bg = c >> 5 & 31;
             if ((c >> 10 & 31) > bb) bb = c >> 10 & 31;
-            sr += c & 31; sg += c >> 5 & 31; sb += c >> 10 & 31;
         }
-        t->solid = solid_only ? 1 : plain > marked;
-#ifdef LIGHT_LAYER
-        if (dark == RAMP) t->solid = plain > marked || (plain && is_mixed_tile(colours, depth, w, h, tx, ty, cu, cv, s, cx)); /* then it is not only light */
-#endif
-        if (allow_mixed && dark > 0 && plain && marked && is_mixed_tile(colours, depth, w, h, tx, ty, cu, cv, s, cx)) {
-            t->solid = 2; /* two-pass: solid twin first, then marked texels blended here */
-            t->twice = orig_twice;
-            t->pale = orig_pale;
-        }
-        if (t->solid == 1 && dark) { dark = 1; t->twice = t->pale = 0; } /* it will be drawn in its own colours */
+        dark = solid_or_light(t, colours, dark, solid_only, plain, marked);
 #ifndef R64_FIRST_GAMES
         if (marked + plain && (t->solid == 1 || dark < 2)) { /* the average of the others: with the filter, the rim of a cut-out shape takes from it, and black would be a dark line */
-            const uint32_t k = (uint32_t)(marked + plain);
-            clear = (sr / k) << 11 | (sg / k) << 6 | (sb / k) << 1;
+            clear = rim_of(t, colours, marked + plain < n); /* of those at the rim: a dark outline stays dark */
         }
 #endif
         for (i = 0; i < n; i++) {
@@ -495,7 +531,7 @@ static void convert(Tile *t, int tx, int ty, int cu, int cv, int s, int cx, int 
 #ifdef LIGHT_LAYER
             else if (dark == RAMP) px = ramp_pixel(c, t);
 #endif
-            else px = pixel(c, t->solid == 2 ? orig_dark : dark, t->pale);
+            else px = pixel(c, dark, t->pale);
             v = v << 16 | (px ? px : clear);
             if ((i & 3) == 3) t->palette[i >> 2] = v;
         }
@@ -896,7 +932,7 @@ static const Tile *tile_for(uint32_t page, uint32_t clut, int u0, int v0, int u1
             if (u1 < cu + w && v1 < cv + h) break;
         }
     }
-    key = (page & 0x19F) | (depth < 2 ? clut << 9 : 0) | (uint32_t)dark << 30 | (allow_mixed && dark && depth < 2 ? 1u << 28 : 0) | (ramp ? RAMP_KEY : 0);
+    key = (page & 0x19F) | (depth < 2 ? clut << 9 : 0) | (uint32_t)dark << 30 | (allow_mixed && MIXED(dark) && depth < 2 ? 1u << 28 : 0) | (ramp ? RAMP_KEY : 0);
     patch = (uint32_t)cu | (uint32_t)cv << 8 | (uint32_t)s << 16 | (uint32_t)kind << 20;
 #ifdef R64_FIRST_GAMES
     /* not a rectangle's: its palette is not after its texels, where rsp_scene.S looks for a triangle's */
@@ -1543,6 +1579,28 @@ __attribute__((optimize("Os"))) int draw_silhouette(const uint32_t *f, int n, in
     return 1;
 }
 
+#ifndef R64_FIRST_GAMES
+/* Four dots of an earlier picture, from that place (of the original's 512 by 240: in a picture of another size, where it is there). */
+static inline uint64_t behind(const Shown *q, int x, int y) { return *(const Eight *)(const void *)&q->px[y * q->tall * q->stride + (x * draw_wide / 4 & ~3)]; }
+/* A shadow takes the same from any ground; the blender can only multiply, and the amounts of paint() are right over a ground of middle brightness: on a
+ * dark road there was almost no shadow. So: the brightness of what is at its corners, where it takes nothing, in an earlier picture; slowly, or it would flicker. 128: middle. */
+static __attribute__((noinline, optimize("Os"))) uint32_t ground_light(const uint32_t *f, int off_x, int off_y)
+{
+    static uint32_t light = 128, when;
+    const Shown *q = &shown[1]; /* the newest one may still be on its way through the hardware */
+    uint32_t sum = 0, n = 0;
+    int k, i;
+    for (k = 0; k < 4 && q->px; k++) {
+        int x = sx11(f[1 + k * 2]) + off_x, y = sx11(f[1 + k * 2] >> 16) + off_y;
+        uint64_t four;
+        if (x < 0 || y < top || x + 8 > screen_w || y >= top + window_h) continue;
+        four = behind(q, x, y);
+        for (i = 0; i < 12; i++, four >>= i % 3 ? 5 : 6) { uint32_t c = (uint32_t)four >> 1 & 31; sum += c * c * 8; n += c; } /* the three colours: the brighter, the more it counts, or a blue floor would be left black */
+    }
+    if (n) { sum /= n; light = when + 8 < now ? sum : (light * 7 + sum + 4) / 8; when = now; }
+    return light < 32 ? 32 : light;
+}
+#endif
 static __attribute__((noinline, optimize("Os"))) int from_shadow(const uint32_t *f, int off_x, int off_y)
 {
     uint32_t page = f[4] >> 16 & 0x1FF, clut = f[2] >> 16, c1, rgba, m;
@@ -1568,6 +1626,10 @@ static __attribute__((noinline, optimize("Os"))) int from_shadow(const uint32_t 
         a = cr > cg ? (cr > cb ? cr : cb) : (cg > cb ? cg : cb);
         a = a > 63 ? 255 : a * 4; /* match paint()'s double scale for subtract-blended textures */
         rgba = (a * m) / 255u;
+#ifndef R64_FIRST_GAMES
+        rgba = rgba * 128 / ground_light(f, off_x, off_y);
+        if (rgba > 255) rgba = 255;
+#endif
     }
     draw_flush();
     set_mode(14);
@@ -1632,6 +1694,18 @@ static __attribute__((noinline)) void take_from_ground(const uint32_t *f, int co
 /* Upright flat-shaded textured quads drawn as RDP texture rectangles: avoids RSP triangle setup
  * drift on 1:1 text quads (e.g. "PRESS START" and the names of the bosses, shifting rows by 1 px)
  * and splits tall CI8 quads (e.g. the first game's 64x64 title logo) into 32-row strips so they stay at full resolution (s=0). */
+static float last(float from, float texels, float texel, float dots) /* where the texture would be one dot after the last one */
+{
+#ifndef R64_FIRST_GAMES
+    if (filter && dots > texels) return from + (texels - 1) * texel * dots / (dots - 1); /* more dots than texels, in a bigger picture: the last one is the last texel, and not half of the next, which is somebody else's */
+#endif
+    (void)dots;
+    return from + texels * texel;
+}
+static __attribute__((noinline, optimize("Os"))) void rectangle(const Tile *t, int x0, int y0, int x1, int y1, float s, float r, int du, int dv, float k) /* du by dv texels, k of the tile's each */
+{
+    rdpq_texture_rectangle_scaled((rdpq_tile_t)t->kind, WIDER(x0), TALLER(y0), WIDER(x1), TALLER(y1), s, r, last(s, (float)du, k, WIDER(x1) - WIDER(x0)), last(r, (float)dv, k, TALLER(y1) - TALLER(y0)));
+}
 static int first_rect_quad(const uint32_t *f, int off_x, int off_y)
 {
     int op = (int)(f[0] >> 24), x0 = sx11(f[1]) + off_x, y0 = sx11(f[1] >> 16) + off_y;
@@ -1653,20 +1727,19 @@ static int first_rect_quad(const uint32_t *f, int off_x, int off_y)
         int ys = y0 + (y2 - y0) * (vs - v0) / dv, ye = ve == v2 ? y2 : y0 + (y2 - y0) * (ve - v0) / dv;
         int ve_in = ve == v2 ? v2 : ve - 1;
         const Tile *t;
-        float k, s0, r0, r1;
+        float k, s0, r0;
         if (ye <= ys) { vs = ve; continue; }
         bl = op & 2;
         t = tile_for(page, clut, u0, vs, u1, ve_in);
         k = 1.0f / (float)(1 << (t->patch >> 16 & 15));
         s0 = (float)(u0 - (int)(t->patch & 255)) * k;
         r0 = (float)(vs - (int)(t->patch >> 8 & 255)) * k;
-        r1 = r0 + (float)(ve - vs) * k;
         if (t->solid) bl = 0;
         set_mode(tex_mode(t, 3));
         use(t);
         overbright = 0;
         rdpq_set_prim_color(color_from_packed32(paint(f[0], op & 5, t)));
-        rdpq_texture_rectangle_scaled((rdpq_tile_t)t->kind, WIDER(x0), TALLER(ys), WIDER(x1), TALLER(ye), s0, r0, s0 + (float)du * k, r1);
+        rectangle(t, x0, ys, x1, ye, s0, r0, du, ve - vs, k);
         busy = 1;
         vs = ve;
     }
@@ -1726,7 +1799,7 @@ static __attribute__((noinline)) void over_ground(const uint32_t *f, int corners
         uint64_t four;
         x = x < 0 ? 0 : x + 4 > screen_w ? screen_w - 4 : x;
         y = y < top ? top : y >= top + window_h ? top + window_h - 1 : y;
-        four = *(const Eight *)(const void *)&q->px[y * q->stride + x];
+        four = behind(q, x, y);
         for (i = 0; i < 4; i++, four >>= 16) { back[0] += (uint32_t)four >> 10 & 62; back[1] += (uint32_t)four >> 5 & 62; back[2] += (uint32_t)four & 62; } /* a quarter of eight times five bits: twice */
         for (i = 0; i < 3; i++, c <<= 8) {
             uint32_t light = c >> 24, own = light * share >> 8, v = light + (back[i] > own ? back[i] - own : 0);
@@ -1913,7 +1986,7 @@ static void command(const uint32_t *f, int n, int off_x, int off_y, int clip_x, 
             set_mode(tex_mode(t, 3));
             use(t);
             rdpq_set_prim_color(color_from_packed32(paint(f[0], op & 5, t)));
-            rdpq_texture_rectangle_scaled((rdpq_tile_t)t->kind, WIDER(x), TALLER(y), WIDER(x + w), TALLER(y + h), s, r, s + (float)w * k, r + (float)h * k);
+            rectangle(t, x, y, x + w, y + h, s, r, w, h, k);
             busy = 1;
         } else if (bl) {
             Corner p[4];
@@ -1986,6 +2059,7 @@ void draw_prepare(uint32_t *f, int corners)
 static void remake(Tile *t)
 {
     int tx = (int)(t->page & 15) * 64, ty = (int)(t->page >> 4 & 1) * 256;
+    bl = 0;
     draw_wait();
     draw_stat[2]++;
     convert(t, tx, ty, (int)(t->patch & 255), (int)(t->patch >> 8 & 255), (int)(t->patch >> 16 & 15), t->px0, t->py, 0);
