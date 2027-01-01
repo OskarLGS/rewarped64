@@ -489,7 +489,8 @@ Object:
 	lhu t1, 60(record)
 	lbu t2, 28(record)
 	sb zero, 28(record)
-	sh t1, VERTEX * 1 + 22(t0)
+	andi t3, t1, 0xFFF0             # without the third's: with them, all of it (0) would be next to nothing
+	sh t3, VERTEX * 1 + 22(t0)
 	sll t1, 4
 	sb t2, VERTEX * 2 + 22(t0)
 	sb t1, VERTEX * 2 + 23(t0)
