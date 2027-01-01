@@ -728,7 +728,10 @@ Checked in ares, with recordings instead of hands: one ROM walks to the save scr
 
 At first the program also kept a copy of the whole card in memory, as it does on the PC. Nothing needs it: the game looks at the card only in its save screens, and one sector takes the cartridge a moment. Now `card_fetch`, the other hook in `pad.c`, reads each sector from the cartridge when it is asked for, and 128 KB of memory are free for something else.
 
-Not tried: Project64, a real cartridge, and the other ways of saving this console has (a Controller Pak).
+Not tried: a real cartridge, and the other ways of saving this console has (a Controller Pak).
+
+*1-1-2027, Project64.* Tried on Linux under Wine, in a folder of its own, 3.0.1 and a build of 4.0 (6174), with the graphics plugin they propose. The ROM loads, its name is in the window's title, and nothing more: black, and not one picture shown. But a ROM of ten lines made with the same SDK, which only fills the screen and writes a number, does exactly the same in both. So it stops before any code of ours, most likely in the start-up code that the SDK puts in every ROM, and there is nothing to mend in the game for now. The SDK's own documents say that it is made for the console and that emulators that are not exact, this one among them, may not run it. Not proved: no ROM known to work in Project64 was at hand to see that it runs well under Wine; someone with Windows should try once. Until then, ares.
+
 
 ### A counter in the corner
 

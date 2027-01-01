@@ -10,7 +10,7 @@ What is left, in the order it should be done, written so that someone (or an age
 - **N64 (ares), the three discs, 31-12-2026:** at the original's speed, with 8 MB and with 4, from one ROM ([chapter 14](14-in-four-megabytes.md)). With 8 MB a second of play takes about a second, with a quarter or more to spare in most levels; entering a level or changing to another, 1.5 to 1.9 s at worst, partly under black. With 4 MB the same is 1.6 to 2.5 s, and a few levels run at 1.02 to 1.04 on average. (On 20-12-2026 level 1 took 2.27 s, and 15.4 at first.) Scenery, objects, land, sea and sound by the second processor; saves and loads games.
 - **By hand:** all the code the ROMs of the three discs carry, of the program (95% of its instructions; the rest are libraries it does without) and of the level files ("Long term", below, keeps the count).
 - **Cartridge:** a ROM of 66.8 to 66.9 million bytes for any of the three, as long as a flashcart that saves allows: what is over goes into packing more of it the quick way (chapters 8 and 14). The European one has one language.
-- **Nobody has yet:** run it on a real console or on Project64, judged its sound, used a real gamepad. A person has played several levels in ares, with an older version.
+- **Nobody has yet:** run it on a real console, judged its sound, used a real gamepad. A person has played several levels in ares, with an older version.
 
 ## Three discs, the same game
 
@@ -86,9 +86,9 @@ Done when: level 1 of `build/level1b.rec` runs at 30 pictures a second in ares.
 
 1. The author plays it: picture, sound, controller. Fix what is reported.
 2. Drawing features missing: texture window (colours that brighten a texture are in: `overbright`, `n64/draw.c`); transparency exact where the approximation shows (two-pass drawing).
-3. ~~Saving~~: the whole memory card lives in the cartridge's 128 KB save memory (chapter 6). Left: Project64 and hardware.
+3. ~~Saving~~: the whole memory card lives in the cartridge's 128 KB save memory (chapter 6). Left: hardware.
 4. ~~The other game's bundled demo~~: the hidden way into it is closed by `pack.py ... nodemo` (chapter 8).
-5. Project64 runs the ROM. Then real hardware with a flashcart. A ROM that saves in the cartridge should stay under 66,977,792 bytes (chapter 6, "On a flashcart").
+5. ~~Project64 runs the ROM~~: it does not start even the smallest ROM of this SDK (1-1-2027, chapter 6). Then real hardware with a flashcart. A ROM that saves in the cartridge should stay under 66,977,792 bytes (chapter 6, "On a flashcart").
 6. **Saving on a Controller Pak too** (asked 20-12-2026; put off on 22-12-2026 until after a first version that is the original one to one, because it needs the game's menus changed: `docs/decisions.md`): more games than the cartridge's one card holds. It has 32 KB and each saved game of the original takes a block of 8 KB, so about three fit in one; it shares the controller's slot with the Rumble Pak, so it is one or the other.
 7. ~~Vibration with a Rumble Pak, and the analog stick~~ (asked 20-12-2026): the controller with two motors and sticks is imitated (chapter 3); Rumble Pak and stick on the N64 (chapter 6), the gamepad's own on the PC. Left: somebody has to feel it, on both, and say whether the strengths are right (`vibrate` in `n64/main.c`, the call to SDL in `runtime/main_pc.c`).
 8. Enhancements, each behind a switch: ~~smooth edges~~ and ~~higher resolution~~ (done 27-12-2026, chapter 15: 512 by 480 and 640 by 480; since 30-12-2026 a picture is painted with half its lines when the chip has no time for all: to be seen on a console); ~~bilinear filter of the textures~~ (done 31-12-2026, chapter 15, "Smooth textures"; on from the start since 1-1-2027, by the author's choice, as the two below, the smooth edges and the rich lights); ~~perspective-correct textures~~ (done 31-12-2026 for the scenery, chapter 15, "Textures that do not bend"; the objects', and the land and sea of the open levels, still bend).

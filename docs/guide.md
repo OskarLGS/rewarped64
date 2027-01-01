@@ -206,7 +206,8 @@ How it works, and what each thing costs: [chapter 15](15-options.md).
 ## Known limitations
 
 - **N64 speed (in `ares`, USA disc, 25-12-2026):** practically the original's: 60 video frames, a second of the game, take 1.00 to 1.05 seconds in 41 of the 42 level files, and up to 1.4 in the second in which a level is left. `ares` does not count the time the graphics chip takes to paint, so a console may be slower in some scenes.
-- **Not yet tested on real hardware or Project64:** the N64 port (including its TLB memory mapping and RSP microcode) has only been run in `ares`.
+- **Project64 does not start it** (tried 1-1-2027 under Wine; nor any other ROM made with this SDK: chapter 6). Use `ares`.
+- **Not yet tested on real hardware:** the N64 port (including its TLB memory mapping and RSP microcode) has only been run in `ares`.
 - **Hardly tried by a person:** the author has played several levels of an older version in `ares`. Nobody has judged the sound since it is read from the cartridge, nor felt the vibration of a gamepad or a Rumble Pak.
 - **Graphics gaps on N64:** texture windows are missing, and light that adds to the picture (glows, explosions) is paler than the original's, if `LIGHTS` is `SIMPLE` or there is no Expansion Pak; with `RICH` only the biggest flashes still are.
 - **Disc size:** the five European languages do not fit together inside a 64 MB cartridge: a ROM has the one you choose (`only=`).
