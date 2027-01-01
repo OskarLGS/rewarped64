@@ -600,6 +600,23 @@ Now that sum has to be asked for (`EXTRA=-DSUMS=1`). `1D` from power-on, 4 MB, f
 
 So every time in this chapter that was measured over a recording with 4 MB is up to some 17 ms a second too long, those of the tables above among them. The work is not: that is counted apart. What is left in Japan are seconds that are really too long, and after them the sound that was lost does not come back either.
 
+## Two models for one chair
+
+*1-1-2027.* What was left in Japan's `1D` were seconds that were really too long, with no piece brought and no texture made. Their profile had a function near the top that should hardly run: `walk`, which goes through a model's list and makes its triangles, 55 ms of a second. And 40 with 8 MB. A model is walked once and kept. The counter said 20 to 40 models walked in each of those seconds, where the USA disc had 5 to 10.
+
+So each walk wrote down why: 189 times in the run, the same two models, in turns. A kept model is looked for by its address, which gives it one of 128 pairs of places. Three models of that level fell in the same pair. Whenever two of them were in sight with the third, each put out another, in every picture, for good, while nearly all of the table was empty. It is a matter of luck with addresses, and each disc has its own; no level of any disc is safe from it, nor is the build with 8 MB.
+
+Now, when both places hold something that is being shown, the two beside them are looked at as well. The poses were kept in the same way and have it too. It costs nothing when the first look finds it, which is nearly always.
+
+| Japan, `1D` from power-on, 4 MB, frames 2,760 to 5,000 (m) | Before | After |
+|---|---|---|
+| 60 frames, mean | 1,025 | 1,005 |
+| Seconds over 1,050, of 38 | 12 | 2 |
+| Work, mean | 823 | 794 |
+| Times the sound ran dry in them | 20 | 4 |
+
+On the USA disc, which was lucky there, nothing changes: 1,003 and 1,004. One of the two slow seconds left, the worst (1,180), brings 18 pieces at once.
+
 ## What this does not know
 
 - The robot does not play like a person and does not finish levels. "Never touched" means never in these runs.

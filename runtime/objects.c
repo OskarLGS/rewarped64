@@ -233,8 +233,9 @@ typedef struct {
 } Model;
 typedef struct { uint32_t at, packing, first, loads, n, given, place, last; } KeptPose; /* first, last: the corner before its first one and its last */
 typedef struct { uint32_t id, tint; } State; /* of a texture: which one it is now, and how it colours its triangles */
-static Model models[256];
-static KeptPose poses[512];
+static Model models[256];   /* each of these may be in four places: two, and the two beside them when those are taken by what is being shown. With only the */
+static KeptPose poses[512]; /* first two, three things in sight that fell in the same place made each other again in every picture (docs/14) */
+#define BESIDE(table, e) (&(table)[(uint32_t)((e) - (table)) ^ 2])
 uint32_t object_given;
 static unsigned long n_handed, n_walked, n_unpacked, n_painted, n_refused, n_sil_fast;
 #define KEPT(type, at) ((type *)(void *)(object_hooks.memory + (at)))
@@ -479,8 +480,18 @@ static RARE SMALL uint32_t unpacked(int i, uint32_t packing, uint32_t n, const M
     const struct Again *next = KEPT(struct Again, m->again_at), *end = next + m->n_again;
     uint32_t at = pose[i].at, loads = loads_at(at, packing, at + 3 * n), k, j;
     KeptPose *e = &poses[(at * 2654435761u >> 24) * 2];
-    if (e->at != at || e->n != n || e->packing != packing) if (e[1].at == at || e[1].given < e->given) e++;
-    if (e->at == at && e->packing == packing && e->n == n && e->loads == loads && e->given && FRESH(e->given)
+#define THAT_POSE(e) ((e)->at == at && (e)->n == n && (e)->packing == packing)
+    if (!THAT_POSE(e)) {
+        KeptPose *o = BESIDE(poses, e), *old = e[1].given < e->given ? e + 1 : e;
+        if (THAT_POSE(e + 1)) e++;
+        else if (THAT_POSE(o)) e = o;
+        else if (THAT_POSE(o + 1)) e = o + 1;
+        else {
+            if (old->given && FRESH(old->given)) { if (o->given < old->given) old = o; if (o[1].given < old->given) old = o + 1; }
+            e = old;
+        }
+    }
+    if (THAT_POSE(e) && e->loads == loads && e->given && FRESH(e->given)
         && (!packing || e->first == pose[i].last || (mem_r32(packing) & 0x1FF) == 0x1FF)) { /* 8 bits for each number of the first corner: it does not go by the one before, which is whatever the last object left there */
         pose[i].last = packing ? (pose[i].last & 0xFF000000) | (e->last & 0xFFFFFF) : e->last;
         if (AGEING(e->given)) { e->place = copied(e->place, (n + 7) / 8 * 24); e->given = object_given; }
@@ -676,7 +687,16 @@ static RARE int hand_object(int two_bases, uint32_t average, uint32_t screen, in
     }
 #define WHERE(w) do { for (k = 0; k < 8; k++) gte_write(32 + (int)k, (w)[k]); } while (0)
 #define THAT_ONE(m) ((m)->list == r[S2] && (m)->colors == r[S6] && (m)->table == r[S1] && (m)->series == r[S0] && (m)->shiny == look)
-    if (!THAT_ONE(m) && (THAT_ONE(&m[1]) || m[1].used < m->used)) m++;
+    if (!THAT_ONE(m)) {
+        Model *o = BESIDE(models, m), *old = m[1].used < m->used ? m + 1 : m;
+        if (THAT_ONE(m + 1)) m++;
+        else if (THAT_ONE(o)) m = o;
+        else if (THAT_ONE(o + 1)) m = o + 1;
+        else {
+            if (old->used + 2 >= s->turn) { if (o->used < old->used) old = o; if (o[1].used < old->used) old = o + 1; }
+            m = old;
+        }
+    }
     if (THAT_ONE(m) && water && !m->small) for (k = 0; k < m->n_parts && k < OBJECT_PARTS; k++) if (m->part[k].n_corners > OBJECT_CUT_CORNERS) { m->small = 1; m->loads = ~loads; break; }
     if (!THAT_ONE(m) || m->loads != loads || (m->n_faces && (m->faces == ~0u || !FRESH(m->at)))) { /* ~0: seen, but there was no room left in that picture to prepare it */
         if (!THAT_ONE(m)) { m->small = water != 0; m->apart = 0; }
@@ -957,7 +977,7 @@ static RARE SMALL int sil_draw(uint32_t edge)
     const ObjectFace *faces;
 
     if (!r[T9] || model.mask != (model.poses == 1 ? 0x1FE01FE0u : 0x00FF00FFu)) return 0;
-    if (m->list != list) m++;
+    if (m->list != list) { Model *o = BESIDE(models, m); m = m[1].list == list ? m + 1 : o->list == list ? o : o + 1; }
     if (m->list != list || ram_r32(MEM_AT(list - 4)) != r[T0] || (uint32_t)(m->n_faces - 1) >= 2046u || m->faces == ~0u || !FRESH(m->at)
         || (m->loads & 0xFFu) != cd_loaded[list >> 16 & 31]) return 0;
     if (object_given - scene_since() > KEPT_MEMORY / 4) return 0;
