@@ -3021,9 +3021,11 @@ void draw_scenes(void)
     }
     { /* the commands' triangles in runs */
         View *v = malloc_uncached_aligned(16, sizeof *v);
-        uint16_t *heads = malloc_uncached_aligned(16, 2 * RUN * 2);
+        uint16_t *heads = lasting(2 * RUN * 2);
         run = malloc_uncached_aligned(16, 2 * RUN * sizeof *run); /* (for a place that shares no line of the cache with anything else) */
         if (!v || !heads || !run) fatal("no memory for the triangles");
+        data_cache_hit_writeback_invalidate(heads, 2 * RUN * 2);
+        heads = UncachedAddr(heads);
         run = (Ready *)CachedAddr(run);
         memset(v, 0, sizeof *v);
         memcpy(v->modes, modes, sizeof v->modes);

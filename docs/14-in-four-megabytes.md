@@ -487,6 +487,13 @@ In `1B` the USA disc leaves 32 KB now, where it left 13 (m).
 
 It also puts something right that nobody had noticed. The variables everybody uses are meant to follow the small ones without sharing a line of the data cache with them (chapter 6, "Where the data sits matters"); the jump of 12 KB had taken them to the same lines as the first of the small ones.
 
+**A second hole, and one piece too long** (2-1-2027). Three changes that passed their own tests stopped the USA program for 4 MB at the first level once they were together: "no memory". They were 3 KB of program more and 12 of sound kept, and 10 were to be left. Two things were behind it (m):
+
+- *The program had grown by 3 KB and taken 10.* `level_room` had jumped to the next multiple of 16 KB, and there was a second hole nobody had counted, before the small variables, which start at a multiple of 8 KB: 7.5 KB. Now `lasting` gives both, the one with more room first, and two more lists that are never given back live there (the sheets' names and the heads of the triangles' runs).
+- *There were 31 KB free, and the 23 that were asked for did not fit.* The unpacker's table is one piece, and it was asked for when the first compressed entry came, with the heap already in bits. Now it is asked for when the pack is opened (`pack_open`).
+
+Level `1D` from power-on goes again, with 8 KB left at the least. What it teaches: the free memory that the program prints is a sum, and says nothing of the longest piece; and the memory of each change cannot be added up by hand, because the holes jump. So the runs from power-on are made again whenever branches are joined, and not only on each.
+
 Of what is left, about half is not the pool: with 8 MB a level takes more than a second to come in too. Twelve level files of each disc were timed. The slowest while playing are still `1D` and `04`: means of 1,022 and 1,038 ms on the USA disc.
 
 ## What was left over

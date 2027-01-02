@@ -231,7 +231,7 @@ N64_LDFLAGS := $(subst -Tn64.ld,-T$(BUILD_DIR)/n64.ld,$(N64_LDFLAGS))
 LAYOUT ?= $(if $(filter usa eur jpn usa1 usa2,$(REGION)),traced,hand)
 ORDER = $(if $(filter traced,$(LAYOUT)),code_$(REGION)$(if $(FOUR),4).ld,code.ld)
 TURNS = sed -e 's/^AT(\(0x[0-9A-F]*\))/. = ALIGN(32); . = . <= \1 ? \1 : . <= \1 + 0x4000 ? \1 + 0x4000 : . <= \1 + 0x8000 ? \1 + 0x8000 : . <= \1 + 0xC000 ? \1 + 0xC000 : .;/'
-IN_SCRIPT = sed -e '/\*(\.boot)/r $(1)' -e '/^ *\.bss : {/r data.ld' -e 's/^ *\.sdata : {/    . = ALIGN(0x2000);\n&/' -e 's/^ *_gp = .*/&\n        *(.sdata.first)/' \
+IN_SCRIPT = sed -e '/\*(\.boot)/r $(1)' -e '/^ *\.bss : {/r data.ld' -e 's/^ *\.sdata : {/    before_small = .;\n    . = ALIGN(0x2000);\n&/' -e 's/^ *_gp = .*/&\n        *(.sdata.first)/' \
 	  -e '/^ *__bss_end = \.;/d' -e 's/^ *end = \.;/    before_levels = .;\n    .level_room (NOLOAD) : { *(.level_room) } :main\n    gap_before_ram = .;\n    .guest_ram (NOLOAD) : { *(.guest_ram) } :main\n    __bss_end = .;\n&/' $(N64_LIBDIR)/n64.ld
 CODE_LD = $(ORDER)
 # With 4 MB there is no memory for such holes, and a function that grows by a line can open three. So there it is linked twice: the

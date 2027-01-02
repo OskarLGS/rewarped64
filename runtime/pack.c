@@ -618,7 +618,7 @@ static void textures_open(void)
     get(mark, 4);
     if (memcmp(mark, "R64T", 4)) fatal("this pack does not have its textures apart: make it with tools/pack.py <image> <out> nodemo sounds textures");
     pack_textures = word(); index = word(); n_sheets = word();
-    if (!(sheets = malloc(n_sheets * sizeof *sheets))) fatal("packed disc: no memory");
+    if (!(sheets = lasting(n_sheets * sizeof *sheets))) fatal("packed disc: no memory");
     at(index);
     for (i = 0; i < n_sheets; i++) sheets[i].name = word(), sheets[i].sum = word();
 }
@@ -709,6 +709,9 @@ int pack_open(FILE *file)
 #endif
 #ifdef SOUND_CART
     sounds_open();
+#endif
+#ifdef R64_POOL
+    probs_open(); /* 23 KB in one piece: asked for when the first entry came, there could be 31 free and none so long */
 #endif
     return (int)sectors;
 }

@@ -851,7 +851,7 @@ extern const uint32_t level_packed[];       /* the entry points in a word each: 
 void level_bring(int n);                    /* reads piece n into its place */
 #endif
 #if defined N64 && defined R64_CARTRIDGE_LEVELS
-void *lasting(uint32_t n); /* memory that is never given back: the hole before level_room (levels.c) */
+void *lasting(uint32_t n); /* memory that is never given back: the holes that the alignment leaves (levels.c) */
 #else
 #define lasting(n) malloc(n)
 #endif

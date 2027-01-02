@@ -1,5 +1,6 @@
 /* The code of the level files, translated, all of it in the cartridge (docs/06, "Code from level files"). Each piece has its
  * place in level_room (tools/levelcode.py) and is brought there when the game first runs it (level_ready, runtime/interp.c). */
+#include <malloc.h>
 #include <stdlib.h>
 #include <libdragon.h>
 #include "r64.h"
@@ -15,16 +16,23 @@ uint8_t level_room[LEVEL_ROOM] __attribute__((section(".level_room"), aligned(0x
 #define TEXT_OF(x) TEXT(x)
 __asm__(".globl level_room_bytes\nlevel_room_bytes = " TEXT_OF(LEVEL_ROOM)); /* for guest_vector (mem.S): translated code lives here too */
 
-/* The hole left before level_room, 0 to 16 KB and another with every build: for lists that are made once and never given back.
- * What does not fit comes from the heap. */
+/* Two holes that the alignment leaves, other ones with every build: before level_room, 0 to 16 KB, and before the small variables, 0 to 8 KB. They are
+ * for what is made once and never given back. The one with more room is taken, so that the long lists find theirs; what does not fit comes from the heap. */
 void *lasting(uint32_t n)
 {
-    extern uint8_t before_levels[]; /* (n64/Makefile) */
-    static uint8_t *at;
-    uint8_t *p = at ? at : (uint8_t *)(((uintptr_t)before_levels + 15) & ~(uintptr_t)15);
+    extern uint8_t before_levels[], before_small[], scratch[]; /* (n64/Makefile; scratch is the first of the small variables) */
+    static struct { uint8_t *at, *end; } hole[2];
+    uint8_t *p;
+    int k;
+    if (!hole[0].at) {
+        hole[0].at = (uint8_t *)(((uintptr_t)before_levels + 15) & ~(uintptr_t)15); hole[0].end = level_room;
+        hole[1].at = (uint8_t *)(((uintptr_t)before_small + 15) & ~(uintptr_t)15); hole[1].end = scratch;
+    }
     n = (n + 15) & ~15u; /* whole lines of the data cache */
-    if (p + n > level_room) return malloc(n);
-    at = p + n;
+    k = hole[1].end - hole[1].at > hole[0].end - hole[0].at;
+    p = hole[k].at;
+    if ((int)n > hole[k].end - p) return memalign(16, n);
+    hole[k].at = p + n;
     return p;
 }
 
