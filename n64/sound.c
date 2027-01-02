@@ -20,6 +20,16 @@
 #endif
 #include "sound.h"
 
+#ifndef SOUND_MOST /* pieces of sound kept, at most; more than usual: see sound_level_begins */
+#ifdef R64_POOL
+#define SOUND_MOST 35
+#else
+#define SOUND_MOST 19
+#endif
+#endif
+#ifndef SCREEN_PICTURES
+#define SCREEN_PICTURES 3
+#endif
 #ifndef TURNS
 #define TURNS 3
 #endif
@@ -83,22 +93,36 @@ uint32_t sound_fetched(void) { return done; }
 
 /* The way out to the loudspeakers. The SDK has one, but in buffers of 40 ms: and as it is there that the game waits when it is ahead, some pictures
  * came 15 ms after the one before and others 79 (docs/06, "Two turns each"). Here the pieces are of half a frame of the game. */
-enum { PAIRS = 184, PIECES = 19 /* 158 ms: as much as the SDK kept */, DRY = 5 /* once it has run out, how many to have before it starts again */ };
+enum { PAIRS = 184, USUAL = 19 /* 158 ms: as much as the SDK kept */, PIECES = SOUND_MOST, DRY = 5 /* once it has run out, how many to have before it starts again */ };
+#ifndef LOW_SOUND
+#define LOW_SOUND 4 /* pieces: see fed (-DLOW_SOUND=-1: never) */
+#endif
 static int16_t (*pieces)[PAIRS * 2];
 static volatile unsigned filled, given, heard; /* pieces, counted from the start: written whole, handed to the sound's chip, played */
-int sound_keeps = PIECES;
+int sound_keeps = USUAL;
 unsigned sound_dry;                            /* times it ran out: silence, which is heard */
 static int sound_out_of = 1, sound_most;
+uint32_t sound_silent;                         /* and how long all of that, in ticks */
 static int in_piece;                           /* values in the one being written */
 static volatile uint32_t *const AI = (volatile uint32_t *)0xA4500000;
 
 static void feed(void) /* in the chip's interrupt, or with interrupts off */
 {
+    static uint32_t last; /* when the piece that plays began: the chip says that, and nothing when the last one ends */
     const uint32_t state = AI[3];
+    const unsigned were = heard;
     if (exception_reset_time() > RESET_TIME_LENGTH - TICKS_FROM_MS(20)) return; /* the reset button: nothing may be on its way when the console goes */
     if (given - heard > 1 && !(state >> 31)) heard++;
     if (given - heard > 0 && !(state >> 30 & 1)) heard++;
-    if (given == heard) { sound_keeps = PIECES; if (!sound_out_of) sound_dry++; sound_out_of = 1; if (filled - given < DRY) return; } /* it ran out: as much as there can be */
+    if (given != heard) { if (heard != were) last = C0_COUNT(); }
+    else { /* it ran out: as much as there can be */
+        if (sound_keeps < USUAL) sound_keeps = USUAL;
+        if (!sound_out_of) sound_dry++;
+        sound_out_of = 1;
+        if (filled - given < DRY) return;
+        if (last) sound_silent += C0_COUNT() - last - 46875 * 8345 / 1000;
+        last = C0_COUNT();
+    }
     while (given != filled && given - heard < 2) {
         AI[0] = PhysicalAddr(pieces[given % PIECES]);
         MEMORY_BARRIER();
@@ -107,6 +131,24 @@ static void feed(void) /* in the chip's interrupt, or with interrupts off */
         AI[2] = 1;
         given++; sound_out_of = 0;
     }
+}
+static void take(int k);
+/* In one long picture the sound runs low while two frames of it are ready, mixed by the other processor, and nobody hands them over: that was done
+ * only after each frame of the game. So when there is little left, the sound chip's own interrupt takes them. */
+static volatile int framing; /* sound_frame is at it */
+static void fed(void)
+{
+    int i;
+    for (i = 1; i < TURNS && !framing && sound_has() <= LOW_SOUND; i++) {
+        const int k = (now + i) % TURNS; /* from the oldest on */
+        if (!turn[k].made) continue;
+#ifdef SOUND_CART
+        if (!turn[k].asked) break;
+#endif
+        if (!rspq_syncpoint_check(turn[k].sent)) break;
+        take(k);
+    }
+    feed();
 }
 static __attribute__((noinline)) void sound_wait(void) { while ((int)(filled - heard) >= sound_keeps) {} } /* a function for the profile's sake: here is what is left of each frame */
 static void play(const int16_t *from, int n)
@@ -137,14 +179,26 @@ void sound_rate(void)
     AI[5] = 15;
 }
 int sound_has(void) { return (int)(filled - heard); }
-int sound_behind(void) { return sound_has() < sound_keeps - 6; } /* just before the frame's sound is written it has two less, and the picture's other frame two more */
+int sound_behind(void) { return sound_has() < sound_keeps - (SCREEN_PICTURES == 2 ? 4 : 6); } /* just before the frame's sound is written it has two less, and the picture's other frame two more */
 void sound_less(void) /* if it is the screen that holds the game back, there is never as much as may be kept: a piece less than there has been, then */
 {
     if (sound_keeps > sound_most) sound_keeps = sound_most;
-    if (sound_keeps > PIECES - 5) sound_keeps--;
-    else sound_keeps = PIECES - 5;
+    if (sound_keeps > USUAL - 5) sound_keeps--;
+    else sound_keeps = USUAL - 5;
     sound_most = 0;
 }
+#if SOUND_MOST > 19
+/* A level file has just come. What is ahead is known: some seconds with all the time in the world, and then the camera goes where nothing has been drawn
+ * yet, and one picture after another is late. So for those seconds more sound is made beforehand, and afterwards it goes back, a piece every half second. */
+static unsigned long level_since;
+void sound_level_begins(void) { level_since = hw_frames; sound_keeps = PIECES; }
+static void sound_back_to_usual(void)
+{
+    if (sound_keeps > USUAL && hw_frames - level_since > 240 && (hw_frames % 30 == 0 || sound_has() + 7 < sound_keeps)) sound_keeps--; /* (when all goes well there are two to four less than that here) */
+}
+#else
+#define sound_back_to_usual() ((void)0)
+#endif
 void sound_out(void)
 {
     int16_t *room = malloc_uncached_aligned(16, PIECES * sizeof *pieces + 64);
@@ -153,7 +207,7 @@ void sound_out(void)
     for (i = 1; i <= PIECES; i++) if (!((uint32_t)(uintptr_t)(room + i * PAIRS * 2) & 0x1FFF)) { room += 8; i = 0; } /* a piece that ends just there confuses the chip */
     pieces = (void *)room;
     sound_rate();
-    register_AI_handler(feed);
+    register_AI_handler(fed);
     set_AI_interrupt(1);
 }
 
@@ -272,6 +326,8 @@ static void hand_over(int all)
 void sound_frame(void)
 {
     int i, k;
+    framing = 1; MEMORY_BARRIER();
+    sound_back_to_usual();
     turn[now].n = spu_list_n;
     turn[now].made = spu_out_n;
 #ifdef SOUND_CART
@@ -298,4 +354,5 @@ void sound_frame(void)
     }
     now = (now + 1) % TURNS;
     begin();
+    MEMORY_BARRIER(); framing = 0;
 }

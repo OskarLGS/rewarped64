@@ -1303,7 +1303,7 @@ A list is only as good as the moments it was made from. In the European `2A`, pl
 
 **What it does not mend.** A halt longer than the sound kept is still a halt, and a silence: 15 in those 16,800 frames, all where a level begins or ends or in the halts of 120 ms and more that chapter 8 tells of ("The next pages, ahead of time").
 
-The European game gives 25 pictures a second: on a European television, two turns of 50 each. On another's 60 it cannot be even, and is not. The first two games and the 4 MB build without the Expansion Pak, which has only two pictures, take the new sound but not the queue. And all of this is ares: there the drawing chip takes no time, and a console will have its pictures later, which the last of those three things should notice by itself.
+The European game gives 25 pictures a second: on a European television, two turns of 50 each. On another's 60 it cannot be even, and is not. The first two games take the new sound but not the queue. Nor did the 4 MB build, which has only two pictures, until 2-1-2027 (chapter 14, "A picture begun before there is where to paint it"). And all of this is ares: there the drawing chip takes no time, and a console will have its pictures later, which the last of those three things should notice by itself.
 
 ## How busy each processor is
 

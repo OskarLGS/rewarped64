@@ -916,6 +916,30 @@ SMALLER static int made_already(uint32_t id, uint32_t from, uint32_t n, uint8_t 
     lists_used++;
     return 1;
 }
+/* A whole piece of the game's memory that is in the cartridge as it is, its words turned round already (pool.c). The cartridge takes 0.8 ms to bring one, and turning it
+ * another 0.4: so it comes in four parts, and each is turned while the next one is on its way. */
+int pack_turned;
+static int whole_piece(uint8_t *out)
+{
+    enum { PART = 1024, PARTS = 4 };
+    uint32_t *w = (uint32_t *)(void *)out, *end;
+    int i;
+    if (pos & 1) return 0;
+    data_cache_hit_invalidate(w, PART * PARTS);
+    dma_read_raw_async(w, rom + pos, PART);
+    for (i = 1; i <= PARTS; i++) {
+        dma_wait();
+        if (i < PARTS) dma_read_raw_async(out + i * PART, rom + pos + (uint32_t)i * PART, PART);
+        for (end = w + PART / 4; w < end; w += 4) {
+            const uint32_t a = w[0], b = w[1], c = w[2], d = w[3];
+#define TURNED(x) ((x) << 24 | ((x) & 0xFF00) << 8 | ((x) >> 8 & 0xFF00) | (x) >> 24)
+            w[0] = TURNED(a); w[1] = TURNED(b); w[2] = TURNED(c); w[3] = TURNED(d);
+#undef TURNED
+        }
+    }
+    pos += PART * PARTS;
+    return pack_turned = 1;
+}
 static void straight(uint8_t *to, uint32_t n) { if (((uint32_t)to ^ pos) & 1) get(to, n); else bring(to, n); } /* n bytes as they are, not by way of in_buf: most of what comes while playing is not compressed */
 #else
 #define straight get
@@ -937,7 +961,13 @@ void pack_part(const PackMap *m, uint32_t from, uint32_t to, uint8_t *out) /* th
         size = e.size & 0xFFFFFF;
         a = o > from ? o : from; b = o + size < to ? o + size : to;
         if (a < b) {
-            if (e.next - e.where == size) { at(e.where + (a - o)); straight(out + (a - from), b - a); pack_dear += 40 + (b - a) / 4; }
+            if (e.next - e.where == size) {
+                at(e.where + (a - o)); pack_dear += 40 + (b - a) / 4;
+#ifdef N64
+                if (b - a == 4096 && whole_piece(out)) return;
+#endif
+                straight(out + (a - from), b - a);
+            }
             else {
                 pack_dear += e.size >> 24 == 255 ? 150 + size / 4 + (e.next - e.where) * 3 / 8 : 1000 + size / 4 + (e.next - e.where) * 4;
 #ifdef N64

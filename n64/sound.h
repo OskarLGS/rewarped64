@@ -3,7 +3,9 @@ void sound_out(void);   /* the way to the loudspeakers, opened */
 void sound_rate(void);  /* after the screen has changed: the two keep the same time */
 void sound_less(void);  /* keep a little less sound made beforehand: the game then goes that much nearer to what is heard and seen */
 extern int sound_keeps; /* pieces of 8 ms */
+void sound_level_begins(void); /* (only in the program for 4 MB) */
 extern unsigned sound_dry; /* times there was none */
+extern uint32_t sound_silent; /* and for how long, in ticks */
 int sound_has(void);    /* how many there are */
 int sound_behind(void); /* the game has lost more than a picture's time, and is making up for it */
 void sound_open(void);  /* after sound_out; from here on the sound chip writes lists instead of mixing */

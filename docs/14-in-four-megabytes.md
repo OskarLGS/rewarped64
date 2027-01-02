@@ -735,6 +735,55 @@ With 4 MB, from power-on to frame 4,500, seconds from 2,760 on (ms; full speed 1
 
 Two things to know. mkasset does not give the same bytes each time for the same block, a few more or less, so two packs made alike differ by some KB in length. And the two level files between levels (chapter 8) still count four times, before the root: nobody has measured whether that is right.
 
+## A picture begun before there is where to paint it
+
+*2-1-2027.* With 4 MB the sound still ran dry, some dozen times in the first 4,500 frames of `1D`, and entering a level had seconds of up to 1.7 (2.3 in Europe, where 1.2 is full speed). Before touching anything, when? `EXTRA=-DLOG_FRAMES` writes a line for each frame, with its time and how much sound is left, and another for each silence, with its length. In the USA's `1D`:
+
+| Where | Silences (ms) | The picture that brought it |
+|---|---|---|
+| Menus, before the level | 23, 19 | one of 100 to 150 ms |
+| The level comes, under a black screen | 621, 32 | one of 703 ms |
+| Entering it, already to be seen | 95, 68, 53, 52, 37 | each of 48 to 96 ms: the camera looks at a place for the first time |
+| In play | 40, 41, 54, 28 | each of only 40 to 60 ms |
+
+The last row is the one that says something. A picture has 33 ms, and 158 ms of sound are kept: how can one of 40 empty it? Because it was not full. In quiet seconds, with a third of the time to spare, there were 40 to 58 ms of sound left, always the same, for ever.
+
+**The cause.** "The slowness that we brought ourselves" left it half said: with two pictures in memory, what is late is not made up for. The next one cannot be begun until the screen lets go of the place it needs, so each picture waited some 8 ms for the screen with its work done and time to spare. The game went exactly as fast as the screen and not a hair more. What a late picture took from the sound never came back, and the next small one found it empty.
+
+**The repair: the place is not needed yet.** To *write* the commands of a picture the processor does not need where it will be painted to be free, only to know which place it will be; and with two it is always the other one. So `picture_place` (`n64/main.c`) gives it at once, and if the screen still has it, the first command in the list is a gate: the second processor stops there while a certain signal is raised, and the screen's interrupt lowers it when the place is free. The signal is one that the SDK keeps for a queue that nobody uses here. The processor writes meanwhile. Two things not to get wrong:
+
+- *Never more than one ahead.* There is room for what two pictures read (`SCENE_MOST`), and the third is written over the first: so while the gate of the last picture is still shut, the next one waits, as before.
+- *The second processor shuts the gate behind it, not the main one.* If the main one did, it could shut it again before a picture that had just been let through had passed, and both would wait for ever.
+
+Now the game can go faster than the screen while it has sound to win back, the same as with three pictures. So these two also take the queue that gives each picture its two turns (chapter 6, "Two turns each"). With three, while the sound is short, pictures go as they come. Here only one in three goes early, unless less than 67 ms are left: the game gains a sixth, and it hardly shows. Of 900 pictures in play, `1D`, those that stayed 1, 2, 3 and more turns: 29, 843, 25, 3 before; 11, 886, 3, 0 now.
+
+**Three smaller things**, for the silences on the way in, which are not for want of catching up but longer than what there was:
+
+- *More sound when a level comes.* What is ahead is known: some seconds with all the time in the world, and then one late picture after another. So for four seconds up to 290 ms are kept and not 158, and then a piece of 8 ms is given back every half second. 12 KB.
+- *The sound's interrupt helps itself.* In a long picture two frames of sound were often ready, mixed by the second processor, and nobody handed them over until the picture ended. Now, when 33 ms or less are left, the interrupt of the sound chip takes them (`fed`, `n64/sound.c`).
+- *Pieces that come as they are.* The cartridge takes 0.8 ms to bring 4 KB, and turning its words round another 0.4. Now it comes in four parts and each is turned while the next one is on its way (`whole_piece`, `runtime/pack.c`). And what has to be zeros is no longer read from memory first to be written over (`emptied`, `n64/pool.c`). With time to spare several written pieces are tidied up in one picture, where it was one.
+
+With 4 MB, from power-on to frame 4,500; means and worst from 2,760 on, in ms for 60 frames (full speed 1,000, in Europe 1,200; m):
+
+| | Mean | The worst | 30 over full speed | Entering, worst | Silences: menus | the level comes | entering it | in play |
+|---|---|---|---|---|---|---|---|---|
+| USA `1D` | 1,005 → 1,000 | 1,063 → 1,059 | 1 → 1 | 1,695 → 1,618 | 2 → 0 | 2 → 1 | 5 → 0 | 4 → 0 |
+| USA `11` | 1,005 → 1,007 | 1,137 → 1,055 | 3 → 2 | 1,324 → 1,304 | 2 → 0 | 1 → 1 | 0 → 0 | 1 → 0 |
+| USA `2A` | 1,003 → 1,005 | 1,070 → 1,036 | 1 → 1 | 1,189 → 1,170 | 1 → 0 | 1 → 1 | 0 → 0 | 0 → 0 |
+| USA `04` | 1,011 → 1,008 | 1,171 → 1,154 | 5 → 2 | 1,489 → 1,456 | 1 → 0 | 1 → 1 | 0 → 0 | 5 → 1 |
+| Japan `1D` | 1,006 → 1,009 | 1,187 → 1,178 | 2 → 1 | 1,755 → 1,671 | 4 → 2 | 1 → 1 | 12 → 3 | 1 → 1 |
+| Europe `1D` | 1,199 → 1,204 | 1,262 → 1,254 | 1 → 2 | 2,283 → 2,212 | 2 → 1 | 1 → 1 | 10 → 3 | 0 → 0 |
+
+57 silences are 17 now, and 11 in play are 2. The seconds of entering a level are only 1 to 5% shorter: they are work, not waiting. With 8 MB nothing changes that can be measured (USA `1D`: mean 1,001 and 1,001, worst 1,046 and 1,045, three silences, 1,642 and 1,640 on the way in).
+
+**What it costs.** 12 KB of memory, of 22 that were free in the USA's `1D`, nearly all for the sound. In the first seconds of a level what is heard comes up to 130 ms later than before, and that is given back in the next eight, a picture that stays a turn too many now and then: 130 ms in all, in seconds of 1,020 to 1,050 where there were 1,003. They had been won while the level came. And between a button and its picture there is a little more, as there always was with 8 MB: that is what having something in hand means.
+
+**What is left.** The silence when the level comes: one picture of some 650 ms, with the screen black and the sound almost so too (its loudest is 800 of 32,767). Of those, 146 are waits for the cartridge, 92 unpacking and 60 putting pages together; no store of sound is that long, and there is nobody else to do the work. And in Japan and Europe the pictures just after it, the first of the level to be seen, which have no time to win anything back.
+
+**Tried and left out.** Bringing ahead, in the time to spare, pieces of the pages that had just come: worked out on the PC for four levels, 589 to 600 ms of pieces where there were 599. Half of them were never used, and each had sent away another that was.
+
+**Checked.** In ares with 4 MB, one picture of each 180 frames and then twelve in a row in `1D`, eight in `11`, beside those of the program as it was: the same, every dot, but for a box that changes its face by a clock (it did so in either program, at one frame or the next) and three dots in one picture. The 8 MB program runs as before, and that of the first two games is built. To compare: `-DBEGIN_EARLY=0`, `-DLOW_SOUND=-1`, `-DSOUND_MOST=19` are how it was. On a console the drawing chip takes its time, which ares does not count, so what can be won back in each picture will be less.
+
 ## What this does not know
 
 - The robot does not play like a person and does not finish levels. "Never touched" means never in these runs.

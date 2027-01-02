@@ -16,6 +16,7 @@
 #include <malloc.h>
 #include <string.h>
 #include "r64.h"
+#include "sound.h"
 #ifdef R64_POOL
 
 __asm__(".globl ram\nram = 0x40000000"); /* 80000000 + GUEST_HOME (guest.c) */
@@ -107,17 +108,26 @@ static void drop(uint32_t p) /* its contents are nobody's any more */
     entry(p);
 }
 
+static void emptied(uint32_t *to) /* zeros in all of a piece, telling the cache not to read first what was there */
+{
+    uint32_t *const end = to + PIECE / 4;
+    for (; to < end; to += 4) {
+        __asm__ volatile("cache 0xD, 0(%0)\n\tsd $0, 0(%0)\n\tsd $0, 8(%0)" : : "r"(to) : "memory"); /* create dirty exclusive */
+    }
+}
+extern int pack_turned; /* pack.c: it did it itself */
 static inline uint32_t turned(uint32_t w) { return w << 24 | (w & 0xFF00) << 8 | (w >> 8 & 0xFF00) | w >> 24; } /* (the compiler's own is a call for each word) */
 /* What the cartridge says is in it: the parts of one or two pages (they do not start at a multiple of 4 KB). Zeros elsewhere. */
 static void made(uint32_t p, uint32_t *to)
 {
     uint32_t from = p * PIECE, end = from + PIECE, k = from > slots_at ? (from - slots_at) / PAGE : 0, i;
-    if (from < slots_at || end > slots_at + k * PAGE + PAGE || !slot[k].is) memset(to, 0, PIECE); /* not all of it one page's */
+    if (from < slots_at || end > slots_at + k * PAGE + PAGE || !slot[k].is) emptied(to); /* not all of it one page's */
+    pack_turned = 0;
     for (; k < n_slots && slots_at + k * PAGE < end; k++) {
         uint32_t base = slots_at + k * PAGE, a = from > base ? from : base, b = end < base + PAGE ? end : base + PAGE;
         if (slot[k].is) pack_part(&slot[k].map, a - base, b - base, (uint8_t *)to + (a - from));
     }
-    for (i = 0; i < PIECE / 4; i++) to[i] = turned(to[i]);
+    if (!pack_turned) for (i = 0; i < PIECE / 4; i++) to[i] = turned(to[i]);
 }
 
 static uint32_t same_again(uint32_t *recent, uint32_t k, uint32_t more) /* the k-th, or a new one, to the front */
@@ -325,7 +335,7 @@ static void bring(uint32_t p)
         check_back(p);
 #endif
     } else {
-        memset(w, 0, PIECE);
+        emptied(w);
         written[p] = 1; guest_stays++;
     }
     cheap[best] = (uint16_t)(12288000 / (3000 + pack_dear));
@@ -367,15 +377,16 @@ void guest_picture(void)
     if (now - closed_at >= SELDOM || since >= SOME) close_all();
 }
 
-void guest_idle(void) /* there is time left in this picture: a written piece that has rested for a while is put apart now, and then it can go at once */
+int guest_idle(void) /* there is time left in this picture: a written piece that has rested for a while is put apart now, and then it can go at once. 0: there is none */
 {
     uint32_t k, p, best = NONE;
     for (k = 0; k < PLACES; k++) if (holds[k].piece && holds[k].piece != LENT && written[p = holds[k].piece - 1u] && p >= LOW && of_pages(p) && now - used[k] > SELDOM * 2 && used[k] != ~0u && (best == NONE || used[k] < used[best])) best = k;
-    if (best == NONE || guest_pieces < PLACES - 8) return;
+    if (best == NONE || guest_pieces < PLACES - 8) return 0;
     p = holds[best].piece - 1u;
-    if (!put_apart(p)) { used[best] = ~0u; return; }
+    if (!put_apart(p)) { used[best] = ~0u; return 1; }
     written[p] = 0; guest_tidied++;
     entry(p);
+    return 1;
 }
 
 void guest_slots(uint32_t at, uint32_t n) /* the game has just asked for that many places for pages, there: nothing in them yet */
@@ -383,6 +394,7 @@ void guest_slots(uint32_t at, uint32_t n) /* the game has just asked for that ma
     uint32_t p;
     if (n > MOST_SLOTS) fatal("%u places for pages", (unsigned)n);
     pack_lists_go();
+    sound_level_begins();
     slots_at = at & (RAM_SIZE - 1); n_slots = n;
     memset(slot, 0, sizeof slot);
     for (p = slots_at / PIECE; of_pages(p); p++) {
