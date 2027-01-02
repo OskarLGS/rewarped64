@@ -822,14 +822,14 @@ The other two draw nothing of this kind, and are 3% slower. The program for the 
 
 Pictures of three frames out of the console, with the clouds whole and half faded: 0.44, 0.61 and 0.48 steps of 31 from the original, the same as before the change. On the PC, commands against the second processor's way: 0.01% of the pixels differ in `13`, 0.00% in `03` and `05`; `1C`, 1.45%, over the limit of 1%, the same as before the change; `10` could not be compared at the frame chosen, 7,000, neither before nor after. Not seen: a triangle that is left out because nothing remains of it. The plane never came that near.
 
-**What still goes by commands**, counted on the PC over the 76 moments of `build/bench`: light with no texture in `03` (one object of 140 triangles in a picture, on purpose: "Few calls, many triangles", below), and now and then an object that arrives when a picture has no room left. None of it was worth more code.
+**What still goes by commands**, counted on the PC over the 76 moments of `build/bench`: light with no texture in `03` (one object of 140 triangles in a picture, on purpose: "Few calls, many triangles", below; since 2-1-2027 only without the rich lights), and now and then an object that arrives when a picture has no room left. None of it was worth more code.
 
 **The fog that also takes from what is behind** (`VEILED`) was in that list, with 12 triangles an object in `27`. Level file `04` begins with an enemy of 240 that appears out of nothing that way, and then it is a third of a second's work (chapter 14, "An enemy out of the fog"; 1-1-2027). In the original each triangle is two: a grey that is subtracted, and then the colour, added, both the weaker the more fog there is. Here (`VEILS`, `runtime/objects.c`):
 
-- With a texture it is also two of the model's list. The first is black, half of it at most, and covers what is behind; the second adds its light, as any glowing thing. In both the fog takes from *how much* of them there is and not from their colour, which the second processor's program already knew how to do for light. So neither changes from one picture to the next, and the list is made once.
+- With a texture, its own colours cover what is behind, as much as the fog leaves: in clear air all, in thick fog nothing. That is not the same sum, but the original first takes up to half of white from what is behind, and of most things that leaves next to nothing. The fog takes from *how much* of it there is and not from its colour, which the second processor's program already knew how to do for light. So nothing changes from one picture to the next, and the list is made once. (Until 2-1-2027 it was two triangles, as in the original: one black, half of it at most, and one of light. But a light has a single hue here, and the crate of `27` with a yellow question mark on dark red lost its sign and was all salmon.)
 - Without a texture it is one. What is behind, less half of white, plus a colour: over a middling grey that is the same as covering it with the colour, and the console does that in one go.
 
-Beside the original, three pictures of that enemy are 0.76, 0.83 and 0.90 steps of 31 apart; as commands they were 0.74, 0.78 and 0.87. Without the black part they were 0.91, 1.02 and 1.22.
+Beside the original, three pictures of that enemy were 0.76, 0.83 and 0.90 steps of 31 apart with the two triangles, and as commands 0.74, 0.78 and 0.87. With the one of now two other pictures of that arrival (`04`, 640x480, with the new look) are 2.00 and 2.02, where the two triangles gave 1.99 and 2.01.
 
 ## The hole in the whirl
 
@@ -873,11 +873,11 @@ Written on 25-12-2026 as a trial, off. Since 30-12-2026 the player chooses it in
 1. The big lights are drawn on a second picture, the layer, which starts black. There is nothing there for a light to take away.
 2. When something else is to be drawn, the squares of 64 by 16 pixels that the lights touched are drawn again on the true picture, from two textures at once: what was there and the layer.
 
-The combiner is not free of the fault either: it goes round when a result reaches one and a half. So the sum has two steps that cannot get there: picture + 0.45 × light, 1.45 at most, and then that towards white by the light. The result is a little stronger than the true sum in the dark and a little weaker near white.
+The combiner is not free of the fault either: it goes round when a result reaches one and a half. So the sum had two steps that cannot get there: picture + 0.45 × light, 1.45 at most, and then that towards white by the light. The result is a little stronger than the true sum in the dark and a little weaker near white. (Since 2-1-2027 it is another: ["Why the big explosions were dull"](#why-the-big-explosions-were-dull).)
 
 **More than one colour in a texture.** Fire goes from red to yellow, and until now a texel had an amount and how white it is. On the layer that second number is a place on a line, from the colour of the dimmest texels to one of three ends: white, pale yellow or pale cyan, whichever fits best (`ramp_of` in `n64/light_ramp.h`).
 
-**Which lights.** Models that are nothing but light, and were once bigger than 2,000 pixels on the screen, go to lists of their own, as the hero's shadow does. Each list has one place in the drawing order: the depth of the model's middle. (The original gives every triangle its own.) The game's own commands go there too if they are big. The rest is as it was.
+**Which lights.** Models that are nothing but light, and were once bigger than 2,000 pixels on the screen, go to lists of their own, as the hero's shadow does. Each list has one place in the drawing order: that of the depth of the model's middle. (The original gives every triangle its own.) The game's own commands go there too if they are big. The rest is as it was.
 
 | Moment | Before | Layer | Chip before, mean and worst | With the layer |
 |---|---|---|---|---|
@@ -977,6 +977,53 @@ The two seconds of `1B` over a thousand, 1,056 and 1,086, are 954 and 978: with 
 
 **The trap was the cache again.** The first version saved the same on the chip and cost the main processor up to 39 ms, with hardly more instructions: two busy functions had outgrown their places in `n64/code_usa.ld` and a few new variables had moved others. What is only for lights went into a function of its own, called when there is one, and the new notes into memory that was already set aside.
 
+### Why the big explosions were dull
+
+(2-1-2027.) With rich lights the explosions of `05` were still red and salmon where the original's are yellow and white. Instead of trying things on the console, the software graphics chip of the PC was made to keep several pictures at once: the exact one, and others where the big lights go through a layer, each with one of the console's faults and not the others. Then each fault has a number (steps of 31 from the exact picture, mean of five pictures from frame 6,196 on):
+
+| What is done to the lights | Steps |
+|---|---|
+| Nothing but the layer and its sum, lights in the original's order | 0.80 |
+| And every texel's colour on a line between two (the ramp) | 0.87 |
+| And the triangles in the opposite order, as ours went: what we had | 0.95 |
+
+So every light reaches the layer, and the sum at the end is not to blame. What is lost is lost **on the layer, among the lights themselves**. An explosion is some seventy triangles, one over another. Each puts its own colour and takes away a part of what was there, and a dim red one over a yellow one takes its green. After a few of them only red is left. Now:
+
+- **Less of each light goes to the layer** (nine tenths, `LAYER_PART`), and the sum gives it back. What takes less away, loses less. How much can be given back has a limit, because the combiner goes round at one and a half: picture × (1 - light) + 0.49 × light in the first step, and the light once more in the second, is 1.49 × light over black and never more than 1.49. The old sum bent towards white too early; this one is a straight line until it stops.
+- **Small amounts are not lost.** The blender uses five bits of "a", and cut the other three, so each dim light lost half a step. The chip can add a small pattern before it cuts (dithering), and the mean comes out right. Only for the amount: with the colours dithered as well, every triangle made what was there grow a little, even where it gave no light.
+- **The triangles from the model's beginning.** With a true sum the order does not matter; on the layer the last one wins. Ours went from the end of the model's list to its beginning, because each new triangle is put at the head of the chain. For a solid model the depth puts that right, but a light is a single place of the table. Now a light's triangles are written from the end of each part, so they are drawn from its beginning. In this fire that is close to what the original does, which puts each one in its place by depth; for another model it need not be. It costs nothing, and it is the change that is seen most: the yellow heart of the fire is back.
+- **The ends of the lines of colours** are purer, (255, 255, 104) and (104, 255, 255): orange has no blue, and with the old ones it had.
+
+In the model all this brings the 0.95 to 0.70 (0.79 without the order). What is missing is still the same fault, smaller. The true cure is a sum for each colour that stops at white, and the blender has none.
+
+**What did not work.** Before looking at the order of the triangles, each group of lights was given two lists, for the "hottest" texture to go last, over the dim ones. It sounds right and it did nothing: the two textures of this fire measure the same (35 and 33), because each has a bright half and a dark half. Only printing those two numbers told it.
+
+### A light that was cut by the floor
+
+In `07` a big flash was cut along a straight line, where the floor begins. Three guesses at its depth had changed nothing. The list of the original's commands said why in a minute: it draws that flash **after everything**, the hero included, though its middle is as far away as the wall behind. The game gives each object a base, from which the depth is taken, and the base of this one is 284 places nearer than the others'. There is a second flash in the very same place, a small one, with the usual base.
+
+Ours knew the base when it put a new list in the order. But lights at about the same depth share a list, and depths were compared without the base: the big flash went to the small one's list, behind the floor. Now it is the places that are compared. That was not enough: with five lights the squares of the picture were used up, and then a light goes with the nearest one in any case. So a light whose base is beyond the end of the table, which is how the game says "over everything", may have its own list with up to twice the squares. The flash now shines over the floor and the hero, and has its white middle back.
+
+### A crystal with a fire in it
+
+In `03` the hero may be caught in a crystal with a fire inside: 140 triangles of plain red and orange light, no texture, three or four of them over every dot. In the original the red reaches the top and stops there, and the green of the next ones goes on adding, so it ends up yellow. Ours was pink and orange: as commands, each triangle took part of what was under it. Now, with rich lights, it goes to the layer, whatever its size. Two things were needed:
+
+- **Light without a texture** has a mode of its own there (number 7), with the amount dithered like the others'. Its green and blue are made a quarter stronger, for what piling up loses.
+- **Two places in the order** (`light_pair`). The crystal stands among others, which have some of its light in front and some behind. With one place for all of it, those others came out as if there were no fire around them. So it has two lists, one for its nearer half and one for the other, each with its place in the game's order. The second processor deals the triangles out with what it already had: the place of a triangle in the table is a base less its depth, and here the unit of depth is the distance to the crystal's middle, so that the answer is 0 or 1.
+
+The steps are the mean difference from the original, of 31, in two pictures in a row:
+
+| Level file, frames | Before | Now |
+|---|---|---|
+| `05`, 6,200 and 6,202: explosion | 2.57, 2.29 | 2.20, 2.27 |
+| `07`, 6,290 and 6,292: flash | 2.94, 2.55 | 2.45, 2.36 |
+| `03`, 5,220 and 5,222: crystal | 1.21, 1.51 | 1.22, 1.27 |
+| `27`, 7,200 and 7,202: crate in the fog | 1.83, 1.95 | 1.82, 1.94 |
+| `18`, 6,250 and 6,252 | 2.38, 2.33 | 2.36, 2.31 |
+| `1B`, 6,200 and 6,202 | 2.59, 2.61 | 2.58, 2.59 |
+
+They are of pictures of 640 by 480 beside an original of 512 by 240, so some two steps are only that.
+
 ## Every level with the new look (1-1-2027)
 
 With 640 by 480, smooth textures and edges, straight textures and rich lights on from the start, the level files were looked at again beside the original, two moments of each (some frames after 6,000 and after 9,000; `3A` left out, which ends in a loop of the original's, and `02` at one moment only). Not the picture in memory this time, but ares's window: half of what makes the edges smooth is in the video chip, and a picture printed from memory does not have it. Most are between 0.3 and 2 steps of 31 from the original. What was wrong, and is mended:
@@ -993,7 +1040,7 @@ With 640 by 480, smooth textures and edges, straight textures and rich lights on
 
 A second round, the same day, went through the list of what was left and took what asked for no time of the chip and hardly any memory. The idea behind most of it is the same: if the hardware's formula is fixed, choose what goes into it.
 
-- **A true sum, and a true subtraction.** The blender gives front × a + back × (1 - a), with one "a" for the three colours. But if the front is made *from* the back, front = back + light / a, what comes out is back + light exactly, each colour its own; and with a minus, back - light, just as exact. `over_ground` did it for lights without a texture. Now it does it for those whose texture is one dot and for what takes away, reading the back in an earlier picture at the corners. So the energy bars turn from pink towards yellow over the grass (`13`), as in the original, and the footprints in the snow are violet (`03`), since they take more yellow than blue. Where the ground inside the polygon is not like the ground at its corners there is an error, as big as "a". So the smallest "a" that the sum allows is used. A very big light keeps an even smaller one: with more, the sun's glare over the whole picture (`13`) showed the line between its own two triangles across the sky. And for the panels behind the portraits (`0A`, `28`) the darkest corner stands for all four: one corner was over the portrait's yellow hair, and the whole panel came out brown.
+- **A true sum, and a true subtraction.** The blender gives front × a + back × (1 - a), with one "a" for the three colours. But if the front is made *from* the back, front = back + light / a, what comes out is back + light exactly, each colour its own; and with a minus, back - light, just as exact. `over_ground` did it for lights without a texture. Now it does it for those whose texture is one dot and for what takes away, reading the back in an earlier picture at the corners. So the energy bars turn from pink towards yellow over the grass (`13`), as in the original, and the footprints in the snow are violet (`03`), since they take more yellow than blue. Where the ground inside the polygon is not like the ground at its corners there is an error, as big as "a". So the smallest "a" that the sum allows is used. A very big light keeps an even smaller one: with more, the sun's glare over the whole picture (`13`) showed the line between its own two triangles across the sky. And for the panels behind the portraits (`0A`, `28`) the darkest corner stands for all four: one corner was over the portrait's yellow hair, and the whole panel came out brown. (2-1-2027: it was 120 ms of the busiest second of `03`, for the 140 triangles of the crystal there. With rich lights those are on the layer now. For the rest, and for 4 MB: a light of a few dots reads what is behind once and not at each corner; one that adds less than a step of 31 is left alone; and the divisions, up to 18 for a triangle, are products with a table of inverses.)
 - **It was tried for every light with a shape too** (rings, foam, sparks) and taken out: 38 ms of every second of `10`, for a difference that could hardly be seen. Those keep the quarter of white that stands for what is behind.
 - **Objects brighter than their texture** (`2A`, the fruit of `10`). In the game 128 means "as the texture is", and an object's colours go up to twice that; our combiner multiplies by one at most. It can go twice as far in two cycles a dot, and the scenery does that, but nearly every object has some such colour, and twice the cycles for all of them is more than the chip has left. It is not needed. Most of those textures are dark, so their palette is made as bright as it can be and the corners' colours darker by as much (`lifted`, `Tile.lift`). The product is the same, and there is room over 128. A texture that already has white in it gains nothing: about half of what `03` has over 128 is right now, nine tenths in `10` (counted by area in the lists of the original's commands).
 - **A boat's wake in bands** (`0D`, `19`). The sea, which in the original only adds light, is a cover here ("The land and the sea"), so a square of sea drawn after a piece of wake hid part of it. With light that only adds the order does not matter; with a cover it does. The wake goes two squares of the sea nearer in the drawing order (`FOAM_AT` in `runtime/n_wake.c`), on the N64 only.

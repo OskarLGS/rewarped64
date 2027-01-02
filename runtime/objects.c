@@ -293,7 +293,7 @@ void objects_forget(void) { memset(models, 0, sizeof models); memset(poses, 0, s
 static uint32_t loads_at(uint32_t a, uint32_t b, uint32_t c) { return cd_loaded[a >> 16 & 31] | (uint32_t)cd_loaded[b >> 16 & 31] << 8 | (uint32_t)cd_loaded[c >> 16 & 31] << 16; }
 
 #ifdef LIGHT_LAYER
-#define FOR_LAYER(m) ((m)->light == 2 ? 0x200u : 0u) /* to the platform, with a command's code */
+#define FOR_LAYER(m) ((m)->light > 1 ? 0x200u : 0u) /* to the platform, with a command's code */
 #else
 #define FOR_LAYER(m) 0u
 #endif
@@ -313,12 +313,12 @@ static SMALL uint32_t texture_words(const Model *m, uint32_t id, uint32_t *uv, u
 {
     int k;
     if (m->shiny == 4) { for (k = 0; k < 3; k++) uv[k] = mem_r32(m->table + 12 * id - 12 + 4 * (uint32_t)k); return 0x36; } /* always textured, as the texture says: with none, what is before the first */
-    if (m->shiny == 6) { /* without a texture, over what is behind, as much of it as the fog leaves (object_texture, n64/draw.c); with one, as the
-                          * commands say: what it takes from there (behind), and then its light */
-        if (!id || behind) { uv[0] = uv[1] = uv[2] = 0; return behind ? 0xC30 : 0x430; }
+    if (m->shiny == 6) { /* its own colours over what is behind, as much of them as the fog leaves (object_texture, n64/draw.c) */
+        uv[0] = uv[1] = uv[2] = 0;
+        if (!id) return 0x430;
         for (k = 0; k < 3; k++) uv[k] = mem_r32(m->table + 12 * id - 12 + 4 * (uint32_t)k);
-        uv[1] = (uv[1] & ~0x600000u) | 0x200000;
-        return 0x36;
+        uv[1] &= ~0x600000u;
+        return 0x436;
     }
     if (!id) { uv[0] = uv[2] = 0; uv[1] = m->shiny == 2 ? 0x200000 : 0; return m->shiny == 2 ? 0x32 : 0x30; }
     for (k = 0; k < 3; k++) uv[k] = mem_r32(m->table + 12 * id - 12 + 4 * (uint32_t)k);
@@ -370,7 +370,12 @@ static RARE SMALL int walk(Model *m, uint32_t word, int two_bases, uint32_t shif
 #ifndef BOTH_SIDES
         if (m->shiny & 1 && !(word & 0x10000000)) return 0; /* seen from both sides, each with its own look */
 #endif
-        if (m->shiny == 2 && !tex) return 0; /* light with no texture: as commands it is a true sum on the console (over_ground, n64/draw.c), and there are few */
+#ifdef LIGHT_LAYER
+        if (m->shiny == 2 && !tex && !object_hooks.light) return 0; /* light with no texture: for the layer, or */
+#else
+        if (m->shiny == 2 && !tex) return 0; /* light with no texture: */
+#endif
+        /* as commands, which are a true sum on the console too (over_ground, n64/draw.c). There are few */
 #ifdef BOTH_SIDES
     side: /* a polished triangle seen from both sides, each with its own look, is two of one side: tex has FAR_SIDE the second time */
 #endif
@@ -417,14 +422,17 @@ static RARE SMALL int walk(Model *m, uint32_t word, int two_bases, uint32_t shif
                 colors[1] = color_2 == color_1 ? colors[0] : (mem_r32(m->colors + 4 * color_2) >> (shift & 31)) & mask;
                 colors[2] = color_3 == color_2 ? colors[1] : (mem_r32(m->colors + 4 * color_3) >> (shift & 31)) & mask;
                 if (m->shiny == 4 || m->shiny == 6) f.how &= (uint16_t)~FACE_NO_FOG;
-                k = texture_words(m, id, uv, m->shiny == 6 ? tex & FAR_SIDE : 0) | FOR_LAYER(m); object_hooks.paint(f.rgba, colors, k, uv, t); }
-            for (k = 0; k < sizeof f / 4; k++) ((Word *)&out[faces])[k] = ((const Word *)&f)[k];
+                k = texture_words(m, id, uv, 0) | FOR_LAYER(m); object_hooks.paint(f.rgba, colors, k, uv, t); }
+            { Word *to = (Word *)&out[faces];
+#ifdef LIGHT_LAYER
+            if (m->light > 1) to = (Word *)&out[2u * m->part[parts - 1].face + m->part[parts - 1].n - 1 - faces]; /* each part from its end: on the layer the order is seen (docs/09, "Why the big explosions were dull") */
+#endif
+            for (k = 0; k < sizeof f / 4; k++) to[k] = ((const Word *)&f)[k]; }
         }
     written:
         faces++;
 #ifdef BOTH_SIDES
         if (m->shiny & 1 && !(word & 0x10000000) && !(tex & FAR_SIDE)) { tex |= FAR_SIDE; goto side; }
-        if (m->shiny == 6 && tex && !(tex & FAR_SIDE)) { tex |= FAR_SIDE; goto side; } /* the one that takes: of two in the same place of the table the last is drawn first */
 #endif
     next:
         word = mem_r32(list);
@@ -621,20 +629,21 @@ static RARE uint32_t unchanged(const Model *m, uint32_t k, uint32_t time)
 }
 
 #ifdef LIGHT_LAYER
-/* Do all its textures add light? As the game says it: that some have solid texels too is found when they are made. */
+/* Do all its textures add light? As the game says it: that some have solid texels too is found when they are made. 3: and some of it has no texture, which is for the layer whatever its size (walk), and in two halves (light_pair). */
 static RARE SMALL int only_light(const Model *m, uint32_t time)
 {
-    uint32_t k, uv[3];
+    uint32_t k, uv[3], kind = m->n_textures != 0;
     for (k = 0; k < m->n_textures; k++) {
         uint32_t id = texture(KEPT(State, m->states)[k].id >> 16, m->series, time);
+        if (m->shiny == 2) { if (!id) kind = 3; continue; } /* all of it adds */
         if (!id || texture_words(m, id, uv, 0) != 0x36 || (uv[1] & 0x600000) != 0x200000) return 0;
     }
-    return m->n_textures != 0;
+    return (int)kind;
 }
 
 /* Where on the screen an object can be, from the smallest and the biggest of its corners' numbers. Returns the depth of its middle, 0
  * if some of it is too near to say. */
-static RARE SMALL uint32_t light_box(const Model *m, const ObjectCall *o, int *box)
+static RARE SMALL uint32_t light_box(const Model *m, const ObjectCall *o, int *box, uint32_t *near)
 {
     uint8_t low[3] = { 255, 255, 255 }, high[3] = { 0, 0, 0 };
     int32_t from[3], to[3];
@@ -654,6 +663,7 @@ static RARE SMALL uint32_t light_box(const Model *m, const ObjectCall *o, int *b
         int x, y;
         gte_point(((uint32_t)(k & 1 ? to[0] : from[0]) & 0xFFFF) | (uint32_t)(k & 2 ? to[1] : from[1]) << 16, (uint32_t)(k & 4 ? to[2] : from[2]), &xy, &z);
         if (z < 200) return 0;
+        if (!k || z < *near) *near = z;
         x = (int16_t)xy; y = (int32_t)xy >> 16;
         if (x - 2 < box[0]) box[0] = x - 2;
         if (x + 2 > box[2]) box[2] = x + 2;
@@ -661,6 +671,7 @@ static RARE SMALL uint32_t light_box(const Model *m, const ObjectCall *o, int *b
         if (y + 2 > box[3]) box[3] = y + 2;
     }
     gte_point(((uint32_t)((from[0] + to[0]) / 2) & 0xFFFF) | (uint32_t)((from[1] + to[1]) / 2) << 16, (uint32_t)((from[2] + to[2]) / 2), &xy, &z);
+    *near = z > *near ? z - *near : 0; /* how much nearer some of it is */
     return z;
 }
 #endif
@@ -744,7 +755,7 @@ static RARE int hand_object(int two_bases, uint32_t average, uint32_t screen, in
         m->at = object_given;
         for (k = 0; k < m->n_textures; k++) KEPT(State, m->states)[k].id = (uint32_t)order[k] << 16 | 0xFFFF;
 #ifdef LIGHT_LAYER
-        m->light = object_hooks.light && !look && !water && !mirror && only_light(m, time);
+        m->light = object_hooks.light && (!look || look == 2) && !water && !mirror ? (uint8_t)only_light(m, time) : 0;
 #endif
         n_walked++;
     }
@@ -755,7 +766,7 @@ static RARE int hand_object(int two_bases, uint32_t average, uint32_t screen, in
         for (k = 0; k < (uint32_t)model.poses; k++) o.pose[k] = unpacked((int)k, r[GP], m->n_corners, m);
         pose[0] = was[0]; pose[1] = was[1];
         o.origin[0] = (int16_t)model.origin_xy; o.origin[1] = origin_y; o.origin[2] = (int16_t)model.origin_z;
-        if (!light_box(m, &o, box) || (box[2] - box[0]) * (box[3] - box[1]) >= LIGHT_BIG) { m->light = 2; again = 1; }
+        if (!light_box(m, &o, box, &k) || (box[2] - box[0]) * (box[3] - box[1]) >= LIGHT_BIG) { m->light = 2; again = 1; }
     }
 textures:
 #endif
@@ -770,7 +781,7 @@ textures:
         }
         object_hooks.texture(t, texture_words(m, tex, uv, id >> 16 & FAR_SIDE) | FOR_LAYER(m), uv, far, &tint);
 #ifdef LIGHT_LAYER
-        if (m->light == 2 && !tint) { m->light = 0; again = 1; m->far = ~far; goto textures; } /* it was not all light: all of it the usual way */
+        if (m->light > 1 && !tint) { m->light = 0; again = 1; m->far = ~far; goto textures; } /* it was not all light: all of it the usual way */
 #endif
         if ((id & 0xFFFF) == 0xFFFF) again = 1;
         else if (tint != st->tint) { /* an animated light, for one: its triangles, and no others, are painted again */
@@ -856,15 +867,20 @@ textures:
     }
     if (turn_it) WHERE(turns[1]);
 #ifdef LIGHT_LAYER
-    if (m->light == 2) {
-        int box[4], fresh;
-        uint32_t z = light_box(m, &o, box);
-        int32_t down = (int32_t)(3 * (z * (uint32_t)average >> 11) >> 6), slot = o.base[0] - down;
+    if (m->light > 1) {
+        int box[6], fresh = o.base[0] > 0x7FF; /* a base beyond the end of the table: the game wants it over everything */
+        uint32_t near = 0, z = light_box(m, &o, box, &near);
+        int32_t slot = o.base[0] - (int32_t)(3 * (z * (uint32_t)average >> 11) >> 6);
         if (!z) { box[0] = box[1] = 0; box[2] = (int)(screen & 0xFFFF); box[3] = (int)(screen >> 16); }
-        o.light = object_hooks.light(s, down, box, &fresh);
-        if (o.light && fresh) {
-            uint32_t out = ram_r32(PAD(P_OUT)), at = r[FP] + TABLE + 4 * (uint32_t)(slot < 0 ? 0 : slot > 0x7FF ? 0x7FF : slot);
-            ram_w32(MEM_AT(out), ram_r32(MEM_AT(at)) | 2 << 24); ram_w32(MEM_AT(out + 4), GPU_LIGHT_LIST); ram_w32(MEM_AT(out + 8), o.light);
+        slot = slot < 0 ? 0 : slot > 0x7FF ? 0x7FF : slot;
+        box[4] = (int)z;
+        box[5] = 3 * (int)(near * (uint32_t)average >> 11) >> 7; /* half of the way from the middle to the nearest */
+        if (z && m->light == 3) fresh |= 2;
+        o.light = object_hooks.light(s, -slot, box, &fresh); /* its place in the order, not its depth: of two flashes in one place, one may be for the top of everything */
+        if (o.light) for (; fresh; fresh--) { /* 2: its nearer half, and then the other, in the list before */
+            const int32_t there = slot + (!(o.light >> 16) ? 0 : fresh == 2 ? box[5] : -box[5]);
+            uint32_t out = ram_r32(PAD(P_OUT)), at = r[FP] + TABLE + 4 * (uint32_t)(there < 0 ? 0 : there > 0x7FF ? 0x7FF : there);
+            ram_w32(MEM_AT(out), ram_r32(MEM_AT(at)) | 2 << 24); ram_w32(MEM_AT(out + 4), GPU_LIGHT_LIST); ram_w32(MEM_AT(out + 8), (o.light & 0xFFFF) - (o.light >> 16 && fresh == 1));
             PUT(at, out & 0xFFFFFF);
             ram_w32(PAD(P_OUT), out + 12);
         }

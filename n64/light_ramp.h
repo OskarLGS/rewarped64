@@ -7,9 +7,10 @@ static int light_command(const uint32_t *f, int off_x, int off_y);
 /* On the layer a texel is not only an amount and how white it is. A fire's texture goes from red to orange, yellow and nearly white,
  * all along one line, so its colour is a place between two: the dimmest texels' (hue, given to the corners as ever) and one of these
  * three, whichever fits the texture best. The combiner has room for two constants besides white. */
-static const uint8_t ramp_ends[3][3] = { { 255, 255, 255 }, { 255, 255, 128 }, { 128, 255, 255 } };
+static const uint8_t ramp_ends[3][3] = { { 255, 255, 255 }, { 255, 255, 104 }, { 104, 255, 255 } };
 enum { RAMP = 6, RAMP_KEY = 1 << 27 };  /* pixel's dark; in Tile.page. Tile.pale: which end, from 1 */
 static int ramp;                        /* the tile or the colour being made is for the layer */
+enum { LAYER_PART = 230 };              /* of 256: how much of a light goes to the layer (layer_end) */
 
 static float ramp_place(uint32_t p, const float *hue, int end, float *most, float *off) /* where a texel is on that line, 0 to 1; and how far from it, squared */
 {
@@ -94,6 +95,6 @@ static uint16_t ramp_pixel(uint32_t p, const Tile *t)
     at = ramp_place(p, hue, t->pale - 1, &most, &off);
     m = (uint32_t)most; m = m << 3 | m >> 2;
     if (t->twice) m = m > 127 ? 255 : m * 2;
-    return (uint16_t)((uint32_t)(at * 255) << 8 | m);
+    return (uint16_t)((uint32_t)(at * 255) << 8 | m * LAYER_PART / 256);
 }
 static int light_code(const Tile *t) { return t->pale + (kinds[t->kind].depth == 2 ? 3 : 0); }

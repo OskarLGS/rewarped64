@@ -558,7 +558,7 @@ extern struct ObjectHooks {    /* all zero: this platform takes commands */
     uint32_t (*shadow)(Scene *s); /* may be zero. A new list for a shadow of that picture, to put in ObjectCall; 0: not now */
     void (*shadow_out)(uint32_t list, int off_x, int off_y, int clip_x0, int clip_y0, int clip_x1, int clip_y1); /* draws it */
 #ifdef LIGHT_LAYER
-    uint32_t (*light)(Scene *s, int far, const int *box, int *fresh); /* a list for an object that only adds light, that far away and within those places of the screen (left, top, right, bottom). fresh: nothing in the game's table says yet when to draw it (GPU_LIGHT_LIST and the list) */
+    uint32_t (*light)(Scene *s, int far, const int *box, int *fresh); /* a list for an object that only adds light, that far away and within those places of the screen (left, top, right, bottom). fresh: give 1 for a light that goes over everything, and 2 more for one to be cut in two by its depth (box goes on with the depth of its middle and how many places each half is from there). It answers how many lists the game's table does not say yet when to draw (GPU_LIGHT_LIST and the list): 2, the one answered, which has 1 << 16 too, for the nearer half, and the one before */
     void (*light_out)(uint32_t list, int off_x, int off_y); /* draws it */
 #endif
 } object_hooks;

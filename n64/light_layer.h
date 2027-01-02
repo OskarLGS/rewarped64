@@ -84,10 +84,10 @@ static __attribute__((noinline, optimize("Os"))) void layer_begin(void)
 }
 
 /* The sum. A texture's colour and another's, added, may pass one and a half, and there the combiner goes round to black, as the blender
- * does past one. So it is done in two steps that cannot: first the picture and 0.45 of the light, 1.45 at most; and then that goes
- * towards white by the light (from over white it comes back). Against min(1, picture + light) it is a little more in the dark and a little less near
- * white; on the way through the layer lights that pile up have lost a little, so it even suits. */
-#define LAYER_SUM RDPQ_COMBINER2((TEX1, 0, ENV, TEX0), (0, 0, 0, 1), (1, COMBINED, TEX1, COMBINED), (0, 0, 0, 1))
+ * does past one. So it is done in two steps that cannot: picture * (1 - light) + 0.49 * light, and then the light once more: 1.49 times
+ * the light over black, never over 1.49 in all. That gives back what the layer was not given (LAYER_PART). Against min(1, picture + light):
+ * the same over black, and less over a bright colour, where the light takes some of it away before adding. */
+#define LAYER_SUM RDPQ_COMBINER2((ENV, TEX0, TEX1, TEX0), (0, 0, 0, 1), (1, 0, TEX1, COMBINED), (0, 0, 0, 1))
 DEFINE_RSP_UCODE(rsp_light);
 static uint32_t light_overlay;
 static uint64_t sum_mode;
@@ -99,7 +99,7 @@ static __attribute__((noinline, optimize("Os"))) void layer_end(void)
     layer_target(drawing, screen_w * draw_wide / 4, draw_tall);
     rdpq_set_combiner_raw(LAYER_SUM);
     rdpq_set_other_modes_raw(sum_mode);
-    rdpq_set_env_color(RGBA32(115, 115, 115, 255));
+    rdpq_set_env_color(RGBA32(125, 125, 125, 255));
     rdpq_set_tile(TILE2, FMT_RGBA16, 0, CELL_W * 2, NULL);
     rdpq_set_tile(TILE3, FMT_RGBA16, 2048, CELL_W, &(rdpq_tileparms_t){ .s.clamp = true, .t.clamp = true, .s.shift = 1, .t.shift = draw_tall == 2 });
     rspq_write(light_overlay, 1, MORE->lists & 0xFFFF, PhysicalAddr(MORE->lit[MORE->lists >> 16]), PhysicalAddr(drawing->buffer), PhysicalAddr(layer.buffer), (uint32_t)(drawing->width - 1) << 16 | (draw_tall == 2));
@@ -121,7 +121,7 @@ static __attribute__((noinline, optimize("Os"))) void layer_end(void)
  * own; each list is drawn on the layer when the game's order comes to it. Between two lists there may be something else to draw, and then
  * each is a sum of its own: so once the lists of a picture could take CELLS_MOST squares, a light goes with the one nearest to it. */
 enum { GROUPS = 10, BOXES = 6 };
-typedef struct { uint32_t list; int far; int8_t n, wide; int16_t down, box[BOXES][4]; } LightGroup; /* down, wide: for which picture LIT is */
+typedef struct { uint32_t list; int far; uint16_t middle; uint8_t pair; int8_t n, wide; int16_t down, box[BOXES][4]; } LightGroup; /* down, wide: for which picture LIT is; pair, middle: light_pair */
 _Static_assert(GROUPS == 10, "lit, and rsp_light.S");
 static LightGroup groups[2][GROUPS];
 static __attribute__((noinline, optimize("Os"))) LightGroup *group_of(uint32_t list)
@@ -136,38 +136,61 @@ static int cells_of(const int *box)
     int x0 = box[0] < 0 ? 0 : box[0], x1 = box[2] >= screen_w ? screen_w - 1 : box[2], y0 = box[1] < 0 ? 0 : box[1], y1 = box[3] >= LAYER_H ? LAYER_H - 1 : box[3];
     return x0 > x1 || y0 > y1 ? 0 : (x1 * draw_wide / 4 / CELL_W - x0 * draw_wide / 4 / CELL_W + 1) * (y1 * draw_tall / CELL_H - y0 * draw_tall / CELL_H + 1);
 }
+static __attribute__((noinline, optimize("Os"))) LightGroup *group_begin(LightGroup *g, uint32_t list, int far)
+{
+    int i;
+    *g = (LightGroup){ .list = list, .far = far, .wide = (int8_t)draw_wide, .down = (int16_t)MORE->down };
+    for (i = 0; i < 8; i++) LIT_OF(list, g)[i] = 0;
+    return g;
+}
+static __attribute__((noinline, optimize("Os"))) void group_box(LightGroup *g, const int *box)
+{
+    int k;
+    if (g->n < BOXES) { for (k = 0; k < 4; k++) g->box[g->n][k] = (int16_t)box[k]; g->n++; }
+    else for (k = 0; k < 4; k++) if (k < 2 ? box[k] < g->box[BOXES - 1][k] : box[k] > g->box[BOXES - 1][k]) g->box[BOXES - 1][k] = (int16_t)box[k];
+}
 static __attribute__((noinline, optimize("Os"))) uint32_t light_list(Scene *s, int far, const int *box, int *fresh)
 {
     static uint32_t turn;
     static int n, cells;
     LightGroup *g = groups[s->turn & 1], *best = 0;
-    int i, k, more = cells_of(box);
+    int i, more = cells_of(box), over = *fresh & 1, pair = *fresh >> 1; /* one for the top of everything shares no other's place: more squares for it */
     if (turn != s->turn) { turn = s->turn; n = cells = 0; }
     for (i = 0; i < n; i++) { /* the nearest to it of those behind it, or, with none, of all: a light seen through a thing in front of it is worse than one covered */
         int d = far - g[i].far, was = best ? far - best->far : 0;
         if (!best || (d <= 0 ? was > 0 || d > was : was > 0 && d < was)) best = &g[i];
     }
     *fresh = 0;
-    if (!best || (abs(best->far - far) > 1 && n < GROUPS && cells + more <= CELLS_MOST)) {
-        uint32_t list = shadow_list(s);
-        if (list) { best = &g[n++]; best->list = list; best->far = far; best->n = 0; *fresh = 1;
-            best->down = (int16_t)MORE->down; best->wide = (int8_t)draw_wide;
-            for (i = 0; i < 8; i++) LIT_OF(list, best)[i] = 0;
+    /* light_pair. A crystal with a fire in it stands among others: some of its light is in front of them and some behind, and with one place for all
+     * of it they would cover it or it them. So it has two lists, one after the other, and rsp_object.S puts each triangle in one or the
+     * other by its depth, in units as big as the distance to the middle. The squares that it touches are written down once, for the nearer half */
+    if (pair && n + 2 <= GROUPS && cells + 2 * more <= CELLS_MOST) {
+        uint32_t back = shadow_list(s), front = back ? shadow_list(s) : 0;
+        if (front) {
+            group_begin(&g[n], back, far + box[5])->pair = 1; group_box(&g[n++], box);
+            group_begin(&g[n], front, far - box[5])->middle = (uint16_t)(box[4] > 0xFFFF ? 0xFFFF : box[4]); group_box(&g[n++], box);
+            cells += 2 * more;
+            *fresh = 2;
+            return front | 1 << 16;
         }
+    }
+    if (!best || (abs(best->far - far) > 1 && n < GROUPS && cells + more <= CELLS_MOST << over)) {
+        uint32_t list = shadow_list(s);
+        if (list) { best = group_begin(&g[n++], list, far); *fresh = 1; }
         else if (!best) return 0;
     }
     cells += more;
-    if (best->n < BOXES) { for (k = 0; k < 4; k++) best->box[best->n][k] = (int16_t)box[k]; best->n++; }
-    else for (k = 0; k < 4; k++) if (k < 2 ? box[k] < best->box[BOXES - 1][k] : box[k] > best->box[BOXES - 1][k]) best->box[BOXES - 1][k] = (int16_t)box[k];
+    group_box(best, box);
     return best->list;
 }
 /* What is different in the block of an object whose triangles are for one of those lists (object_draw): where they go, and which squares they
  * touch (LIT in rsp_object.S). */
 static __attribute__((noinline, optimize("Os"))) void light_block(uint32_t list, int16_t *block)
 {
-    const LightGroup *g = group_of(list);
+    const LightGroup *g = group_of(list & 0xFFFF);
     uint32_t *w = (uint32_t *)(void *)&block[24];
-    block[22] = 0;
+    block[22] = (int16_t)(list >> 16 ? 0x155555u / g->middle : 0); /* three corners at that depth come to 64, which is one place */
+    list &= 0xFFFF;
     w[0] = w[1] = list & 255;
     w[8] = PhysicalAddr(shadow_heads[list >> 8]);
     w[12] |= (draw_wide == 5 ? 3u : 1u) << 16;
@@ -183,7 +206,7 @@ static __attribute__((noinline, optimize("Os"))) void light_out(uint32_t list, i
     off_y += top;
     known = off_x == 0 && g->down == off_y && g->wide == draw_wide && (!MORE->lists || MORE->lists >> 16 == list >> 8);
     MORE->down = off_y;
-    if (known) MORE->lists |= 1u << (g - groups[list >> 8]) | list >> 8 << 16;
+    if (known) MORE->lists |= 1u << (g - groups[list >> 8] + g->pair) | list >> 8 << 16;
     for (i = 0; i < g->n; i++) layer_cover(g->box[i][0] + off_x, g->box[i][1] + off_y, g->box[i][2] + off_x, g->box[i][3] + off_y, !known);
     draw_flush();
     if (mode == 1) set_mode(0); /* as in scene_draw */
@@ -240,9 +263,12 @@ static void layer_init(View *shadows, const View *of_runs)
     memcpy(light_modes, modes, sizeof light_modes);
     for (i = 0; i < 6; i++) {
         memcpy(light_modes[1 + i], modes[mode_code(i < 3 ? 26 : 30)], sizeof light_modes[0]);
+        light_modes[1 + i][4] = (light_modes[1 + i][4] & ~0xF0u) | 0xC0; /* the amount dithered: it has 5 bits, and a small light would be lost. Not the colours: what is there would grow with every triangle, even one of no light */
         light_modes[1 + i][2] = 0xFC000000 | ((uint32_t)(to_end[i % 3] >> 32) & 0xFFFFFF);
         light_modes[1 + i][3] = (uint32_t)to_end[i % 3];
     }
+    memcpy(light_modes[7], modes[mode_code(8)], sizeof light_modes[0]); /* without a texture. Nothing else on the layer has that number */
+    light_modes[7][4] = (light_modes[7][4] & ~0xF0u) | 0xC0;
     light_overlay = rspq_overlay_register(&rsp_light);
     rdpq_set_mode_standard();
     rdpq_mode_combiner(LAYER_SUM);

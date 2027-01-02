@@ -1289,6 +1289,14 @@ static inline __attribute__((always_inline)) uint32_t painted(uint32_t c, int ti
             r = r * k >> 8; g = g * k >> 8; b = b * k >> 8;
             r += (255 - r) * WHITEN / 4; g += (255 - g) * WHITEN / 4; b += (255 - b) * WHITEN / 4;
             if (how == 3) a >>= 2;
+#ifdef LIGHT_LAYER
+            if (!t && true_light == 2) { /* a crystal: three or four of its faces one over another. The original's red stops at the top and the green goes on, and here both would stay as in one */
+                r += r >> 2; g += g >> 2; b += b >> 2;
+                if (r > 255) r = 255;
+                if (g > 255) g = 255;
+                if (b > 255) b = 255;
+            }
+#endif
         }
     }
     return r << 24 | g << 16 | b << 8 | a;
@@ -1883,12 +1891,14 @@ static void as_picture(int corners, Corner *p)
  * shape, or takes the same of all three colours, the darkest corner stands for all. What takes the same of the three and is big, or a shape, stays black with its
  * amount: a whole picture that goes dark is one of those. Lights with a shape are left as they were. */
 static int strongest(uint32_t c) { int r = c & 31, g = c >> 5 & 31, b = c >> 10 & 31; return (r > g ? r > b ? r : b : g > b ? g : b) * 8; }
-static __attribute__((noinline, optimize("Os"))) void over_ground(const uint32_t *f, int corners, int step, int off_x, int off_y, Corner *p, const Tile *t)
+static uint16_t one_over[256]; /* 65536 / n, a little more, so that a whole result stays whole; from 2 on: a division is 37 cycles, and here there were up to 18 for a triangle */
+static __attribute__((noinline)) void over_ground(const uint32_t *f, int corners, int step, int off_x, int off_y, Corner *p, const Tile *t)
 {
-    enum { PANEL = 128 }; /* how far from its middle, at most: one that takes the same of all three colours is exact too if it is small (the panels under the signs) */
+    enum { DIM = 8, NEAR = 5 /* dots from its middle: what is behind is read once for all its corners */, PANEL = 128 }; /* how far from its middle, at most: one that takes the same of all three colours is exact too if it is small (the panels under the signs) */
     const Shown *q = &shown[1];
     const int takes = !(texpage & 0x20), op = (int)(f[0] >> 24), depth = (int)(texpage >> 7 & 3), s = depth < 2 ? 2 - depth : 0;
-    int k, i, mx = 0, my = 0, best = 0, even = 1, big = 0, own = 256, light[4][3], back[4][3], least[3] = { 255, 255, 255 }; /* even: its texture is a dot or a few, all alike */
+    int k, i, mx = 0, my = 0, best = 0, even = 1, big = 0, apart = 0, own = 256, light[4][3], back[4][3], least[3] = { 255, 255, 255 }; /* even: its texture is a dot or a few, all alike */
+    uint64_t four = 0;
     uint32_t result[4];
     if (t && t->many) { as_picture(corners, p); return; }
     for (k = 1; t && k < corners; k++) if ((f[2 + k * step] ^ f[2]) & 0xFCFC) even = 0;
@@ -1898,7 +1908,14 @@ static __attribute__((noinline, optimize("Os"))) void over_ground(const uint32_t
     }
     if (!q->px) return;
     for (k = 0; k < corners; k++) { mx += sx11(f[1 + k * step]); my += sx11(f[1 + k * step] >> 16); if ((p[k].rgba & 255) > (p[best].rgba & 255)) best = k; }
-    for (k = 0; k < corners; k++) if (abs(sx11(f[1 + k * step]) * corners - mx) > PANEL * corners || abs(sx11(f[1 + k * step] >> 16) * corners - my) > PANEL * corners) big = 1;
+    if (!takes && (p[best].rgba & 255) < DIM) return; /* of what is behind it takes less than a step of 31 */
+    for (k = 0; k < corners; k++) {
+        const int x = abs(sx11(f[1 + k * step]) * corners - mx), y = abs(sx11(f[1 + k * step] >> 16) * corners - my);
+        if (x > apart) apart = x;
+        if (y > apart) apart = y;
+    }
+    big = apart > PANEL * corners;
+    if (!one_over[2]) for (k = 2; k < 256; k++) one_over[k] = (uint16_t)(65536 / k + 1);
     if (t) { /* how much of it the corners' texel lets through: of a shape they are its rim, nothing */
         own = 0;
         if (even) {
@@ -1922,11 +1939,10 @@ static __attribute__((noinline, optimize("Os"))) void over_ground(const uint32_t
     }
     for (k = 0; k < corners; k++) {
         int x = sx11(f[1 + k * step]), y = sx11(f[1 + k * step] >> 16);
-        uint64_t four;
         x += off_x + (mx > x * corners ? 1 : -5); y += off_y + (my > y * corners ? 1 : -2);
         x = x < 0 ? 0 : x + 4 > screen_w ? screen_w - 4 : x;
         y = y < top ? top : y >= top + window_h ? top + window_h - 1 : y;
-        four = behind(q, x, y);
+        if (!k || apart > NEAR * corners) four = behind(q, x, y);
         for (i = 0; i < 3; i++) {
             int v = 0, j;
             const int mine = light[k][i] * own >> 8;
@@ -1942,7 +1958,7 @@ static __attribute__((noinline, optimize("Os"))) void over_ground(const uint32_t
         int a = 1, most = share * (takes ? 4 : 2) / (big ? 2 : 1);
         uint32_t sum = 0;
         for (i = 0; i < 3; i++) {
-            const int over = even ? back[k][i] : least[i], room = takes ? over : 255 - over, need = from[i] >= room ? 255 : from[i] * 255 / room;
+            const int over = even ? back[k][i] : least[i], room = takes ? over : 255 - over, need = from[i] >= room ? 255 : (int)((uint32_t)(from[i] * 255) * one_over[room] >> 16); /* (room is 2 or more: from is less, and with none nothing is needed) */
             back[k][i] = over;
             if ((room > 7 || !even) && need > a) a = need; /* (nothing there in that colour: it does not matter, unless it stands for brighter places) */
         }
@@ -1951,7 +1967,7 @@ static __attribute__((noinline, optimize("Os"))) void over_ground(const uint32_t
         if (a > 255) a = 255;
         if (!a) a = 1;
         for (i = 0; i < 3; i++) {
-            int v = from[i] * 255 / a;
+            int v = a == 1 ? from[i] * 255 : (int)((uint32_t)(from[i] * 255) * one_over[a] >> 16);
             v = takes ? back[k][i] - v : back[k][i] + v;
             sum = sum << 8 | (uint32_t)(v < 0 ? 0 : v > 255 ? 255 : v);
         }
@@ -2450,14 +2466,17 @@ static void object_texture(ObjectTexture *o, uint32_t code, const uint32_t *uv, 
     for (k = 0; k < 3; k++) o->st[k] = p[k].st;
     o->far = p[0].rgba;
     o->tints = bl && (texpage & 0x20) && !MANY_OF(t) ? 0 : ~0u; /* light: paint has put how much there is in "a" and left the colour at its brightest. Fog on both would dim it twice */
-    if (code & 0x400) { m = 8; o->far = 0; o->tints = 0; } /* veiled: its own colours, or the black that takes from what is behind, and the fog takes from how much of them there is */
+    if (code & 0x400) { if (!t) m = 8; o->far = 0; o->tints = 0; } /* veiled: its own colours, and the fog takes from how much of them there is */
     w = (uint32_t)(!t ? 0 : code & 2 ? 0x7FFF << 1 : ((uv[0] >> 16 & 0x7FFF) LIFTED(t)) << 1) << 16 | (t ? TEXTURED | t->kind : SHADED) | (uint32_t)CODE(m, t) << 3 | LATER;
+#ifdef LIGHT_LAYER
+    if (code & 0x200 && !t) w = (w & ~0x78u) | 7 << 3; /* layer_init */
+#endif
     o->tag = (uint16_t)(w >> 16); o->how = (uint16_t)w;
     o->tile = t ? PhysicalAddr(t->texels) : 0;
     o->what = t ? (uint32_t)(t - tiles) | (uint32_t)t->turn << 9 : ~0u;
     *tint = !bl ? 0 : !t ? 1 : MANY_OF(t) ? 3 << 28 : 1 | (t->twice & 1u) << 1 | (texpage >> 5 & 3) << 2 | (uint32_t)(t->hue[0] >> 1) << 4 | (uint32_t)t->hue[1] << 11 | (uint32_t)t->hue[2] << 19;
 #ifdef LIGHT_LAYER
-    if (code & 0x200 && !(t && t->page & RAMP_KEY && t->pale)) *tint = 0; /* solid texels in it: not only light */
+    if (code & 0x200 && t && !(t->page & RAMP_KEY && t->pale)) *tint = 0; /* solid texels in it: not only light */
 #endif
     if (t) tiles[t - tiles].used = now + 1;
     texpage = page;
@@ -2469,7 +2488,6 @@ static void object_paint(uint32_t *rgba, const uint32_t *colors, uint32_t code, 
     uint32_t page = texpage;
     Corner p[3];
     int k;
-    if (code & 0x800) { rgba[0] = rgba[1] = rgba[2] = 128; return; } /* black, half of it: see object_texture */
     texpage = uv[1] >> 16 & 0x1FF;
     bl = (code & 2) && !(t && t->solid);
 #ifdef R64_SECOND_GAME
@@ -2481,7 +2499,7 @@ static void object_paint(uint32_t *rgba, const uint32_t *colors, uint32_t code, 
 #endif
 #endif
 #ifdef LIGHT_LAYER
-    true_light = code >> 9 & 1;
+    true_light = code >> 8 & 2;
 #endif
     if (colors[0] == colors[1] && colors[1] == colors[2]) rgba[0] = rgba[1] = rgba[2] = paint(colors[0], (int)(code & 4), t);
     else {
@@ -2489,6 +2507,7 @@ static void object_paint(uint32_t *rgba, const uint32_t *colors, uint32_t code, 
         same_light(p, 3);
         for (k = 0; k < 3; k++) rgba[k] = p[k].rgba;
     }
+    if ((code & 0x404) == 0x404) for (k = 0; k < 3; k++) rgba[k] |= 255; /* veiled: see object_texture */
 #ifdef LIGHT_LAYER
     true_light = 0;
 #endif
