@@ -277,9 +277,9 @@ static void third_named(uint32_t page)
 #endif
 }
 /* Is the third line the one chosen? All the memory is looked through (some 30 ms): only when a button is pressed. */
+static uint32_t menu = 0x80070000;
 static int third_chosen(uint32_t page)
 {
-    static uint32_t menu = 0x80070000;
 #define CHOSEN(a) (mem_r32(a) == 1 && mem_r32((a) + 0xC) == page + MENU && mem_r32((a) + 0xE4) == 2 << 8)
     if (CHOSEN(menu)) return 1; /* where it was the last time */
     for (menu = 0x80070000; menu < END - 0x100; menu += 4) {
@@ -290,6 +290,12 @@ static int third_chosen(uint32_t page)
     }
     menu = 0x80070000;
     return 0;
+}
+/* The title waits half a minute and plays its demo: its menu counts from the moment kept at +0xE0, and has the present one at +0xDC. While
+ * our page is over it that moment is always now, so the half minute begins again when the page is closed. */
+static void no_demo(uint32_t page)
+{
+    if (mem_r32(menu) == 1 && mem_r32(menu + 0xC) == page + MENU) mem_w32(menu + 0xE0, mem_r32(menu + 0xDC));
 }
 
 /* What the game is to be told of the controller. Once a frame, with what it says: a clear bit is a pressed button. */
@@ -348,6 +354,7 @@ uint16_t options_pad(uint16_t pad)
 #ifdef LANGUAGES
     else if (rows[row] == LANGUAGE && step && now_in() == language) do language = (language + LANGUAGE_COUNT + step) % LANGUAGE_COUNT; while (!(kept >> language & 1));
 #endif
+    if (open && title) no_demo(title);
     if (!open && !draw_hidden) { if (paused > SETTLED) art_in(); else art_out(); }
     if (letting_go && !down) letting_go = 0; /* the button that opened or closed it is not for the game's menu */
 #ifdef LANGUAGES

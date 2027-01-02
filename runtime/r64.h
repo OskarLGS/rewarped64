@@ -603,6 +603,7 @@ static inline const uint16_t *gpu_row(int y)        /* a row of video memory, an
 static inline const uint16_t *gpu_part(int colours, int y, int x, int n) { (void)colours; (void)x; (void)n; return gpu_row(y); }
 #else
 const uint16_t *gpu_part(int colours, int y, int x, int n);
+void gpu_raw(uint64_t *to, int x, int y, int across, int rows); /* y: 256 or more */
 uint16_t tex_get(int x, int y);             /* one pixel, anywhere */
 void tex_set(int x, int y, uint16_t c);     /* one from row 256 down */
 int tex_page(int x, int y, int w, int h, const uint32_t *head);

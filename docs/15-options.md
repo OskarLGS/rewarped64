@@ -52,6 +52,8 @@ There are two ways in.
 
 **From the title, with a third line.** The title's menu says "new game" and "load game". On the USA disc it can also show a third line, the hidden way into the bundled demo of another game, which our cartridges leave out (chapter 8). A word in memory says whether that line is shown, and the menu looks at it when it appears. So we set the word, write our own text over the line's, and the game itself draws it, colours it and moves the cursor to it. We only have to notice that somebody presses the button while the cursor is there. The cursor lives in the menu's object, which can be anywhere in memory; it is found by what is always the same in it, the address of its code. Looking for it takes some 30 ms, so it is done only when a button is pressed, and the place is remembered.
 
+**While the page is open, the title waits.** Left alone for half a minute, the title plays its demo, whatever is being pressed. And the title did not know that there was somebody reading our page over it, so the demo started behind. The menu's object keeps two times: now, and when it came. While the page is open the second is made the same as the first, so the half minute starts again when it is closed. (Tried on the European disc: the page open for 3,900 frames and no demo; closed, the demo came 1,500 frames later. In the original it came after 1,800 whatever one did.)
+
 On the Japanese disc the third line is there already, always shown: "extras", the way to two other programs that the cartridge leaves out (chapter 11, "Japan"). So it only has to be given another text and another errand.
 
 ## What it is painted with

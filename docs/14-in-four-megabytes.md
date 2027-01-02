@@ -791,6 +791,33 @@ With 4 MB, from power-on to frame 4,500; means and worst from 2,760 on, in ms fo
 
 **Checked.** In ares with 4 MB, one picture of each 180 frames and then twelve in a row in `1D`, eight in `11`, beside those of the program as it was: the same, every dot, but for a box that changes its face by a clock (it did so in either program, at one frame or the next) and three dots in one picture. The 8 MB program runs as before, and that of the first two games is built. To compare: `-DBEGIN_EARLY=0`, `-DLOW_SOUND=-1`, `-DSOUND_MOST=19` are how it was. On a console the drawing chip takes its time, which ares does not count, so what can be won back in each picture will be less.
 
+## Played by a person, and played again
+
+On 2-1-2027 the author played the European ROM with 4 MB on a PC of their own, for the first time more than a few minutes, and came back with six things: black bits on the ground of the first level, a sign on some crates that flickered, arrows on some ramps that did too, a level that fell to 20 pictures a second, the line of our options missing from one pause, and the title's demo starting behind our page. And with a file: all that the program had printed.
+
+**The file is the game itself.** Each time a button changes, the program prints which ones are pressed and from which frame on. `tools/padlog.py` turns those lines into a recording, and the same ROM, given it, plays the same game: 34,500 frames later, every second had had the same number of polygons as on the author's PC, and the slowest seconds took the same time within 2%. So nothing had to be reproduced by luck. Whatever was seen can be looked at again with any meter switched on (`LOG_TILES`, `LOG_BLACK`, `PROFILE=` with several frames, `DUMP_LIST=`).
+
+**Textures thrown away while they were needed.** The textures made ready for the drawing chip share one stretch of memory, cut into units. A big one wants five in a row. In the worst moment 439 units of 592 were in use, so there was room, but not five together anywhere. Then the program did what its comment said, "one picture needs more than there are: any": it took one of this same picture. What had been sent was drawn first, so nothing came out wrong there. But the game prepares some polygons some time before it sends them, and those remembered a texture that was gone. They were left out: 23 of them in a hundred frames. A polygon left out for one picture is a flicker, and that is the sign, and the arrows.
+
+What changed:
+
+- A texture that has to go although it is in use leaves its name in a short list. A polygon that asks for it finds it there, and it is made again. In the same game, polygons left out: none; textures made again for one: 27.
+- When it comes to that, all that has been sent is drawn and only *one* goes. Before, the count of pictures jumped by two, and with that every texture of the picture looked old and could go.
+- And not always the same one. The first version took the last units of the stretch every time, so the same number went round and round. A polygon says "the texture number so, in its turn so", and the turn has five bits: after 32 times it is the same again, and then the polygon got somebody else's texture. The test on the PC (`test_draw`), which asks for far more textures than any level, caught it. Now each goes after the one before.
+- The European program has 616 units and the Japanese 600 (both had 592), out of memory that was left over. The USA one went from 608 to 596: the new code is 2 KB longer, and there it no longer left a hole where one of the scenery's lists used to fit (6 KB), so the program stopped at the start.
+
+**And making them, quicker.** Some levels make hundreds of textures a second with 4 MB. Each was read from the cartridge, put the right way round for the processor, and then put back as it was, because the drawing chip wants the order that the cartridge has. Now the bytes go straight (`gpu_raw`). The colour for the rim of a cut-out shape was looked for texel by texel, and now 8 or 16 at a time, for most are all hole or all solid. And brightening an object's palette did three divisions for each colour, and now one table of 32. Compared with the old way, texture by texture, in the first level: 700 textures and 600 rims, all the same. (The rims again after a last rewrite, on the PC: 800,000 invented ones, all the same.)
+
+| The worst second of the slow level | Before | Now |
+|---|---|---|
+| For 60 frames (1,200 is full speed) | 1,579 ms | 1,392 ms |
+| Textures made | 350 | 261 |
+| Drawing commands | 565 ms | 380 ms |
+
+**The page that did not come.** Our options borrow 168 KB in a row from the game's memory, and always asked for the last ones. What is lent to something else cannot be moved, and in the room where levels are chosen, after some levels, eight pieces of it were there: no page, and no line saying that there is one. Now it takes any stretch where nothing is lent.
+
+**The black bits are the original's.** They are dashes one dot high and 10 to 30 long, in the distance, where two rows of the ground's polygons do not quite meet and the black behind shows. The reference, with the original's drawing, has them in the same places. In the first 1,300 frames of that level 538 of its 675 pictures have some. (Chapter 9 tells of the same cracks with twice the lines.)
+
 ## What this does not know
 
 - The robot does not play like a person and does not finish levels. "Never touched" means never in these runs.

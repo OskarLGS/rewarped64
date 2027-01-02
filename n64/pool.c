@@ -273,19 +273,26 @@ void guest_given_back(void *place)
     guest_pieces--;
 }
 
-/* The same for many in a row, the last places: once. Who is there and may go, goes; the rest move to other places. Past the cache. 0: there is no room. */
-static uint32_t room_n;
+/* The same for many in a row: once. Who is there and may go, goes; the rest move to other places. Past the cache. 0: there is no room. */
+static uint32_t room_n, room_at;
 void *guest_lend_room(uint32_t bytes)
 {
-    uint32_t n = (bytes + PIECE - 1) / PIECE, k, to, p, stay = 0;
+    uint32_t n = (bytes + PIECE - 1) / PIECE, k, to, p, stay = 0, run = 0, end;
     n += n & 1; /* it begins at an even place */
     pack_lists_go();
     for (k = 0; k < PLACES; k++) stay += holds[k].piece && (holds[k].piece == LENT || (holds[k].piece > LOW ? !of_pages(holds[k].piece - 1u) : written[holds[k].piece - 1u]));
+#ifdef LOG_TILES
+    { uint32_t lent = 0; for (k = 0; k < PLACES; k++) lent += holds[k].piece == LENT; debugf("room asked: %lu places; %lu stay, %lu of them lent, of %u; frame %lu\n", n, stay, lent, PLACES, hw_frames); }
+#endif
     if (room_n || stay + n + 16 > PLACES) return 0;
-    room_n = n;
-    for (k = PLACES - n; k < PLACES; k++) { if (holds[k].piece == LENT) { room_n = 0; return 0; } }
-    for (k = PLACES - n; k < PLACES; k++) if (holds[k].piece) used[k] = ~0u; /* not a place to move to */ else holds[k].piece = LENT, guest_pieces++;
-    for (k = PLACES - n; k < PLACES; k++) if (holds[k].piece != LENT) {
+    for (k = PLACES; k && run < n; k--) { /* the last ones in a row of which none is lent: what is lent cannot be moved */
+        if (holds[k - 1].piece == LENT) run = 0;
+        else if (run || !(k & 1)) run++;
+    }
+    if (run < n) return 0;
+    room_at = k; room_n = n; end = k + n;
+    for (k = room_at; k < end; k++) if (holds[k].piece) used[k] = ~0u; /* not a place to move to */ else holds[k].piece = LENT, guest_pieces++;
+    for (k = room_at; k < end; k++) if (holds[k].piece != LENT) {
         p = holds[k].piece - 1u;
         to = vacate(k & 1, p * PIECE);
         memcpy(places + to * PIECE, places + k * PIECE, PIECE);
@@ -294,13 +301,13 @@ void *guest_lend_room(uint32_t bytes)
         holds[k].piece = LENT;
         entry(p);
     }
-    data_cache_hit_writeback_invalidate(places + (PLACES - n) * PIECE, n * PIECE);
-    return UncachedAddr(places + (PLACES - n) * PIECE);
+    data_cache_hit_writeback_invalidate(places + room_at * PIECE, n * PIECE);
+    return UncachedAddr(places + room_at * PIECE);
 }
 void guest_room_back(void)
 {
     uint32_t k;
-    for (k = PLACES - room_n; k < PLACES; k++) { holds[k].piece = 0; used[k] = 0; guest_pieces--; }
+    for (k = room_at; k < room_at + room_n; k++) { holds[k].piece = 0; used[k] = 0; guest_pieces--; }
     room_n = 0;
 }
 

@@ -76,7 +76,7 @@ if [ "$want" != pc ] && [ -n "$N64_INST" ] && ! skip "$rom" N64; then
   # from power-on, as a player does: the times above are from snapshots, and on 27-12-2026 a ROM with good ones did not start
   if [ -n "$CT" ]; then
     for r in usa eur jpn; do
-      p=; for f in "$data/$r/quick.pack" "$data/$r/cart.pack" "$data/$r"/*-cart.pack; do [ -z "$p" ] && [ -f "$f" ] && p=$f; done
+      p=; for f in "$data/$r/quick.pack" "$data/$r"/*both.pack "$data/$r/cart.pack" "$data/$r"/*-cart.pack; do [ -z "$p" ] && [ -f "$f" ] && p=$f; done
       [ -n "$p" ] || { line ok "$r: no pack, its start is NOT checked"; continue; }
       d=../build/n64$r; [ $r = usa ] && d=../build/n64
       rm -f n64/rewarped64.z64 $log/start-$r.log

@@ -132,7 +132,12 @@ static void open_saves(void)
  * with coarser steps the start of one function was charged to the one before it, docs/06).
  * Printed once; tools/n64prof.py names the functions.
  * Build with EXTRA="-DPROFILE=1200" to watch the 60 frames from frame 1200 (a multiple of 60: it is looked at with the speed report). */
+#ifdef R64_FOUR /* there, 28 KB: take them from the textures (ROOMS=... -DTILE_UNITS=), and nothing of the second processor */
+enum { PROF_N = 0x7000 };
+#else
 enum { PROF_N = 0x10000 }; /* 2 MB of program; the last one counts everything above */
+#endif
+static const unsigned prof_at[] = { PROFILE }; /* or several frames, with commas */
 static uint8_t *prof;               /* a byte each, and taken from the heap (a variable this size would push the game's memory up a 64 KB step): memory is short. One that fills up goes on counting in prof_more */
 static struct { uint16_t at, n; } prof_more[512];
 static volatile int prof_on;
@@ -161,6 +166,7 @@ static void prof_tick(int ovfl)
         else return;
 #endif
     }
+    if (!prof_rsp) return;
     if (*(volatile uint32_t *)0xA410000C & 0x160) prof_rdp_n++; /* its pipe, its commands or their way in */
     if (*(volatile uint32_t *)0xA4040010 & 1) return; /* the RSP is stopped */
     prof_rsp_n++;
@@ -381,7 +387,43 @@ static void picture_ready(surface_t *picture)
     picture_through();
     enable_interrupts();
 }
-static void picture_over(void *picture) { picture_painted(picture); picture_ready(picture); }
+#ifdef LOG_BLACK /* -DLOG_BLACK: how much of each 32 by 32 dots of every picture is quite black, for a script that looks for polygons gone */
+static uint8_t black[8][128];
+static unsigned long black_at[8];
+static volatile unsigned blacks;
+static uint16_t slits[8]; /* black one dot high, with something light over it and under it: a crack between two polygons */
+static void picture_black(const surface_t *s)
+{
+    uint8_t *const c = black[blacks % 8];
+    unsigned x, y, n = 0;
+    if (s->width != 512) return;
+    memset(c, 0, 128);
+    for (y = 0; y < s->height && y < 256; y += 4) { const uint16_t *px = (const uint16_t *)((const uint8_t *)s->buffer + y * s->stride); for (x = 0; x < 512; x += 4) c[(y >> 5) * 16 + (x >> 5)] += (px[x] & 0xFFFE) == 0; }
+#define LIGHT(p) (((p) >> 11) + ((p) >> 6 & 31) + ((p) >> 1 & 31) > 24)
+    {
+        static uint16_t rows3[3][128];
+        for (y = 0; y < s->height && y < 256; y++) {
+            const uint16_t *px = (const uint16_t *)((const uint8_t *)s->buffer + y * s->stride), *a = rows3[(y + 1) % 3], *b = rows3[(y + 2) % 3];
+            uint16_t *c3 = rows3[y % 3];
+            unsigned r = 0;
+            for (x = 0; x < 128; x++) c3[x] = px[x * 4];
+            for (x = 0; y > 1 && x < 128; x++) { r = !(b[x] & 0xFFFE) && LIGHT(a[x]) && LIGHT(c3[x]) ? r + 1 : 0; n += r == 2; }
+        }
+    }
+    slits[blacks % 8] = (uint16_t)n;
+    black_at[blacks++ % 8] = hw_frames;
+}
+static void black_out(void)
+{
+    static unsigned said;
+    char line[129];
+    int i;
+    for (; said != blacks; said++) { for (i = 0; i < 128; i++) line[i] = (char)('0' + black[said % 8][i] * 9 / 64); line[128] = 0; debugf("black %lu %s %u\n", black_at[said % 8], line, slits[said % 8]); }
+}
+#else
+#define picture_black(s) (void)0
+#endif
+static void picture_over(void *picture) { picture_painted(picture); picture_black(picture); picture_ready(picture); }
 #define picture_look() rdpq_detach_cb(picture_painted, fb)
 #define picture_show() rdpq_detach_cb(picture_over, fb)
 /* The screen's chip, told how many lines the picture it is going to show has. The SDK has just said which (its own function is called first:
@@ -668,6 +710,9 @@ static __attribute__((noinline, noreturn)) void run_all(void)
 #if defined LEVEL && defined R64_FIRST_GAMES /* (in the third game n_level_entered.c looks) */
         interp_compiled = !interp_poke[0]; /* the place is waited for in the interpreter */
 #endif
+#ifdef LOG_BLACK
+        black_out();
+#endif
         interp_stop = 0;
         t = C0_COUNT();
 #ifdef R64_POOL
@@ -702,7 +747,14 @@ static __attribute__((noinline, noreturn)) void run_all(void)
 #ifndef DUMP_TOGETHER /* -DDUMP_TOGETHER=2: with a step, so many in a row each time: for what comes and goes */
 #define DUMP_TOGETHER 1
 #endif
+#ifdef DUMP_LIST /* -DDUMP_LIST=100,110,500,504: those from 100 to 110 and from 500 to 504 (with -DDUMP_PICTURE=0) */
+            static const unsigned short asked[] = { DUMP_LIST };
+            int dump = 0;
+            (void)dumped;
+            for (unsigned k = 0; k < sizeof asked / sizeof *asked; k += 2) dump |= hw_frames >= asked[k] && hw_frames <= asked[k + 1];
+#else
             int dump = hw_frames >= DUMP_PICTURE + dumped / DUMP_TOGETHER * DUMP_STEP && dumped < DUMP_COUNT;
+#endif
 #else
             int dump = 0;
 #endif
@@ -795,12 +847,37 @@ static __attribute__((noinline, noreturn)) void run_all(void)
             debugf("  ms: game %lu (drawing %lu), sound %lu, showing %lu; primitives %lu, tiles converted %lu, loaded %lu, mode changes %lu\n",
                    (unsigned long)(t_run / 46875), (unsigned long)(draw_stat[0] / 46875), (unsigned long)(t_sound / 46875), (unsigned long)(t_show / 46875),
                    (unsigned long)draw_stat[1], (unsigned long)draw_stat[2], (unsigned long)draw_stat[3], (unsigned long)draw_stat[4]);
+#ifdef LOG_TILES
+            { extern unsigned tiles_waited[2], tiles_again; debugf("  tiles: %u waits, %u times none even so, %lu polygons without theirs, %u made again for one\n", tiles_waited[0], tiles_waited[1], (unsigned long)draw_stat[5], tiles_again); tiles_again = 0; tiles_waited[0] = tiles_waited[1] = 0; }
+#endif
 #ifdef PROFILE
-            if (hw_frames == PROFILE) { prof = calloc(PROF_N, 1); prof_rsp = calloc(6, sizeof *prof_rsp); if (!prof || !prof_rsp) fatal("no memory for the profile"); timer_init(); new_timer(TIMER_TICKS(397), TF_CONTINUOUS, prof_tick); prof_on = 1; } /* only now: the timer costs speed */
-            if (hw_frames == PROFILE + 60) { int i; prof_on = 0; for (i = 0; i < 512; i++) if (prof_more[i].n) debugf("prof %08lX %u\n", 0x80000400ul + (unsigned long)prof_more[i].at * 32, prof_more[i].n + 255); for (i = 0; i < PROF_N; i++) if (prof[i] && prof[i] < 255) debugf("prof %08lX %u\n", 0x80000400ul + (unsigned long)i * 32, prof[i]); 
-                int k; debugf("prof: %lu looks, the RSP running in %lu, the RDP in %lu\n", (unsigned long)prof_n, (unsigned long)prof_rsp_n, (unsigned long)prof_rdp_n);
+            for (unsigned at = 0; at < sizeof prof_at / sizeof *prof_at; at++) {
+                int i, k;
+                if (hw_frames == prof_at[at]) { /* only now: the timer costs speed */
+                    if (!prof) {
+#ifdef R64_FOUR
+                        static uint8_t room[PROF_N]; /* the heap is in pieces by then */
+                        prof = room;
+#else
+                        prof = calloc(PROF_N, 1);
+                        prof_rsp = calloc(6, sizeof *prof_rsp);
+                        if (!prof_rsp) fatal("no memory for the profile");
+#endif
+                        if (!prof) fatal("no memory for the profile");
+                        timer_init(); new_timer(TIMER_TICKS(397), TF_CONTINUOUS, prof_tick);
+                    }
+                    memset(prof, 0, PROF_N); memset(prof_more, 0, sizeof prof_more); prof_n = prof_rsp_n = prof_rdp_n = prof_wait_n = prof_wait_idle = 0;
+                    prof_on = 1;
+                }
+                if (hw_frames != prof_at[at] + 60) continue;
+                prof_on = 0;
+                debugf("profile from frame %u\n", prof_at[at]);
+                for (i = 0; i < 512; i++) if (prof_more[i].n) debugf("prof %08lX %u\n", 0x80000400ul + (unsigned long)prof_more[i].at * 32, prof_more[i].n + 255);
+                for (i = 0; i < PROF_N; i++) if (prof[i] && prof[i] < 255) debugf("prof %08lX %u\n", 0x80000400ul + (unsigned long)i * 32, prof[i]);
+                debugf("prof: %lu looks, the RSP running in %lu, the RDP in %lu\n", (unsigned long)prof_n, (unsigned long)prof_rsp_n, (unsigned long)prof_rdp_n);
                 debugf("prof: waiting for the queue in %lu, the RSP stopped in %lu of those\n", (unsigned long)prof_wait_n, (unsigned long)prof_wait_idle);
-                for (k = 0; k < 6; k++) for (i = 0; i < 1024; i++) if (prof_rsp[k][i]) debugf("rsp %08lX %03X %u\n", (unsigned long)prof_first[k], i * 4, prof_rsp[k][i]); }
+                for (k = 0; prof_rsp && k < 6; k++) for (i = 0; i < 1024; i++) if (prof_rsp[k][i]) debugf("rsp %08lX %03X %u\n", (unsigned long)prof_first[k], i * 4, prof_rsp[k][i]);
+            }
 #endif
             /* sound, for a script that cannot hear: samples made, how many the output took, the loudest (of 32767), stretches there was no room for */
             debugf("  sound: %u samples made, %u taken, loudest %d; list entries lost so far %lu, voices let go unheard %lu; silences so far %u, %lu ms\n", sound_made, sound_taken, sound_peak, spu_list_lost, spu_unborn, sound_dry, (unsigned long)(sound_silent / 46875));

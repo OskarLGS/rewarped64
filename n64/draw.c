@@ -478,13 +478,26 @@ static __attribute__((noinline, optimize("Os"))) uint32_t rim_of(const Tile *t, 
     const int tx = (int)(t->page & 15) * 64, ty = (int)(t->page >> 4 & 1) * 256, cu = (int)(t->patch & 255), cv = (int)(t->patch >> 8 & 255), s = (int)(t->patch >> 16 & 15), cx = t->px0;
     uint32_t r = 0, g = 0, b = 0, n = 0;
     int i, j;
+    /* Most rows are all hole or all solid for a good while: with one see-through colour, 16 or 8 texels are looked at together, and one by one only where there are both. */
+    const uint64_t each = depth ? 0x0101010101010101 : 0x1111111111111111;
+    const int many = depth ? 8 : 16, together = holes == 1 && s == 0 && cu + w <= 256 && tx + ((cu + w) >> (2 - depth)) <= VW;
+    uint64_t hole = 0;
+    if (together) { for (i = 0; colours[(cx + i) & (VW - 1)]; i++) {} hole = each * (unsigned)i; }
     for (j = 1; holes && j < h; j += 4) {
         const uint16_t *row = texel_row(tx, ty + ((cv + (j << s)) & 255), depth, cu, w << s);
-        uint32_t was = 0, c;
+        const Eight *eight = (const Eight *)(const void *)(row + tx + (cu >> (2 - depth)));
+        uint32_t was = 1, c;
         for (i = 0; i < w; i++, was = c) {
-            int u = (cu + (i << s)) & 255;
-            c = depth == 0 ? ((row[(tx + u / 4) & (VW - 1)] >> ((u & 3) * 4)) & 15) : ((row[(tx + u / 2) & (VW - 1)] >> ((u & 1) * 8)) & 255);
-            c = colours[(cx + c) & (VW - 1)];
+            if (together && !(i & (many - 1))) {
+                const uint64_t x = eight[i / many] ^ hole;
+                if (!i) was = x != 0;
+                if (!x ? !was : was && !((x - each) & ~x & each * (depth ? 128 : 8))) i += many - 1; /* all as the one before: the last of them says what was */
+            }
+            {
+                const int u = (cu + (i << s)) & 255;
+                c = depth == 0 ? ((row[(tx + u / 4) & (VW - 1)] >> ((u & 3) * 4)) & 15) : ((row[(tx + u / 2) & (VW - 1)] >> ((u & 1) * 8)) & 255);
+                c = colours[(cx + c) & (VW - 1)];
+            }
             if (i && !c != !was) { const uint32_t e = c | was; r += e & 31; g += e >> 5 & 31; b += e >> 10 & 31; n++; }
         }
     }
@@ -513,11 +526,16 @@ static int lifting; /* object_texture: see lifted */
 /* The game's colours pass 128, which means "as the texture is", up to twice as bright; the hardware multiplies by one at most. It can go twice as far in two cycles a
  * dot, and the scenery does, but nearly all the objects have such a colour somewhere. Most of their textures are dark, though: so their palette is made as bright as it can
  * be and the corners' colours are made darker by as much (painted), and then there is room over 128 for nothing. */
-static __attribute__((noinline, optimize("Os"))) uint32_t lifted(Tile *t, uint32_t c, uint32_t most)
+static uint8_t lifts[32]; /* each of the 32 steps, lifted */
+static void lifting_by(Tile *t, uint32_t most)
 {
-    uint32_t k, out = c & 0x8000;
-    if (t->lift == 128) t->lift = (uint8_t)(most < 16 ? 64 : (most * 128 + 30) / 31);
-    for (k = 0; k < 15; k += 5) { const uint32_t v = ((c >> k & 31) * 128 + t->lift / 2) / t->lift; out |= (v > 31 ? 31 : v) << k; }
+    uint32_t k;
+    t->lift = (uint8_t)(most < 16 ? 64 : (most * 128 + 30) / 31);
+    for (k = 0; k < 32; k++) { const uint32_t v = (k * 128 + t->lift / 2) / t->lift; lifts[k] = (uint8_t)(v > 31 ? 31 : v); }
+}
+static inline uint32_t lifted(uint32_t c)
+{
+    const uint32_t out = (c & 0x8000) | (uint32_t)lifts[c >> 10 & 31] << 10 | (uint32_t)lifts[c >> 5 & 31] << 5 | lifts[c & 31];
     return c ? out ? out : 1 : 0;
 }
 #endif
@@ -541,32 +559,48 @@ static void convert(Tile *t, int tx, int ty, int cu, int cv, int s, int cx, int 
         dark = solid_or_light(t, colours, dark, solid_only, plain, marked);
 #ifndef R64_FIRST_GAMES
         if (marked + plain && (t->solid == 1 || dark < 2)) { /* the average of the others: with the filter, the rim of a cut-out shape takes from it, and black would be a dark line */
-            clear = rim_of(t, colours, marked + plain < n); /* of those at the rim: a dark outline stays dark */
+            clear = rim_of(t, colours, n - marked - plain); /* of those at the rim: a dark outline stays dark */
         }
 #endif
 #ifndef R64_FIRST_GAMES
         const uint32_t most = lifting && !solid_only && dark < 2 && (!bl || t->solid == 1) ? br > bg ? br > bb ? br : bb : bg > bb ? bg : bb : 31;
-        if (most < 30 && clear) clear = pixel(lifted(t, (clear >> 11 & 31) | (clear >> 1 & 0x3E0) | (clear << 9 & 0x7C00), most), 0, 0) & ~1u;
+        if (most < 30) lifting_by(t, most);
+        if (most < 30 && clear) clear = pixel(lifted((clear >> 11 & 31) | (clear >> 1 & 0x3E0) | (clear << 9 & 0x7C00)), 0, 0) & ~1u;
 #endif
         for (i = 0; i < n; i++) {
             uint32_t c = colours[(cx + i) & (VW - 1)];
             uint16_t px;
 #ifndef R64_FIRST_GAMES
-            if (most < 30) c = lifted(t, c, most);
+            if (most < 30) c = lifted(c);
 #endif
             if (solid_only && (c & 0x8000)) px = 0;
             else if (t->solid == 2 && !(c & 0x8000)) px = 0;
 #ifdef LIGHT_LAYER
             else if (dark == RAMP) px = ramp_pixel(c, t);
 #endif
+            else if (dark < 2) px = !c || (dark && !(c & 0x7FFF)) ? 0 : (uint16_t)((c << 11 & 0xF800) | (c << 1 & 0x7C0) | (c >> 9 & 0x3E) | 1); /* pixel, here: most of them */
             else px = pixel(c, dark, t->pale);
             v = v << 16 | (px ? px : clear);
             if ((i & 3) == 3) t->palette[i >> 2] = v;
         }
     } else t->solid = 0;
 
+#ifdef TEXTURE_CART
+    if (s == 0 && depth < 2 && cu + w <= 256 && tx + ((cu + w) >> (2 - depth)) <= VW && ty + cv >= 256 && cv + h <= 256) { /* nearly all of them: as they come, but at 4 bits each byte's low half is the first */
+        const int across = w >> (5 - depth);
+        if (depth) gpu_raw(out, tx + (cu >> 1), ty + cv, across, h);
+        else {
+            static uint64_t some[32]; /* (the texture's memory is slow to read: 16 rows at a time) */
+            for (j = 0; j < h; j += 16 / across) {
+                gpu_raw(some, tx + (cu >> 2), ty + cv + j, across, 16 / across);
+                for (i = 0; i < 32; i++) { v = some[i]; *out++ = (v & 0x0F0F0F0F0F0F0F0F) << 4 | (v >> 4 & 0x0F0F0F0F0F0F0F0F); }
+            }
+        }
+    } else
+#endif
     for (j = 0; j < h; j++) {
         const uint16_t *row = texel_row(tx, ty + ((cv + (j << s)) & 255), depth, cu, w << s);
+#ifndef TEXTURE_CART /* (there only the few from the upper half come here) */
         if (s == 0 && depth < 2 && cu + w <= 256 && tx + ((cu + w) >> (2 - depth)) <= VW) { /* the usual case: 16 or 8 texels at a time */
             const Eight *src = (const Eight *)(row + tx + (cu >> (2 - depth)));
             for (i = w >> (4 - depth); i; i--) {
@@ -576,6 +610,7 @@ static void convert(Tile *t, int tx, int ty, int cu, int cv, int s, int cx, int 
             }
             continue;
         }
+#endif
         for (i = 0; i < w; i++) {
             int u = (cu + (i << s)) & 255;
             if (depth == 0) v = v << 4 | ((row[(tx + u / 4) & (VW - 1)] >> ((u & 3) * 4)) & 15);
@@ -720,9 +755,18 @@ static uint16_t unit_at[TILES];      /* where a tile's begin */
 static uint8_t unit_n[TILES];        /* and how many; 0: that number is free */
 static int units_free = UNITS;       /* how many are nobody's */
 static int whose(int u) { return holder[u] - 1; }
+/* Those that had to go although they were in use: a polygon made ready before may still ask for one (prepared), and then it is made again.
+ * Only for the next pictures: a tile's turn is said in five bits, and comes round. */
+enum { GONE = 32 };
+static struct { uint32_t page, patch, used; uint16_t what; } gone[GONE];
+static unsigned gone_n;
 static void empty(int i)             /* a tile gives up its units and its number */
 {
     int k;
+    if (tiles[i].live && tiles[i].used + 1 >= now) {
+        gone[gone_n % GONE].page = tiles[i].page; gone[gone_n % GONE].patch = tiles[i].patch; gone[gone_n % GONE].used = tiles[i].used;
+        gone[gone_n++ % GONE].what = (uint16_t)(i | (tiles[i].turn & 31) << 9);
+    }
     if (tiles[i].live) { tiles[i].live = 0; rows[i].y0 = rows[i].y1 = 0; rows[i].py = 0xFFFF; }
     let_go(i);
     tiles[i].next = -1; tiles[i].used = 0;
@@ -742,6 +786,7 @@ static __attribute__((noinline)) int find(int n, uint32_t before)
     static uint32_t chance = 1;
     static uint32_t no_rested[8], no_idle[8]; /* by n: the `before` for which there was none */
     int u, i, k, run;
+    if (before > now) goto any;
     if (units_free < n) {}
     else if (n == 1) { for (u = 0; u < UNITS; u++) if (whose(u) < 0) return u; }
     else for (u = UNITS - 1, run = 0; u >= 0; u--) if (whose(u) >= 0) run = 0; else if (++run == n) return u;
@@ -764,16 +809,33 @@ idle:
     if (run) return unit_at[run - 1];
     no_idle[n] = before;
 any:
-    for (u = UNITS - 1, run = 0; u >= 0; u--) if ((i = whose(u)) >= 0 && tiles[i].used >= before) run = 0; else if (++run == n) return u;
-    return -1;
+    {   /* when those of this same picture go too, each time the ones after the last: always the same few would come round to the same turn (five bits, see gone) */
+        static int from;
+        for (k = before > now ? from : UNITS - 1; ; k = UNITS - 1) {
+            for (u = k, run = 0; u >= 0; u--) if ((i = whose(u)) >= 0 && tiles[i].used >= before) run = 0; else if (++run == n) { from = u - 1; return u; }
+            if (k == UNITS - 1) return -1;
+        }
+    }
 }
+#ifdef LOG_TILES /* -DLOG_TILES: how often, each 60 frames, a place was waited for, and how often there was none even so (main.c) */
+unsigned tiles_waited[2];
+#define COUNTED(k) do { tiles_waited[k]++; if (k) debugf("no place, frame %lu\n", hw_frames); } while (0)
+#define AGAIN() tiles_again++
+unsigned tiles_again;
+#define DROPPED(what) debugf("no texture, frame %lu, tile %lu\n", hw_frames, (unsigned long)((what) & 511))
+#else
+#define COUNTED(k) (void)0
+#define DROPPED(what) (void)0
+#define AGAIN() (void)0
+#endif
 static Tile *place(int kind)
 {
     static uint32_t waited; /* the last picture in which everything sent before was waited for */
     int n = units_of[kind], u = find(n, waited == now ? now : now - 1), i, k;
     Tile *t;
-    if (u < 0 && waited != now) { draw_wait(); waited = now; u = find(n, now); }
-    while (u < 0) { draw_wait(); now += 2; loaded = 0; u = find(n, now - 1); } /* one picture needs more than there are: any */
+    if (u < 0 && waited != now) { draw_wait(); waited = now; u = find(n, now); COUNTED(0); }
+    if (u < 0) { draw_wait(); loaded = 0; u = find(n, now + 1); COUNTED(1); } /* there are not n together: those of this picture too, all that has been sent is drawn. But for what is sure to be drawn yet (now + 1) */
+    while (u < 0) { draw_wait(); now += 2; loaded = 0; u = find(n, now - 1); COUNTED(1); } /* one picture needs more than there are: any */
     for (k = 0; k < n; k++) if ((i = whose(u + k)) >= 0) empty(i);
     for (i = 0; i < TILES && unit_n[i]; i++) {}
     if (i == TILES) { /* no number: that of one at rest, and there is always one: no scene has as many as TILES. By chance too (see above) */
@@ -2248,7 +2310,21 @@ static void prepared(const uint32_t *f, int corners, uint32_t dx, uint32_t dy)
     uint32_t what = (f[3] >> 16 & 0xFF00) | f[6] >> 24, how;
     if (layer_on) layer_end();
     Tile *t = &tiles[what & 511];
-    if ((t->turn & 31) != (what >> 9 & 31)) { draw_stat[5]++; return; } /* its place was given away since: only when one picture needs more tiles than there are */
+    if ((t->turn & 31) != (what >> 9 & 31)) { /* its place was given away since: only when there was no other for one of the same picture */
+#ifdef R64_FOUR
+        unsigned i = gone_n, k = 0;
+        do { if (k++ == GONE || !i || gone[(i - 1) % GONE].used + 3 < now) { draw_stat[5]++; DROPPED(what); return; } i--; } while (gone[i % GONE].what != (what & 0x3FFF));
+        {
+            const uint32_t patch = gone[i % GONE].patch, page = gone[i % GONE].page, kind = patch >> 20 & 15, by = patch >> 16 & 15;
+            const int u = (int)(patch & 255), v = (int)(patch >> 8 & 255);
+            bl = 0;
+            t = &tiles[tile_for(page & 0x19F, page >> 9 & 0x7FFF, u, v, u + (kinds[kind].w << by) - 1, v + (kinds[kind].h << by) - 1) - tiles];
+            AGAIN();
+        }
+#else
+        draw_stat[5]++; return;
+#endif
+    }
     if (!t->live) remake(t);
     t->used = now;
 #define AT(k) ((f[3 * (k) + 1] & 0xFFFF0000) + dx) | ((f[3 * (k) + 1] + dy) & 0xFFFF)

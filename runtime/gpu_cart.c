@@ -115,6 +115,19 @@ const uint16_t *gpu_part(int colours, int y, int x, int n)
     return to;
 }
 
+/* A piece of a texture as it is in the cartridge, bytes in its order, two times eight for each `across` and row: 8 pixels from x on (a multiple
+ * of 8), rows from y on. Without going through gpu_part's row: a texture of 2 KB was read, turned, and turned back again. */
+void gpu_raw(uint64_t *to, int x, int y, int across, int rows)
+{
+    typedef uint64_t __attribute__((may_alias)) Eight;
+    int i, j;
+    for (i = 0; i < across; i++, x += 8) for (j = 0; j < rows; ) {
+        const Eight *from = (const Eight *)(const void *)(block(x & (GPU_VRAM_W - 1), y + j) + IN(0, y + j));
+        uint64_t *out = to + (j * across + i) * 2;
+        do { out[0] = from[0]; out[1] = from[1]; from += 2; out += across * 2; j++; } while (j < rows && (y + j) & 31);
+    }
+}
+
 uint16_t tex_get(int x, int y)
 {
     const uint8_t *p;
