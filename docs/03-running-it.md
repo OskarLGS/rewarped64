@@ -192,7 +192,7 @@ They are environment variables, put in front of the command. The ones that chang
 
 | Switch | What it does |
 |---|---|
-| `R64_SHOWN=<file>,<from>,<to>` | every picture shown between those two frames, one after another: a line `frame <n>`, then 512 by 240 dots of 15 bits |
+| `R64_SHOWN=<file>,<from>,<to>` | every picture shown between those two frames, one after another: a line `frame <n> <lines>`, then so many lines of 512 dots of 15 bits (240; 256 on the European disc) |
 | `R64_RAM=<file>` | writes the game's memory at the end |
 | `R64_WATCH=<address>,<address>` | says in which frame those words of memory change |
 | `R64_STORES=<address>` | who writes a word; needs `R64_INTERPRET=1` |

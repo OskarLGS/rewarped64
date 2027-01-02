@@ -816,6 +816,7 @@ textures:
     o.textures = m->textures;
     o.origin[0] = (int16_t)model.origin_xy; o.origin[1] = origin_y; o.origin[2] = (int16_t)model.origin_z;
     o.base[0] = (int32_t)ram_r32(PAD(two_bases || mirror || water ? P_BASE_2 : P_BASE)); o.base[1] = look & 1 ? o.base[0] - (look == 1 ? 2 : 10) : (int32_t)ram_r32(PAD(P_BASE_3)); /* of a polished thing, for what is seen from behind */
+    o.back = look & 1 ? o.base[0] - o.base[1] : 0;
     o.average = (int32_t)average;
     o.cut = water != 0;
     o.shadow = 0; o.fade = look == 4;
@@ -962,7 +963,7 @@ static RARE SMALL int sil_list(Model *m, uint32_t edge, uint32_t flags, uint32_t
             to[0] = from[0]; to[1] = how.word; to[2] = to[3] = to[4] = ~0u;
         }
     }
-    o.textures = 0; o.average = 0; o.base[0] = o.base[1] = 0;
+    o.textures = 0; o.average = 0; o.base[0] = o.base[1] = o.back = 0;
     o.origin[0] = (int16_t)model.origin_xy; o.origin[1] = (int16_t)(model.origin_xy >> 16) & ~1; o.origin[2] = (int16_t)model.origin_z;
     o.side = flags & 0x80000000; o.fog = 0; o.fade = 0; o.screen = edge; o.cut = 0; o.level = 0;
 #ifdef LIGHT_LAYER

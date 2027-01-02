@@ -389,11 +389,7 @@ static __attribute__((noinline)) void copy_into(const uint32_t *f, int clip_x, i
 static int sx11(uint32_t v) { return ((int)(v & 0x7FF) ^ 0x400) - 0x400; }
 
 /* A light with a "pale" (see pixel) over this is a grey one, whose texels were each rounded to five bits its own way. */
-#ifdef R64_FIRST_GAMES
-enum { GREYS = 240 };
-#else
-enum { GREYS = 224 }; /* dim ones too: of 9 parts of 31, one less is 226 */
-#endif
+enum { GREYS = 240, DIM_GREYS = 224 }; /* dim ones are rounded more: of 9 parts of 31, one less is 226 (light_of) */
 #ifdef LIGHT_LAYER
 extern int lights; /* page.c */
 #include "light_ramp.h"
@@ -451,8 +447,8 @@ static int allow_mixed; /* command() can draw two passes (solid texels, then mar
 #define MIXED(dark) ((dark) || bl) /* half and half too (dark 0): a gun's sights, solid lines over a clear glass */
 #define HAS(has) ((has) >= 0)
 #endif
-/* Which texels the piece has: 1 (bit 0) if more are solid than marked as see-through; 2 (bit 1) if both are common; -1: nothing but holes. */
-static __attribute__((noinline)) int texels_of(const Tile *t, const uint16_t *colours)
+/* Which texels the piece has: 1 (bit 0) if more are solid than marked as see-through; 2 (bit 1) if both are common; -1: nothing but holes. dark: it adds or takes, and then a marked one that is black does nothing: no more than a hole. */
+static __attribute__((noinline)) int texels_of(const Tile *t, const uint16_t *colours, int dark)
 {
 #ifdef ONE_PASS /* test_draw.c: its textures are noise, and all of them would be */
     return -1;
@@ -468,7 +464,7 @@ static __attribute__((noinline)) int texels_of(const Tile *t, const uint16_t *co
             uint32_t idx = depth == 0 ? ((row[(tx + u / 4) & (VW - 1)] >> ((u & 3) * 4)) & 15)
                                       : ((row[(tx + u / 2) & (VW - 1)] >> ((u & 1) * 8)) & 255);
             uint32_t c = colours[(cx + idx) & (VW - 1)];
-            if (c & 0x8000) mark_px++; else if (c) solid_px++;
+            if (c & 0x8000) mark_px += !dark || c & 0x7FFF; else if (c) solid_px++;
         }
     }
     return solid_px + mark_px ? (solid_px > mark_px) | (solid_px >= 6 && mark_px >= 6) << 1 : -1;
@@ -503,7 +499,7 @@ static __attribute__((noinline, optimize("Os"))) uint32_t rim_of(const Tile *t, 
 static __attribute__((noinline, optimize("Os"))) int solid_or_light(Tile *t, const uint16_t *colours, int dark, int solid_only, int plain, int marked)
 {
     /* The palette cannot say it when it is shared: that of a propeller's glow has more solid colours than marked ones, and none of them in the glow, which came out as a black disc. */
-    const int has = !solid_only && (dark || bl) && plain && marked ? texels_of(t, colours) : -1;
+    const int has = !solid_only && (dark || bl) && plain && marked ? texels_of(t, colours, HAS(0) ? dark : 0) : -1;
     t->solid = solid_only ? 1 : HAS(has) ? has & 1 : plain > marked;
 #ifdef LIGHT_LAYER
     if (dark == RAMP) t->solid = has > 0 || (has < 0 && plain > marked); /* then it is not only light */
@@ -656,6 +652,9 @@ static __attribute__((noinline)) void light_of(Tile *t, int depth, int tx, int t
     t->pale = t->hue[0] < t->hue[1] ? t->hue[0] : t->hue[1];
     if (t->hue[2] < t->pale) t->pale = t->hue[2];
     t->twice = brightest <= 16;
+#ifndef R64_FIRST_GAMES
+    if (t->twice && t->pale > DIM_GREYS) t->pale = 255; /* a grey */
+#endif
 #ifdef LIGHT_LAYER
     if (ramp) ramp_of(t, seen, n, depth ? 0 : colours + (cx & (VW - 1)), 16);
 #endif
@@ -1819,19 +1818,29 @@ static int first_rect_quad(const uint32_t *f, int off_x, int off_y)
         int ve_in = ve == v2 ? v2 : ve - 1;
         const Tile *t;
         float k, s0, r0;
+        int twin = 0;
         if (ye <= ys) { vs = ve; continue; }
         bl = op & 2;
+#ifndef R64_FIRST_GAMES
+        allow_mixed = !(page & 0x40); /* a buoy: its strip at the water's line is solid above and light below */
+#endif
         t = tile_for(page, clut, u0, vs, u1, ve_in);
+        allow_mixed = 0;
         k = 1.0f / (float)(1 << (t->patch >> 16 & 15));
         s0 = (float)(u0 - (int)(t->patch & 255)) * k;
         r0 = (float)(vs - (int)(t->patch >> 8 & 255)) * k;
-        if (t->solid) bl = 0;
-        set_mode(tex_mode(t, 3));
-        use(t);
-        overbright = 0;
-        rdpq_set_prim_color(color_from_packed32(paint(f[0], op & 5, t)));
-        rectangle(t, x0, ys, x1, ye, s0, r0, du, ve - vs, k);
-        busy = 1;
+        for (;;) { /* in two goes if it has both kinds: the solid ones first */
+            const Tile *q = t->solid == 2 && !twin ? solid_twin(t, page, clut) : t;
+            twin = q != t;
+            bl = q->solid == 1 ? 0 : op & 2;
+            set_mode(tex_mode(q, 3));
+            use(q);
+            overbright = 0;
+            rdpq_set_prim_color(color_from_packed32(paint(f[0], op & 5, q)));
+            rectangle(q, x0, ys, x1, ye, s0, r0, du, ve - vs, k);
+            busy = 1;
+            if (!twin) break;
+        }
         vs = ve;
     }
     return 1;
@@ -2552,6 +2561,11 @@ static __attribute__((unused)) void shadow_out(uint32_t list, int off_x, int off
     loaded = 0;
 }
 
+#ifdef R64_FIRST_GAMES
+#define BASE(place, back) ((uint32_t)(place))
+#else
+#define BASE(place, back) ((uint32_t)(place) << 16 | (uint32_t)(0x7FF - (back))) /* and the nearest place it may come to */
+#endif
 #ifdef LIGHT_LAYER
 #include "light_layer.h"
 #endif
@@ -2597,7 +2611,7 @@ static int object_draw(Scene *s, const ObjectCall *o)
     for (i = 0; i < 3; i++) { block[16 + i] = (int16_t)far_away[i]; block[19 + i] = (int16_t)o->origin[i]; }
     block[22] = (int16_t)(o->average << 5);
     block[23] = (int16_t)(o->fade || o->fog > 0xFFF ? 0xFFFF : o->fog << 4);
-    w[0] = (uint32_t)o->base[0]; w[1] = (uint32_t)o->base[1];
+    for (i = 0; i < 2; i++) w[i] = BASE(o->base[i] > 32767 ? 32767 : o->base[i], i ? o->back : 0);
     block[14] = (int16_t)o->level;
 #ifndef R64_FIRST_GAMES
     block[15] = (int16_t)(straight ? (uint32_t)(uint16_t)block[9] * (uint16_t)block[22] >> 16 : 0); /* NEAREST, in the depths' own units (none for a shadow: it has no texture) */
@@ -2609,7 +2623,7 @@ static int object_draw(Scene *s, const ObjectCall *o)
     w[8] = PhysicalAddr(ready + (s->turn & 1) * (HEADS_BYTES + READY_BYTES)); w[9] = w[8] + HEADS_BYTES;
     w[10] = (uint32_t)(o->n_corners + 7) / 8; w[11] = (uint32_t)o->n_faces;
     w[12] = !s->objects;
-    if (o->shadow) { w[0] = w[1] = o->shadow & 255; w[7] = PhysicalAddr(shadow_texture); w[8] = PhysicalAddr(shadow_heads[o->shadow >> 8]); }
+    if (o->shadow) { w[0] = w[1] = BASE(o->shadow & 255, 0); w[7] = PhysicalAddr(shadow_texture); w[8] = PhysicalAddr(shadow_heads[o->shadow >> 8]); }
     w[13] = (uint32_t)(o->cut != 0) << 16 | (OBJECT_DRAWN - (s->turn - surface_turn < 3 ? surface_most : 0)); /* CUT and MOST: the land or the sea has the rest */
     w[14] = (uint32_t)(uint16_t)o->up[0] << 16 | (uint16_t)o->up[1]; w[15] = (uint32_t)(uint16_t)o->up[2] << 16 | (o->fade != 0);
 #ifdef LIGHT_LAYER

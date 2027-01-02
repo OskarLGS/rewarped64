@@ -1079,6 +1079,28 @@ What stays, because the chip cannot do it or because three attempts did not find
 - What takes the same of the three colours and is big, or is a shape (shadows, a whole picture that goes dark), still takes a part of what is behind and not a fixed amount.
 - With twice the lines, a crack of half a dot between two polygons that do not share a corner can be seen as a black hair (`12` at 9,090). The original has the same cracks, and at its 240 lines hardly any dot falls in them. Closing them would mean to know which polygon is beside which, or to draw every one a little bigger, and then the smooth edges would be painted twice.
 
+### The other two discs (2-1-2027)
+
+The European and the Japanese disc were looked at the same way: every level file at a moment after frame 6,000, and besides it the titles, the pause, the loading and saving screens and the names that the hub writes, because what those discs have of their own is mostly text, and a picture of 256 lines on the European one. `tools/look.py` does it with `REGION=eur` or `jpn` and `WINDOW=1`, and now says which three places of a picture differ most: a small thing that is wrong hardly moves the mean. All the texts, counters and bars were right. Four things were not, and all four belong to the three discs:
+
+- **Buoys with a pale belt** (`0D`, `19`, `21`, `27`). A buoy is an upright square of 64 by 64 texels: its upper part is solid, what is under the water only adds light. Such squares go as two strips of 32 rows (`first_rect_quad`), and the question "solid or light?" was asked once for each. The lower strip has a little of the first and much of the second, so all of it was light, and the coloured belt over the water with it. Strips are now drawn in two goes when they have both kinds, as polygons were already. It is a fault of our own making, a day old: before counting the piece's own texels the answer came from the palette, and happened to be right.
+- **A pale patch on the pause screen's frame, and two pale bars at its sides.** The frame round the glass is a picture with solid texels for the metal and black ones, marked as "adds light", for the hole. Black light adds nothing: it is the artist's way of saying "here is a hole". But it counted as light, and where the hole was the bigger half the metal was added to what was behind it. Marked texels that are black no longer count when the piece adds or takes (`texels_of`). It also saves a second go where there was nothing to draw in it.
+- **Black faces on the crystal of the pause screen.** A polished thing shows its far side through the near one, and the original puts the far side two places farther in the table of what is drawn when (ten for glass). Our program for the second processor took those two places away *before* keeping the result inside the table, and the original after. The crystal of the pause is so near that all of it ends in the table's last place: both sides had the same one, and the dark far side covered half of the near one. Now each of the two has its own last place. They travel with the base in one word, 16 bits each, so the program is one instruction longer and its working memory not at all. This one could be seen on the PC without any console: `R64_NATIVE=objects` showed the same black faces.
+- **Duller smoke** (`10`, at 6,060). Widening the limit under which a grey is a grey (`GREYS`, above) mended the dim rings on the water and took the white out of bright smoke, which is a very slightly blue grey. The wider limit is now only for dim textures, which are the ones that five bits round badly.
+
+Writing the third one brought a lesson: the same word was filled in at two other places, for the hero's shadow and for big lights, and both vanished in the next pictures. The mean difference had gone *down*, because the black faces weighed more than the missing glow. It was the picture that told.
+
+| Picture | Before | After |
+|---|---|---|
+| `19`, 6,060, European | 1.26, worst square 6.9 | 1.16, 3.8 |
+| `0D`, 6,060, European | 1.48, worst square 5.5 | 1.51, 3.5 |
+| `10`, 6,060, European | 1.67, worst square 7.6 | 1.42, 7.0 |
+| pause, 6,150, Japanese | 2.03 | 1.93 |
+
+(The Japanese pause keeps most of its difference in the letters, whose colour goes up and down and is not at the same point on both sides.) The four together are some 470 bytes of program with and without the Expansion Pak.
+
+What stays is what the list above already says, and looks the same on the three discs: small lights paler than the original's (smoke, the white glints of gems and crystals, lightning), and the far hills of `1F`, purple in the original and brownish here, because a veil that takes the same from the three colours takes a part of them on this console.
+
 ## Few calls, many triangles
 
 Counted by calls, nearly everything was on the second processor. Counted by triangles it was not, and that is what the main processor pays for (24-12-2026):

@@ -633,6 +633,18 @@ Not_light:
 	srl t7, DEPTHS
 	andi t0, how, 8                 # FACE_BASE_2
 	srl t0, 1
+#ifndef R64_FIRST_GAMES
+	lh slot, %lo(BASES)(t0)
+	lh t1, %lo(BASES) + 2(t0)       # the nearest place: for the far side of a polished thing, short of the table's end
+	subu slot, t7
+	bgez slot, 2f
+	subu t0, slot, t1
+	move slot, zero
+	move t0, zero
+2:	blez t0, 3f
+	srl t3, slot, 5
+	move slot, t1
+#else
 	lw slot, %lo(BASES)(t0)
 	subu slot, t7
 	bgez slot, 2f
@@ -642,6 +654,7 @@ Not_light:
 2:	blez t0, 3f
 	srl t3, slot, 5
 	li slot, 0x7FF
+#endif
 	li t3, 0x7FF >> 5
 3:	beq t3, piece, 5f
 	sll s0, piece, 6

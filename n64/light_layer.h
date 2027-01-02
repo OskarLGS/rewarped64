@@ -191,7 +191,7 @@ static __attribute__((noinline, optimize("Os"))) void light_block(uint32_t list,
     uint32_t *w = (uint32_t *)(void *)&block[24];
     block[22] = (int16_t)(list >> 16 ? 0x155555u / g->middle : 0); /* three corners at that depth come to 64, which is one place */
     list &= 0xFFFF;
-    w[0] = w[1] = list & 255;
+    w[0] = w[1] = BASE(list & 255, 0);
     w[8] = PhysicalAddr(shadow_heads[list >> 8]);
     w[12] |= (draw_wide == 5 ? 3u : 1u) << 16;
     w[14] = PhysicalAddr(LIT_OF(list, g));

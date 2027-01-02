@@ -97,7 +97,7 @@ static int ref_object(Scene *s, const ObjectCall *o)
         if (o->fade && fog[f->corner[0] / 4] + fog[f->corner[1] / 4] + fog[f->corner[2] / 4] == 3 * 4096) continue;
         slot = o->base[f->how & FACE_BASE_2 ? 1 : 0] - (int32_t)((c[0] + c[1] + c[2]) >> (o->small ? 4 : 6));
         if (o->small && (!c[0] || !c[1] || !c[2])) continue;
-        slot = slot < 0 ? 0 : slot > 0x7FF ? 0x7FF : slot;
+        { const int32_t most = f->how & FACE_BASE_2 ? 0x7FF - o->back : 0x7FF; slot = slot < 0 ? 0 : slot > most ? most : slot; }
         if (o->shadow) { /* one colour, in a list of its own */
             if (ref_n[which] == OBJECT_DRAWN) { ref_lost++; continue; }
             j = ref_n[which]++;

@@ -505,6 +505,7 @@ typedef struct {               /* one object of one picture. Its matrix and the 
     uint32_t faces, textures, pose[2]; /* places in the memory. A pose: for every eight corners, 8 x, 8 y and 8 z; a corner is the sum of both, times 16, plus origin */
     int n_faces, n_corners;
     int32_t origin[3], base[2], average; /* the place in the table: base less a third of the sum of the depths, as average says */
+    int back;                  /* how many places farther base[1] is for a polished thing: it stays that many short of the table's end too (0: not one) */
     uint32_t side, fog, screen; /* side: the top bit turns all its triangles round; fog: how much, of 4,096; the screen's far corner */
     int cut, level;            /* cut: only what is over (y greater than) that level is drawn, before turning; then n_corners is OBJECT_CUT_CORNERS at most */
     int16_t up[3];             /* which way is up, for that: 0, 4096, 0 (y), or a row of the matrix the water has of its own */
