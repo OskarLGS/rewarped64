@@ -189,7 +189,7 @@ static __attribute__((noinline, optimize("Os"))) void light_block(uint32_t list,
 {
     const LightGroup *g = group_of(list & 0xFFFF);
     uint32_t *w = (uint32_t *)(void *)&block[24];
-    block[22] = (int16_t)(list >> 16 ? 0x155555u / g->middle : 0); /* three corners at that depth come to 64, which is one place */
+    block[22] = (int16_t)(list >> 16 ? 0x191919u / g->middle : 0); /* three corners at 85 hundredths of that depth come to 64, which is one place: by pictures of 03, the nearest to the original (docs/09) */
     list &= 0xFFFF;
     w[0] = w[1] = BASE(list & 255, 0);
     w[8] = PhysicalAddr(shadow_heads[list >> 8]);
