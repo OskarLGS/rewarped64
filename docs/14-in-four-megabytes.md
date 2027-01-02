@@ -801,7 +801,7 @@ On 2-1-2027 the author played the European ROM with 4 MB on a PC of their own, f
 
 What changed:
 
-- A texture that has to go although it is in use leaves its name in a short list. A polygon that asks for it finds it there, and it is made again. In the same game, polygons left out: none; textures made again for one: 27.
+- A texture that has to go although it is in use leaves its name in a short list. A polygon that asks for it finds it there, and it is made again. In the same game, polygons left out: none; textures made again for one: 17.
 - When it comes to that, all that has been sent is drawn and only *one* goes. Before, the count of pictures jumped by two, and with that every texture of the picture looked old and could go.
 - And not always the same one. The first version took the last units of the stretch every time, so the same number went round and round. A polygon says "the texture number so, in its turn so", and the turn has five bits: after 32 times it is the same again, and then the polygon got somebody else's texture. The test on the PC (`test_draw`), which asks for far more textures than any level, caught it. Now each goes after the one before.
 - The European program has 616 units and the Japanese 600 (both had 592), out of memory that was left over. The USA one went from 608 to 596: the new code is 2 KB longer, and there it no longer left a hole where one of the scenery's lists used to fit (6 KB), so the program stopped at the start.
@@ -810,9 +810,11 @@ What changed:
 
 | The worst second of the slow level | Before | Now |
 |---|---|---|
-| For 60 frames (1,200 is full speed) | 1,579 ms | 1,392 ms |
-| Textures made | 350 | 261 |
-| Drawing commands | 565 ms | 380 ms |
+| For 60 frames (1,200 is full speed) | 1,579 ms | 1,454 ms |
+| Textures made | 350 | 316 |
+| Drawing commands | 565 ms | 469 ms |
+
+That is the one second where textures were most of it, and it is not the cure of the level. Over the whole game (558 seconds from frame 1,000 on) the mean goes from 1,208 to 1,206 ms, and those over 1,230 are 55 before and 55 now. What is left is spread over all the program. How many textures are made also depends on chance: with 624 units, which left too little memory, the same second made 261 and took 1,392 ms.
 
 **The page that did not come.** Our options borrow 168 KB in a row from the game's memory, and always asked for the last ones. What is lent to something else cannot be moved, and in the room where levels are chosen, after some levels, eight pieces of it were there: no page, and no line saying that there is one. Now it takes any stretch where nothing is lent.
 
